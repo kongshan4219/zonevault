@@ -4,7 +4,7 @@
 
 状态：草案，待产品与架构评审
 
-最后更新：2026-08-24
+最后更新：2026-08-25
 
 ## 0. 文档定位
 
@@ -27,7 +27,8 @@
 ### 0.2 产品边界
 
 - Web UI 是日常使用和管理入口。
-- HTTP 文件 API 是核心数据访问接口；WebDAV 和 S3 为可选协议端点。
+- HTTP 文件 API 是核心数据访问接口。
+- 其他文件访问协议不在当前项目范围；需要时必须先更新并批准 PRD，再进入设计与实现。
 - MySQL 只保存元数据，文件字节写入受管理的存储目标。
 - 高风险设备操作始终要求精确目标、明确确认、租约、Fence 和审计。
 - 页面、组件或数据表的存在不代表功能完成；每项功能必须由可调用 API 和自动化测试验证。
@@ -36,12 +37,12 @@
 
 **ZoneVault** 是运行在 Linux 上、面向 Host-Managed SMR/ZBD 大容量归档场景的本地
 Content Storage System。它通过同源内嵌 Web UI 提供文件空间和管理控制台，管理用户、逻辑文件、
-存储目标、数据校验、恢复和空间回收，并提供 HTTP 文件 API 以及可选的 WebDAV 和 S3 常用子集。
+存储目标、数据校验、恢复和空间回收，并提供 HTTP 文件 API。
 
 项目使用以下分层产品模型：
 
 ```text
-Protocol
+Web UI / HTTP API
   ↓
 Namespace / Entry
   ↓
@@ -64,7 +65,7 @@ Physical Media
 - Storage Backend 回答“如何在具体介质上读、写、校验和回收”。
 
 这个边界使文件覆盖、去重、多存储目标、设备内数据搬迁、崩溃恢复和未来后端扩展可以在不污染
-协议与逻辑目录模型的前提下实现。
+访问接口与逻辑目录模型的前提下实现。
 
 ## 2. 背景与问题
 
@@ -76,7 +77,7 @@ Physical Media
 - 在 zonefs 上执行对齐的顺序写入和按逻辑长度读取。
 - 管理目录、文件、校验散列和异常状态。
 - 处理未完成写入、恢复、GC、SMART 和操作日志。
-- 使用 MySQL 保存运行时元数据，并提供可选 S3/WebDAV 访问。
+- 使用 MySQL 保存运行时元数据，并提供 HTTP 文件访问。
 - 通过单一 Web UI 暴露高风险操作及明确确认流程。
 - 通过条件请求、Range、内容散列和逻辑长度保护文件读取与并发修改。
 - 通过独立 Admin/User 身份、RBAC、审计、健康探针和维护任务保护运营边界。
@@ -85,12 +86,12 @@ Physical Media
 
 产品设计必须解决以下问题：
 
-1. 使文件路径、协议对象和物理 Zone 位置能够独立演进。
+1. 使文件路径、内容记录和物理 Zone 位置能够独立演进。
 2. 防止通用领域模型暴露 `zone_no`、`offset` 或设备路径，为其他存储后端保留扩展边界。
 3. 将去重、空间分配、数据库意图、写盘、校验和索引提交拆成可持久状态，使任意崩溃点都可恢复。
 4. 明确逻辑删除、内容引用和物理回收边界，隔离用户操作与破坏性设备操作。
 5. 为多个存储目标、设备 Drain、跨目标搬迁和未来多副本建立稳定产品模型。
-6. 让各协议共用统一逻辑记录，避免同一内容出现多个权威索引。
+6. 让 Web UI 与 HTTP 文件 API 共用统一逻辑记录，避免同一内容出现多个权威索引。
 
 ## 3. 产品定位
 
@@ -109,10 +110,10 @@ Physical Media
 | `ZV-G-002` | 保证写入在任意进程崩溃或主机断电点都可诊断、可恢复，且半成品不可见。 |
 | `ZV-G-003` | 支持内容级去重，同时保持用户逻辑配额与实际物理占用分离。 |
 | `ZV-G-004` | 支持多个 Storage Target 同时工作，以及可控的 Drain 和跨目标搬迁。 |
-| `ZV-G-005` | 让 HTTP、WebDAV、S3 和 Web UI 复用同一逻辑内容模型。 |
+| `ZV-G-005` | 让 HTTP 文件 API 和 Web UI 复用同一逻辑内容模型。 |
 | `ZV-G-006` | 保持单一 Web 管理入口、明确危险操作和真实设备保护边界。 |
 | `ZV-G-007` | 使 HM-SMR/zonefs 成为可替换后端，而不是业务层永久依赖。 |
-| `ZV-G-008` | 用可测试契约覆盖安全、协议、媒体、维护和可观测能力，防止未实现功能进入生产界面。 |
+| `ZV-G-008` | 用可测试契约覆盖安全、API、媒体、维护和可观测能力，防止未实现功能进入生产界面。 |
 
 ### 3.3 非目标
 
@@ -120,7 +121,6 @@ Physical Media
 
 - 通用 POSIX 文件系统或透明挂载文件系统。
 - 通用 NAS、分布式对象 存储或跨地域集群。
-- 完整实现 AWS S3 标准及其全部一致性、策略和生命周期能力。
 - 首发提供多副本、纠删码或跨节点高可用。
 - 首发支持 Btrfs Zoned；只要求架构不阻止后续增加该后端。
 - 自动操作未知真实设备、自动格式化、无确认恢复或无确认 GC。
@@ -138,7 +138,7 @@ Physical Media
 | 系统管理员 | 配置系统、管理身份、注册设备、执行恢复和 GC、查看审计 | 独立 Admin 身份域和 RBAC |
 | 存储用户 | 上传、浏览、读取、校验、移动和删除自己的逻辑数据 | User 身份、Namespace 授权和逻辑配额 |
 | 审计员 | 查看状态、作业和审计记录，不执行写入或维护 | 只读 Admin 角色 |
-| 协议客户端 | 通过 HTTP、WebDAV 或 S3 子集访问获授权数据 | 独立协议凭据或存储用户凭据，不获得管理权限 |
+| API 客户端 | 通过 HTTP 文件 API 访问获授权数据 | 存储用户凭据，不获得管理权限 |
 | 后端维护任务 | 校验、恢复、Placement 搬迁、Drain、Scrub 和 GC | Lease、Fence Token、作业租约和最小后端权限 |
 | 监控系统 | 读取最小健康状态和低基数指标 | 匿名 liveness/readiness；Prometheus 使用独立高熵凭据 |
 
@@ -152,15 +152,15 @@ Physical Media
 
 | 概念 | 产品定义 | 禁止承载的信息 |
 | :--- | :--- | :--- |
-| User | 拥有逻辑空间、配额和协议凭据的存储主体 | Admin 会话、物理设备位置 |
+| User | 拥有逻辑空间、配额和文件 API 凭据的存储主体 | Admin 会话、物理设备位置 |
 | AdminSession | 可轮换、可撤销且数据库只保存 token 哈希的管理会话 | 明文 access/refresh token |
-| Namespace | 独立逻辑空间，例如默认文件空间或 S3 Bucket | Zone、offset、设备路径 |
-| Entry | Namespace 内的目录、文件或对象名称 | Zone、offset、当前设备路径 |
+| Namespace | 独立逻辑文件空间 | Zone、offset、设备路径 |
+| Entry | Namespace 内的目录或文件名称 | Zone、offset、当前设备路径 |
 | UploadSession | 一次有配额预占、接收进度和失败清理责任的上传事务 | 用户最终路径之外的永久命名语义 |
-| ContentObject | 由 SHA-256 和逻辑大小标识的不可变二进制内容 | 文件名、路径、Bucket、协议 Key |
-| ContentPlacement | Content 某一代、某一副本的物理放置记录 | HTTP 路径、文件名、协议 Key |
+| ContentObject | 由 SHA-256 和逻辑大小标识的不可变二进制内容 | 文件名、路径 |
+| ContentPlacement | Content 某一代、某一副本的物理放置记录 | HTTP 路径、文件名 |
 | StorageTarget | 可被调度、读取、Drain 或停用的通用存储目标 | 特定后端私有 Extent 结构 |
-| HMSMR Extent | Placement 在 HM-SMR 上的一段物理位置 | 用户、路径、协议权限 |
+| HMSMR Extent | Placement 在 HM-SMR 上的一段物理位置 | 用户、路径、访问权限 |
 | Job | 可租约执行、重试、审计的后台维护工作 | 明文密钥或完整用户文件内容 |
 | Lease | 对共享运行时职责或危险操作的时限所有权 | 永久锁定或无 Fence 的破坏性权限 |
 
@@ -169,39 +169,36 @@ Physical Media
 本 PRD 推荐保留 Namespace：
 
 - 每个存储用户至少有一个默认 `FILESPACE`。
-- 每个 S3 Bucket 是一个独立 `S3_BUCKET` Namespace，因此空 Bucket 可以存在。
 - Web UI 和 HTTP 可以浏览用户有权访问的 Namespace。
-- WebDAV 挂载映射到一个明确的 Namespace。
-- S3 对象 Key 映射为对应 Bucket Namespace 中的 Entry。
 - 不同 Namespace 可以引用同一个 ContentObject，不复制物理内容。
 - 每个 ACTIVE Entry 都计入所属用户的逻辑配额；去重只减少物理占用。
 
 该语义在批准前仍是提案。如果最终选择“每个用户只有一棵统一树”，则应移除 Namespace
-需求，并在 Schema 设计前重新确认 S3 Bucket、空 Bucket、权限和生命周期的表达方式。
+需求，并在 Schema 设计前重新确认文件空间、权限和生命周期的表达方式。
 
 ## 6. 产品原则与不变量
 
 1. ContentObject 一旦创建，其 SHA-256 和逻辑大小永不修改。
 2. 文件覆盖创建新的 ContentObject 或复用已有 ContentObject，再原子切换 Entry 引用。
 3. Entry 不包含任何后端私有物理位置。
-4. ContentObject 不包含路径、文件名、Bucket 或协议 Key。
-5. Placement 不包含用户可见路径或协议语义。
+4. ContentObject 不包含路径或文件名。
+5. Placement 不包含用户可见路径或 API 语义。
 6. 后端私有字段只存在于对应后端模型中。
 7. 触及目标介质前必须持久化 UploadSession、provisional Placement 或等价写入意图及后端计划。
 8. 只有校验通过的 LIVE Placement 才能使 ContentObject 变为 AVAILABLE。
-9. 只有引用 AVAILABLE ContentObject 的 ACTIVE Entry 才能作为正常文件或对象对外可见。
+9. 只有引用 AVAILABLE ContentObject 的 ACTIVE Entry 才能作为正常文件对外可见。
 10. 删除 Entry 不直接回收介质；最后一个有效引用消失后才进入 Content GC。
 11. 业务数据默认软删除，不使用业务级级联物理删除。
 12. 设备永久身份不得依赖 `/dev/sdX` 或当前挂载路径。
 13. 危险设备操作必须同时具备设备锁、有效 Lease 和 Fence Token。
 14. 数据库事务不能证明物理写入成功，物理写入成功也不能绕过数据库提交。
-15. 协议层只解释协议语义，不选择 Zone、Extent 或设备写入策略。
+15. HTTP API 层只解释接口语义，不选择 Zone、Extent 或设备写入策略。
 
 ## 7. 范围与优先级
 
 | 优先级 | 范围 | 发布含义 |
 | :---: | :--- | :--- |
-| P0 | React Web UI、Go 后端、核心模型、单副本 HM-SMR 后端、文件 HTTP、S3/WebDAV 协议子集、写入/读取/校验、Job 化恢复与 GC、配额、身份、安全、审计和探针 | 项目首个可交付版本的最低条件 |
+| P0 | React Web UI、Go 后端、核心模型、单副本 HM-SMR 后端、HTTP 文件 API、写入/读取/校验、Job 化恢复与 GC、配额、身份、安全、审计和探针 | 项目首个可交付版本的最低条件 |
 | P1 | 多个 ACTIVE Target、调度、Drain、跨目标搬迁、Scrub、用量重建和增强可观测性 | 可长期运营的增强条件 |
 | P2 | Btrfs Zoned 后端、多副本、Scrub 策略增强、Namespace 高级策略 | 后续版本，不阻塞首发 |
 
@@ -224,9 +221,8 @@ Physical Media
 | `ZV-FR-ID-001` | Admin 与存储用户使用独立身份域、独立凭据和独立授权模型，不能通过普通 User 权限获得 Admin 身份。 | P0 |
 | `ZV-FR-ID-002` | Admin 支持角色和细粒度权限；系统必须保护最后一个可用 `SUPER_ADMIN`，避免永久锁死。 | P0 |
 | `ZV-FR-ID-003` | 存储用户支持启用/禁用、读/写/删除等授权、Namespace 范围和逻辑配额。 | P0 |
-| `ZV-FR-ID-004` | 密码只保存为带随机盐的抗暴力哈希；访问密钥只保存不可逆校验信息或受保护密文，不在响应和日志中泄露。 | P0 |
+| `ZV-FR-ID-004` | 密码只保存为带随机盐的抗暴力哈希，不在响应和日志中泄露密码或哈希。 | P0 |
 | `ZV-FR-ID-005` | Admin 使用短期 access token 和有绝对到期时间的 refresh token；数据库只保存哈希，刷新时一次性轮换，支持会话查询、单会话/全会话撤销、数量上限和 `auth_version` 失效。 | P0（待批准） |
-| `ZV-FR-ID-006` | S3 Access Key 可独立启用、禁用和轮换；协议凭据不能调用 Admin 管理接口。 | P0 |
 | `ZV-FR-ID-007` | HTTP 文件 API 使用无状态 Basic 认证；停用用户不得认证，浏览器中的文件凭据只保存在当前页面内存，不写 Cookie、URL 或 Web Storage。 | P0 |
 | `ZV-FR-ID-008` | 文件用户可查询自己的规范用户名、权限、配额和实时逻辑用量，并在验证当前密码后修改密码。 | P0 |
 | `ZV-FR-ID-009` | Admin 与文件用户认证都使用通用失败响应；连续失败按账号和来源限速或锁定，不向客户端泄露账号是否存在。 | P0 |
@@ -239,7 +235,7 @@ Physical Media
 | :--- | :--- | :---: |
 | `ZV-FR-ADMIN-001` | Admin API 按系统、设备、内容、Zone、用户、任务、索引、审计和身份等细粒度权限授权；路由守卫与服务端同时检查。 | P0 |
 | `ZV-FR-ADMIN-002` | 非 Super Admin 不得授予自己没有的权限或 Super Admin；内置角色不可修改，最后一个活动 Super Admin 不得停用或移除角色。 | P0 |
-| `ZV-FR-ADMIN-003` | 有权 Admin 可分页查看 Content、Placement/Extent 和全部协议引用，并在引用、writer 和状态门禁允许时显式标记失败或删除。 | P0 |
+| `ZV-FR-ADMIN-003` | 有权 Admin 可分页查看 Content、Placement/Extent 和全部 Entry 引用，并在引用、writer 和状态门禁允许时显式标记失败或删除。 | P0 |
 | `ZV-FR-ADMIN-004` | 有权 Admin 可分页查看、人工隔离和解除 Quarantine；RESETTING 轮次不能由普通人工解除。 | P0 |
 | `ZV-FR-ADMIN-005` | 有权 Admin 可管理文件用户、管理员、角色、会话与密码重置，响应和审计不得返回密码、哈希或完整 token。 | P0 |
 | `ZV-FR-ADMIN-006` | 仅 Super Admin 可执行存储元数据重建；必须要求稳定设备身份、固定确认文本和原因，支持不写入的 Dry-run，且不得触碰介质字节。 | P0 |
@@ -248,8 +244,8 @@ Physical Media
 
 | 编号 | 需求 | 优先级 |
 | :--- | :--- | :---: |
-| `ZV-FR-ENTRY-001` | Namespace 支持 `FILESPACE` 和 `S3_BUCKET`，具有唯一名称、所有者、状态和独立生命周期。 | P0（待决策） |
-| `ZV-FR-ENTRY-002` | Entry 支持目录、文件和对象，维护父子关系、名称、规范 Key、类型、状态、内容引用和协议元数据。 | P0 |
+| `ZV-FR-ENTRY-001` | Namespace 支持 `FILESPACE`，具有唯一名称、所有者、状态和独立生命周期。 | P0（待决策） |
+| `ZV-FR-ENTRY-002` | Entry 支持目录和文件，维护父子关系、名称、规范 Key、类型、状态和内容引用。 | P0 |
 | `ZV-FR-ENTRY-003` | 支持按目录浏览、ID 定位、搜索、新建目录、复制、移动、重命名和逻辑删除。 | P0 |
 | `ZV-FR-ENTRY-004` | 同一 Namespace 内规范 Key 必须唯一；并发创建、移动和重命名不得产生两个 ACTIVE 冲突项。 | P0 |
 | `ZV-FR-ENTRY-005` | 目录移动和重命名对用户表现为原子操作；完整路径是权威值还是索引缓存由 Schema 设计决定。 | P0 |
@@ -282,7 +278,7 @@ Physical Media
 | 编号 | 需求 | 优先级 |
 | :--- | :--- | :---: |
 | `ZV-FR-READ-001` | 支持完整流式读取、HTTP Range、下载和受限预览，读取结果严格裁剪到逻辑长度。 | P0 |
-| `ZV-FR-READ-002` | 读取通过当前有效 Placement 定位数据；协议层不得直接拼装 Zone 或 Extent。 | P0 |
+| `ZV-FR-READ-002` | 读取通过当前有效 Placement 定位数据；HTTP API 层不得直接拼装 Zone 或 Extent。 | P0 |
 | `ZV-FR-READ-003` | Content 不可用、Placement 失败或校验损坏时返回稳定错误状态，不得静默返回不完整数据。 | P0 |
 | `ZV-FR-VERIFY-001` | 支持文件、目录、Content 和 StorageTarget 范围的回读 SHA-256 校验，并记录结果与原因。 | P0 |
 | `ZV-FR-VERIFY-002` | 校验失败可以标记内容或副本异常，但不得在无恢复计划时自动删除唯一副本。 | P0 |
@@ -350,32 +346,28 @@ Physical Media
 
 | 编号 | 需求 | 优先级 |
 | :--- | :--- | :---: |
-| `ZV-FR-QUOTA-001` | 用户逻辑用量等于其 ACTIVE 文件/对象 Entry 的逻辑大小之和，内容去重不降低逻辑用量。 | P0 |
+| `ZV-FR-QUOTA-001` | 用户逻辑用量等于其 ACTIVE 文件 Entry 的逻辑大小之和，内容去重不降低逻辑用量。 | P0 |
 | `ZV-FR-QUOTA-002` | 物理用量按 Placement/Backend 实际占用独立统计，不归入用户逻辑配额。 | P0 |
 | `ZV-FR-QUOTA-003` | 并发上传使用逻辑字节和 Entry 数量预占，提交或失败时原子结算，避免超额竞争。 | P0 |
 | `ZV-FR-QUOTA-004` | Usage 可由后台 Job 从权威 Entry 重建，并检测计数漂移。 | P1 |
 
-### 8.12 HTTP、WebDAV 与 S3
+### 8.12 HTTP 文件 API
 
 | 编号 | 需求 | 优先级 |
 | :--- | :--- | :---: |
-| `ZV-FR-PROTO-001` | Web UI、HTTP、WebDAV 和 S3 通过统一 Entry/Content 服务访问数据，不直接调用后端分配器或原始 I/O。 | P0 |
-| `ZV-FR-PROTO-002` | 不同协议看到同一 Entry 时必须得到一致内容、大小、散列和可用状态。 | P0 |
-| `ZV-FR-PROTO-003` | S3 只承诺经 PRD 与 API 文档列出的常用子集，不扩大为完整 S3 服务。 | P0 |
-| `ZV-FR-PROTO-004` | 协议端点使用独立监听和明确认证；管理接口与协议数据访问权限完全隔离。 | P0 |
-| `ZV-FR-PROTO-005` | HTTP、WebDAV 和 S3 创建的逻辑对象使用统一 Content 引用，协议间共享内容时不复制物理数据。 | P0 |
-| `ZV-FR-PROTO-006` | S3 协议子集包括 SigV4、列 Bucket、Head/Location、按 prefix/delimiter/continuation 列对象、Put/Get/Head/Delete/Copy、单 Range 以及 Multipart 创建、上传 Part、列 Part、完成和中止。 | P0 |
-| `ZV-FR-PROTO-007` | S3 明确不支持未列出的完整 AWS 能力；未知长度和 SigV4 streaming-chunk 上传在未实现前返回稳定 NotImplemented/LengthRequired，而不是错误接收。 | P0 |
-| `ZV-FR-PROTO-008` | WebDAV 协议子集包括目录列举、MKCOL、PUT、GET/HEAD、DELETE、COPY/MOVE 和 ETag；跨 StorageTarget Move 必须拒绝或转为显式异步复制。 | P0 |
-| `ZV-FR-PROTO-009` | Admin 可只读查询 HTTP、S3 Bucket/Object 和 WebDAV Entry/映射；查询能力不得绕过协议启用状态创建写入口。 | P0 |
+| `ZV-FR-PROTO-001` | Web UI 和 HTTP 文件 API 通过统一 Entry/Content 服务访问数据，不直接调用后端分配器或原始 I/O。 | P0 |
+| `ZV-FR-PROTO-002` | Web UI 与 HTTP 文件 API 看到同一 Entry 时必须得到一致内容、大小、散列和可用状态。 | P0 |
+| `ZV-FR-PROTO-004` | 文件 API 使用明确认证；管理接口与文件数据访问权限完全隔离。 | P0 |
+| `ZV-FR-PROTO-005` | Web UI 和 HTTP 文件 API 创建的 Entry 使用统一 Content 引用，共享内容时不复制物理数据。 | P0 |
+| `ZV-FR-PROTO-009` | Admin 可只读查询 HTTP 文件 Entry 及其 Content 引用；查询能力不得绕过文件 API 权限创建写入口。 | P0 |
 
 ### 8.13 审计
 
 | 编号 | 需求 | 优先级 |
 | :--- | :--- | :---: |
 | `ZV-FR-AUDIT-001` | Admin 身份、权限、配置、设备、恢复、GC、Drain 和数据库维护操作写入独立审计记录。 | P0 |
-| `ZV-FR-AUDIT-002` | 用户认证、上传、移动、删除、读取失败、校验和协议操作记录带 request ID 的有限审计信息；移动同时记录源与目标。 | P0 |
-| `ZV-FR-AUDIT-003` | 日志不得包含密码、Secret Key、完整 token、MySQL 密码、完整用户文件内容或不必要私有路径。 | P0 |
+| `ZV-FR-AUDIT-002` | 用户认证、上传、移动、删除、读取失败、校验和文件 API 操作记录带 request ID 的有限审计信息；移动同时记录源与目标。 | P0 |
+| `ZV-FR-AUDIT-003` | 日志不得包含密码、完整 token、MySQL 密码、完整用户文件内容或不必要私有路径。 | P0 |
 | `ZV-FR-AUDIT-004` | Admin 账号、角色、文件用户、设备和其他管理写操作要求 1–512 字符真实原因；操作者由认证主体推导，客户端头不能覆盖。 | P0 |
 | `ZV-FR-AUDIT-005` | Admin 审计和文件用户审计分别分页筛选；支持主体、动作、目标、结果、request ID 和时间范围等必要条件。 | P0 |
 | `ZV-FR-OBS-001` | Web UI 展示逻辑用量、物理用量、Target 容量、Placement 状态、Quarantine、作业进度、SMART 和错误摘要。 | P0 |
@@ -597,9 +589,9 @@ QUARANTINED → RESETTING → RESOLVED
 | `ZV-NFR-PERF-002` | 目录浏览、搜索、审计和作业列表必须分页或按需加载。 |
 | `ZV-NFR-PERF-003` | 上传临时目录具有实例总配额、并发上限、绝对/比例低水位和过期文件清理，不能由单个请求耗尽。 |
 | `ZV-NFR-SEC-001` | 默认仅监听本机；非本机访问要求认证，并由可信反向代理提供 TLS。 |
-| `ZV-NFR-SEC-002` | 所有管理和协议授权以后端判断为准，前端隐藏按钮不能作为安全边界。 |
+| `ZV-NFR-SEC-002` | 所有管理和文件 API 授权以后端判断为准，前端隐藏按钮不能作为安全边界。 |
 | `ZV-NFR-SEC-003` | 正式环境文件认证默认要求 HTTPS；无法证明可信代理已建立安全请求边界时 readiness 失败。 |
-| `ZV-NFR-BACKEND-001` | 通用领域模型、Repository 和协议 API 不得出现 zonefs、Zone 编号、offset 或 `/dev/sdX`。 |
+| `ZV-NFR-BACKEND-001` | 通用领域模型、Repository 和 HTTP API 不得出现 zonefs、Zone 编号、offset 或 `/dev/sdX`。 |
 | `ZV-NFR-OPS-001` | 单一 Go 二进制嵌入 Web UI；开发构建输出到 `/tmp` 或其他明确非生产路径。 |
 | `ZV-NFR-OPS-002` | 优雅关闭先拒绝新请求，再为正在进行的流式传输、写入和安全状态提交提供受控收尾时间。 |
 | `ZV-NFR-DB-001` | 不依赖数据库级业务 CASCADE DELETE；关键状态切换使用事务和显式条件更新。 |
@@ -616,11 +608,11 @@ React Web UI 至少包含：
 | 文件登录与账户 | Basic 登录、权限、配额、实时用量、退出和改密；凭据只在页面内存 |
 | 文件浏览与上传 | Namespace、分页目录、搜索、统计、原始流上传、预览、流式下载、复制、移动、条件删除和校验 |
 | 总览 | readiness、逻辑/物理容量、异常 Content、Quarantine、运行中 Job 和告警 |
-| Namespace | 文件空间、S3 Bucket、状态、所有者、配额和协议入口 |
-| 内容对象 | Content 状态、Placement/Extent、协议引用及受控状态操作 |
-| 用户与权限 | Admin、角色、权限目录、存储用户、配额、会话和 Access Key 生命周期 |
+| Namespace | 文件空间、状态、所有者和配额 |
+| 内容对象 | Content 状态、Placement/Extent、Entry 引用及受控状态操作 |
+| 用户与权限 | Admin、角色、权限目录、存储用户、配额和会话 |
 | 存储目标 | 扫描、Target 状态、稳定身份、当前路径、容量、Zone、SMART、Drain 和停用 |
-| 协议索引 | HTTP、S3 Bucket/Object 和 WebDAV Entry 的只读查询与详情 |
+| 文件索引 | HTTP 文件 Entry 的只读查询与详情 |
 | 维护作业 | Recovery、Verify、GC、Drain、Scrub、Usage 重建和 Reconcile 的进度与结果 |
 | 审计 | Admin 与文件用户审计分页筛选、结果、请求 ID、原因和脱敏错误 |
 | 系统设置 | 只展示可安全在线管理的设置；生产路径和高风险配置变更保留明确边界 |
@@ -631,7 +623,7 @@ QUARANTINED 和 DRAINING 不能只依赖颜色表达。
 - 文件空间与管理控制台使用独立认证状态和路由守卫；权限不足跳转明确的 403 页面。
 - Admin 页面和操作按实时权限隐藏或禁用，但服务端仍是唯一授权边界。
 - 浏览器直达已支持 SPA 路由时返回应用入口；API 和静态资源的 404 不得被 SPA 回退吞掉。
-- 未绑定服务端契约的搜索、分享、回收站、S3/WebDAV 导航或 Mock 数据不得显示为可用功能。
+- 未绑定服务端契约的搜索、分享、回收站或 Mock 数据不得显示为可用功能。
 - 每个生产页面在验收时必须能映射到实际 API、权限和成功/空/加载/错误测试。
 
 ## 13. 数据与 API 边界
@@ -643,7 +635,7 @@ QUARANTINED 和 DRAINING 不能只依赖颜色表达。
 - 两者不一致时系统进入显式异常或恢复流程，不猜测成功。
 - API 对用户返回逻辑模型和稳定状态，不返回无业务必要的 Zone、offset、设备节点或内部
   Fence Token。
-- 后端诊断 API 可以向有权限的 Admin 返回受控物理详情，但协议层不能据此执行写入策略。
+- 后端诊断 API 可以向有权限的 Admin 返回受控物理详情，但 HTTP API 层不能据此执行写入策略。
 
 ### 13.2 API 原则
 
@@ -654,7 +646,7 @@ QUARANTINED 和 DRAINING 不能只依赖颜色表达。
 - API 必须明确资源身份、幂等语义、分页、错误码和异步 Job 返回方式。
 - 高风险操作优先返回 Job，而不是保持长连接等待设备任务完成。
 - 所有写接口必须定义重试后是否幂等，以及请求已执行但响应丢失时的查询方式。
-- S3、WebDAV、health 和 Prometheus 使用各自独立入口与认证边界，不由 Admin 路由代理。
+- 文件 API、health 和 Prometheus 使用各自明确的入口与认证边界，不由 Admin 路由代理。
 - API 版本发布后不得在同一主版本内静默改变路径、字段、错误码或幂等语义。
 
 ## 14. 验收标准
@@ -676,7 +668,7 @@ QUARANTINED 和 DRAINING 不能只依赖颜色表达。
 13. ETag 条件上传、覆盖、删除和移动不会静默丢失更新；HEAD 不打开内容流，多段 Range 明确拒绝。
 14. 并发上传不能超卖配额或临时盘；长度、并发和低水位分别产生稳定 413、429 或 507。
 15. Admin access/refresh 会话只保存哈希，可轮换、查询、撤销并在密码或安全属性变化后失效。
-16. S3 与 WebDAV 协议用例覆盖第 8.12 节子集，所有协议复用同一 Content 且不复制物理数据。
+16. Web UI 与 HTTP 文件 API 用例覆盖第 8.12 节需求，复用同一 Content 且不复制物理数据。
 17. 实例 Lease 续期失败后新 API 请求全部失败关闭；readiness 不泄露内部详情并准确反映不可服务。
 18. 数据库导出只能由 Super Admin 取得，受控导入的格式错误、未知表和事务失败均不产生部分写入。
 19. 每个生产 Web UI 页面均有对应服务端路由和权限测试，不允许依靠 Mock 或未实现客户端函数通过验收。
@@ -729,7 +721,7 @@ go build -buildvcs=false -o /tmp/zonevault-dev-build .
 | 上传临时文件泄漏 | 成功、失败、取消和重启清理测试中为 0 |
 | Admin 会话撤销 | 撤销、改密或安全属性变化后的下一次受保护请求立即失效 |
 | 危险操作审计覆盖 | 初始化、恢复、GC、Drain、权限和数据库维护为 100% |
-| 后端泄漏 | 通用领域与协议模型中后端私有位置字段为 0 |
+| 后端泄漏 | 通用领域与 HTTP API 模型中后端私有位置字段为 0 |
 | Web UI/API 覆盖 | 每个生产页面和操作都有真实 Handler、权限与状态测试 |
 | 前后端契约覆盖 | 所有生产 React 页面和操作均有 Go Handler、授权和错误状态测试 |
 
@@ -737,12 +729,12 @@ go build -buildvcs=false -o /tmp/zonevault-dev-build .
 
 | 阶段 | 交付物 | 退出条件 |
 | :--- | :--- | :--- |
-| M0 产品定稿 | PRD、Namespace、API 路径、协议、身份、会话和引导决策 | 所有 P0 产品决策获批准 |
+| M0 产品定稿 | PRD、Namespace、API 路径、身份、会话和引导决策 | 所有 P0 产品决策获批准 |
 | M1 生命周期设计 | 五个核心实体、状态机、事务、崩溃恢复矩阵 | 任意状态可说明下一步和恢复责任 |
 | M2 Schema 基线 | MySQL 8.4 DDL、Schema history、约束、索引和初始数据 | 空库初始化、版本门禁、备份恢复与失败回滚测试通过 |
 | M3 核心服务 | Entry、Content、Placement 服务和 HM-SMR Backend | 单目标端到端隔离测试通过 |
 | M4 Web 管理面 | 文件空间、Admin/User、会话、设备、内容、作业、审计和 API 覆盖 | 所有生产页面的权限与状态测试通过 |
-| M5 协议能力 | HTTP、WebDAV 和 S3 常用子集 | 协议契约、权限、幂等与一致性测试通过 |
+| M5 HTTP 文件能力 | HTTP 文件 API | API 契约、权限、幂等与一致性测试通过 |
 | M6 多目标运营 | 调度、Drain、跨目标搬迁、Usage 重建和 Scrub | P1 自动化验收通过 |
 | M7 硬件验收 | 经批准的真实设备测试记录 | 不从自动化结果推断，单独签收 |
 
@@ -752,7 +744,7 @@ go build -buildvcs=false -o /tmp/zonevault-dev-build .
 | :--- | :--- | :--- |
 | 流式去重只能在末尾确定 Content 身份 | 重复内容可能先占用介质 | P0 使用受控 Spool 先散列去重；后续再评估 provisional 直写 |
 | 数据库与设备状态漂移 | 错误读取、重复分配或数据损坏 | 先写意图、回读校验、Reconcile、Quarantine、Fence |
-| Namespace 语义未定 | Schema、协议和配额反复修改 | M0 必须完成产品决策，之后才写 DDL |
+| Namespace 语义未定 | Schema、文件 API 和配额反复修改 | M0 必须完成产品决策，之后才写 DDL |
 | 路径去规范化导致目录重命名放大 | 大目录操作慢或不原子 | PRD 只要求行为原子，Schema 阶段评估邻接表与路径索引 |
 | 多目标调度过早复杂化 | 延误单目标数据安全 | P0 先完成单目标，P1 再开启多个 ACTIVE Target |
 | 持久化 Session 扩大攻击面 | token 泄露或撤销困难 | 只存哈希、短 access TTL、一次性 refresh 轮换、数量上限和全局撤销 |
@@ -765,15 +757,14 @@ go build -buildvcs=false -o /tmp/zonevault-dev-build .
 
 | 编号 | 决策 | 推荐方案 | 不决定的阻塞范围 |
 | :--- | :--- | :--- | :--- |
-| `ZV-D-001` | 是否保留 Namespace | 保留；默认 FILESPACE，S3 Bucket 独立 Namespace | Entry、配额、协议和 Schema |
-| `ZV-D-002` | 三种协议是否共用 Entry | 共用逻辑模型，不共用管理权限或监听凭据 | Protocol API 与数据模型 |
+| `ZV-D-001` | 是否保留 Namespace | 保留；每个用户至少有一个默认 FILESPACE | Entry、配额、文件 API 和 Schema |
 | `ZV-D-003` | 大文件接收策略 | P0 采用受控临时 Spool；provisional 直写在后续容量和故障测试后再决定 | 上传事务与容量规划 |
 | `ZV-D-004` | Admin Session 是否持久化 | 采用只保存哈希的 access/refresh 会话、一次性轮换和撤销 | Admin Session 表与登录 UX |
 | `ZV-D-005` | 首发是否支持多副本 | 不支持；Schema 预留 `replica_no` | Placement 约束与调度 |
 | `ZV-D-006` | 是否保存 Zone 状态缓存 | Schema 阶段用扫描成本、Zone 数、漂移和写放大实测决定 | Allocator、Recovery 性能 |
 | `ZV-D-007` | Entry 完整 Key 的权威性 | `parent_id + name` 为逻辑权威，完整 Key 仅作可重建索引 | Rename、搜索与唯一约束 |
 | `ZV-D-008` | 当前 generation 的数据库表示 | 只允许一个权威指针，具体列或约束由 Schema 评审决定 | Placement 切换事务 |
-| `ZV-D-009` | API 路径与版本策略 | 文件 API 使用 `/api/v1/files/**`，Admin API 使用 `/api/v1/admin/**`，协议端点保持独立 | HTTP API、React 客户端与路由守卫 |
+| `ZV-D-009` | API 路径与版本策略 | 文件 API 使用 `/api/v1/files/**`，Admin API 使用 `/api/v1/admin/**` | HTTP API、React 客户端与路由守卫 |
 | `ZV-D-010` | 去重范围是否跨用户 | 本地单租户部署可全局去重；多租户场景应按安全域隔离 | Content 唯一约束、配额和侧信道防护 |
 | `ZV-D-011` | 首个 Admin 与灾难恢复入口 | 首次引导可用一次性外部强令牌；本机 CLI `reset admin` 仅作固定 Admin 创建/恢复，二者均审计 | Bootstrap State、CLI 与部署 |
 | `ZV-D-012` | 目录删除语义 | HTTP 默认只删空目录；递归逻辑删除必须先预览影响并作为明确确认的异步 Job | 文件 API、Web UI 与审计 |
