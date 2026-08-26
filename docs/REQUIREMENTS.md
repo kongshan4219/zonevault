@@ -1,6 +1,6 @@
 # ZoneVault 可实现需求与追踪基线
 
-版本：1.2
+版本：1.3
 
 状态：M0、M1 已批准，M2 Schema 设计中（未批准）
 
@@ -58,7 +58,7 @@ M1/M2 设计范围的需求仍未开始。
 | :--- | :--- | :--- | :--- |
 | M0 | 产品定稿与 P0 行为批准 | `VERIFIED` | PRD 1.0；产品负责人于 2026-08-26 批准 M0 范围 |
 | M1 | 生命周期、状态机、事务与崩溃恢复设计 | `VERIFIED` | [`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md) 1.0；用户于 2026-08-26 批准 M1 及两项内部表示 |
-| M2 | MySQL 8.4 Schema、Migration 与初始化基线 | `IN_PROGRESS` | [`SCHEMA.md`](SCHEMA.md) 0.1 草案；仅为设计证据，尚无 DDL、Migration 或隔离 MySQL 测试 |
+| M2 | MySQL 8.4 Schema、Migration 与初始化基线 | `IN_PROGRESS` | [`SCHEMA.md`](SCHEMA.md) 0.2 草案；仅为设计证据，尚无 DDL、Migration 或隔离 MySQL 测试 |
 | M3 | 核心服务与单目标 HM-SMR 后端 | `NOT_STARTED` | — |
 | M4 | Web UI 与管理面 | `NOT_STARTED` | — |
 | M5 | HTTP 文件能力与端到端契约 | `NOT_STARTED` | — |

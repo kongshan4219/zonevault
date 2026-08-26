@@ -1,6 +1,6 @@
 # ZoneVault M2 MySQL 8.4 Schema 设计
 
-版本：0.1
+版本：0.2
 
 状态：草案，待批准后实现
 
@@ -96,35 +96,43 @@
 [FOREIGN KEY Constraints](https://dev.mysql.com/doc/refman/8.4/en/create-table-foreign-keys.html) 和
 [Atomic DDL](https://dev.mysql.com/doc/refman/8.4/en/atomic-ddl.html)。
 
-## 3. 关系概览
+## 3. 全部数据库表目录
 
-```text
-schema_metadata ── schema_history ── schema_migration_attempts
+| 序号 | 表名 | 领域 | 权威级别 | 备份策略 | 主要关系/职责 |
+| :---: | :--- | :--- | :--- | :--- | :--- |
+| 1 | `schema_metadata` | Schema | 权威单例 | Header only | 当前 Schema 状态、版本和 manifest。 |
+| 2 | `schema_history` | Schema | 只追加权威历史 | Header only | 已成功 Migration 的不可变历史。 |
+| 3 | `schema_migration_attempts` | Schema | 只追加执行历史 | 排除 | 初始化、升级和回滚尝试。 |
+| 4 | `system_state` | 运行时 | 权威单例 | 导出 | 首次引导状态和全局串行化行。 |
+| 5 | `admin_principals` | Admin 身份 | 权威 | 导出 | Admin 凭据和安全版本。 |
+| 6 | `admin_roles` | Admin 授权 | 权威/固定目录 | 内置仅 Header，自定义导出 | Admin 角色。 |
+| 7 | `admin_permissions` | Admin 授权 | Migration 固定目录 | Header only | 稳定权限 code。 |
+| 8 | `admin_role_permissions` | Admin 授权 | 权威/固定目录 | 内置仅 Header，自定义导出 | 角色与权限多对多关系。 |
+| 9 | `admin_role_bindings` | Admin 授权 | 权威 | 导出 | Admin 与角色多对多关系。 |
+| 10 | `admin_sessions` | Admin 会话 | 敏感运行状态 | 排除 | 可撤销的持久 Session。 |
+| 11 | `admin_session_tokens` | Admin 会话 | 敏感运行状态 | 排除 | access/refresh token 哈希和轮换历史。 |
+| 12 | `file_users` | 文件用户 | 权威 | 导出 | 文件用户、权限、逻辑配额和预占。 |
+| 13 | `entries` | 文件树 | 权威 | 导出 | 私有树节点、名称和 Content 引用。 |
+| 14 | `content_objects` | 内容 | 权威 | 导出 | 全局内容身份、状态和当前 Placement 指针。 |
+| 15 | `upload_sessions` | 上传 | 持久协调状态 | 导出 | 上传、Spool、配额预占和提交责任。 |
+| 16 | `storage_targets` | 存储 | 权威 | 导出 | Target 稳定身份和生命周期。 |
+| 17 | `storage_target_observations` | 存储观察 | 非权威缓存/历史 | 排除 | 设备路径、挂载、健康和容量观察。 |
+| 18 | `content_placements` | 放置 | 权威 | 导出 | Content 的 generation、Target 和写入状态。 |
+| 19 | `hm_smr_extents` | HM-SMR | 权威分配账本 | 导出 | Placement 的有序 Zone 物理范围。 |
+| 20 | `zone_observations` | HM-SMR 观察 | 非权威缓存 | 排除 | 每个 Zone 的最近设备观察。 |
+| 21 | `zone_quarantine_incidents` | HM-SMR 安全 | 权威隔离账本 | 导出 | Zone 隔离、Reset 和事故历史。 |
+| 22 | `runtime_leases` | 运行时所有权 | 权威运行状态 | 排除 | Lease owner、expiry 和 Fence。 |
+| 23 | `jobs` | 后台作业 | 权威协调状态 | 导出 | Job 状态、当前 owner 和进度。 |
+| 24 | `job_attempts` | 后台作业 | 只追加执行历史 | 导出 | 每次 Job 执行尝试。 |
+| 25 | `recursive_delete_jobs` | 文件树作业 | 权威扩展 | 导出 | 递归删除根、游标和结算进度。 |
+| 26 | `audit_events` | 审计 | 只追加权威历史 | 导出 | Admin、文件用户和系统审计。 |
+| 27 | `authentication_throttles` | 认证安全 | 可清理运行状态 | 排除 | 账号/来源失败窗口和锁定。 |
 
-admin_principals ──< admin_role_bindings >── admin_roles ──< admin_role_permissions >── admin_permissions
-       └──< admin_sessions ──< admin_session_tokens
-
-file_users ──< entries ──> content_objects ──active_placement_id──┐
-    │             │                 └──< content_placements <─────┘
-    │             │                              ├── storage_targets
-    │             │                              └──< hm_smr_extents
-    │             └──< upload_sessions
-    │
-    └── logical usage/reservations
-
-storage_targets ──< storage_target_observations
-       ├──< zone_observations
-       └──< zone_quarantine_incidents
-
-jobs ──< job_attempts
-  └── recursive_delete_jobs ── entries
-
-runtime_leases
-audit_events
-```
-
-图中的引用方向不表示删除方向。循环引用 `content_objects.active_placement_id` 在基础表创建后通过单独
-Migration 增加；所有循环外键安装完成并验证前，Schema 不得进入 `READY`。
+| 关系规则 | 约束 |
+| :--- | :--- |
+| 删除方向 | 上表关系不表示删除方向；业务外键全部使用默认 `NO ACTION`，不级联删除历史。 |
+| Content/Placement 循环 | `content_objects.active_placement_id` 在基础表创建后通过单独 Migration 引用 `content_placements(content_id,id)`。 |
+| READY 门禁 | 27 张表、全部键/约束/索引和循环外键安装并验证完成前，Schema 不得进入 `READY`。 |
 
 ## 4. Schema 与初始化元数据
 
@@ -132,115 +140,251 @@ Migration 增加；所有循环外键安装完成并验证前，Schema 不得进
 
 单例行是 ZoneVault Schema 标记和 readiness 的首要权威。
 
-| 字段 | 类型/约束 | 语义 |
-| :--- | :--- | :--- |
-| `singleton_id` | `TINYINT UNSIGNED PRIMARY KEY CHECK (=1)` | 保证只有一行。 |
-| `product_marker` | `VARBINARY(32) NOT NULL CHECK (= 'zonevault')` | 区分外部或错误数据库。 |
-| `database_uuid` | `BINARY(16) NOT NULL UNIQUE` | 数据库实例身份；备份恢复后保留。 |
-| `state` | ASCII `VARCHAR(16)` | `INITIALIZING`、`READY`、`MIGRATING`、`FAILED`。 |
-| `current_version` | `BIGINT UNSIGNED NOT NULL` | 已完整验证的版本；不能指向部分 Migration。 |
-| `manifest_sha256` | `BINARY(32) NOT NULL` | 当前版本的固定对象清单摘要。 |
-| `last_attempt_id` | `BINARY(16) NULL` | 最近一次 Migration 尝试。 |
-| `created_at/updated_at` | `DATETIME(6)` | 初始化与最后状态变更时间。 |
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `singleton_id` | `TINYINT UNSIGNED` | `NOT NULL` | PK；`CHECK (=1)` | 单例键。 |
+| `product_marker` | `VARBINARY(32)` | `NOT NULL` | `CHECK (= BINARY 'zonevault')` | ZoneVault 数据库标记。 |
+| `database_uuid` | `BINARY(16)` | `NOT NULL` | UNIQUE | 数据库实例身份；备份恢复后保留。 |
+| `state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (INITIALIZING,READY,MIGRATING,FAILED)` | Schema 生命周期。 |
+| `current_version` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)` | 最近完整验证版本。 |
+| `manifest_sha256` | `BINARY(32)` | `NOT NULL` | — | 当前对象清单摘要。 |
+| `last_attempt_id` | `BINARY(16)` | `NULL` | FK → `schema_migration_attempts.id`，后加 | 最近 Migration 尝试。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 初始化时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 最近状态变更时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | 单调 CAS 版本。 |
 
 `state != READY`、版本不等于当前二进制要求、manifest 不匹配或单例缺失时，readiness 必须失败。
 
 ### 4.2 `schema_history`
 
-只记录成功版本，字段为 `version` 主键、唯一 `migration_id`、名称、SQL/计划 SHA-256、from/to manifest、
-二进制发布版本、执行者实例、开始/完成时间。历史只追加，不允许普通 Repository 更新或删除。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL` | PK；`CHECK (>0)` | 成功 Schema 版本。 |
+| `migration_id` | `BINARY(16)` | `NOT NULL` | UNIQUE | Migration 发布身份。 |
+| `name` | `VARCHAR(191)` | `NOT NULL` | — | 稳定迁移名称。 |
+| `plan_sha256` | `BINARY(32)` | `NOT NULL` | — | SQL/迁移计划摘要。 |
+| `from_manifest_sha256` | `BINARY(32)` | `NOT NULL` | — | 迁移前对象清单。 |
+| `to_manifest_sha256` | `BINARY(32)` | `NOT NULL` | — | 迁移后对象清单。 |
+| `release_version` | `VARCHAR(64)` ASCII | `NOT NULL` | — | 发布二进制版本。 |
+| `executor_instance_id` | `BINARY(16)` | `NOT NULL` | — | 执行实例；不设运行时 FK。 |
+| `started_at` | `DATETIME(6)` | `NOT NULL` | — | 开始时间。 |
+| `completed_at` | `DATETIME(6)` | `NOT NULL` | `CHECK (>= started_at)` | 完成时间。 |
+
+| 表级规则 | 定义 |
+| :--- | :--- |
+| 写模型 | 只记录成功版本且只追加；普通 Repository 无更新/删除方法。 |
+| 连续性 | Migration 提交事务验证上一版本与 `from_manifest_sha256`。 |
 
 ### 4.3 `schema_migration_attempts`
 
-记录每次初始化、升级或回滚尝试：attempt ID、目标版本、方向、前置检查结果、状态
-`RUNNING/SUCCEEDED/FAILED/ROLLED_BACK`、执行者实例、数据库 Fence、脱敏失败类别和时间。不得保存 SQL
-正文、DSN、数据库密码或堆栈。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | 尝试 ID。 |
+| `from_version` | `BIGINT UNSIGNED` | `NOT NULL` | — | 尝试前版本，空库为 0。 |
+| `target_version` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)` | 目标版本。 |
+| `direction` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (INITIALIZE,UP,ROLLBACK)` | 执行方向。 |
+| `precheck_result` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (PENDING,PASSED,FAILED)` | 前置检查结果。 |
+| `state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (RUNNING,SUCCEEDED,FAILED,ROLLED_BACK)` | 尝试状态。 |
+| `executor_instance_id` | `BINARY(16)` | `NOT NULL` | — | 执行实例。 |
+| `fence` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)` | Schema maintenance Fence。 |
+| `failure_category` | `VARCHAR(64)` ASCII | `NULL` | — | 脱敏失败类别。 |
+| `started_at` | `DATETIME(6)` | `NOT NULL` | INDEX | 开始时间。 |
+| `completed_at` | `DATETIME(6)` | `NULL` | `CHECK (NULL OR >= started_at)` | 终止时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 最近 journal 更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
+
+| 禁止字段 | 原因 |
+| :--- | :--- |
+| SQL 正文、DSN、数据库密码、堆栈 | 防止 Migration 日志泄密。 |
 
 ### 4.4 `system_state`
 
-运行期单例行保存 `bootstrap_required`、可空 `bootstrap_completed_at`、安全状态版本和普通 CAS 字段。
-它是“首次改密是否完成”和 P0 单 ACTIVE Target 激活事务的共同串行化行，不保存配置或秘密。Schema
-完整性检查要求该行存在且 `singleton_id=1`；备份恢复保留其引导状态。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `singleton_id` | `TINYINT UNSIGNED` | `NOT NULL` | PK；`CHECK (=1)` | 单例键。 |
+| `bootstrap_required` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | `CHECK IN (0,1)` | 首次改密是否尚未完成。 |
+| `bootstrap_completed_at` | `DATETIME(6)` | `NULL` | 与 bootstrap 状态成对检查 | 首次改密完成时间。 |
+| `security_version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | 全局安全状态版本。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 单例创建时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 最近状态变更时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本和 P0 单 ACTIVE Target 串行化点。 |
+
+| 表级规则 | 定义 |
+| :--- | :--- |
+| 完整性 | Schema 检查要求恰有 `singleton_id=1` 一行。 |
+| 权威边界 | 保存引导状态，不保存配置或秘密；备份恢复保留该行。 |
 
 ## 5. 身份、授权与会话
 
 ### 5.1 Admin 身份域
 
-#### `admin_principals`
+#### 5.1.1 `admin_principals`
 
-字段包括：ID、原始/规范用户名、PHC 密码哈希、状态 `ACTIVE/DISABLED`、`auth_version`、
-`must_change_password`、密码变更时间、失败计数/锁定截止时间、版本和时间戳。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | Admin 稳定 ID。 |
+| `username` | `VARCHAR(64)` | `NOT NULL` | — | 原始用户名。 |
+| `normalized_username` | `VARCHAR(64)` ASCII | `NOT NULL` | UNIQUE | 规范用户名。 |
+| `password_hash` | `VARBINARY(255)` | `NOT NULL` | — | PHC 编码密码哈希。 |
+| `status` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (ACTIVE,DISABLED)` | Admin 状态。 |
+| `auth_version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | 会话失效版本。 |
+| `must_change_password` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | `CHECK IN (0,1)` | 是否只允许进入改密引导。 |
+| `password_changed_at` | `DATETIME(6)` | `NULL` | — | 最近改密时间。 |
+| `failed_login_count` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | — | 账号级失败计数。 |
+| `locked_until` | `DATETIME(6)` | `NULL` | INDEX | 账号锁定截止。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
-关键约束与索引：
+| 表级规则 | 定义 |
+| :--- | :--- |
+| 固定 Admin | `admin` 使用普通稳定 ID，不用用户名作外键。 |
+| 最后 Super Admin | 锁定 Admin、角色绑定和角色行的事务保证，不能由单行 `CHECK` 表达。 |
 
-- `UNIQUE(normalized_username)`；用户名格式的完整规则仍由服务层统一验证；
-- `auth_version > 0`，失败计数非负；
-- 固定 `admin` 仍使用普通稳定 ID，不以用户名作为外键；
-- 最后一个活动 `SUPER_ADMIN` 的保护由锁定角色和 Admin 行的事务完成，不能由单行 `CHECK` 推断。
+#### 5.1.2 `admin_roles`
 
-#### `admin_roles`、`admin_permissions`
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | 角色 ID。 |
+| `code` | `VARCHAR(64)` ASCII | `NOT NULL` | UNIQUE | 稳定角色 code。 |
+| `display_name` | `VARCHAR(128)` | `NOT NULL` | — | 展示名称。 |
+| `is_builtin` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | `CHECK IN (0,1)` | 是否为 Migration 内置角色。 |
+| `status` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (ACTIVE,DISABLED)` | 角色状态。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
-角色字段为 ID、唯一稳定 code、显示名、是否内置、状态和版本。权限字段为唯一稳定 code、类别、说明和
-引入版本；权限目录是 Migration 管理的初始数据，运行时不得删除或改变既有 code 的含义。
+#### 5.1.3 `admin_permissions`
 
-M2 初始权限类别固定为：`system`、`device`、`content`、`zone`、`user`、`job`、`index`、`audit`、
-`identity`、`database`。精确 action code 在 HTTP API 设计时只能细分这些已批准类别，不能绕过 PRD
-增加新的管理能力。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | 权限 ID。 |
+| `code` | `VARCHAR(96)` ASCII | `NOT NULL` | UNIQUE | 稳定权限 code。 |
+| `category` | `VARCHAR(32)` ASCII | `NOT NULL` | `CHECK IN (system,device,content,zone,user,job,index,audit,identity,database)` | 已批准权限类别。 |
+| `description` | `VARCHAR(512)` | `NOT NULL` | — | 权限说明。 |
+| `introduced_schema_version` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)` | 引入版本。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 目录写入时间。 |
 
-`admin_role_permissions(role_id, permission_id)` 和
-`admin_role_bindings(admin_id, role_id)` 使用复合主键和默认 `NO ACTION` 外键。内置 `SUPER_ADMIN` 是 M2
-唯一必须种子的角色，绑定全部初始权限；其他内置角色只有在后续权限/API 评审明确其边界后才能加入。
+| 表级规则 | 定义 |
+| :--- | :--- |
+| 维护方 | 仅 Migration 增加目录项；运行时不得删除或改变已有 code 的含义。 |
+| 能力边界 | action code 只能细分已批准类别，不能借 Schema 增加 PRD 外能力。 |
 
-#### `admin_sessions`、`admin_session_tokens`
+#### 5.1.4 `admin_role_permissions`
 
-Session 保存 ID、Admin ID、创建时的 `auth_version`、绝对到期时间、最后活动时间、撤销时间/原因类别、
-来源摘要和版本。Token 表按 Session 保存 `ACCESS/REFRESH`、rotation generation、`BINARY(32)` token
-哈希、状态 `ACTIVE/USED/REVOKED/EXPIRED`、到期和使用时间。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `role_id` | `BINARY(16)` | `NOT NULL` | PK(1)；FK → `admin_roles.id` | 角色。 |
+| `permission_id` | `BINARY(16)` | `NOT NULL` | PK(2)；FK → `admin_permissions.id` | 权限。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 绑定时间。 |
 
-约束包括：
+#### 5.1.5 `admin_role_bindings`
 
-- token 哈希全局唯一，且同一 Session/kind/generation 唯一；
-- 生成列只让同一 Session 每种 kind 最多一个 `ACTIVE` token；
-- refresh 轮换在同一事务把旧 token 标记 `USED`、插入下一代并更新 Session；
-- 撤销、改密、权限安全属性变化按 Session 和 `auth_version` 立即失效；
-- 任何 token 明文都不进入数据库、日志、审计或备份。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `admin_id` | `BINARY(16)` | `NOT NULL` | PK(1)；FK → `admin_principals.id` | Admin。 |
+| `role_id` | `BINARY(16)` | `NOT NULL` | PK(2)；FK → `admin_roles.id` | 角色。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 绑定时间。 |
+| `created_by_admin_id` | `BINARY(16)` | `NULL` | FK → `admin_principals.id` | 创建者；初始化时为空。 |
+
+| 初始数据 | 定义 |
+| :--- | :--- |
+| `SUPER_ADMIN` | M2 唯一必须种子的角色，绑定全部初始权限；增加其他内置角色需后续权限/API 评审。 |
+
+#### 5.1.6 `admin_sessions`
+
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | Session ID。 |
+| `admin_id` | `BINARY(16)` | `NOT NULL` | FK → `admin_principals.id`；INDEX | 所属 Admin。 |
+| `auth_version` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)` | 创建时安全版本快照。 |
+| `absolute_expires_at` | `DATETIME(6)` | `NOT NULL` | INDEX | 绝对到期。 |
+| `last_activity_at` | `DATETIME(6)` | `NOT NULL` | — | 最近活动时间。 |
+| `revoked_at` | `DATETIME(6)` | `NULL` | — | 撤销时间。 |
+| `revoke_category` | `VARCHAR(64)` ASCII | `NULL` | — | 脱敏撤销原因。 |
+| `source_hash` | `BINARY(32)` | `NULL` | — | 来源摘要。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
+
+#### 5.1.7 `admin_session_tokens`
+
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | Token 记录 ID。 |
+| `session_id` | `BINARY(16)` | `NOT NULL` | FK → `admin_sessions.id`；INDEX | 所属 Session。 |
+| `kind` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (ACCESS,REFRESH)` | Token 类型。 |
+| `generation` | `BIGINT UNSIGNED` | `NOT NULL` | UNIQUE(`session_id`,`kind`,`generation`) | 轮换代次。 |
+| `token_hash` | `BINARY(32)` | `NOT NULL` | UNIQUE | Token 摘要。 |
+| `state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (ACTIVE,USED,REVOKED,EXPIRED)` | Token 状态。 |
+| `active_kind` | `VARCHAR(16)` ASCII GENERATED | `NULL` | UNIQUE(`session_id`,`active_kind`) | ACTIVE 时等于 kind，否则 NULL。 |
+| `expires_at` | `DATETIME(6)` | `NOT NULL` | INDEX | Token 到期。 |
+| `used_at` | `DATETIME(6)` | `NULL` | — | refresh 使用时间。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 状态更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | Token 状态 CAS 版本。 |
+
+| 会话事务 | 定义 |
+| :--- | :--- |
+| Refresh 轮换 | 同一事务把旧 refresh 标为 USED、插入下一代 access/refresh；同种 kind 最多一个 ACTIVE。 |
+| 全局失效 | 撤销、改密和安全属性变化按 Session 与 `auth_version` 立即拒绝。 |
+| 明文边界 | Token 明文不进入数据库、日志、审计或备份。 |
 
 ### 5.2 文件用户身份域与配额
 
-#### `file_users`
+#### 5.2.1 `file_users`
 
-字段包括：ID、原始/规范用户名、PHC 密码哈希、状态 `ACTIVE/DISABLED`、读/写/删除权限、
-`auth_version`、`quota_bytes`、`logical_used_bytes`、`reserved_bytes`、`active_file_count`、
-`reserved_entry_count`、失败计数/锁定截止时间、版本和时间戳。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | 文件用户 ID。 |
+| `username` | `VARCHAR(64)` | `NOT NULL` | — | 原始用户名。 |
+| `normalized_username` | `VARCHAR(64)` ASCII | `NOT NULL` | UNIQUE | 规范用户名；与 Admin 域独立。 |
+| `password_hash` | `VARBINARY(255)` | `NOT NULL` | — | PHC 编码密码哈希。 |
+| `status` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (ACTIVE,DISABLED)` | 用户状态。 |
+| `can_read` | `BOOLEAN` | `NOT NULL DEFAULT TRUE` | `CHECK IN (0,1)` | 读取权限。 |
+| `can_write` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | `CHECK IN (0,1)` | 写入权限。 |
+| `can_delete` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | `CHECK IN (0,1)` | 删除权限。 |
+| `auth_version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | Basic 认证安全版本。 |
+| `quota_bytes` | `BIGINT UNSIGNED` | `NOT NULL` | — | 逻辑字节配额。 |
+| `logical_used_bytes` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | `CHECK (<= quota_bytes)` | ACTIVE 文件逻辑用量。 |
+| `reserved_bytes` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | 条件更新保证不超配额 | 上传字节预占。 |
+| `active_file_count` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | — | ACTIVE 文件计数。 |
+| `reserved_entry_count` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | — | Entry 预占计数。 |
+| `failed_login_count` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | — | 账号级认证失败计数。 |
+| `locked_until` | `DATETIME(6)` | `NULL` | INDEX | 锁定截止。 |
+| `password_changed_at` | `DATETIME(6)` | `NULL` | — | 最近改密时间。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
-关键约束：
-
-- 规范用户名唯一，Admin 与文件用户各自独立唯一，不做跨域唯一；
-- 所有用量和预占非负，`logical_used_bytes <= quota_bytes`；
-- 预占通过条件更新验证 `requested_bytes <= quota_bytes - logical_used_bytes - reserved_bytes`，避免加法溢出；
-- 用户创建事务先插入 User，再插入其持久根 Entry；事务外不能观察到缺根 User；
-- User 停用或未来软删除不级联 Entry、Content 或审计。
-
-`active_file_count` 与 `reserved_entry_count` 用于并发守恒和配置上限裁决，不在 M2 新增独立的用户可见
-Entry 配额产品行为。
+| 表级规则 | 定义 |
+| :--- | :--- |
+| 配额预占 | 条件更新验证 `requested_bytes <= quota_bytes - logical_used_bytes - reserved_bytes`，避免超卖和无符号溢出。 |
+| 根创建 | 同一事务先插入 User，再插入其持久根 Entry；事务外不能观察到缺根 User。 |
+| Entry 计数 | 仅用于并发守恒和配置上限，不新增独立用户可见 Entry 配额。 |
+| 删除边界 | User 停用或未来软删除不级联 Entry、Content 或审计。 |
 
 ## 6. 文件树、内容、上传与配额
 
 ### 6.1 `entries`
 
-| 字段 | 类型/约束 | 语义 |
-| :--- | :--- | :--- |
-| `id` | `BINARY(16) PRIMARY KEY` | 稳定 Entry ID。 |
-| `user_id` | `BINARY(16) NOT NULL` | 文件树所有者。 |
-| `parent_id` | `BINARY(16) NULL` | `NULL` 只允许持久根。 |
-| `name` | `VARCHAR(255) NOT NULL` | 原始段名；根为零长度。 |
-| `normalized_name` | `VARBINARY(1020) NOT NULL` | 服务层统一规范化后的 UTF-8 字节；根为空。 |
-| `kind` | ASCII `VARCHAR(16)` | `DIRECTORY/FILE`。 |
-| `state` | ASCII `VARCHAR(16)` | `ACTIVE/DELETED`。 |
-| `content_id` | `BINARY(16) NULL` | 文件的不可变 Content。删除后保留引用历史。 |
-| `etag_version` | `BIGINT UNSIGNED NOT NULL` | 强 ETag 的数据库版本输入。 |
-| `deleted_at` | `DATETIME(6) NULL` | 逻辑删除时间。 |
-| `created_at/updated_at/version` | 常规字段 | 审计和 CAS。 |
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK；UNIQUE(`id`,`user_id`) | 稳定 Entry ID。 |
+| `user_id` | `BINARY(16)` | `NOT NULL` | FK → `file_users.id`；INDEX | 文件树所有者。 |
+| `parent_id` | `BINARY(16)` | `NULL` | 复合 FK (`parent_id`,`user_id`) → `entries(id,user_id)` | NULL 只允许持久根。 |
+| `name` | `VARCHAR(255)` | `NOT NULL` | — | 原始段名；根为空。 |
+| `normalized_name` | `VARBINARY(1020)` | `NOT NULL` | — | 规范化 UTF-8 字节；根为空。 |
+| `kind` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (DIRECTORY,FILE)` | Entry 类型。 |
+| `state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (ACTIVE,DELETED)` | Entry 状态。 |
+| `content_id` | `BINARY(16)` | `NULL` | FK → `content_objects.id`；INDEX | 文件的不可变 Content；删除后保留。 |
+| `etag_version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | 强 ETag 数据库版本输入。 |
+| `deleted_at` | `DATETIME(6)` | `NULL` | 与 state 成对检查 | 逻辑删除时间。 |
+| `active_normalized_name` | `VARBINARY(1020)` GENERATED | `NULL` | UNIQUE(`user_id`,`parent_id`,`active_normalized_name`) | ACTIVE 非根时等于规范名，否则 NULL。 |
+| `root_user_id` | `BINARY(16)` GENERATED | `NULL` | UNIQUE | 根时等于 user ID，否则 NULL。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 DDL 约束：
 
@@ -265,9 +409,21 @@ MySQL 外键不能表达“父当前是 ACTIVE 目录”，而把外键指向 AC
 
 ### 6.2 `content_objects`
 
-字段包括：ID、`sha256 BINARY(32)`、`size_bytes`、状态
-`WRITING/AVAILABLE/FAILED/DELETED/RECLAIMED`、可空 `active_placement_id`、writer owner/Fence/expiry、
-失败类别、校验时间、版本和时间戳。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | Content ID。 |
+| `sha256` | `BINARY(32)` | `NOT NULL` | UNIQUE(`sha256`,`size_bytes`) | 逻辑字节 SHA-256。 |
+| `size_bytes` | `BIGINT UNSIGNED` | `NOT NULL` | UNIQUE(`sha256`,`size_bytes`) | 逻辑长度，允许空文件。 |
+| `state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (WRITING,AVAILABLE,FAILED,DELETED,RECLAIMED)` | Content 状态。 |
+| `active_placement_id` | `BINARY(16)` | `NULL` | 复合 FK (`id`,`active_placement_id`) → `content_placements(content_id,id)`，后加 | 当前权威 Placement。 |
+| `writer_owner_id` | `BINARY(16)` | `NULL` | 组合检查 | 当前 writer owner。 |
+| `writer_fence` | `BIGINT UNSIGNED` | `NULL` | 组合检查；`CHECK (>0 OR NULL)` | writer Fence。 |
+| `writer_lease_expires_at` | `DATETIME(6)` | `NULL` | INDEX(`state`,`writer_lease_expires_at`,`id`) | writer 到期时间。 |
+| `failure_category` | `VARCHAR(64)` ASCII | `NULL` | — | 脱敏失败类别。 |
+| `strong_verified_at` | `DATETIME(6)` | `NULL` | — | 最近强校验时间。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | INDEX(`state`,`updated_at`,`id`) | 更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 约束与索引：
 
@@ -284,10 +440,36 @@ MySQL 外键不能表达“父当前是 ACTIVE 目录”，而把外键指向 AC
 
 ### 6.3 `upload_sessions`
 
-字段包括：ID、User、请求幂等键摘要、状态
-`ACCEPTING/SPOOLED/RESOLVING/WAITING_CONTENT/WRITING/COMMITTING/SUCCEEDED/FAILED`、目标父 Entry、
-原始/规范目标名、目标 Entry/预期 ETag、声明/实际长度和 SHA-256、opaque spool ID、Content ID、
-预占字节/Entry 数、预占结算状态、owner/Fence/expiry、脱敏失败类别、过期时间、版本和时间戳。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | UploadSession ID。 |
+| `user_id` | `BINARY(16)` | `NOT NULL` | FK → `file_users.id`；UNIQUE(`user_id`,`idempotency_key_hash`) | 上传用户。 |
+| `idempotency_key_hash` | `BINARY(32)` | `NOT NULL` | UNIQUE(`user_id`,`idempotency_key_hash`) | 幂等键摘要。 |
+| `request_id` | `VARBINARY(128)` | `NOT NULL` | INDEX | 请求 ID。 |
+| `state` | `VARCHAR(24)` ASCII | `NOT NULL` | `CHECK IN (ACCEPTING,SPOOLED,RESOLVING,WAITING_CONTENT,WRITING,COMMITTING,SUCCEEDED,FAILED)` | Session 状态。 |
+| `parent_entry_id` | `BINARY(16)` | `NOT NULL` | 复合 FK (`parent_entry_id`,`user_id`) → `entries(id,user_id)` | 目标父目录。 |
+| `target_name` | `VARCHAR(255)` | `NOT NULL` | — | 原始目标名。 |
+| `target_normalized_name` | `VARBINARY(1020)` | `NOT NULL` | — | 规范目标名。 |
+| `target_entry_id` | `BINARY(16)` | `NULL` | FK → `entries.id` | 覆盖目标或成功 Entry。 |
+| `expected_etag_version` | `BIGINT UNSIGNED` | `NULL` | `CHECK (>0 OR NULL)` | 覆盖前置条件。 |
+| `declared_size_bytes` | `BIGINT UNSIGNED` | `NULL` | — | 客户端声明长度。 |
+| `declared_sha256` | `BINARY(32)` | `NULL` | — | 客户端声明摘要。 |
+| `actual_size_bytes` | `BIGINT UNSIGNED` | `NULL` | 状态形状检查 | Spool 实际长度。 |
+| `actual_sha256` | `BINARY(32)` | `NULL` | 状态形状检查 | 独立计算摘要。 |
+| `spool_id` | `BINARY(16)` | `NULL` | UNIQUE | 不含路径的 Spool 标识。 |
+| `spool_cleanup_state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (NONE,OWNED,CLEANED,FAILED)` | Spool 清理责任。 |
+| `content_id` | `BINARY(16)` | `NULL` | FK → `content_objects.id`；INDEX | 收敛后的 Content。 |
+| `reserved_bytes` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | — | 本 Session 字节预占。 |
+| `reserved_entry_count` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | `CHECK (<=1)` | 本 Session Entry 预占。 |
+| `reservation_state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (HELD,SETTLED,RELEASED)` | 配额预占状态。 |
+| `owner_id` | `BINARY(16)` | `NULL` | 组合检查 | Session 恢复 owner。 |
+| `owner_fence` | `BIGINT UNSIGNED` | `NULL` | 组合检查；`CHECK (>0 OR NULL)` | owner Fence。 |
+| `owner_expires_at` | `DATETIME(6)` | `NULL` | INDEX(`state`,`owner_expires_at`,`expires_at`,`id`) | owner 到期。 |
+| `failure_category` | `VARCHAR(64)` ASCII | `NULL` | — | 脱敏失败类别。 |
+| `expires_at` | `DATETIME(6)` | `NOT NULL` | INDEX | Session 过期。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 约束与索引：
 
@@ -305,8 +487,19 @@ Session 创建和 User 配额预占同事务；Entry 提交、用量差额、预
 
 ### 7.1 `storage_targets`
 
-字段包括：稳定 target UUID（主键）、backend kind `HM_SMR_ZONEFS`、永久身份类型和值、状态
-`DISABLED/ACTIVE/DRAINING/REMOVED`、注册时几何摘要、当前几何 generation、版本和时间戳。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | 稳定 target UUID。 |
+| `backend_kind` | `VARCHAR(32)` ASCII | `NOT NULL` | `CHECK (= HM_SMR_ZONEFS)` | 后端类型。 |
+| `identity_kind` | `VARCHAR(32)` ASCII | `NOT NULL` | UNIQUE(`identity_kind`,`normalized_identity`) | WWN 或批准的稳定组合类型。 |
+| `normalized_identity` | `VARBINARY(512)` | `NOT NULL` | UNIQUE(`identity_kind`,`normalized_identity`) | 永久设备身份。 |
+| `state` | `VARCHAR(16)` ASCII | `NOT NULL DEFAULT DISABLED` | `CHECK IN (DISABLED,ACTIVE,DRAINING,REMOVED)` | Target 状态。 |
+| `registered_geometry_sha256` | `BINARY(32)` | `NOT NULL` | — | 注册时几何摘要。 |
+| `geometry_generation` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | 当前几何代次。 |
+| `removed_at` | `DATETIME(6)` | `NULL` | 与 REMOVED 成对检查 | 逻辑移除时间。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 注册时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 - 永久身份 `(identity_kind, normalized_identity)` 唯一且 REMOVED 后仍占用；
 - P0 只允许一个 ACTIVE Target，由激活事务锁定单例 `system_state` 后检查；
@@ -315,17 +508,54 @@ Session 创建和 User 配额预占同事务；Entry 提交、用量差额、预
 
 ### 7.2 `storage_target_observations`
 
-每次核验的有界历史记录：Target、observation ID/时间、几何 generation、设备节点和挂载点、观察到的
-永久身份、HM 类型、zonefs/mount 验证、服务身份可写检查、容量摘要、SMART 脱敏摘要、结果和过期时间。
-索引 `(target_id, observed_at DESC, id DESC)` 取得最新观察。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | Observation ID。 |
+| `target_id` | `BINARY(16)` | `NOT NULL` | FK → `storage_targets.id`；INDEX(`target_id`,`observed_at` DESC,`id` DESC) | Target。 |
+| `geometry_generation` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)` | 观察几何代次。 |
+| `observed_identity_kind` | `VARCHAR(32)` ASCII | `NOT NULL` | — | 实时身份类型。 |
+| `observed_identity` | `VARBINARY(512)` | `NOT NULL` | — | 实时永久身份。 |
+| `device_node` | `VARBINARY(4096)` | `NOT NULL` | — | 当前设备节点。 |
+| `mount_path` | `VARBINARY(4096)` | `NOT NULL` | — | 当前 zonefs 挂载点。 |
+| `is_host_managed` | `BOOLEAN` | `NOT NULL` | `CHECK IN (0,1)` | HM 类型验证。 |
+| `is_zonefs` | `BOOLEAN` | `NOT NULL` | `CHECK IN (0,1)` | zonefs 验证。 |
+| `mount_source_matches` | `BOOLEAN` | `NOT NULL` | `CHECK IN (0,1)` | 挂载来源验证。 |
+| `service_write_check` | `BOOLEAN` | `NOT NULL` | `CHECK IN (0,1)` | 服务身份业务 Zone 可写检查。 |
+| `capacity_bytes` | `BIGINT UNSIGNED` | `NOT NULL` | — | 观察总容量。 |
+| `writable_bytes` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (<= capacity_bytes)` | 保守可写容量摘要。 |
+| `smart_summary` | `JSON` | `NULL` | 应用大小/schema 限制 | 脱敏 SMART 摘要。 |
+| `result` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (PASSED,DEGRADED,FAILED)` | 核验结果。 |
+| `error_category` | `VARCHAR(64)` ASCII | `NULL` | — | 脱敏错误类别。 |
+| `observed_at` | `DATETIME(6)` | `NOT NULL` | INDEX | 观察时间。 |
+| `expires_at` | `DATETIME(6)` | `NOT NULL` | INDEX | 缓存过期时间。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 持久化时间。 |
 
 路径字段仅供管理诊断，输出和日志必须按权限脱敏；任一旧 observation 不能授权分配、写入或 Reset。
 
 ### 7.3 `content_placements`
 
-字段包括：ID、Content、Target、`replica_no`、generation、状态
-`PLANNED/WRITING/LIVE/FAILED/GARBAGE/RECLAIMED`、物理字节、writer owner/Fence/expiry、计划/写入/
-强校验时间、校验摘要、介质触及状态 `NO/YES/UNKNOWN`、失败类别、版本和时间戳。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK；UNIQUE(`content_id`,`id`)；UNIQUE(`id`,`target_id`) | Placement ID。 |
+| `content_id` | `BINARY(16)` | `NOT NULL` | FK → `content_objects.id`；UNIQUE(`content_id`,`replica_no`,`generation`) | Content。 |
+| `target_id` | `BINARY(16)` | `NOT NULL` | FK → `storage_targets.id`；INDEX(`target_id`,`state`,`id`) | Target。 |
+| `replica_no` | `TINYINT UNSIGNED` | `NOT NULL DEFAULT 0` | `CHECK (=0)` | P0 副本号。 |
+| `generation` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)`；联合 UNIQUE | Content generation。 |
+| `state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (PLANNED,WRITING,LIVE,FAILED,GARBAGE,RECLAIMED)` | Placement 状态。 |
+| `physical_bytes` | `BIGINT UNSIGNED` | `NOT NULL` | — | 计划物理占用。 |
+| `writer_owner_id` | `BINARY(16)` | `NULL` | 组合检查 | writer owner。 |
+| `writer_fence` | `BIGINT UNSIGNED` | `NULL` | 组合检查；`CHECK (>0 OR NULL)` | writer Fence。 |
+| `writer_lease_expires_at` | `DATETIME(6)` | `NULL` | INDEX(`state`,`writer_lease_expires_at`,`id`) | writer 到期。 |
+| `planned_at` | `DATETIME(6)` | `NOT NULL` | — | Extent 计划提交时间。 |
+| `write_started_at` | `DATETIME(6)` | `NULL` | — | 写入开始时间。 |
+| `write_completed_at` | `DATETIME(6)` | `NULL` | — | 写入完成时间。 |
+| `strong_verified_at` | `DATETIME(6)` | `NULL` | LIVE 形状检查 | 强回读校验时间。 |
+| `verified_sha256` | `BINARY(32)` | `NULL` | LIVE 形状检查 | 强校验摘要。 |
+| `media_touch_state` | `VARCHAR(16)` ASCII | `NOT NULL DEFAULT UNKNOWN` | `CHECK IN (NO,YES,UNKNOWN)` | 是否可能触及介质。 |
+| `failure_category` | `VARCHAR(64)` ASCII | `NULL` | — | 脱敏失败类别。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 约束与索引：
 
@@ -347,8 +577,23 @@ content_objects(id, active_placement_id)
 
 ### 7.4 `hm_smr_extents`
 
-字段包括：ID、Placement、Target、ordinal、几何 generation、Zone 编号和类型、物理 offset、物理长度、
-逻辑长度、计划时写指针、介质触及状态、最后核验时间/结果和创建时间。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | Extent ID。 |
+| `placement_id` | `BINARY(16)` | `NOT NULL` | 复合 FK (`placement_id`,`target_id`) → `content_placements(id,target_id)`；UNIQUE(`placement_id`,`ordinal`) | Placement。 |
+| `target_id` | `BINARY(16)` | `NOT NULL` | FK → `storage_targets.id`；INDEX(`target_id`,`geometry_generation`,`zone_no`,`physical_offset`) | Target。 |
+| `ordinal` | `BIGINT UNSIGNED` | `NOT NULL` | 联合 UNIQUE | 从 0 开始的顺序号。 |
+| `geometry_generation` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)` | 计划几何代次。 |
+| `zone_no` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)` | 非零 Zone 编号。 |
+| `zone_type` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK (=SEQUENTIAL)` | Zone 类型。 |
+| `physical_offset` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (MOD(...,4096)=0)` | 物理 offset。 |
+| `physical_length` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0 AND MOD(...,4096)=0)` | 对齐物理长度。 |
+| `logical_length` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0 AND <= physical_length)` | 有效逻辑长度。 |
+| `planned_write_pointer` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (MOD(...,4096)=0)` | 计划时写指针。 |
+| `media_touch_state` | `VARCHAR(16)` ASCII | `NOT NULL DEFAULT UNKNOWN` | `CHECK IN (NO,YES,UNKNOWN)` | 触及介质证据。 |
+| `last_verified_at` | `DATETIME(6)` | `NULL` | — | 最近物理范围核验时间。 |
+| `last_verify_result` | `VARCHAR(16)` ASCII | `NULL` | `CHECK IN (PASSED,FAILED) OR NULL` | 最近核验结果。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 计划创建时间；记录不可就地改范围。 |
 
 DDL 约束：
 
@@ -364,16 +609,45 @@ DDL 约束：
 
 ### 7.5 `zone_observations`
 
-保存 Target、几何 generation、Zone 编号/类型、condition、capacity、write pointer、开始 offset、观察时间、
-扫描 ID 和脱敏异常类别。`UNIQUE(target_id, geometry_generation, zone_no)` 保存每个当前 Zone 的最近缓存，
-批量 upsert 受扫描 ID 和 observed_at CAS 保护，防止旧扫描覆盖新扫描。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `target_id` | `BINARY(16)` | `NOT NULL` | PK(1)；FK → `storage_targets.id` | Target。 |
+| `geometry_generation` | `BIGINT UNSIGNED` | `NOT NULL` | PK(2)；`CHECK (>0)` | 几何代次。 |
+| `zone_no` | `BIGINT UNSIGNED` | `NOT NULL` | PK(3) | Zone 编号。 |
+| `zone_type` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (CONVENTIONAL,SEQUENTIAL)` | Zone 类型。 |
+| `condition` | `VARCHAR(24)` ASCII | `NOT NULL` | — | 设备报告 condition。 |
+| `start_offset` | `BIGINT UNSIGNED` | `NOT NULL` | — | Zone 开始 offset。 |
+| `capacity_bytes` | `BIGINT UNSIGNED` | `NOT NULL` | — | Zone 容量。 |
+| `write_pointer` | `BIGINT UNSIGNED` | `NOT NULL` | — | 观察写指针。 |
+| `scan_id` | `BINARY(16)` | `NOT NULL` | INDEX(`target_id`,`scan_id`,`zone_no`) | 扫描批次。 |
+| `error_category` | `VARCHAR(64)` ASCII | `NULL` | — | 脱敏异常类别。 |
+| `observed_at` | `DATETIME(6)` | `NOT NULL` | INDEX(`target_id`,`observed_at`) | 观察时间；旧时间不得覆盖新行。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 缓存更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 索引支持 Target/扫描分页和陈旧时间查询。此表不被 Extent 外键引用；删除或陈旧缓存不改变任何分配账本。
 
 ### 7.6 `zone_quarantine_incidents`
 
-字段包括：事故 ID、Target、几何 generation、Zone 编号、状态 `QUARANTINED/RESETTING/RESOLVED`、原因
-类别、来源 Placement/Job、reset owner/Fence、首次/最后观察、解决时间、版本和时间戳。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | 事故轮次 ID。 |
+| `target_id` | `BINARY(16)` | `NOT NULL` | FK → `storage_targets.id` | Target。 |
+| `geometry_generation` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)` | 几何代次。 |
+| `zone_no` | `BIGINT UNSIGNED` | `NOT NULL` | — | Zone 编号。 |
+| `state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (QUARANTINED,RESETTING,RESOLVED)` | 事故状态。 |
+| `open_incident` | `TINYINT UNSIGNED` GENERATED | `NULL` | UNIQUE(`target_id`,`geometry_generation`,`zone_no`,`open_incident`) | 未解决时为 1，否则 NULL。 |
+| `reason_category` | `VARCHAR(64)` ASCII | `NOT NULL` | — | 脱敏隔离原因。 |
+| `source_placement_id` | `BINARY(16)` | `NULL` | FK → `content_placements.id` | 来源 Placement。 |
+| `source_job_id` | `BINARY(16)` | `NULL` | FK → `jobs.id` | 来源 Job。 |
+| `reset_owner_id` | `BINARY(16)` | `NULL` | RESETTING 形状检查 | Reset owner。 |
+| `reset_fence` | `BIGINT UNSIGNED` | `NULL` | RESETTING 形状检查；`CHECK (>0 OR NULL)` | Reset Fence。 |
+| `first_observed_at` | `DATETIME(6)` | `NOT NULL` | — | 首次观察。 |
+| `last_observed_at` | `DATETIME(6)` | `NOT NULL` | `CHECK (>= first_observed_at)` | 最近观察。 |
+| `resolved_at` | `DATETIME(6)` | `NULL` | RESOLVED 形状检查 | 解决时间。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 事故创建时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 生成列 `open_incident = CASE WHEN state IN ('QUARANTINED','RESETTING') THEN 1 END`，唯一索引
 `(target_id, geometry_generation, zone_no, open_incident)` 保证同一 Zone 最多一个未解决轮次；NULL 允许
@@ -383,31 +657,96 @@ DDL 约束：
 
 ### 8.1 `runtime_leases`
 
-以稳定 `lease_key VARCHAR(191)` 为主键，保存 owner instance ID、单调 Fence、到期时间、取得/续租时间和
-版本。初始 key 至少包括 `instance`、`write-scheduler`、`gc`、`device-maintenance`、`schema-maintenance`
-和 `job-scheduler`；按 Target/Job 细分的 key 使用有界、规范格式。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `lease_key` | `VARCHAR(191)` ASCII | `NOT NULL` | PK | 稳定职责键。 |
+| `owner_id` | `BINARY(16)` | `NULL` | 组合检查 | 当前 owner instance。 |
+| `fence` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | — | 单调 Fence；0 表示尚未取得。 |
+| `expires_at` | `DATETIME(6)` | `NULL` | INDEX | Lease 到期。 |
+| `acquired_at` | `DATETIME(6)` | `NULL` | — | 最近取得时间。 |
+| `renewed_at` | `DATETIME(6)` | `NULL` | — | 最近续租时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
+
+| 初始 `lease_key` | 作用 |
+| :--- | :--- |
+| `instance` | 数据库实例服务所有权。 |
+| `write-scheduler` | 写入调度职责。 |
+| `gc` | GC 职责。 |
+| `device-maintenance` | 设备维护职责。 |
+| `schema-maintenance` | Schema 维护职责。 |
+| `job-scheduler` | Job 调度职责。 |
 
 取得过期 Lease 的单条条件更新必须同时写入新 owner、`fence=fence+1` 和新 expiry；续租与释放包含旧
 owner/Fence 条件。Fence 达到上限时失败关闭，不回绕。业务事务使用数据库时间比较，不使用进程本地
 时钟裁决所有权。
 
-### 8.2 `jobs` 与 `job_attempts`
+### 8.2 `jobs`
 
-Job 保存 ID、type、状态 `PENDING/RUNNING/SUCCEEDED/FAILED/CANCELLED`、目标类型/ID、请求者、request ID、
-幂等键摘要、当前 attempt、owner/Fence/expiry、进度计数、脱敏错误类别、取消请求、版本和时间戳。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | Job ID。 |
+| `type` | `VARCHAR(32)` ASCII | `NOT NULL` | INDEX(`type`,`state`,`created_at`,`id`) | Job 类型。 |
+| `state` | `VARCHAR(16)` ASCII | `NOT NULL DEFAULT PENDING` | `CHECK IN (PENDING,RUNNING,SUCCEEDED,FAILED,CANCELLED)` | Job 状态。 |
+| `priority` | `INT UNSIGNED` | `NOT NULL DEFAULT 100` | INDEX(`state`,`lease_expires_at`,`priority`,`created_at`,`id`) | 领取优先级。 |
+| `target_type` | `VARCHAR(32)` ASCII | `NOT NULL` | INDEX | 稳定目标类型。 |
+| `target_id` | `BINARY(16)` | `NOT NULL` | INDEX | 稳定目标 ID；类型化 Repository 校验。 |
+| `requested_by_type` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (ADMIN,SYSTEM)` | 请求主体类型。 |
+| `requested_by_id` | `BINARY(16)` | `NULL` | — | Admin ID；系统任务为空。 |
+| `request_id` | `VARBINARY(128)` | `NOT NULL` | INDEX | 请求 ID。 |
+| `idempotency_key_hash` | `BINARY(32)` | `NOT NULL` | UNIQUE(`type`,`target_type`,`target_id`,`idempotency_key_hash`) | 作业幂等键摘要。 |
+| `attempt_no` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | — | 当前/最近 attempt 编号。 |
+| `owner_id` | `BINARY(16)` | `NULL` | RUNNING 形状检查 | 当前 owner。 |
+| `fence` | `BIGINT UNSIGNED` | `NULL` | RUNNING 形状检查；`CHECK (>0 OR NULL)` | 当前 Fence。 |
+| `lease_expires_at` | `DATETIME(6)` | `NULL` | RUNNING 形状检查；INDEX | 当前执行租约。 |
+| `progress_current` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | — | 当前进度。 |
+| `progress_total` | `BIGINT UNSIGNED` | `NULL` | `CHECK (NULL OR >= progress_current)` | 可空总量。 |
+| `progress_unit` | `VARCHAR(32)` ASCII | `NULL` | — | 进度单位。 |
+| `failure_category` | `VARCHAR(64)` ASCII | `NULL` | — | 脱敏失败类别。 |
+| `cancel_requested_at` | `DATETIME(6)` | `NULL` | — | 取消请求时间。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
+| `completed_at` | `DATETIME(6)` | `NULL` | 终态形状检查 | 完成时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
-Attempt 是只追加历史，保存 `(job_id, attempt_no)` 唯一键、owner、Fence、开始/结束、结果、进度游标和
-有版本的有界 JSON 摘要。Job 的 RUNNING owner/Fence/expiry 必须整组存在；终态不得保留有效 owner。
+### 8.3 `job_attempts`
+
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | Attempt ID。 |
+| `job_id` | `BINARY(16)` | `NOT NULL` | FK → `jobs.id`；UNIQUE(`job_id`,`attempt_no`) | Job。 |
+| `attempt_no` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)`；联合 UNIQUE | 尝试序号。 |
+| `owner_id` | `BINARY(16)` | `NOT NULL` | — | 执行 owner。 |
+| `fence` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)` | 本次 Fence。 |
+| `result` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (RUNNING,SUCCEEDED,FAILED,CANCELLED,EXPIRED)` | 尝试结果。 |
+| `progress_cursor` | `VARBINARY(1024)` | `NULL` | — | 有界稳定游标。 |
+| `progress_summary` | `JSON` | `NULL` | 应用大小/schema 限制 | 版本化脱敏进度。 |
+| `failure_category` | `VARCHAR(64)` ASCII | `NULL` | — | 脱敏失败类别。 |
+| `started_at` | `DATETIME(6)` | `NOT NULL` | — | 开始时间。 |
+| `lease_expires_at` | `DATETIME(6)` | `NOT NULL` | — | 本次最后 Lease 到期。 |
+| `completed_at` | `DATETIME(6)` | `NULL` | — | 结束时间。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 记录创建时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 进度更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | 进度 CAS 版本。 |
 
 索引 `(state, lease_expires_at, priority, created_at, id)` 用于领取，`(type,state,created_at,id)` 用于管理
 分页，幂等键按 job type/目标唯一。旧 owner 的任何进度或状态提交都必须包含 job ID、RUNNING、owner、
 Fence 和未过期条件。
 
-### 8.3 `recursive_delete_jobs`
+### 8.4 `recursive_delete_jobs`
 
-Job ID 同时为主键和外键，另存 User、唯一 root Entry ID、确认时的根版本、稳定后代游标和累计结算值。
-`UNIQUE(root_entry_id)` 保证一个被删除根只有一个递归删除 Job。确认事务同时把根标记 DELETED、创建
-Job 和本行；失败时全部回滚。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `job_id` | `BINARY(16)` | `NOT NULL` | PK；FK → `jobs.id` | 通用 Job。 |
+| `user_id` | `BINARY(16)` | `NOT NULL` | FK → `file_users.id` | 文件树所有者。 |
+| `root_entry_id` | `BINARY(16)` | `NOT NULL` | UNIQUE；复合 FK (`root_entry_id`,`user_id`) → `entries(id,user_id)` | 已隐藏目录根。 |
+| `root_version` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)` | 确认时根版本。 |
+| `cursor_entry_id` | `BINARY(16)` | `NULL` | — | 稳定批处理游标。 |
+| `deleted_entry_count` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | — | 已结算 Entry 数。 |
+| `released_logical_bytes` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | — | 已释放逻辑字节。 |
+| `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 游标更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 后续批次只沿该稳定 Entry ID 的父子关系处理后代，不按后来可能复用的路径名称匹配，因此不会删除
 原路径上后来新建的节点。
@@ -416,9 +755,27 @@ Job 和本行；失败时全部回滚。
 
 ### 9.1 `audit_events`
 
-审计是只追加表，字段包括：事件 ID/时间、domain `ADMIN/FILE/SYSTEM`、服务端推导的 actor type/ID 与
-脱敏名称快照、action、target type/ID 与脱敏显示值、结果、原因、request ID、来源地址摘要、源/目标
-逻辑路径（仅要求的文件操作）、错误类别和版本化有界 JSON 详情。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | 审计事件 ID。 |
+| `occurred_at` | `DATETIME(6)` | `NOT NULL` | INDEX(`domain`,`occurred_at` DESC,`id` DESC) | 事件时间。 |
+| `domain` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (ADMIN,FILE,SYSTEM)` | 审计域。 |
+| `actor_type` | `VARCHAR(16)` ASCII | `NOT NULL` | INDEX | 服务端推导主体类型。 |
+| `actor_id` | `BINARY(16)` | `NULL` | INDEX；不设 FK | 主体 ID 快照。 |
+| `actor_display` | `VARCHAR(128)` | `NULL` | — | 脱敏主体名快照。 |
+| `action` | `VARCHAR(96)` ASCII | `NOT NULL` | INDEX | 稳定动作 code。 |
+| `target_type` | `VARCHAR(32)` ASCII | `NOT NULL` | INDEX | 目标类型。 |
+| `target_id` | `BINARY(16)` | `NULL` | INDEX；不设 FK | 目标 ID 快照。 |
+| `target_display` | `VARCHAR(512)` | `NULL` | — | 脱敏目标显示值。 |
+| `result` | `VARCHAR(16)` ASCII | `NOT NULL` | INDEX | 稳定结果类别。 |
+| `reason` | `VARCHAR(512)` | `NULL` | Admin 管理写操作为 1–512 字符 | 用户提供的真实原因。 |
+| `request_id` | `VARBINARY(128)` | `NOT NULL` | INDEX | 请求 ID。 |
+| `source_address_hash` | `BINARY(32)` | `NULL` | — | 来源地址摘要。 |
+| `source_logical_path` | `VARCHAR(2048)` | `NULL` | — | 移动等操作的源逻辑路径。 |
+| `target_logical_path` | `VARCHAR(2048)` | `NULL` | — | 文件操作目标逻辑路径。 |
+| `error_category` | `VARCHAR(64)` ASCII | `NULL` | — | 脱敏错误类别。 |
+| `detail_version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | JSON 详情 schema 版本。 |
+| `details` | `JSON` | `NULL` | 应用大小/schema 限制 | 有界脱敏扩展详情。 |
 
 约束和索引：
 
@@ -431,9 +788,22 @@ Job 和本行；失败时全部回滚。
 
 ### 9.2 `authentication_throttles`
 
-使用身份域、规范账号摘要和来源摘要组成主键，保存窗口、失败数、锁定截止和版本；不存在的账号也走
-相同键空间与更新路径，避免从数据库行为暴露账号是否存在。该表是安全运行状态，不使用主体外键，
-可按过期时间有界清理。
+| 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
+| :--- | :--- | :--- | :--- | :--- |
+| `identity_domain` | `VARCHAR(16)` ASCII | `NOT NULL` | PK(1)；`CHECK IN (ADMIN,FILE)` | 身份域。 |
+| `account_key_hash` | `BINARY(32)` | `NOT NULL` | PK(2) | 规范账号摘要；不存在账号也使用。 |
+| `source_key_hash` | `BINARY(32)` | `NOT NULL` | PK(3) | 来源摘要。 |
+| `window_started_at` | `DATETIME(6)` | `NOT NULL` | — | 当前计数窗口起点。 |
+| `failure_count` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | — | 窗口失败数。 |
+| `locked_until` | `DATETIME(6)` | `NULL` | INDEX | 锁定截止。 |
+| `expires_at` | `DATETIME(6)` | `NOT NULL` | INDEX | 可清理时间。 |
+| `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
+
+| 表级规则 | 定义 |
+| :--- | :--- |
+| 主体边界 | 不使用主体外键；存在和不存在的账号走相同键空间与更新路径。 |
+| 生命周期 | 安全运行状态，可按 `expires_at` 有界清理。 |
 
 ## 10. 初始数据与空库初始化
 
