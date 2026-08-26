@@ -1,8 +1,8 @@
 # ZoneVault 可实现需求与追踪基线
 
-版本：1.1
+版本：1.2
 
-状态：M0、M1 已批准，M2 尚未开始
+状态：M0、M1 已批准，M2 Schema 设计中（未批准）
 
 批准日期：2026-08-26
 
@@ -48,8 +48,9 @@ HTTP 字段和工程包结构也不会因 M0 批准而自动确定。任何新�
 - 失败路径、授权和崩溃恢复测试结果。
 - 需要真实硬件的项目只记录“自动化通过”与“硬件待验收”的独立状态，不相互替代。
 
-M1 关联需求已进入设计阶段，证据指向 [`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md)；其他需求
-尚未开始。设计证据只支持 `IN_PROGRESS`，不表示生产实现或自动化验证完成。
+M1 关联需求的设计证据指向 [`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md)；M2 Schema 设计证据指向
+[`SCHEMA.md`](SCHEMA.md)。设计证据只支持 `IN_PROGRESS`，不表示生产实现或自动化验证完成；未进入
+M1/M2 设计范围的需求仍未开始。
 
 ## 3. 里程碑状态
 
@@ -57,7 +58,7 @@ M1 关联需求已进入设计阶段，证据指向 [`LIFECYCLE_DESIGN.md`](LIFE
 | :--- | :--- | :--- | :--- |
 | M0 | 产品定稿与 P0 行为批准 | `VERIFIED` | PRD 1.0；产品负责人于 2026-08-26 批准 M0 范围 |
 | M1 | 生命周期、状态机、事务与崩溃恢复设计 | `VERIFIED` | [`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md) 1.0；用户于 2026-08-26 批准 M1 及两项内部表示 |
-| M2 | MySQL 8.4 Schema、Migration 与初始化基线 | `NOT_STARTED` | — |
+| M2 | MySQL 8.4 Schema、Migration 与初始化基线 | `IN_PROGRESS` | [`SCHEMA.md`](SCHEMA.md) 0.1 草案；仅为设计证据，尚无 DDL、Migration 或隔离 MySQL 测试 |
 | M3 | 核心服务与单目标 HM-SMR 后端 | `NOT_STARTED` | — |
 | M4 | Web UI 与管理面 | `NOT_STARTED` | — |
 | M5 | HTTP 文件能力与端到端契约 | `NOT_STARTED` | — |
@@ -78,7 +79,7 @@ PRD 来源：[第 8.1 节](PRD.md#81-管理入口cli-与配置)
 | `ZV-FR-UI-001` | M4 | `NOT_STARTED` | — |
 | `ZV-FR-CLI-001` | M3 | `NOT_STARTED` | — |
 | `ZV-FR-CONFIG-001` | M3 | `NOT_STARTED` | — |
-| `ZV-FR-CONFIG-002` | M2/M3 | `NOT_STARTED` | — |
+| `ZV-FR-CONFIG-002` | M2/M3 | `IN_PROGRESS` | [`SCHEMA.md` §10.2](SCHEMA.md#102-初始化判定) |
 | `ZV-FR-UI-002` | M4 | `NOT_STARTED` | — |
 
 ### 4.2 身份、权限与会话
@@ -90,12 +91,12 @@ PRD 来源：[第 8.2 节](PRD.md#82-身份权限与会话)
 | `ZV-FR-ID-001` | M3/M4 | `NOT_STARTED` | — |
 | `ZV-FR-ID-002` | M3/M4 | `NOT_STARTED` | — |
 | `ZV-FR-ID-003` | M3/M4 | `NOT_STARTED` | — |
-| `ZV-FR-ID-004` | M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-ID-005` | M2/M3/M4 | `NOT_STARTED` | — |
+| `ZV-FR-ID-004` | M2/M3 | `IN_PROGRESS` | [`SCHEMA.md` §5](SCHEMA.md#5-身份授权与会话) |
+| `ZV-FR-ID-005` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §5.1](SCHEMA.md#51-admin-身份域) |
 | `ZV-FR-ID-007` | M3/M4/M5 | `NOT_STARTED` | — |
 | `ZV-FR-ID-008` | M3/M4/M5 | `NOT_STARTED` | — |
 | `ZV-FR-ID-009` | M3/M4/M5 | `NOT_STARTED` | — |
-| `ZV-FR-ID-010` | M2/M3/M4 | `NOT_STARTED` | — |
+| `ZV-FR-ID-010` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §10.1](SCHEMA.md#101-固定初始数据) |
 | `ZV-FR-ID-011` | M3/M4/M5 | `NOT_STARTED` | — |
 
 ### 4.3 Admin 管理
@@ -109,7 +110,7 @@ PRD 来源：[第 8.3 节](PRD.md#83-admin-管理)
 | `ZV-FR-ADMIN-003` | M3/M4 | `NOT_STARTED` | — |
 | `ZV-FR-ADMIN-004` | M3/M4 | `NOT_STARTED` | — |
 | `ZV-FR-ADMIN-005` | M3/M4 | `NOT_STARTED` | — |
-| `ZV-FR-ADMIN-006` | M2/M3/M4 | `NOT_STARTED` | — |
+| `ZV-FR-ADMIN-006` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §8](SCHEMA.md#8-joblease-与恢复所有权)、[`SCHEMA.md` §9.1](SCHEMA.md#91-audit_events) |
 
 ### 4.4 用户文件树与 Entry
 
@@ -124,7 +125,7 @@ PRD 来源：[第 8.4 节](PRD.md#84-用户文件树与-entry)
 | `ZV-FR-ENTRY-005` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.5](LIFECYCLE_DESIGN.md#55-新建目录移动重命名与复制) |
 | `ZV-FR-ENTRY-006` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.2](LIFECYCLE_DESIGN.md#32-entry) |
 | `ZV-FR-ENTRY-007` | M3/M5 | `NOT_STARTED` | — |
-| `ZV-FR-ENTRY-008` | M2/M3/M5 | `NOT_STARTED` | — |
+| `ZV-FR-ENTRY-008` | M2/M3/M5 | `IN_PROGRESS` | [`SCHEMA.md` §6.1](SCHEMA.md#61-entries) |
 | `ZV-FR-ENTRY-009` | M3/M5 | `NOT_STARTED` | — |
 | `ZV-FR-ENTRY-010` | M3/M4/M5 | `NOT_STARTED` | — |
 | `ZV-FR-ENTRY-011` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §2](LIFECYCLE_DESIGN.md#2-全局不变量) |
@@ -233,7 +234,7 @@ PRD 来源：[第 8.11 节](PRD.md#811-配额与用量)
 | 需求 ID | 计划里程碑 | 实现状态 | 验证证据 |
 | :--- | :--- | :--- | :--- |
 | `ZV-FR-QUOTA-001` | M1/M2/M3/M4/M5 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.7](LIFECYCLE_DESIGN.md#37-uploadsession-与配额预占) |
-| `ZV-FR-QUOTA-002` | M2/M3/M4 | `NOT_STARTED` | — |
+| `ZV-FR-QUOTA-002` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §7](SCHEMA.md#7-存储目标placement-与-hm-smr-私有表) |
 | `ZV-FR-QUOTA-003` | M1/M2/M3/M5 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.7](LIFECYCLE_DESIGN.md#37-uploadsession-与配额预占) |
 
 ### 4.12 HTTP 文件 API
@@ -255,8 +256,8 @@ PRD 来源：[第 8.13 节](PRD.md#813-审计)
 
 | 需求 ID | 计划里程碑 | 实现状态 | 验证证据 |
 | :--- | :--- | :--- | :--- |
-| `ZV-FR-AUDIT-001` | M2/M3/M4 | `NOT_STARTED` | — |
-| `ZV-FR-AUDIT-002` | M2/M3/M4/M5 | `NOT_STARTED` | — |
+| `ZV-FR-AUDIT-001` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §9.1](SCHEMA.md#91-audit_events) |
+| `ZV-FR-AUDIT-002` | M2/M3/M4/M5 | `IN_PROGRESS` | [`SCHEMA.md` §9.1](SCHEMA.md#91-audit_events) |
 | `ZV-FR-AUDIT-003` | M3/M4/M5 | `NOT_STARTED` | — |
 | `ZV-FR-AUDIT-004` | M3/M4 | `NOT_STARTED` | — |
 | `ZV-FR-AUDIT-005` | M3/M4 | `NOT_STARTED` | — |
@@ -268,8 +269,8 @@ PRD 来源：[第 8.14 节](PRD.md#814-运行时与可观测性)
 
 | 需求 ID | 计划里程碑 | 实现状态 | 验证证据 |
 | :--- | :--- | :--- | :--- |
-| `ZV-FR-OPS-001` | M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-OPS-002` | M2/M3/M4 | `NOT_STARTED` | — |
+| `ZV-FR-OPS-001` | M2/M3 | `IN_PROGRESS` | [`SCHEMA.md` §8.1](SCHEMA.md#81-runtime_leases) |
+| `ZV-FR-OPS-002` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §4.1](SCHEMA.md#41-schema_metadata)、[`SCHEMA.md` §10](SCHEMA.md#10-初始数据与空库初始化) |
 | `ZV-FR-OPS-003` | M3/M4 | `NOT_STARTED` | — |
 | `ZV-FR-OPS-004` | M3/M4/M5 | `NOT_STARTED` | — |
 | `ZV-FR-OPS-005` | M3/M4 | `NOT_STARTED` | — |
@@ -280,13 +281,13 @@ PRD 来源：[第 8.15 节](PRD.md#815-schema-与备份恢复)
 
 | 需求 ID | 计划里程碑 | 实现状态 | 验证证据 |
 | :--- | :--- | :--- | :--- |
-| `ZV-FR-SCHEMA-001` | M2 | `NOT_STARTED` | — |
-| `ZV-FR-SCHEMA-002` | M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-SCHEMA-003` | M2 | `NOT_STARTED` | — |
-| `ZV-FR-BACKUP-001` | M2/M3/M4 | `NOT_STARTED` | — |
-| `ZV-FR-BACKUP-002` | M2/M3/M4 | `NOT_STARTED` | — |
-| `ZV-FR-BACKUP-003` | M2/M3/M4 | `NOT_STARTED` | — |
-| `ZV-FR-SCHEMA-004` | M2/M3 | `NOT_STARTED` | — |
+| `ZV-FR-SCHEMA-001` | M2 | `IN_PROGRESS` | [`SCHEMA.md` §11](SCHEMA.md#11-migration失败回滚与发布) |
+| `ZV-FR-SCHEMA-002` | M2/M3 | `IN_PROGRESS` | [`SCHEMA.md` §10.2](SCHEMA.md#102-初始化判定) |
+| `ZV-FR-SCHEMA-003` | M2 | `IN_PROGRESS` | [`SCHEMA.md` §11](SCHEMA.md#11-migration失败回滚与发布) |
+| `ZV-FR-BACKUP-001` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §12](SCHEMA.md#12-备份与受控恢复格式) |
+| `ZV-FR-BACKUP-002` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §12](SCHEMA.md#12-备份与受控恢复格式) |
+| `ZV-FR-BACKUP-003` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §12](SCHEMA.md#12-备份与受控恢复格式) |
+| `ZV-FR-SCHEMA-004` | M2/M3 | `IN_PROGRESS` | [`SCHEMA.md` §10](SCHEMA.md#10-初始数据与空库初始化)、[`SCHEMA.md` §14.2](SCHEMA.md#142-初始化与-migration) |
 
 ## 5. P0 非功能需求追踪
 
@@ -307,7 +308,7 @@ PRD 来源：[第 11 节](PRD.md#11-非功能需求)。这些需求全部属于�
 | `ZV-NFR-OPS-001` | M3/M4 | `NOT_STARTED` | — |
 | `ZV-NFR-OPS-002` | M3 | `NOT_STARTED` | — |
 | `ZV-NFR-DB-001` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.1](LIFECYCLE_DESIGN.md#51-通用规则) |
-| `ZV-NFR-TEST-001` | M2/M3/M4/M5 | `NOT_STARTED` | — |
+| `ZV-NFR-TEST-001` | M2/M3/M4/M5 | `IN_PROGRESS` | [`SCHEMA.md` §14](SCHEMA.md#14-一致性与故障验证矩阵) |
 | `ZV-NFR-ARCH-001` | M4/M5 | `NOT_STARTED` | — |
 | `ZV-NFR-ARCH-002` | M3/M4/M5 | `NOT_STARTED` | — |
 
