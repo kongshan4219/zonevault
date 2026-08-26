@@ -1,12 +1,12 @@
 # ZoneVault M1 生命周期、事务与崩溃恢复设计
 
-版本：1.0
+版本：1.1
 
 状态：M1 已批准
 
 批准日期：2026-08-26
 
-基线：[`PRD.md`](PRD.md) 1.0、[`REQUIREMENTS.md`](REQUIREMENTS.md) 1.0
+基线：[`PRD.md`](PRD.md) 1.2、[`REQUIREMENTS.md`](REQUIREMENTS.md) 1.5
 
 ## 1. 文档目的与边界
 
@@ -43,8 +43,8 @@ DRAINING 状态和 Placement 搬迁语义可以保留，但不得在 P0 页面�
 
 | 编号 | 不变量 |
 | :--- | :--- |
-| `M1-I-001` | 每个 User 恰好有一个受保护根 Entry；非根 Entry 的父节点必须是同一 User 的 ACTIVE 目录。 |
-| `M1-I-002` | 同一 User、同一父节点下，ACTIVE Entry 的规范名称唯一；完整路径不是权威数据。 |
+| `M1-I-001` | 每个 Principal 恰好有一个受保护根 Entry；非根 Entry 的父节点必须是同一 Principal 的 ACTIVE 目录。 |
+| `M1-I-002` | 同一 Principal、同一父节点下，ACTIVE Entry 的规范名称唯一；完整路径不是权威数据。 |
 | `M1-I-003` | ACTIVE 文件 Entry 只能引用 AVAILABLE Content；目录不得引用 Content。 |
 | `M1-I-004` | Content 的 `(sha256, size_bytes)` 创建后不可修改，并在实例内全局唯一。 |
 | `M1-I-005` | P0 每个 Content 只允许 `replica_no=0`，且任意时刻最多一个权威当前 Placement。 |
@@ -65,7 +65,7 @@ DRAINING 状态和 Placement 搬迁语义可以保留，但不得在 P0 页面�
 ### 3.1 核心关系
 
 ```text
-User
+Principal
 └── Entry tree
     └── file Entry ───────> ContentObject
                               └── active Placement pointer（逻辑概念）
@@ -73,7 +73,7 @@ User
                                       ├── StorageTarget
                                       └── ordered HMSMR Extents
 
-UploadSession ── reserves User quota and requests an Entry commit
+UploadSession ── reserves Principal quota and requests an Entry commit
 Job ──────────── owns resumable recovery/delete/GC work
 Lease + Fence ── owns shared runtime duties and rejects stale executors
 Quarantine ───── prevents uncertain Zones from allocation or Reset
@@ -84,18 +84,18 @@ Quarantine 或审计历史。
 
 ### 3.2 Entry
 
-Entry 是文件树的唯一命名权威。其稳定语义至少包括：稳定 ID、User、可空的根父引用、原始名称、
+Entry 是文件树的唯一命名权威。其稳定语义至少包括：稳定 ID、Principal、可空的根父引用、原始名称、
 规范名称、目录/文件类型、ACTIVE/DELETED 状态，以及文件类型的 Content 引用。根可以采用持久记录或
-M2 证明等价的服务层表示，但必须能用数据库约束和事务保证每个 User 恰好一个根；本设计推荐持久
+M2 证明等价的服务层表示，但必须能用数据库约束和事务保证每个 Principal 恰好一个根；本设计推荐持久
 根 Entry，以统一父子锁、ID 定位和递归删除边界。
 
 状态与守卫：
 
 | 当前状态 | 操作 | 下一状态 | 必须满足 |
 | :--- | :--- | :--- | :--- |
-| ACTIVE | 重命名/移动/覆盖 | ACTIVE | User 不变；父目录 ACTIVE；名称唯一；条件 ETag 匹配；覆盖只允许文件覆盖文件。 |
+| ACTIVE | 重命名/移动/覆盖 | ACTIVE | Principal 不变；父目录 ACTIVE；名称唯一；条件 ETag 匹配；覆盖只允许文件覆盖文件。 |
 | ACTIVE | 删除文件或空目录 | DELETED | 不是根；权限与条件 ETag 匹配；目录确认为空。 |
-| ACTIVE | 确认递归删除根 | DELETED | 不是 User 根；同事务创建唯一递归删除 Job。 |
+| ACTIVE | 确认递归删除根 | DELETED | 不是 Principal 根；同事务创建唯一递归删除 Job。 |
 | DELETED | 任意用户文件操作 | 拒绝 | P0 不提供恢复或复活。 |
 
 目录根一旦 DELETED，其仍为 ACTIVE 的后代在用户查询中也视为不可见。实现不能依赖随后批处理的
@@ -104,7 +104,7 @@ M2 证明等价的服务层表示，但必须能用数据库约束和事务保�
 
 ### 3.3 ContentObject
 
-ContentObject 是全实例去重的不可变逻辑内容。身份 `(sha256, size_bytes)` 不含 User、文件名或路径。
+ContentObject 是全实例去重的不可变逻辑内容。身份 `(sha256, size_bytes)` 不含 Principal、文件名或路径。
 状态机如下：
 
 ```text
@@ -193,7 +193,7 @@ ACCEPTING -> SPOOLED -> RESOLVING -> WAITING_CONTENT/WRITING -> COMMITTING -> SU
     └────────────── 任意未提交阶段的终止 ───────────────────────────────> FAILED
 ```
 
-Session 绑定 User、目标父 Entry、目标规范名称、覆盖条件、声明长度/散列、实际长度/散列、Spool 清理
+Session 绑定 Principal、目标父 Entry、目标规范名称、覆盖条件、声明长度/散列、实际长度/散列、Spool 清理
 责任、Content 引用、配额字节/Entry 预占和过期时间。请求体接收前，配额预占与 Session 创建必须在
 同一事务完成。
 
@@ -226,7 +226,7 @@ Lease key 按职责隔离，至少包括实例、写入调度、GC、设备维�
 M2/M3 必须使用条件更新、唯一约束和短事务共同保证并发，而不是依赖单进程互斥。为降低死锁，涉及
 多个对象时按以下逻辑顺序取得数据库锁：
 
-1. User 用量/配额行；
+1. Principal 用量/配额行；
 2. Entry：先父目录，再按稳定 Entry ID 升序；目录移动还需锁目标父目录和被移动目录；
 3. Content：按内容身份或稳定 Content ID 排序；
 4. Placement：按 Content ID、replica、generation 排序；
@@ -263,7 +263,7 @@ M2/M3 必须使用条件更新、唯一约束和短事务共同保证并发，�
 
 | 阶段 | 类型 | 原子内容 | 提交后的恢复责任 |
 | :--- | :--- | :--- | :--- |
-| `U1` 接收准备 | DB 事务 | 锁 User 用量；验证目标父目录/名称/条件；预占逻辑字节与 Entry 数；创建 ACCEPTING Session。 | Session 清理器在过期后释放预占；尚未接收的请求不产生 Content/Placement。 |
+| `U1` 接收准备 | DB 事务 | 锁 Principal 用量；验证文件 RBAC 权限、目标父目录/名称/条件；预占逻辑字节与 Entry 数；创建 ACCEPTING Session。 | Session 清理器在过期后释放预占；尚未接收的请求不产生 Content/Placement。 |
 | `U2` Spool | 外部文件 I/O | 有界流式写 Spool 并计算实际长度/SHA-256；不保持 DB 事务。 | 临时文件以 Session ID 归属；重启扫描只处理过期且无活动请求的文件。 |
 | `U3` Spool 提交 | DB 事务 | 校验声明值和实际限制；记录不可变实际摘要/大小；Session -> SPOOLED/RESOLVING。 | 失败则 Session -> FAILED、释放预占并安排删除 Spool。 |
 | `U4` 内容收敛 | DB 事务 | 依赖全局唯一键取得/创建 Content；AVAILABLE 则绑定；WRITING 则等待；可重试状态则取得唯一 writer。 | 一个 Content 只有一个 writer；等待者不写介质。 |
@@ -287,7 +287,7 @@ U4 命中 AVAILABLE Content 时，Session 直接绑定 Content，删除 Spool �
 U4 命中 WRITING Content 时，Session 进入 WAITING_CONTENT，不取得 Placement 或设备写锁。等待通过
 持久状态/Job 唤醒而非无限持有请求：
 
-- Content 变 AVAILABLE：等待者分别执行 U9，响应不泄露是否跨 User 去重；
+- Content 变 AVAILABLE：等待者分别执行 U9，响应不泄露是否跨 Principal 去重；
 - Content 变 FAILED：每个等待者在相同规则下竞争一次受控重试，仅一方成为新 writer；
 - Session 自身过期/取消：只释放自己的预占和 Spool，不影响规范 writer；
 - writer Lease 未过期：恢复器和等待者都不得抢占。
@@ -295,7 +295,7 @@ U4 命中 WRITING Content 时，Session 进入 WAITING_CONTENT，不取得 Place
 ### 5.4 覆盖文件
 
 覆盖复用 U1-U8 得到 AVAILABLE 新 Content，旧 Entry 始终保持 ACTIVE 且指向旧 Content。U9 在单一
-事务中：锁目标 Entry、旧/新 Content 和 User 用量；验证 User、文件类型、强 ETag 与目标父目录；
+事务中：锁目标 Entry、旧/新 Content 和 Principal 用量；验证 Principal、文件权限、文件类型、强 ETag 与目标父目录；
 切换 `entry.content_id` 和 Entry 版本；按新旧大小差额结算预占/用量；若旧 Content 的 ACTIVE 引用
 清零，则把它及权威 LIVE Placement 转入 DELETED/GARBAGE。任一检查失败全部回滚，旧文件继续可读，
 新 Content 若无引用由 GC 处理。
@@ -304,7 +304,7 @@ U4 命中 WRITING Content 时，Session 进入 WAITING_CONTENT，不取得 Place
 
 - 新建目录在一个事务中逐段锁父目录并创建缺失节点；已存在同名 ACTIVE 目录幂等成功，同名文件
   冲突；根不创建第二次；
-- 移动/重命名锁源 Entry、源/目标父目录和可能被覆盖的文件，验证 User、ACTIVE 状态、目标类型、
+- 移动/重命名锁源 Entry、源/目标父目录和可能被覆盖的文件，验证 Principal、文件权限、ACTIVE 状态、目标类型、
   名称唯一与 ETag；只更新必要节点，不批量重写后代路径；
 - 目录移动必须证明目标不在源子树内。M2 可选择祖先查询或可重建闭包索引，但结果必须在同一事务
   和并发锁保护下成立；
@@ -317,7 +317,7 @@ U4 命中 WRITING Content 时，Session 进入 WAITING_CONTENT，不取得 Place
 
 ### 5.6 删除文件与空目录
 
-删除事务锁 Entry、User 用量和文件 Content：验证 User、非根、ACTIVE、ETag；目录必须为空；将
+删除事务锁 Entry、Principal 用量和文件 Content：验证 Principal、`file.delete`、非根、ACTIVE、ETag；目录必须为空；将
 Entry -> DELETED；文件同时扣减逻辑用量并释放 Content 引用。最后一个 ACTIVE 引用消失时，同事务
 将 Content AVAILABLE -> DELETED、权威 LIVE Placement -> GARBAGE，并清除逻辑权威当前指针。
 事务失败时名称、用量、引用和 Content 状态全部保持不变。
@@ -441,7 +441,7 @@ Reconcile 默认只读检查，修复必须是显式、可审计、可条件更�
 - LIVE Placement 是否有完整、合法、非重叠并覆盖逻辑长度的 Extent；
 - PLANNED/WRITING/FAILED/GARBAGE Extent 是否仍从分配集合排除；
 - ACTIVE Entry 引用计数与 Content 删除状态是否一致；
-- User 逻辑用量/预占与 ACTIVE Entry、活动 Session 是否守恒；
+- Principal 逻辑用量/预占与 ACTIVE Entry、活动 Session 是否守恒；
 - DELETED 非空目录是否存在相应递归删除 Job 或已完成证据；
 - RUNNING Job 和 writer 是否有未过期 Lease，Fence 是否为当前值；
 - RESETTING/QUARANTINED Zone 是否被分配，REMOVED Target 是否仍有禁止状态的引用；
@@ -461,7 +461,7 @@ M2/M3 测试需要在每个标记提交点的“事务前、提交后响应前�
 | :--- | :--- |
 | 上传/去重 | 任意退出后最多一个规范 Content/writer；无半成品 Entry；预占最终释放或结算；未知 Extent 不复用。 |
 | 覆盖 | 新内容完全可用前旧 Entry 始终可读；切换原子；失败不改变旧 ETag/用量。 |
-| 文件树 | 并发同名只有一个成功；跨 User/自子树移动拒绝；事务退出不出现双路径或无父节点。 |
+| 文件树 | 并发同名只有一个成功；跨 Principal/自子树移动拒绝；事务退出不出现双路径或无父节点。 |
 | 删除 | Entry、用量、引用和 GC 状态守恒；递归根与 Job 原子；批次重试不重复扣减。 |
 | 搬迁 | 切换前只读旧副本，切换后只认新指针；任何退出都不会回收当前权威副本。 |
 | GC/Reset | 有 LIVE/WRITING/活动 I/O 或旧 Fence 时绝不 Reset；不确定结果保持隔离；Dry-run 零写入。 |
@@ -476,8 +476,8 @@ M7，必须单独批准，不能由本矩阵替代。
 M2 至少需要证明以下约束可由 MySQL 8.4 DDL、事务和 Repository 条件更新共同实现：
 
 1. Content `(sha256, size_bytes)` 全局唯一且不可变；
-2. ACTIVE Entry 的 `(user_id, parent_id, normalized_name)` 唯一，包括根的唯一表示；
-3. Entry 类型与 `content_id` 的一致性、同 User ACTIVE 父目录和根保护；
+2. ACTIVE Entry 的 `(principal_id, parent_id, normalized_name)` 唯一，包括根的唯一表示；
+3. Entry 类型与 `content_id` 的一致性、同 Principal ACTIVE 父目录和根保护；
 4. P0 `replica_no=0`、每 Content/generation 唯一，以及一个权威当前 Placement；
 5. Extent ordinal 唯一、物理/逻辑长度为正、4096 对齐和计划不可变；跨行覆盖检查由 Repository 完成；
 6. 状态、版本、writer owner/expiry、Job owner/expiry 和 Fence 的条件更新；

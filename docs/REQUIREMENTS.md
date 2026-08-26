@@ -1,8 +1,8 @@
 # ZoneVault 可实现需求与追踪基线
 
-版本：1.4
+版本：1.5
 
-状态：M0、M1 已批准，M2 Schema 设计中（未批准）
+状态：M0、M1 已批准；统一 Principal/RBAC 身份修订已确认；M2 Schema 设计中（未批准）
 
 批准日期：2026-08-26
 
@@ -56,9 +56,9 @@ M1/M2 设计范围的需求仍未开始。
 
 | 里程碑 | 范围 | 状态 | 退出证据 |
 | :--- | :--- | :--- | :--- |
-| M0 | 产品定稿与 P0 行为批准 | `VERIFIED` | PRD 1.0；产品负责人于 2026-08-26 批准 M0 范围 |
-| M1 | 生命周期、状态机、事务与崩溃恢复设计 | `VERIFIED` | [`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md) 1.0；用户于 2026-08-26 批准 M1 及两项内部表示 |
-| M2 | MySQL 8.4 Schema、Migration 与初始化基线 | `IN_PROGRESS` | [`SCHEMA.md`](SCHEMA.md) 0.3 草案；参考相邻项目收敛为 18 表，仅为设计证据，尚无 DDL、Migration 或隔离 MySQL 测试 |
+| M0 | 产品定稿与 P0 行为批准 | `VERIFIED` | [`PRD.md`](PRD.md) 1.2；用户于 2026-08-26 确认统一 Principal/RBAC 身份修订 |
+| M1 | 生命周期、状态机、事务与崩溃恢复设计 | `VERIFIED` | [`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md) 1.1；统一 Principal 所有权术语已同步，不改变已批准状态机 |
+| M2 | MySQL 8.4 Schema、Migration 与初始化基线 | `IN_PROGRESS` | [`SCHEMA.md`](SCHEMA.md) 0.4 草案；统一 Principal/RBAC 后收敛为 17 表，仅为设计证据，尚无 DDL、Migration 或隔离 MySQL 测试 |
 | M3 | 核心服务与单目标 HM-SMR 后端 | `NOT_STARTED` | — |
 | M4 | Web UI 与管理面 | `NOT_STARTED` | — |
 | M5 | HTTP 文件能力与端到端契约 | `NOT_STARTED` | — |
@@ -88,11 +88,11 @@ PRD 来源：[第 8.2 节](PRD.md#82-身份权限与会话)
 
 | 需求 ID | 计划里程碑 | 实现状态 | 验证证据 |
 | :--- | :--- | :--- | :--- |
-| `ZV-FR-ID-001` | M3/M4 | `NOT_STARTED` | — |
-| `ZV-FR-ID-002` | M3/M4 | `NOT_STARTED` | — |
-| `ZV-FR-ID-003` | M3/M4 | `NOT_STARTED` | — |
-| `ZV-FR-ID-004` | M2/M3 | `IN_PROGRESS` | [`SCHEMA.md` §5](SCHEMA.md#5-身份授权与会话) |
-| `ZV-FR-ID-005` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §5.1](SCHEMA.md#51-admin-身份域) |
+| `ZV-FR-ID-001` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §5](SCHEMA.md#5-principalrbac-与会话) |
+| `ZV-FR-ID-002` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §5](SCHEMA.md#5-principalrbac-与会话) |
+| `ZV-FR-ID-003` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §5.1](SCHEMA.md#51-principals)、[`SCHEMA.md` §5.3](SCHEMA.md#53-role_permissions) |
+| `ZV-FR-ID-004` | M2/M3 | `IN_PROGRESS` | [`SCHEMA.md` §5](SCHEMA.md#5-principalrbac-与会话) |
+| `ZV-FR-ID-005` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §5.5](SCHEMA.md#55-sessions) |
 | `ZV-FR-ID-007` | M3/M4/M5 | `NOT_STARTED` | — |
 | `ZV-FR-ID-008` | M3/M4/M5 | `NOT_STARTED` | — |
 | `ZV-FR-ID-009` | M3/M4/M5 | `NOT_STARTED` | — |
