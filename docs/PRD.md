@@ -543,9 +543,9 @@ generation，但任意时刻只有一个权威当前 Placement，这不构成冗
 
 | 编号 | 需求 | 优先级 |
 | :--- | :--- | :---: |
-| `ZV-FR-DELETE-001` | 用户删除只把 Entry 标记为 DELETED，并原子更新逻辑用量。 | P0 |
+| `ZV-FR-DELETE-001` | 用户删除文件或空目录时只把对应 Entry 标记为 DELETED；删除文件时在同一事务更新逻辑用量。 | P0 |
 | `ZV-FR-DELETE-002` | Content 仍被任一 ACTIVE Entry 引用时不得进入物理回收。 | P0 |
-| `ZV-FR-DELETE-003` | 按当前推荐，普通请求只删除空目录；递归逻辑删除先返回影响预览，再经明确确认创建异步 Job。 | P0（待 `ZV-D-012`） |
+| `ZV-FR-DELETE-003` | 普通 DELETE 只删除文件或空目录。删除非空目录时先返回文件数和逻辑大小预览；明确确认后，在同一数据库事务中把目录根 Entry 标记为 DELETED 并创建递归删除 Job。事务提交后整棵子树立即不可见；Job 以目录 Entry ID 为稳定目标，分批把后代 Entry 标记为 DELETED、结算逻辑用量和 Content 引用，并可在失败或重启后幂等续跑。 | P0 |
 | `ZV-FR-GC-001` | 最后一个引用消失后，Content 转为 DELETED，LIVE Placement 转为 GARBAGE，随后由后台 GC 回收。 | P0 |
 | `ZV-FR-GC-002` | HM-SMR GC 按 Zone 评估碎片，只搬迁满足策略的受害 Zone 内容，并在切换前后校验内容。 | P0 |
 | `ZV-FR-GC-003` | Dry-run 使用与正式 GC 相同的候选规则，但不得修改 Entry、Content、Placement、Extent 或设备。 | P0 |
@@ -560,7 +560,7 @@ generation，但任意时刻只有一个权威当前 Placement，这不构成冗
 | `ZV-FR-REC-001` | 启动或人工触发恢复时识别超时 PLANNED/WRITING Placement，并依据持久化 Extent 计划决定继续、失败、隔离或回收。 | P0 |
 | `ZV-FR-REC-002` | 恢复不得把未知物理区域直接重新分配；无法证明安全时必须进入 Quarantine。 | P0 |
 | `ZV-FR-REC-003` | 恢复只接管 writer Lease 已过期的写入；活动 writer 不得被抢占。回读散列匹配后按引用状态发布或退休，不匹配则失败并隔离已知 Zone。 | P0 |
-| `ZV-FR-JOB-001` | 恢复、校验、回收、Scrub、Drain、Usage 重建和元数据 Reconcile 统一为可租约后台 Job；P0 至少实现恢复和 Zone 回收。 | P0 |
+| `ZV-FR-JOB-001` | 递归目录删除、恢复、校验、回收、Scrub、Drain、Usage 重建和元数据 Reconcile 统一为可租约后台 Job；P0 至少实现递归目录删除、恢复和 Zone 回收。 | P0 |
 | `ZV-FR-JOB-002` | Job 支持 PENDING、RUNNING、SUCCEEDED、FAILED 和 CANCELLED，记录尝试次数、进度和脱敏错误；失败任务只有满足状态与 Fence 条件时才可重开。 | P0 |
 | `ZV-FR-LEASE-001` | 写入调度、GC、设备维护、Schema 维护和作业调度使用独立 lease key。 | P0 |
 | `ZV-FR-LEASE-002` | 每次重新取得 Lease 都递增 Fence Token；后端执行破坏性动作前必须验证最新 Token。 | P0 |
@@ -770,6 +770,26 @@ Content，所有用户仍按各自 Entry 的完整逻辑大小计入配额。
 新内容提交失败时，旧 Entry 和旧内容必须保持不变。
 
 ### 9.8 删除与 GC
+
+文件或空目录的删除直接在数据库事务中完成。删除非空目录时，服务端先返回影响预览；用户明确确认
+后使用一个数据库事务完成以下提交：
+
+```text
+目录根 Entry.ACTIVE
+  ↓ 同一事务
+目录根 Entry.DELETED + 递归删除 Job.PENDING
+  ↓ 事务提交
+整棵子树立即不可见
+  ↓ 后台 Job 按目录 Entry ID 分批执行
+后代 Entry.DELETED + 逻辑用量结算 + Content 引用释放
+```
+
+根 Entry 软删除和 Job 入库必须同时成功或同时回滚。Job 不得按可复用的逻辑路径定位子树；用户在
+原路径新建的 Entry 不属于旧删除任务。Job 失败或服务重启时，子树保持不可见，任务从持久进度
+幂等续跑。逻辑配额随 Job 的已提交批次保守释放，Content 只有在其 ACTIVE 引用实际清零后才能进入
+GC。
+
+单个文件 Entry 或递归 Job 中的文件后代遵循以下 Content 回收流程：
 
 ```text
 Entry.ACTIVE
@@ -1003,6 +1023,9 @@ QUARANTINED 和 DRAINING 不能只依赖颜色表达。
     表示为冗余，唯一物理副本损坏时返回稳定不可用状态而不宣称能够自动修复。
 25. 空库首次启动只允许从本机使用固定 `admin` 和固定初始密码 `admininit` 进入受限引导；设置不同的新密码前
     readiness 保持失败且其他 Admin 操作被拒绝。改密后初始密码失效，全部引导会话被撤销。
+26. 非空目录递归删除在同一事务中软删除目录根 Entry 并创建 Job；任一步失败都不产生半提交。提交后
+    子树立即不可见，任务在失败或重启后可按稳定 Entry ID 幂等续跑，且不会删除原路径上后来新建的
+    Entry；逻辑用量和 Content 引用最终与全部已删除后代一致。
 
 ### 14.2 P1 产品验收
 
@@ -1081,24 +1104,12 @@ go build -buildvcs=false -o /tmp/zonevault-dev-build .
 | 固定 Admin 初始密码被抢先使用 | 未完成引导的实例可能被已知凭据接管 | 默认仅监听本机；初始凭据只进入受限改密流程，改密前 readiness 失败且拒绝其他 Admin 操作，部署文档要求对外暴露前完成改密 |
 | 真实硬件测试误伤现有数据 | 不可恢复的数据损失 | 默认只读、隔离夹具、逐命令审批和恢复方案 |
 
-## 18. 待批准的产品决策
+## 18. 待批准的内部决策
 
-本节只保留尚未确定的产品行为和内部表示。决定一项后必须把结果直接合并到前文需求、流程和验收
+本节只保留尚未确定的内部表示。决定一项后必须把结果直接合并到前文需求、流程和验收
 标准，并从本节移除，避免同时维护决策历史清单和产品正文。
 
-### 18.1 M0 待批准的产品行为
-
-#### `ZV-D-012` 目录删除语义
-
-- **通俗问题**：删除一个非空目录时，是立即递归删除全部内容，还是要求先确认影响。
-- **推荐方案**：普通 DELETE 默认只删除空目录；递归删除先预览文件数和逻辑大小，再以明确确认的
-  异步 Job 执行。
-- **批准后的体验**：误点删除不会立刻清空大目录；有意递归删除时可以先看到影响和后续进度。
-- **代价与替代方案**：安全流程多一步且不是即时完成；无条件递归删除操作更快，却更容易造成大
-  范围误删，也难以在 HTTP 超时后判断结果。
-- **阻塞范围**：文件 API、Web UI、Job、用量更新和审计。
-
-### 18.2 M1/M2 决定的内部表示
+### 18.1 M1/M2 决定的内部表示
 
 以下两项不改变已经描述的用户目标，可以在生命周期和 Schema 评审中用测试数据选择；评审结果
 仍需记录并批准，但不要求产品负责人先判断数据库实现细节。
@@ -1122,11 +1133,10 @@ Web UI 工程选型固定为 React + TypeScript，后端固定为 Go。技术选
 
 1. 产品负责人先确认第 1、4、7、9 和 12 节描述的产品、角色、首版闭环、用户流程和页面范围
    符合预期；不先评审数据库表。
-2. 批准第 18.1 节仍待定的 `ZV-D-012`，或记录替代决定及理由。
-3. 把批准后的 P0 行为整理为 `docs/REQUIREMENTS.md`，建立需求状态和验收追踪基线。
-4. 进入 M1，定稿 Entry、Content、Placement、StorageTarget 和 HMSMR Extent，并编写完整写入、
+2. 把批准后的 P0 行为整理为 `docs/REQUIREMENTS.md`，建立需求状态和验收追踪基线。
+3. 进入 M1，定稿 Entry、Content、Placement、StorageTarget 和 HMSMR Extent，并编写完整写入、
    覆盖、删除、Placement 搬迁、GC 和崩溃恢复事务说明。
-5. 在 M1 行为稳定后评审 `ZV-D-006` 和 `ZV-D-008`，再进入 M2 生成 MySQL 8.4 Schema、
+4. 在 M1 行为稳定后评审 `ZV-D-006` 和 `ZV-D-008`，再进入 M2 生成 MySQL 8.4 Schema、
    Schema history、约束、索引、初始数据和空库初始化规格。
-6. 定义 `/api/v1/files/**` 与 `/api/v1/admin/**` 契约，并生成 React TypeScript 客户端类型。
-7. 建立 Go 后端和 React Web UI 项目骨架，再按 P0 里程碑实现。
+5. 定义 `/api/v1/files/**` 与 `/api/v1/admin/**` 契约，并生成 React TypeScript 客户端类型。
+6. 建立 Go 后端和 React Web UI 项目骨架，再按 P0 里程碑实现。
