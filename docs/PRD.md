@@ -1,8 +1,8 @@
 # ZoneVault 产品需求文档（PRD）
 
-版本：1.0-draft
+版本：1.0
 
-状态：草案，待产品与架构评审
+状态：M0 产品范围已批准，M1/M2 内部设计待评审
 
 最后更新：2026-08-26
 
@@ -1131,12 +1131,10 @@ Web UI 工程选型固定为 React + TypeScript，后端固定为 Go。技术选
 
 ## 20. 下一步
 
-1. 产品负责人先确认第 1、4、7、9 和 12 节描述的产品、角色、首版闭环、用户流程和页面范围
-   符合预期；不先评审数据库表。
-2. 把批准后的 P0 行为整理为 `docs/REQUIREMENTS.md`，建立需求状态和验收追踪基线。
-3. 进入 M1，定稿 Entry、Content、Placement、StorageTarget 和 HMSMR Extent，并编写完整写入、
+1. 以 `docs/REQUIREMENTS.md` 维护 P0 需求状态、实现提交和验证证据，不以 M0 批准代替实现验收。
+2. 进入 M1，定稿 Entry、Content、Placement、StorageTarget 和 HMSMR Extent，并编写完整写入、
    覆盖、删除、Placement 搬迁、GC 和崩溃恢复事务说明。
-4. 在 M1 行为稳定后评审 `ZV-D-006` 和 `ZV-D-008`，再进入 M2 生成 MySQL 8.4 Schema、
+3. 在 M1 行为稳定后评审 `ZV-D-006` 和 `ZV-D-008`，再进入 M2 生成 MySQL 8.4 Schema、
    Schema history、约束、索引、初始数据和空库初始化规格。
-5. 定义 `/api/v1/files/**` 与 `/api/v1/admin/**` 契约，并生成 React TypeScript 客户端类型。
-6. 建立 Go 后端和 React Web UI 项目骨架，再按 P0 里程碑实现。
+4. 定义 `/api/v1/files/**` 与 `/api/v1/admin/**` 契约，并生成 React TypeScript 客户端类型。
+5. 建立 Go 后端和 React Web UI 项目骨架，再按 P0 里程碑实现。
