@@ -1,8 +1,8 @@
 # ZoneVault 可实现需求与追踪基线
 
-版本：1.0
+版本：1.1
 
-状态：M0 已批准，M1 设计进行中
+状态：M0、M1 已批准，M2 尚未开始
 
 批准日期：2026-08-26
 
@@ -17,7 +17,7 @@
 - PRD 第 8 节的 114 项 P0 功能需求。
 - PRD 第 11 节的 16 项首版非功能需求。
 - PRD 第 14.1 节的 26 条 P0 产品验收标准。
-- M0 批准状态、后续里程碑和仍待 M1/M2 评审的内部决策。
+- M0/M1 批准状态、后续里程碑和已批准的内部表示。
 
 PRD 已批准的 P1/P2 范围边界不纳入本文件的 P0 实现完成度；真实硬件验收结果、Schema 字段、
 HTTP 字段和工程包结构也不会因 M0 批准而自动确定。任何新增或改变用户可见行为的需求，必须先
@@ -56,7 +56,7 @@ M1 关联需求已进入设计阶段，证据指向 [`LIFECYCLE_DESIGN.md`](LIFE
 | 里程碑 | 范围 | 状态 | 退出证据 |
 | :--- | :--- | :--- | :--- |
 | M0 | 产品定稿与 P0 行为批准 | `VERIFIED` | PRD 1.0；产品负责人于 2026-08-26 批准 M0 范围 |
-| M1 | 生命周期、状态机、事务与崩溃恢复设计 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md) 0.1 评审草案；内部决策待批准 |
+| M1 | 生命周期、状态机、事务与崩溃恢复设计 | `VERIFIED` | [`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md) 1.0；用户于 2026-08-26 批准 M1 及两项内部表示 |
 | M2 | MySQL 8.4 Schema、Migration 与初始化基线 | `NOT_STARTED` | — |
 | M3 | 核心服务与单目标 HM-SMR 后端 | `NOT_STARTED` | — |
 | M4 | Web UI 与管理面 | `NOT_STARTED` | — |
@@ -360,12 +360,12 @@ PRD 来源：[第 11 节](PRD.md#11-非功能需求)。这些需求全部属于�
 
 ### 7.2 M1/M2 内部决策
 
-下列决策不改变已批准的产品行为，但必须在进入相关 Schema 实现前完成评审并记录结论：
+下列内部表示不改变已批准的产品行为，已完成评审；M2 仍须验证对应 DDL、性能和故障路径：
 
-| 决策 ID | 决策点 | 当前状态 | 阻塞里程碑 |
+| 决策 ID | 决策点 | 当前状态 | 批准证据与 M2 验证入口 |
 | :--- | :--- | :--- | :--- |
-| `ZV-D-006` | 是否持久化 Zone 状态缓存 | `IN_PROGRESS` | M2；[`LIFECYCLE_DESIGN.md` §10.1](LIFECYCLE_DESIGN.md#101-zv-d-006zone-状态缓存) 提案待批准 |
-| `ZV-D-008` | 当前 Placement generation 的数据库表示 | `IN_PROGRESS` | M2；[`LIFECYCLE_DESIGN.md` §10.2](LIFECYCLE_DESIGN.md#102-zv-d-008当前-placement-generation-表示) 提案待批准 |
+| `ZV-D-006` | 是否持久化 Zone 状态缓存 | `VERIFIED` | 批准持久化非权威 Zone observation；[`PRD.md` §10.6](PRD.md#106-zone-observation)；[`LIFECYCLE_DESIGN.md` §10.1](LIFECYCLE_DESIGN.md#101-zv-d-006zone-状态缓存) |
+| `ZV-D-008` | 当前 Placement generation 的数据库表示 | `VERIFIED` | 批准 `ContentObject.active_placement_id`；[`PRD.md` `ZV-FR-PLACE-003`](PRD.md#88-placement-与-hm-smr-extent)；[`LIFECYCLE_DESIGN.md` §10.2](LIFECYCLE_DESIGN.md#102-zv-d-008当前-placement-generation-表示) |
 
 ## 8. 变更与完成规则
 

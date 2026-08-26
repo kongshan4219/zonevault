@@ -1,8 +1,8 @@
 # ZoneVault 产品需求文档（PRD）
 
-版本：1.0
+版本：1.1
 
-状态：M0 产品范围已批准，M1/M2 内部设计待评审
+状态：M0 产品范围与 M1 生命周期设计已批准，M2 Schema 待设计
 
 最后更新：2026-08-26
 
@@ -524,7 +524,7 @@ generation，但任意时刻只有一个权威当前 Placement，这不构成冗
 | `ZV-FR-DEV-001` | 支持只读扫描、注册、注销、几何信息、Zone 信息、挂载检查和 SMART 降级展示。 | P0 |
 | `ZV-FR-DEV-002` | 初始化必须精确匹配确认路径，并清楚展示会卸载、Reset、擦除签名和重建 zonefs 的影响。 | P0 |
 | `ZV-FR-DEV-003` | 同一设备的读取取得共享租约，写入、初始化、Reset 和物理回收取得排他租约；进程内协调与跨进程文件锁共同防止危险交错。 | P0 |
-| `ZV-FR-DEV-004` | 可写容量从实时 zonefs 写指针保守计算，排除保留、隔离、非零受保护 Zone 和无法对齐利用的尾部，不以登记总容量代替。 | P0 |
+| `ZV-FR-DEV-004` | 可写容量从实时 zonefs 写指针保守计算，排除保留、隔离、非零受保护 Zone 和无法对齐利用的尾部，不以登记总容量代替。系统持久化带观察时间和设备几何代次的非权威 Zone observation 供展示、诊断和漂移检测；分配与 Reset 前必须重新读取真实设备，缓存缺失或过期时不得推断可写。 | P0 |
 
 ### 8.8 Placement 与 HM-SMR Extent
 
@@ -532,7 +532,7 @@ generation，但任意时刻只有一个权威当前 Placement，这不构成冗
 | :--- | :--- | :---: |
 | `ZV-FR-PLACE-001` | Placement 至少支持 PLANNED、WRITING、LIVE、FAILED、GARBAGE 和 RECLAIMED 状态。 | P0 |
 | `ZV-FR-PLACE-002` | 每个 Placement 记录 generation、`replica_no`、target、物理大小、写入所有权和租约时间；P0 只允许 `replica_no=0`，每个 Content 只有一个权威当前 Placement。新旧 generation 可在安全搬迁事务中短暂共存，但不得对外表示为冗余副本。 | P0 |
-| `ZV-FR-PLACE-003` | 当前有效 generation 的切换必须原子完成；数据库使用 active pointer、current flag 或其他表示由 Schema 设计决定。 | P0 |
+| `ZV-FR-PLACE-003` | 当前有效 generation 使用 ContentObject 上可空的 `active_placement_id` 指针表示，Placement 不保存可独立修改的 `is_current` 标志。切换必须在锁定 ContentObject 后原子替换指针；读取不得以最大 generation 或其他推测逻辑替代权威指针。 | P0 |
 | `ZV-FR-HMSMR-001` | HM-SMR Extent 记录有序的 Zone 类型、Zone 编号、offset、物理长度和逻辑长度。 | P0 |
 | `ZV-FR-HMSMR-002` | Extent 计划必须在写盘前持久化；未完成写入占用的区域不得重新分配。 | P0 |
 | `ZV-FR-HMSMR-003` | 暂时不可分配的 Zone 进入 Quarantine，保留每次事故历史，并支持 QUARANTINED、RESETTING、RESOLVED。 | P0 |
@@ -820,7 +820,7 @@ Content.RECLAIMED
 新 Placement 回读校验
   ↓
 新 Placement.LIVE
-  ↓ 原子切换当前 generation
+  ↓ 原子切换 ContentObject.active_placement_id
 旧 Placement.GARBAGE
   ↓
 后端安全回收
@@ -890,6 +890,12 @@ QUARANTINED → RESETTING → RESOLVED
 ```
 
 同一 Zone 可以多次进入 Quarantine，每次事故都保留独立历史。
+
+### 10.6 Zone Observation
+
+系统持久化带观察时间、稳定 Target 身份和设备几何代次的非权威 Zone observation，用于管理展示、
+恢复诊断和漂移检测。observation 与 Extent 分配账本、Quarantine 和实时设备状态相互独立：过期或
+缺失的 observation 不能授权分配、写入或 Reset；所有此类动作仍以持锁后的真实设备核验为准。
 
 ## 11. 非功能需求
 
@@ -1106,21 +1112,8 @@ go build -buildvcs=false -o /tmp/zonevault-dev-build .
 
 ## 18. 待批准的内部决策
 
-本节只保留尚未确定的内部表示。决定一项后必须把结果直接合并到前文需求、流程和验收
-标准，并从本节移除，避免同时维护决策历史清单和产品正文。
-
-### 18.1 M1/M2 决定的内部表示
-
-以下两项不改变已经描述的用户目标，可以在生命周期和 Schema 评审中用测试数据选择；评审结果
-仍需记录并批准，但不要求产品负责人先判断数据库实现细节。
-
-| 编号 | 内部问题 | 必须保持的产品行为 | 推荐评审方法 |
-| :--- | :--- | :--- | :--- |
-| `ZV-D-006` | 是否持久化 Zone 状态缓存 | 管理员看到的容量和 Zone 状态必须可解释，分配前必须以真实介质核验为准 | 用设备 Zone 数、扫描耗时、漂移风险和数据库写放大测试决定 |
-| `ZV-D-008` | 当前 Placement generation 如何表示 | 任意时刻只能有一个权威当前副本；切换失败不能丢失旧可读副本 | 比较 active pointer、current flag 等方案的约束和故障注入结果 |
-
-Web UI 工程选型固定为 React + TypeScript，后端固定为 Go。技术选型不代替页面、API、权限和
-错误状态的产品验收。
+当前没有待批准的内部表示。已批准结论已经合并到对应需求、流程和状态模型，不在此保留第二份
+决策清单。
 
 ## 19. 需求追踪与变更管理
 
@@ -1132,9 +1125,8 @@ Web UI 工程选型固定为 React + TypeScript，后端固定为 Go。技术选
 ## 20. 下一步
 
 1. 以 `docs/REQUIREMENTS.md` 维护 P0 需求状态、实现提交和验证证据，不以 M0 批准代替实现验收。
-2. 进入 M1，定稿 Entry、Content、Placement、StorageTarget 和 HMSMR Extent，并编写完整写入、
-   覆盖、删除、Placement 搬迁、GC 和崩溃恢复事务说明。
-3. 在 M1 行为稳定后评审 `ZV-D-006` 和 `ZV-D-008`，再进入 M2 生成 MySQL 8.4 Schema、
-   Schema history、约束、索引、初始数据和空库初始化规格。
+2. 以已批准的 [`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md) 作为 M2 的生命周期、事务和恢复输入。
+3. 进入 M2，按已批准的非权威 Zone observation 和 ContentObject active Placement pointer 生成
+   MySQL 8.4 Schema、Schema history、约束、索引、初始数据和空库初始化规格。
 4. 定义 `/api/v1/files/**` 与 `/api/v1/admin/**` 契约，并生成 React TypeScript 客户端类型。
 5. 建立 Go 后端和 React Web UI 项目骨架，再按 P0 里程碑实现。
