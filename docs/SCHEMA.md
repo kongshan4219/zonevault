@@ -1,11 +1,11 @@
 # ZoneVault M2 MySQL 8.4 Schema 设计
 
-版本：0.4
+版本：0.5
 
 状态：草案，待批准后实现
 
-基线：[`PRD.md`](PRD.md) 1.2、[`REQUIREMENTS.md`](REQUIREMENTS.md) 1.5、
-[`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md) 1.1
+基线：[`PRD.md`](PRD.md) 1.3、[`REQUIREMENTS.md`](REQUIREMENTS.md) 1.6、
+[`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md) 1.2
 
 ## 1. 文档目的与边界
 
@@ -24,7 +24,7 @@
 | 设计范围 | 主要需求 ID |
 | :--- | :--- |
 | Schema 生命周期与启动门禁 | `ZV-FR-CONFIG-002`、`ZV-FR-OPS-001`、`002`、`ZV-FR-SCHEMA-001` 至 `004` |
-| Principal、RBAC、凭据与会话 | `ZV-FR-ID-001` 至 `005`、`007` 至 `010`、`ZV-FR-ADMIN-001`、`002`、`005`、`006` |
+| User、RBAC、凭据与会话 | `ZV-FR-ID-001` 至 `005`、`007` 至 `010`、`ZV-FR-ADMIN-001`、`002`、`005`、`006` |
 | 文件树、内容、上传和配额 | `ZV-FR-ENTRY-001`、`002`、`004` 至 `006`、`008`、`011`、`012`；`ZV-FR-CONTENT-001`、`002`；`ZV-FR-UPLOAD-002`、`004`、`006`；`ZV-FR-QUOTA-001` 至 `003` |
 | Target、Placement、Extent 与 Zone | `ZV-FR-TARGET-001`、`003`、`007`；`ZV-FR-PLACE-001` 至 `003`；`ZV-FR-HMSMR-001` 至 `003` |
 | 删除、恢复、Job、Lease 与 Fence | `ZV-FR-DELETE-001` 至 `003`、`ZV-FR-GC-001`、`004`、`005`、`ZV-FR-REC-001`、`003`、`ZV-FR-JOB-001`、`002`、`ZV-FR-LEASE-001`、`002` |
@@ -40,14 +40,14 @@ S3 Access Key 或多后端需求，因此不引入对应表；已批准的持久
 | 0.2 设计 | 0.3 处理 | 原因 |
 | :--- | :--- | :--- |
 | `schema_metadata`、`schema_history`、`schema_migration_attempts` | 合并为 `schema_migrations` | 一张尝试/成功记录表即可表达 marker、版本、manifest、journal 和失败状态。 |
-| `system_state` | 删除 | 首次引导由固定 Principal `admin` 的 `must_change_password` 表达；全局串行化改用命名 Lease。 |
+| `system_state` | 删除 | 首次引导由固定 User `admin` 的 `must_change_password` 表达；全局串行化改用命名 Lease。 |
 | `admin_permissions` | 删除 | 权限目录是随二进制发布的固定 manifest；数据库只保存角色到 permission code 的绑定。 |
 | `admin_session_tokens` | 合入 `sessions` | 每个管理 Session 只保留当前 access/refresh 哈希和 refresh generation。 |
 | `storage_target_observations` | 合入 `storage_targets` | P0 只有 HM-SMR/zonefs 后端，只需保存最新非权威观察，不保留独立 Target 观察历史。 |
 | `job_attempts`、`recursive_delete_jobs` | 合入 `jobs` | P0 只需当前尝试、租约、进度与类型化递归删除游标；尝试结果另有统一审计。 |
-| `authentication_throttles` | 删除 | 账号锁定字段合入 `principals`；来源限速是单实例内有界短期运行状态，不成为业务元数据。 |
-| `admin_principals`、`file_users` | 合并为 `principals` | 用户名、密码和账号状态统一；管理/文件能力全部由 RBAC 授予，配额保留为 Principal 属性。 |
-| `admin_roles`、`admin_role_permissions`、`admin_role_bindings`、`admin_sessions` | 泛化为 `roles`、`role_permissions`、`principal_role_bindings`、`sessions` | 去掉 Admin 专属命名，同一 Principal 可同时拥有管理和文件角色。 |
+| `authentication_throttles` | 删除 | 账号锁定字段合入 `users`；来源限速是单实例内有界短期运行状态，不成为业务元数据。 |
+| `admin_principals`、`file_users` | 合并为 `users` | 用户名、密码和账号状态统一；管理/文件能力全部由 RBAC 授予，配额保留为 User 属性。 |
+| `admin_roles`、`admin_role_permissions`、`admin_role_bindings`、`admin_sessions` | 泛化为 `roles`、`role_permissions`、`user_role_bindings`、`sessions` | 去掉 Admin 专属命名，同一 User 可同时拥有管理和文件角色。 |
 | 表总数 | **27 → 17** | 不削弱 Entry/Content/Placement、持久写入意图、Zone 安全账本或审计边界。 |
 
 ## 2. Schema 总体规则
@@ -78,7 +78,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；已批准的持久
 | :--- | :--- |
 | DDL | 单行状态形状、非负数、对齐、稳定唯一键、外键、P0 `replica_no=0`、同 Zone 单一未解决 Quarantine。 |
 | Repository 短事务 | 父目录当时为 ACTIVE 目录、根保护、无环、版本 CAS、Content 当前指针、用量守恒、Extent 连续且不重叠。 |
-| 启动/Reconcile | 每 Principal 恰有一个根、引用和用量汇总、当前 Placement、设备观察漂移、权限 manifest 完整。 |
+| 启动/Reconcile | 每 User 恰有一个根、引用和用量汇总、当前 Placement、设备观察漂移、权限 manifest 完整。 |
 
 数据库触发器不承载业务状态机。不能由单行 DDL 表达的约束由明确锁顺序的 Repository 事务实现，
 并有并发、回滚与故障注入测试。
@@ -99,12 +99,12 @@ S3 Access Key 或多后端需求，因此不引入对应表；已批准的持久
 | 序号 | 表名 | 领域 | 权威级别 | 备份策略 | 主要职责 |
 | :---: | :--- | :--- | :--- | :--- | :--- |
 | 1 | `schema_migrations` | Schema | Marker、journal 与成功历史 | Header only | 数据库身份、Migration 尝试、版本和 manifest。 |
-| 2 | `principals` | 身份与配额 | 权威 | 导出 | 统一用户名、凭据、账号状态、文件树用量和配额。 |
+| 2 | `users` | 身份与配额 | 权威 | 导出 | 统一用户名、凭据、账号状态、文件树用量和配额。 |
 | 3 | `roles` | RBAC | 权威/固定目录 | 内置 Header；自定义导出 | 通用管理与文件角色。 |
 | 4 | `role_permissions` | RBAC | 权威/固定绑定 | 内置 Header；自定义导出 | 角色到固定 permission code 的绑定。 |
-| 5 | `principal_role_bindings` | RBAC | 权威 | 导出 | Principal 与角色多对多绑定。 |
-| 6 | `sessions` | 管理会话 | 敏感运行状态 | 排除 | Principal 管理 Session、token 哈希和 refresh 轮换。 |
-| 7 | `entries` | 文件树 | 权威 | 导出 | Principal 私有树节点、名称和 Content 引用。 |
+| 5 | `user_role_bindings` | RBAC | 权威 | 导出 | User 与角色多对多绑定。 |
+| 6 | `sessions` | 管理会话 | 敏感运行状态 | 排除 | User 管理 Session、token 哈希和 refresh 轮换。 |
+| 7 | `entries` | 文件树 | 权威 | 导出 | User 私有树节点、名称和 Content 引用。 |
 | 8 | `content_objects` | 内容 | 权威 | 导出 | 不可变内容身份、状态和当前 Placement 指针。 |
 | 9 | `upload_sessions` | 上传 | 持久协调状态 | 导出 | 上传、Spool、配额预占和提交责任。 |
 | 10 | `storage_targets` | 存储 | 稳定身份权威 + 最新观察 | 导出权威列 | HM-SMR Target 生命周期、几何和最新核验。 |
@@ -157,13 +157,13 @@ S3 Access Key 或多后端需求，因此不引入对应表；已批准的持久
 | READY | 不持久化可漂移的 READY 标志；每次启动以成功版本、manifest、初始数据和运行 Lease 共同裁决。 |
 | 禁止内容 | 不记录 SQL 正文、DSN、数据库密码或堆栈。 |
 
-## 5. Principal、RBAC 与会话
+## 5. User、RBAC 与会话
 
-### 5.1 `principals`
+### 5.1 `users`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
-| `id` | `BINARY(16)` | `NOT NULL` | PK | 统一 Principal ID。 |
+| `id` | `BINARY(16)` | `NOT NULL` | PK | 统一 User ID。 |
 | `username` | `VARCHAR(64)` | `NOT NULL` | — | 原始用户名。 |
 | `normalized_username` | `VARCHAR(64)` ASCII | `NOT NULL` | UNIQUE | 全局规范用户名。 |
 | `password_hash` | `VARBINARY(255)` | `NOT NULL` | — | PHC 编码哈希。 |
@@ -186,7 +186,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；已批准的持久
 | 表级规则 | 定义 |
 | :--- | :--- |
 | 统一身份 | Admin 与文件用户不再有类型列或独立用户名空间；能力只来自有效角色的 permission code。 |
-| 私有文件树 | 每个 Principal 与持久根 Entry 同事务创建；没有文件权限或 `quota_bytes=0` 时仍可保留空树。 |
+| 私有文件树 | 每个 User 与持久根 Entry 同事务创建；没有文件权限或 `quota_bytes=0` 时仍可保留空树。 |
 | 配额预占 | 条件更新验证 `requested <= quota - logical_used - reserved`，避免超卖和无符号溢出。 |
 | 首次引导 | 固定 `admin` 的 `must_change_password=true` 时只允许本机改密；readiness 失败。 |
 | 来源限速 | 账号锁定持久化在本行；来源 key 使用进程内有界 TTL limiter，不存在账号走相同路径和通用响应。 |
@@ -220,28 +220,28 @@ S3 Access Key 或多后端需求，因此不引入对应表；已批准的持久
 | 文件权限 | `file.read`、`file.write`、`file.delete` 等 code 与管理 code 处于同一目录，但不会互相隐式包含。 |
 | 内置角色 | `SUPER_ADMIN`、`OPERATOR`、`AUDITOR`、`FILE_OWNER` 的绑定由 manifest 固定；自定义角色只可绑定已知 code。 |
 
-### 5.4 `principal_role_bindings`
+### 5.4 `user_role_bindings`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
-| `principal_id` | `BINARY(16)` | `NOT NULL` | PK(1)；FK → `principals.id` | Principal。 |
+| `user_id` | `BINARY(16)` | `NOT NULL` | PK(1)；FK → `users.id` | User。 |
 | `role_id` | `BINARY(16)` | `NOT NULL` | PK(2)；FK → `roles.id` | 角色。 |
-| `created_by_principal_id` | `BINARY(16)` | `NULL` | FK → `principals.id` | 创建者；初始化时为空。 |
+| `created_by_user_id` | `BINARY(16)` | `NULL` | FK → `users.id` | 创建者；初始化时为空。 |
 | `created_at` | `DATETIME(6)` | `NOT NULL` | — | 绑定时间。 |
 
 | 表级规则 | 定义 |
 | :--- | :--- |
-| 授权 | 有效权限是 ACTIVE Principal 所绑定 ACTIVE Role 的 permission code 并集。 |
-| 防提权 | 操作者不得授予自己不具备的权限或 `SUPER_ADMIN`；锁定 Principal、Role 和绑定后执行。 |
-| 最后 Super Admin | 不得停用、解绑或删除最后一个具备有效 `SUPER_ADMIN` 的 ACTIVE Principal。 |
-| 立即生效 | 角色或绑定变化递增受影响 Principal 的 `auth_version`；每次请求仍从数据库/有版本缓存解析实时权限。 |
+| 授权 | 有效权限是 ACTIVE User 所绑定 ACTIVE Role 的 permission code 并集。 |
+| 防提权 | 操作者不得授予自己不具备的权限或 `SUPER_ADMIN`；锁定 User、Role 和绑定后执行。 |
+| 最后 Super Admin | 不得停用、解绑或删除最后一个具备有效 `SUPER_ADMIN` 的 ACTIVE User。 |
+| 立即生效 | 角色或绑定变化递增受影响 User 的 `auth_version`；每次请求仍从数据库/有版本缓存解析实时权限。 |
 
 ### 5.5 `sessions`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
 | `id` | `BINARY(16)` | `NOT NULL` | PK | 管理 Session ID。 |
-| `principal_id` | `BINARY(16)` | `NOT NULL` | FK → `principals.id`；INDEX | 所属 Principal。 |
+| `user_id` | `BINARY(16)` | `NOT NULL` | FK → `users.id`；INDEX | 所属 User。 |
 | `auth_version` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)` | 创建时安全版本。 |
 | `access_token_hash` | `BINARY(32)` | `NOT NULL` | UNIQUE | 当前 access token 摘要。 |
 | `refresh_token_hash` | `BINARY(32)` | `NOT NULL` | UNIQUE | 当前 refresh token 摘要。 |
@@ -258,9 +258,9 @@ S3 Access Key 或多后端需求，因此不引入对应表；已批准的持久
 
 | 会话事务 | 定义 |
 | :--- | :--- |
-| 创建门禁 | 只有具备固定管理登录 permission code 的 Principal 才能创建 Session；文件 Basic 认证不创建 Session。 |
+| 创建门禁 | 只有具备固定管理登录 permission code 的 User 才能创建 Session；文件 Basic 认证不创建 Session。 |
 | Refresh 轮换 | 锁定 Session，验证当前 hash、权限、账号状态、未撤销、未过期和 auth_version，一次更新两种 hash 与 generation。 |
-| 撤销 | 单 Session 设置 `revoked_at`；改密、停用或全撤销递增 Principal `auth_version`。 |
+| 撤销 | 单 Session 设置 `revoked_at`；改密、停用或全撤销递增 User `auth_version`。 |
 | 请求授权 | access token 只认证 Session；授权继续解析当前 Role/permission，不能信任 token 中的旧权限声明。 |
 | 明文边界 | token 明文不进入数据库、日志、审计或备份。 |
 
@@ -270,9 +270,9 @@ S3 Access Key 或多后端需求，因此不引入对应表；已批准的持久
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
-| `id` | `BINARY(16)` | `NOT NULL` | PK；UNIQUE(`id`,`principal_id`) | Entry ID。 |
-| `principal_id` | `BINARY(16)` | `NOT NULL` | FK → `principals.id`；INDEX | 文件树所有者。 |
-| `parent_id` | `BINARY(16)` | `NULL` | 复合 FK (`parent_id`,`principal_id`) → `entries(id,principal_id)` | NULL 只允许根。 |
+| `id` | `BINARY(16)` | `NOT NULL` | PK；UNIQUE(`id`,`user_id`) | Entry ID。 |
+| `user_id` | `BINARY(16)` | `NOT NULL` | FK → `users.id`；INDEX | 文件树所有者。 |
+| `parent_id` | `BINARY(16)` | `NULL` | 复合 FK (`parent_id`,`user_id`) → `entries(id,user_id)` | NULL 只允许根。 |
 | `name` | `VARCHAR(255)` | `NOT NULL` | — | 原始段名；根为空。 |
 | `normalized_name` | `VARBINARY(1020)` | `NOT NULL` | — | 规范化 UTF-8 字节；根为空。 |
 | `kind` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (DIRECTORY,FILE)` | Entry 类型。 |
@@ -280,18 +280,18 @@ S3 Access Key 或多后端需求，因此不引入对应表；已批准的持久
 | `content_id` | `BINARY(16)` | `NULL` | FK → `content_objects.id`；INDEX | 文件 Content；删除后保留。 |
 | `etag_version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | 强 ETag 版本输入。 |
 | `deleted_at` | `DATETIME(6)` | `NULL` | 与 state 成对检查 | 逻辑删除时间。 |
-| `active_normalized_name` | `VARBINARY(1020)` GENERATED | `NULL` | UNIQUE(`principal_id`,`parent_id`,`active_normalized_name`) | ACTIVE 非根规范名，否则 NULL。 |
-| `root_principal_id` | `BINARY(16)` GENERATED | `NULL` | UNIQUE | 根时为 Principal ID，否则 NULL。 |
+| `active_normalized_name` | `VARBINARY(1020)` GENERATED | `NULL` | UNIQUE(`user_id`,`parent_id`,`active_normalized_name`) | ACTIVE 非根规范名，否则 NULL。 |
+| `root_user_id` | `BINARY(16)` GENERATED | `NULL` | UNIQUE | 根时为 User ID，否则 NULL。 |
 | `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
 | `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
 | `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 | 表级规则 | 定义 |
 | :--- | :--- |
-| 跨主体隔离 | 复合父外键阻止跨 Principal 父子关系。 |
+| 跨主体隔离 | 复合父外键阻止跨 User 父子关系。 |
 | 类型形状 | FILE 的 `content_id` 非空，DIRECTORY 为空；根必须是 ACTIVE 目录。 |
-| 唯一性 | 生成列唯一索引保证 ACTIVE 兄弟规范名唯一、每 Principal 最多一个根。 |
-| 查询索引 | `(principal_id,parent_id,state,normalized_name,id)` 支持目录 keyset；`(principal_id,state,content_id,id)` 支持引用与用量检查。 |
+| 唯一性 | 生成列唯一索引保证 ACTIVE 兄弟规范名唯一、每 User 最多一个根。 |
+| 查询索引 | `(user_id,parent_id,state,normalized_name,id)` 支持目录 keyset；`(user_id,state,content_id,id)` 支持引用与用量检查。 |
 | Repository 责任 | 父为 ACTIVE 目录、至少一个根、根保护、无环和 DELETED 祖先不可见。 |
 
 不建立闭包表。路径解析逐段查询；ID 查询、搜索和统计以有界祖先检查排除 DELETED 祖先，目录移动只
@@ -327,11 +327,11 @@ S3 Access Key 或多后端需求，因此不引入对应表；已批准的持久
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
 | `id` | `BINARY(16)` | `NOT NULL` | PK | UploadSession ID。 |
-| `principal_id` | `BINARY(16)` | `NOT NULL` | FK → `principals.id`；UNIQUE(`principal_id`,`idempotency_key_hash`) | 上传主体。 |
+| `user_id` | `BINARY(16)` | `NOT NULL` | FK → `users.id`；UNIQUE(`user_id`,`idempotency_key_hash`) | 上传主体。 |
 | `idempotency_key_hash` | `BINARY(32)` | `NOT NULL` | 联合 UNIQUE | 幂等键摘要。 |
 | `request_id` | `VARBINARY(128)` | `NOT NULL` | INDEX | 请求 ID。 |
 | `state` | `VARCHAR(24)` ASCII | `NOT NULL` | `CHECK IN (ACCEPTING,SPOOLED,RESOLVING,WAITING_CONTENT,WRITING,COMMITTING,SUCCEEDED,FAILED)` | 上传状态。 |
-| `parent_entry_id` | `BINARY(16)` | `NOT NULL` | 复合 FK (`parent_entry_id`,`principal_id`) → `entries(id,principal_id)` | 目标父目录。 |
+| `parent_entry_id` | `BINARY(16)` | `NOT NULL` | 复合 FK (`parent_entry_id`,`user_id`) → `entries(id,user_id)` | 目标父目录。 |
 | `target_name` | `VARCHAR(255)` | `NOT NULL` | — | 原始目标名。 |
 | `target_normalized_name` | `VARBINARY(1020)` | `NOT NULL` | — | 规范目标名。 |
 | `target_entry_id` | `BINARY(16)` | `NULL` | FK → `entries.id` | 覆盖目标或成功 Entry。 |
@@ -357,7 +357,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；已批准的持久
 
 | 表级规则 | 定义 |
 | :--- | :--- |
-| 创建 | UploadSession 和 Principal 配额预占同事务完成，并发生在读取请求体之前。 |
+| 创建 | UploadSession 和 User 配额预占同事务完成，并发生在读取请求体之前。 |
 | 提交 | Entry 切换、用量差额、预占结算、Session SUCCEEDED 和旧 Content 引用释放同事务。 |
 | 恢复 | FAILED 不等于清理完成；Spool 与 reservation 分别记录责任。 |
 | 路径安全 | `spool_id` 只能由应用解析到配置的 Spool 根，数据库不保存绝对宿主机路径。 |
@@ -543,8 +543,8 @@ Fence 达上限时失败关闭，不回绕；事务用数据库时间裁决。
 | `priority` | `INT UNSIGNED` | `NOT NULL DEFAULT 100` | INDEX(`state`,`lease_expires_at`,`priority`,`created_at`,`id`) | 领取优先级。 |
 | `target_type` | `VARCHAR(32)` ASCII | `NOT NULL` | INDEX | 稳定目标类型。 |
 | `target_id` | `BINARY(16)` | `NOT NULL` | INDEX | 稳定目标 ID。 |
-| `requested_by_type` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (PRINCIPAL,SYSTEM)` | 请求主体类型。 |
-| `requested_by_id` | `BINARY(16)` | `NULL` | — | Principal ID；系统为空。 |
+| `requested_by_type` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (USER,SYSTEM)` | 请求主体类型。 |
+| `requested_by_id` | `BINARY(16)` | `NULL` | — | User ID；系统为空。 |
 | `request_id` | `VARBINARY(128)` | `NOT NULL` | INDEX | 请求 ID。 |
 | `idempotency_key_hash` | `BINARY(32)` | `NOT NULL` | UNIQUE(`type`,`target_type`,`target_id`,`idempotency_key_hash`) | 幂等摘要。 |
 | `attempt_no` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | — | 当前/最近尝试编号。 |
@@ -557,8 +557,8 @@ Fence 达上限时失败关闭，不回绕；事务用数据库时间裁决。
 | `progress_unit` | `VARCHAR(32)` ASCII | `NULL` | — | 进度单位。 |
 | `progress_cursor` | `VARBINARY(1024)` | `NULL` | — | 有界稳定游标。 |
 | `progress_details` | `JSON` | `NULL` | 有界版本化 schema | 非关系权威的脱敏进度。 |
-| `recursive_principal_id` | `BINARY(16)` | `NULL` | FK → `principals.id` | 递归删除 Principal；其他类型为空。 |
-| `recursive_root_entry_id` | `BINARY(16)` | `NULL` | 复合 FK → `entries(id,principal_id)` | 已隐藏目录根。 |
+| `recursive_user_id` | `BINARY(16)` | `NULL` | FK → `users.id` | 递归删除 User；其他类型为空。 |
+| `recursive_root_entry_id` | `BINARY(16)` | `NULL` | 复合 FK → `entries(id,user_id)` | 已隐藏目录根。 |
 | `recursive_root_version` | `BIGINT UNSIGNED` | `NULL` | `CHECK (>0 OR NULL)` | 确认时根版本。 |
 | `released_logical_bytes` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 0` | — | 递归删除已释放字节。 |
 | `failure_category` | `VARCHAR(64)` ASCII | `NULL` | — | 脱敏失败类别。 |
@@ -585,8 +585,8 @@ Fence 达上限时失败关闭，不回绕；事务用数据库时间裁决。
 | :--- | :--- | :--- | :--- | :--- |
 | `id` | `BINARY(16)` | `NOT NULL` | PK | 审计事件 ID。 |
 | `occurred_at` | `DATETIME(6)` | `NOT NULL` | INDEX(`domain`,`occurred_at` DESC,`id` DESC) | 事件时间。 |
-| `domain` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (MANAGEMENT,FILE,SYSTEM)` | 行为域，不是 Principal 类型。 |
-| `actor_type` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (PRINCIPAL,SYSTEM,ANONYMOUS)`；INDEX | 服务端推导主体类型。 |
+| `domain` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (MANAGEMENT,FILE,SYSTEM)` | 行为域，不是 User 类型。 |
+| `actor_type` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (USER,SYSTEM,ANONYMOUS)`；INDEX | 服务端推导主体类型。 |
 | `actor_id` | `BINARY(16)` | `NULL` | INDEX；无 FK | 主体 ID 快照。 |
 | `actor_display` | `VARCHAR(128)` | `NULL` | — | 脱敏主体名。 |
 | `action` | `VARCHAR(96)` ASCII | `NOT NULL` | INDEX | 稳定动作 code。 |
@@ -620,7 +620,7 @@ Fence 达上限时失败关闭，不回绕；事务用数据库时间裁决。
 | Schema | 首条 `schema_migrations` INITIALIZE/RUNNING 行生成 product marker 与 database UUID。 |
 | 权限 | 二进制携带稳定 permission manifest；不创建权限目录表。 |
 | 角色 | 创建内置 `SUPER_ADMIN`、`OPERATOR`、`AUDITOR`、`FILE_OWNER` 及其固定权限绑定。 |
-| Principal | 创建固定 `admin`、随机盐 PHC(`admininit`)、`must_change_password=true`，并绑定 `SUPER_ADMIN`。 |
+| User | 创建固定 `admin`、随机盐 PHC(`admininit`)、`must_change_password=true`，并绑定 `SUPER_ADMIN`。 |
 | Lease | 创建第 8.1 节固定 key 的空槽，不预置 owner 或有效 expiry。 |
 
 `admininit` 明文只来自已批准的编译时常量，不进入 SQL、Migration history、日志、审计或备份。首次改密
@@ -672,7 +672,7 @@ advisory lock 只覆盖第一张表尚不存在的窗口，不代替持久 Lease
 | 分类 | 表 | 规则 |
 | :--- | :--- | :--- |
 | 固定清单 | permission manifest、内置 `roles` 和对应 `role_permissions` | 只写 Header；目标 Migration 生成并验证。 |
-| 权威元数据 | `principals`、自定义 `roles`/`role_permissions`、`principal_role_bindings`、`entries`、`content_objects`、`storage_targets`、`content_placements`、`hm_smr_extents`、`zone_quarantine_incidents` | 导出；`storage_targets.observed_*` 导入时清空。 |
+| 权威元数据 | `users`、自定义 `roles`/`role_permissions`、`user_role_bindings`、`entries`、`content_objects`、`storage_targets`、`content_placements`、`hm_smr_extents`、`zone_quarantine_incidents` | 导出；`storage_targets.observed_*` 导入时清空。 |
 | 持久工作 | `upload_sessions`、`jobs` | 导出；导入时清除 owner/expiry，使恢复器按状态接管。 |
 | 历史 | `audit_events` | 导出并保留事件 ID/时间。 |
 | Schema | marker、database UUID、版本、history | 只进入签名 Header；目标 Schema 由当前二进制先安装验证。 |
@@ -706,8 +706,8 @@ Zone observation 为空；服务重新核验 Schema、引用/用量和真实 Tar
 
 | 测试族 | 必须覆盖 |
 | :--- | :--- |
-| 唯一性 | 全局 Principal 用户名、Content 身份、ACTIVE 同名 Entry、Principal 根、Placement generation、成功 Schema 版本和未解决 Quarantine 的并发冲突。 |
-| 引用与形状 | 跨 Principal 父引用、文件/目录 Content、P0 replica、Extent 对齐/长度、Content active pointer 同 Content。 |
+| 唯一性 | 全局 User 用户名、Content 身份、ACTIVE 同名 Entry、User 根、Placement generation、成功 Schema 版本和未解决 Quarantine 的并发冲突。 |
+| 引用与形状 | 跨 User 父引用、文件/目录 Content、P0 replica、Extent 对齐/长度、Content active pointer 同 Content。 |
 | 事务守卫 | 父状态、目录环、Extent 连续/覆盖、配额更新、最后引用删除、最后 Super Admin。 |
 | 递归删除 | 根隐藏与 Job 同时提交或同时不存在；类型化字段和游标可幂等续跑。 |
 | Lease/Fence | Lease 重取递增 Fence；旧 owner 不能提交 Job、Placement、Quarantine、Migration 或进度。 |
@@ -718,7 +718,7 @@ Zone observation 为空；服务重新核验 Schema、引用/用量和真实 Tar
 
 | 场景 | 期望 |
 | :--- | :--- |
-| 真空初始化 | 一次创建 17 表、全部键/索引/`CHECK`、固定角色/Principal/Lease，并验证 manifest。 |
+| 真空初始化 | 一次创建 17 表、全部键/索引/`CHECK`、固定角色/User/Lease，并验证 manifest。 |
 | 双初始化者 | 只有一个执行，另一方只观察最终一致结果。 |
 | 故障注入 | 每步前后退出后，结果是真空或存在可证明恢复/补偿且 readiness 关闭的 marker。 |
 | 漂移拒绝 | 非空无 marker、缺对象、错误约束、成功版本缺口、checksum 漂移和新版本数据库均拒绝。 |
@@ -754,7 +754,7 @@ M2 只有 D1 至 D4 全部完成、相关需求达到 `VERIFIED` 且用户批准
 | 编号 | 待确认内部表示 |
 | :---: | :--- |
 | 1 | Schema marker、尝试 journal 与成功 history 合并为 `schema_migrations`。 |
-| 2 | 首次引导只由固定 Principal `admin` 的 `must_change_password` 表达，不保留 `system_state`。 |
+| 2 | 首次引导只由固定 User `admin` 的 `must_change_password` 表达，不保留 `system_state`。 |
 | 3 | 权限目录由二进制 manifest 固定，数据库只保存 `permission_code` 绑定。 |
 | 4 | 每个管理 Session 一行保存当前 access/refresh hash，不保留独立 token 历史表。 |
 | 5 | Target 最新观察合入 `storage_targets`；Zone observation 仍为独立持久缓存。 |

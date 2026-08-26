@@ -1,8 +1,8 @@
 # ZoneVault 产品需求文档（PRD）
 
-版本：1.2
+版本：1.3
 
-状态：M0 产品范围与 M1 生命周期设计已批准；统一 Principal/RBAC 身份修订已确认；M2 Schema 设计中（未批准）
+状态：M0 产品范围与 M1 生命周期设计已批准；统一 User/RBAC 身份修订已确认；M2 Schema 设计中（未批准）
 
 最后更新：2026-08-26
 
@@ -60,7 +60,7 @@ Content Storage System。它通过同源内嵌 Web UI 提供“我的文件”�
 
 ZoneVault 是一套“把 HM-SMR 硬盘变成可通过网页安全使用的本地归档库”的软件：
 
-- 管理员把可用硬盘注册为存储设备，创建 Principal、分配角色和配额，并处理设备异常和维护任务。
+- 管理员把可用硬盘注册为存储设备，创建 User、分配角色和配额，并处理设备异常和维护任务。
 - 文件用户像使用简化的网盘一样，在浏览器中创建目录、上传、预览、下载、移动和删除文件。
 - ZoneVault 在后台记录每个文件的内容摘要及物理位置，校验写入结果，并在崩溃后恢复未完成工作。
 - 文件字节保存在 HM-SMR/zonefs 介质中；MySQL 只保存用户、目录、内容位置、任务和审计等元数据。
@@ -77,7 +77,7 @@ ZoneVault 是一套“把 HM-SMR 硬盘变成可通过网页安全使用的本�
   ↓
 管理员首次登录，注册并核验一个 HM-SMR 存储目标
   ↓
-管理员创建 Principal 并设置 RBAC 角色、配额
+管理员创建 User 并设置 RBAC 角色、配额
   ↓
 文件用户登录“我的文件”，创建目录并上传文件
   ↓
@@ -129,7 +129,7 @@ ContentObject 和物理副本。如果把原文件重命名，只改变 Entry；
 ```text
 Web UI / HTTP API
   ↓
-Principal / Entry
+User / Entry
   ↓
 ContentObject
   ↓
@@ -179,7 +179,7 @@ ZoneVault 位于用户与这些底层能力之间：上层提供接近网盘的�
 - 使用 MySQL 保存运行时元数据，并提供 HTTP 文件访问。
 - 通过单一 Web UI 暴露高风险操作及明确确认流程。
 - 通过条件请求、Range、内容散列和逻辑长度保护文件读取与并发修改。
-- 通过统一 Principal、RBAC、审计、健康探针和维护任务保护运营边界。
+- 通过统一 User、RBAC、审计、健康探针和维护任务保护运营边界。
 
 ### 2.3 要解决的问题
 
@@ -234,10 +234,10 @@ ZoneVault 位于用户与这些底层能力之间：上层提供接近网盘的�
 
 | 角色 | 主要目标 | 主要权限边界 |
 | :--- | :--- | :--- |
-| 系统管理员 | 配置系统、管理身份、注册设备、执行恢复和 GC、查看审计 | 统一 Principal 的管理 RBAC 权限 |
-| 存储用户 | 上传、浏览、读取、校验、移动和删除自己的逻辑数据 | 统一 Principal 的文件 RBAC 权限、私有文件树和逻辑配额 |
-| 审计员 | 查看状态、作业和审计记录，不执行写入或维护 | 统一 Principal 的只读管理角色 |
-| API 客户端 | 通过 HTTP 文件 API 访问获授权数据 | 同一 Principal 凭据和文件权限；没有管理权限时不能进入管理 API |
+| 系统管理员 | 配置系统、管理身份、注册设备、执行恢复和 GC、查看审计 | 统一 User 的管理 RBAC 权限 |
+| 存储用户 | 上传、浏览、读取、校验、移动和删除自己的逻辑数据 | 统一 User 的文件 RBAC 权限、私有文件树和逻辑配额 |
+| 审计员 | 查看状态、作业和审计记录，不执行写入或维护 | 统一 User 的只读管理角色 |
+| API 客户端 | 通过 HTTP 文件 API 访问获授权数据 | 同一 User 凭据和文件权限；没有管理权限时不能进入管理 API |
 | 后端维护任务 | 校验、恢复、Placement 搬迁、Drain、Scrub 和 GC | Lease、Fence Token、作业租约和最小后端权限 |
 | 监控系统 | 读取最小健康状态和低基数指标 | 匿名 liveness/readiness；Prometheus 使用独立高熵凭据 |
 
@@ -246,17 +246,17 @@ ZoneVault 位于用户与这些底层能力之间：上层提供接近网盘的�
 - `SUPER_ADMIN`：身份、配置、设备和数据维护的完整权限。
 - `OPERATOR`：日常设备、作业和数据维护权限，不管理最高权限身份。
 - `AUDITOR`：只读查看状态、日志和审计。
-- `FILE_OWNER`：本人私有文件树的读取、写入和删除权限；配额仍按 Principal 单独设置。
+- `FILE_OWNER`：本人私有文件树的读取、写入和删除权限；配额仍按 User 单独设置。
 
 ### 4.1 部署者与首个管理员
 
 部署者先在 Linux 上准备 MySQL、ZoneVault 配置和已经明确识别的 zonefs 环境。服务在空数据库中
-首次启动后创建固定 Principal `admin` 并绑定 `SUPER_ADMIN`；部署者使用编译进系统的固定初始密码 `admininit` 从本机进入
+首次启动后创建固定 User `admin` 并绑定 `SUPER_ADMIN`；部署者使用编译进系统的固定初始密码 `admininit` 从本机进入
 引导页，并且必须先修改密码。此后，设备注册、用户创建和日常维护均在 Web 管理控制台进行；
 CLI 不承担日常管理职责。
 
 首个管理员的目标是让系统从“已安装但不可存储”进入“文件用户可以安全上传”的状态：确认系统
-readiness、注册存储目标、查看实时核验结果、创建 Principal 并分配角色和配额。
+readiness、注册存储目标、查看实时核验结果、创建 User 并分配角色和配额。
 
 ### 4.2 文件用户的日常使用
 
@@ -289,7 +289,7 @@ Job。设备初始化、Reset 和正式 GC 等高风险动作必须再次确认�
 
 | 内部名称 | 页面用语 | 通俗解释 | 示例 |
 | :--- | :--- | :--- | :--- |
-| Principal | 账号/文件用户 | 使用统一凭据登录、通过 RBAC 获得管理或文件能力，并拥有私有文件树和配额的主体 | 小王及其“我的文件”；`admin` 管理账号 |
+| User | 账号/文件用户 | 使用统一凭据登录、通过 RBAC 获得管理或文件能力，并拥有私有文件树和配额的主体 | 小王及其“我的文件”；`admin` 管理账号 |
 | Entry | 目录、文件 | 用户看到的名称和路径；文件 Entry 指向实际内容 | `/电影/demo.mkv` |
 | UploadSession | 上传任务 | 一次尚未最终提交的上传，负责进度、配额预占和失败清理 | 正在上传 `demo.mkv` |
 | ContentObject | 内容 | 不带文件名的不可变文件内容，由 SHA-256 和大小识别 | 该视频的唯一内容记录 |
@@ -303,7 +303,7 @@ Job。设备初始化、Reset 和正式 GC 等高风险动作必须再次确认�
 这些概念之间的所有权和引用关系如下：
 
 ```text
-Principal
+User
 └── 受保护的文件树根目录 /
     └── 目录或文件 Entry ──> 不可变内容 ContentObject
                               └── 有效物理副本 ContentPlacement
@@ -318,8 +318,8 @@ Principal
 
 | 概念 | 产品定义 | 禁止承载的信息 |
 | :--- | :--- | :--- |
-| Principal | 拥有统一用户名/密码、RBAC 角色、唯一私有文件树和逻辑配额的主体 | 物理设备位置、明文凭据 |
-| Session | Principal 进入管理控制台时使用的可轮换、可撤销会话 | 明文 access/refresh token |
+| User | 拥有统一用户名/密码、RBAC 角色、唯一私有文件树和逻辑配额的主体 | 物理设备位置、明文凭据 |
+| Session | User 进入管理控制台时使用的可轮换、可撤销会话 | 明文 access/refresh token |
 | Entry | 用户私有文件树内的目录或文件名称 | Zone、offset、当前设备路径 |
 | UploadSession | 一次有配额预占、接收进度和失败清理责任的上传事务 | 用户最终路径之外的永久命名语义 |
 | ContentObject | 由 SHA-256 和逻辑大小标识的不可变二进制内容 | 文件名、路径 |
@@ -333,11 +333,11 @@ Principal
 
 产品不使用 Namespace，采用以下单文件树语义：
 
-- 每个 Principal 恰好拥有一棵私有文件树；只有具备文件 RBAC 权限时 Web UI 才显示“我的文件”。
+- 每个 User 恰好拥有一棵私有文件树；只有具备文件 RBAC 权限时 Web UI 才显示“我的文件”。
 - 用户登录后直接进入根目录 `/`，不存在空间选择器，也不在路径前增加文件空间名称。
 - 根目录受到保护，不能被删除、重命名或移动；它是持久 Entry 还是服务层虚拟根由 Schema 评审决定。
 - 文件树以 Entry 的 `parent_id + name` 节点关系为权威；完整路径由根节点逐段解析，不是权威字段。
-- Entry 的查询、写锁、唯一约束和逻辑用量始终以认证 Principal 为隔离边界；操作权限由 RBAC 判断。
+- Entry 的查询、写锁、唯一约束和逻辑用量始终以认证 User 为隔离边界；操作权限由 RBAC 判断。
 - 不同用户可以拥有相同逻辑路径，例如小王和小李都可以拥有 `/照片/a.jpg`，两者互不影响。
 - 用户创建的顶层目录都是普通目录，不具有独立授权、停用、转让或空间生命周期。
 - 多棵独立文件树和共享文件树不在当前范围；未来如有真实需求，必须先更新并批准产品基线。
@@ -381,7 +381,7 @@ Principal
 13. 危险设备操作必须同时具备设备锁、有效 Lease 和 Fence Token。
 14. 数据库事务不能证明物理写入成功，物理写入成功也不能绕过数据库提交。
 15. HTTP API 层只解释接口语义，不选择 Zone、Extent 或设备写入策略。
-16. ContentObject 在整个 ZoneVault 实例内按 `(sha256, size_bytes)` 全局唯一，不以 Principal 划分去重域。
+16. ContentObject 在整个 ZoneVault 实例内按 `(sha256, size_bytes)` 全局唯一，不以 User 划分去重域。
 17. 固定 Admin 初始密码 `admininit` 视为公开引导凭据；首次改密前不能取得日常管理权限，也不能使服务就绪。
 
 ## 7. 范围与优先级
@@ -440,15 +440,15 @@ generation，但任意时刻只有一个权威当前 Placement，这不构成冗
 
 | 编号 | 需求 | 优先级 |
 | :--- | :--- | :---: |
-| `ZV-FR-ID-001` | Admin 与存储用户统一为 Principal：共享全局用户名空间和一套密码凭据；管理能力与文件能力只能由 RBAC permission code 授予，同一 Principal 可以同时拥有两类能力，文件角色不得隐式获得管理权限。 | P0 |
+| `ZV-FR-ID-001` | Admin 与存储用户统一为 User：共享全局用户名空间和一套密码凭据；管理能力与文件能力只能由 RBAC permission code 授予，同一 User 可以同时拥有两类能力，文件角色不得隐式获得管理权限。 | P0 |
 | `ZV-FR-ID-002` | 所有授权使用统一 RBAC 角色和细粒度权限；系统必须保护最后一个可用 `SUPER_ADMIN`，避免永久锁死。 | P0 |
-| `ZV-FR-ID-003` | Principal 支持启用/禁用；文件读取、写入和删除使用 RBAC 权限，且只作用于该 Principal 自己的私有文件树；逻辑配额是 Principal 属性，不由角色共享。 | P0 |
-| `ZV-FR-ID-004` | Principal 密码在 MySQL 中只保存为带随机盐的抗暴力哈希，不在配置、响应和日志中泄露密码或哈希。固定 `admin` 初始密码 `admininit` 是经产品批准的唯一编译时明文凭据例外，必须视为公开信息。 | P0 |
-| `ZV-FR-ID-005` | 具备管理登录权限的 Principal 使用持久 Session：短期 access token 和有绝对到期时间的 refresh token 在数据库中分别只保存哈希；refresh 一次性轮换，支持会话查询、单会话/全会话撤销、数量上限和 `auth_version` 失效。 | P0 |
-| `ZV-FR-ID-007` | HTTP 文件 API 使用 Principal 的统一密码凭据进行无状态 Basic 认证，并要求对应文件 RBAC 权限；停用 Principal 不得认证，浏览器凭据只保存在当前页面内存，不写 Cookie、URL 或 Web Storage。 | P0 |
-| `ZV-FR-ID-008` | Principal 可查询自己的规范用户名、角色、有效权限、配额和实时逻辑用量，并在验证当前密码后修改密码。 | P0 |
-| `ZV-FR-ID-009` | Principal 认证使用通用失败响应；连续失败按账号和来源限速或锁定，不向客户端泄露账号是否存在或具有什么角色。 | P0 |
-| `ZV-FR-ID-010` | 空库首次初始化创建固定 Principal `admin` 并绑定 `SUPER_ADMIN`，固定初始密码 `admininit` 编译进系统。该凭据视为公开，只允许从本机进入首次引导并设置不同的新密码；改密前拒绝其他管理操作且 readiness 保持失败。首次改密原子关闭引导状态并撤销引导期间全部 Session。CLI `reset admin [password]` 是创建或恢复该固定 Principal 的本机入口，并撤销其既有 Session。 | P0 |
+| `ZV-FR-ID-003` | User 支持启用/禁用；文件读取、写入和删除使用 RBAC 权限，且只作用于该 User 自己的私有文件树；逻辑配额是 User 属性，不由角色共享。 | P0 |
+| `ZV-FR-ID-004` | User 密码在 MySQL 中只保存为带随机盐的抗暴力哈希，不在配置、响应和日志中泄露密码或哈希。固定 `admin` 初始密码 `admininit` 是经产品批准的唯一编译时明文凭据例外，必须视为公开信息。 | P0 |
+| `ZV-FR-ID-005` | 具备管理登录权限的 User 使用持久 Session：短期 access token 和有绝对到期时间的 refresh token 在数据库中分别只保存哈希；refresh 一次性轮换，支持会话查询、单会话/全会话撤销、数量上限和 `auth_version` 失效。 | P0 |
+| `ZV-FR-ID-007` | HTTP 文件 API 使用 User 的统一密码凭据进行无状态 Basic 认证，并要求对应文件 RBAC 权限；停用 User 不得认证，浏览器凭据只保存在当前页面内存，不写 Cookie、URL 或 Web Storage。 | P0 |
+| `ZV-FR-ID-008` | User 可查询自己的规范用户名、角色、有效权限、配额和实时逻辑用量，并在验证当前密码后修改密码。 | P0 |
+| `ZV-FR-ID-009` | User 认证使用通用失败响应；连续失败按账号和来源限速或锁定，不向客户端泄露账号是否存在或具有什么角色。 | P0 |
+| `ZV-FR-ID-010` | 空库首次初始化创建固定 User `admin` 并绑定 `SUPER_ADMIN`，固定初始密码 `admininit` 编译进系统。该凭据视为公开，只允许从本机进入首次引导并设置不同的新密码；改密前拒绝其他管理操作且 readiness 保持失败。首次改密原子关闭引导状态并撤销引导期间全部 Session。CLI `reset admin [password]` 是创建或恢复该固定 User 的本机入口，并撤销其既有 Session。 | P0 |
 | `ZV-FR-ID-011` | 用户名规范为 3–64 位受限小写字符；新密码为 12–128 个字符且不超过所选密码哈希实现的安全字节上限。仅用于本机强制改密引导的固定初始密码 `admininit` 是长度规则的唯一例外，不能继续用作首次设置的新密码。 | P0 |
 
 ### 8.3 Admin 管理
@@ -459,7 +459,7 @@ generation，但任意时刻只有一个权威当前 Placement，这不构成冗
 | `ZV-FR-ADMIN-002` | 非 Super Admin 不得授予自己没有的权限或 Super Admin；内置角色不可修改，最后一个活动 Super Admin 不得停用或移除角色。 | P0 |
 | `ZV-FR-ADMIN-003` | 有权 Admin 可分页查看 Content、Placement/Extent 和全部 Entry 引用，并在引用、writer 和状态门禁允许时显式标记失败或删除。 | P0 |
 | `ZV-FR-ADMIN-004` | 有权 Admin 可分页查看、人工隔离和解除 Quarantine；RESETTING 轮次不能由普通人工解除。 | P0 |
-| `ZV-FR-ADMIN-005` | 有权 Principal 可管理其他 Principal、角色、权限绑定、配额、Session 与密码重置，响应和审计不得返回密码、哈希或完整 token。 | P0 |
+| `ZV-FR-ADMIN-005` | 有权 User 可管理其他 User、角色、权限绑定、配额、Session 与密码重置，响应和审计不得返回密码、哈希或完整 token。 | P0 |
 | `ZV-FR-ADMIN-006` | 仅 Super Admin 可执行存储元数据重建；必须要求稳定设备身份、固定确认文本和原因，支持不写入的 Dry-run，且不得触碰介质字节。 | P0 |
 
 ### 8.4 用户文件树与 Entry
@@ -467,7 +467,7 @@ generation，但任意时刻只有一个权威当前 Placement，这不构成冗
 | 编号 | 需求 | 优先级 |
 | :--- | :--- | :---: |
 | `ZV-FR-ENTRY-001` | 每个文件用户恰好拥有一棵私有文件树和受保护的根目录 `/`；根目录不能删除、重命名或移动。 | P0 |
-| `ZV-FR-ENTRY-002` | Entry 支持目录和文件，以稳定 ID、认证 Principal、`parent_id`、名称、规范名称、类型、状态和内容引用表达节点；不得包含物理位置。 | P0 |
+| `ZV-FR-ENTRY-002` | Entry 支持目录和文件，以稳定 ID、认证 User、`parent_id`、名称、规范名称、类型、状态和内容引用表达节点；不得包含物理位置。 | P0 |
 | `ZV-FR-ENTRY-003` | 支持按目录浏览、ID 定位、搜索、新建目录、复制、移动、重命名和逻辑删除。 | P0 |
 | `ZV-FR-ENTRY-004` | 同一用户、同一父节点下的规范名称在 ACTIVE Entry 中必须唯一；并发创建、移动和重命名不得产生两个冲突项。 | P0 |
 | `ZV-FR-ENTRY-005` | `parent_id + name` 是文件树的逻辑权威；完整路径只能是由节点关系计算或可重建的索引。目录移动和重命名在单一事务内只切换必要节点，并对用户表现为原子操作。 | P0 |
@@ -483,7 +483,7 @@ generation，但任意时刻只有一个权威当前 Placement，这不构成冗
 
 | 编号 | 需求 | 优先级 |
 | :--- | :--- | :---: |
-| `ZV-FR-CONTENT-001` | ContentObject 以 `(sha256, size_bytes)` 作为内容身份并保持不可变；该组合在整个 ZoneVault 实例内全局唯一，不因 Principal 不同而产生第二个规范 ContentObject 或物理副本。Web UI 和 API 不得暴露是否命中其他主体已有内容，逻辑配额仍按每个文件完整计费。 | P0 |
+| `ZV-FR-CONTENT-001` | ContentObject 以 `(sha256, size_bytes)` 作为内容身份并保持不可变；该组合在整个 ZoneVault 实例内全局唯一，不因 User 不同而产生第二个规范 ContentObject 或物理副本。Web UI 和 API 不得暴露是否命中其他主体已有内容，逻辑配额仍按每个文件完整计费。 | P0 |
 | `ZV-FR-CONTENT-002` | 多个 Entry 可以引用同一个 AVAILABLE ContentObject；删除一个 Entry 不影响其他引用。 | P0 |
 | `ZV-FR-UPLOAD-001` | 上传必须使用有界内存处理大文件，客户端数据流不需要重复发送，临时或 provisional 数据必须受容量限制并可清理。 | P0 |
 | `ZV-FR-UPLOAD-002` | P0 在接收请求体前持久化 UploadSession 和配额预占，在写目标介质前持久化 Placement/Extent 计划；Content 身份在 Spool 完成散列后最终确定。 | P0 |
@@ -579,7 +579,7 @@ generation，但任意时刻只有一个权威当前 Placement，这不构成冗
 
 | 编号 | 需求 | 优先级 |
 | :--- | :--- | :---: |
-| `ZV-FR-PROTO-001` | Web UI 和 HTTP 文件 API 先验证认证 Principal 的文件 RBAC 权限并绑定其唯一私有文件树，再通过统一 Entry/Content 服务访问数据；不得接受切换到其他 Principal 文件树的参数，也不直接调用后端分配器或原始 I/O。 | P0 |
+| `ZV-FR-PROTO-001` | Web UI 和 HTTP 文件 API 先验证认证 User 的文件 RBAC 权限并绑定其唯一私有文件树，再通过统一 Entry/Content 服务访问数据；不得接受切换到其他 User 文件树的参数，也不直接调用后端分配器或原始 I/O。 | P0 |
 | `ZV-FR-PROTO-002` | Web UI 与 HTTP 文件 API 看到同一 Entry 时必须得到一致内容、大小、散列和可用状态。 | P0 |
 | `ZV-FR-PROTO-004` | 文件 API 使用明确认证；管理接口与文件 API 使用互不隐含的 permission code 和独立路由守卫，授予一类权限不会自动授予另一类权限。 | P0 |
 | `ZV-FR-PROTO-005` | Web UI 和 HTTP 文件 API 创建的 Entry 使用统一 Content 引用，共享内容时不复制物理数据。 | P0 |
@@ -637,7 +637,7 @@ generation，但任意时刻只有一个权威当前 Placement，这不构成冗
   ↓
 管理员：登录管理控制台，注册并核验一个存储目标
   ↓
-管理员：创建 Principal“小王”，绑定文件角色并设置逻辑配额
+管理员：创建 User“小王”，绑定文件角色并设置逻辑配额
   ↓
 小王：登录“我的文件”，新建“电影”目录
   ↓
@@ -712,7 +712,7 @@ access 到期后 refresh 一次性轮换；注销、撤销或安全属性变化�
 ### 9.5 上传新内容
 
 ```text
-认证、检查文件 RBAC 权限并绑定当前 Principal 文件树
+认证、检查文件 RBAC 权限并绑定当前 User 文件树
   ↓
 校验名称、配额和请求上限
   ↓
@@ -750,7 +750,7 @@ access 到期后 refresh 一次性轮换；注销、撤销或安全属性变化�
   └── 已产生 provisional Placement：标记 GARBAGE，Entry 引用规范 Content
 ```
 
-查找和唯一约束覆盖整个 ZoneVault 实例，不按 Principal 分区；即使并发上传来自不同主体，也不得产生
+查找和唯一约束覆盖整个 ZoneVault 实例，不按 User 分区；即使并发上传来自不同主体，也不得产生
 两个相同 `(sha256, size)` 的 AVAILABLE ContentObject。响应和 Web UI 不显示是否复用了其他用户的
 Content，所有用户仍按各自 Entry 的完整逻辑大小计入配额。
 
@@ -938,24 +938,24 @@ ZoneVault Web UI
     └── 系统设置
 ```
 
-“我的文件”和管理控制台使用同一个 Principal 凭据与 RBAC 权限集合，但保持不同的认证协议、页面入口
+“我的文件”和管理控制台使用同一个 User 凭据与 RBAC 权限集合，但保持不同的认证协议、页面入口
 和路由守卫：“我的文件”使用内存中的 Basic 凭据，管理控制台使用可撤销 Session。没有管理 permission
-code 的 Principal 不能进入管理页面；没有文件 permission code 的 Principal 不能访问“我的文件”。
+code 的 User 不能进入管理页面；没有文件 permission code 的 User 不能访问“我的文件”。
 
 React Web UI 至少包含：
 
 | 入口 | 页面 | 可见角色 | 用户要完成的任务 |
 | :--- | :--- | :--- | :--- |
-| 我的文件 | 文件登录与账户 | 有文件权限的 Principal | Basic 登录，查看规范用户名、角色、有效权限、配额和实时用量，退出和修改密码；凭据只在页面内存 |
-| 我的文件 | 我的文件 | 有文件权限的 Principal | 浏览自己的唯一文件树、分页目录、搜索、统计、新建目录、上传及其处理状态、预览、流式下载、复制、移动、重命名、条件删除和校验 |
-| 管理控制台 | 登录与会话 | 有管理登录权限的 Principal | 登录、刷新、查看和撤销自己的 Session；按实时 RBAC 权限进入管理页面 |
-| 管理控制台 | 总览 | 有总览权限的 Principal、`AUDITOR` | 查看 readiness、逻辑/物理容量、异常内容、Quarantine、运行中 Job 和告警 |
-| 管理控制台 | 内容对象 | 有相应权限的 Principal | 查看 Content 状态、物理副本、Extent 和 Entry 引用，并执行受控状态操作 |
-| 管理控制台 | 用户与权限 | 有身份管理权限的 Principal | 管理 Principal、角色、权限目录、配额和 Session |
+| 我的文件 | 文件登录与账户 | 有文件权限的 User | Basic 登录，查看规范用户名、角色、有效权限、配额和实时用量，退出和修改密码；凭据只在页面内存 |
+| 我的文件 | 我的文件 | 有文件权限的 User | 浏览自己的唯一文件树、分页目录、搜索、统计、新建目录、上传及其处理状态、预览、流式下载、复制、移动、重命名、条件删除和校验 |
+| 管理控制台 | 登录与会话 | 有管理登录权限的 User | 登录、刷新、查看和撤销自己的 Session；按实时 RBAC 权限进入管理页面 |
+| 管理控制台 | 总览 | 有总览权限的 User、`AUDITOR` | 查看 readiness、逻辑/物理容量、异常内容、Quarantine、运行中 Job 和告警 |
+| 管理控制台 | 内容对象 | 有相应权限的 User | 查看 Content 状态、物理副本、Extent 和 Entry 引用，并执行受控状态操作 |
+| 管理控制台 | 用户与权限 | 有身份管理权限的 User | 管理 User、角色、权限目录、配额和 Session |
 | 管理控制台 | 存储目标 | `OPERATOR` 及以上 | 扫描、注册和核验 Target，查看稳定身份、当前路径、容量、Zone、SMART、Drain 和停用状态 |
 | 管理控制台 | 文件索引 | 有相应权限的 Admin | 只读查询 HTTP 文件 Entry 及详情，不借此绕过文件用户写权限 |
 | 管理控制台 | 维护作业 | `OPERATOR` 及以上；`AUDITOR` 只读 | 查看 Recovery、Verify、GC、Drain、Scrub、Usage 重建和 Reconcile 的进度与结果 |
-| 管理控制台 | 审计 | 有审计权限的 Principal | 分页筛选管理与文件操作、结果、请求 ID、原因和脱敏错误 |
+| 管理控制台 | 审计 | 有审计权限的 User | 分页筛选管理与文件操作、结果、请求 ID、原因和脱敏错误 |
 | 管理控制台 | 系统设置 | Super Admin 或明确授权者 | 只管理可安全在线修改的设置；生产路径和高风险配置变更保留明确边界 |
 
 所有列表页面必须提供加载中、空数据、加载失败和分页结束状态；所有写操作必须提供提交中、成功、
@@ -965,7 +965,7 @@ React Web UI 至少包含：
 异常状态必须使用稳定枚举和明显徽章，并给出处置建议。PENDING/WRITING、FAILED、CORRUPT、
 QUARANTINED 和 DRAINING 不能只依赖颜色表达。
 
-- “我的文件”与管理控制台使用同一 Principal 但独立认证状态和路由守卫；权限不足跳转明确的 403 页面。
+- “我的文件”与管理控制台使用同一 User 但独立认证状态和路由守卫；权限不足跳转明确的 403 页面。
 - Admin 页面和操作按实时权限隐藏或禁用，但服务端仍是唯一授权边界。
 - 浏览器直达已支持 SPA 路由时返回应用入口；API 和静态资源的 404 不得被 SPA 回退吞掉。
 - 未绑定服务端契约的搜索、分享、回收站或 Mock 数据不得显示为可用功能。
@@ -989,7 +989,7 @@ QUARANTINED 和 DRAINING 不能只依赖颜色表达。
 - 文件 API 中的路径始终相对于认证用户唯一私有文件树的根目录 `/` 解释，不接受选择另一棵文件树
   或指定其他用户的参数。
 - 服务端从根目录开始按规范名称逐段解析逻辑路径；完整路径索引只能用于加速候选查询，命中后仍
-  必须用权威 `parent_id + name` 关系和认证 Principal 校验。API 路径不得映射为宿主机或 zonefs 物理路径。
+  必须用权威 `parent_id + name` 关系和认证 User 校验。API 路径不得映射为宿主机或 zonefs 物理路径。
 - 文件 API 以路径资源、原始字节流、ETag、单段 Range、稳定错误信封和 keyset 分页为基线。
 - Admin API 使用资源 ID、分页、细粒度权限、原因字段和异步 Job，不能复用文件用户凭据。
 - API 必须明确资源身份、幂等语义、分页、错误码和异步 Job 返回方式。
@@ -1012,7 +1012,7 @@ QUARANTINED 和 DRAINING 不能只依赖颜色表达。
 7. GC 只回收无 ACTIVE Entry 引用的内容，并在新副本校验和切换成功后处理旧区域。
 8. 失效 Lease 持有者无法凭旧 Fence Token 执行 Reset、Truncate、回收或提交。
 9. `/dev/sdX` 变化后，系统仍能把设备识别为原 StorageTarget，并阻止错误目标操作。
-10. Admin 与文件用户统一为 Principal；同一凭据可按 RBAC 获得管理和/或文件能力，文件角色不产生隐式管理权限，最后一个可用 Super Admin 受到保护。
+10. Admin 与文件用户统一为 User；同一凭据可按 RBAC 获得管理和/或文件能力，文件角色不产生隐式管理权限，最后一个可用 Super Admin 受到保护。
 11. 空 MySQL 数据库可初始化为完整 Schema；任一初始化步骤失败都不得开放 readiness。
 12. 两个文件用户使用相同路径时数据完全隔离，目录分页稳定且路径门禁一致。
 13. ETag 条件上传、覆盖、删除和移动不会静默丢失更新；HEAD 不打开内容流，多段 Range 明确拒绝。
@@ -1069,7 +1069,7 @@ go build -buildvcs=false -o /tmp/zonevault-dev-build .
 | 指标 | 首发目标 |
 | :--- | :--- |
 | 半成品可见率 | 故障注入测试中为 0 |
-| 内容身份冲突 | 整个实例内相同 SHA-256 和大小最多一个规范 ContentObject，不因 Principal 不同而重复 |
+| 内容身份冲突 | 整个实例内相同 SHA-256 和大小最多一个规范 ContentObject，不因 User 不同而重复 |
 | Schema 初始化完整性 | 空库初始化后约束和初始数据检查 100% 通过 |
 | 未知物理区域重用 | 恢复测试中为 0；不能确认时进入 Quarantine |
 | 大文件内存增长 | 受配置上限约束，不随文件总大小线性增长 |
@@ -1090,7 +1090,7 @@ go build -buildvcs=false -o /tmp/zonevault-dev-build .
 | M1 生命周期设计 | Entry 节点模型、五个核心实体、状态机、事务、崩溃恢复矩阵 | 任意状态可说明下一步和恢复责任 |
 | M2 Schema 基线 | MySQL 8.4 DDL、Schema history、约束、索引和初始数据 | 空库初始化、版本门禁、备份恢复与失败回滚测试通过 |
 | M3 核心服务 | Entry、Content、Placement 服务和 HM-SMR Backend | 单目标端到端隔离测试通过 |
-| M4 Web 管理面 | “我的文件”、Principal/RBAC、Session、设备、内容、作业、审计和 API 覆盖 | 所有生产页面的权限与状态测试通过 |
+| M4 Web 管理面 | “我的文件”、User/RBAC、Session、设备、内容、作业、审计和 API 覆盖 | 所有生产页面的权限与状态测试通过 |
 | M5 HTTP 文件能力 | HTTP 文件 API | API 契约、权限、幂等与一致性测试通过 |
 | M6 多目标运营 | 调度、Drain、跨目标搬迁、Usage 重建和 Scrub | P1 自动化验收通过 |
 | M7 硬件验收 | 经批准的真实设备测试记录 | 不从自动化结果推断，单独签收 |
@@ -1102,7 +1102,7 @@ go build -buildvcs=false -o /tmp/zonevault-dev-build .
 | 大文件或并发上传耗尽临时盘 | 上传失败、服务不可用或影响宿主机 | 限制单文件大小、并发数、实例 Spool 总量和低水位；成功、失败、取消与重启均清理临时文件 |
 | 数据库与设备状态漂移 | 错误读取、重复分配或数据损坏 | 先写意图、回读校验、Reconcile、Quarantine、Fence |
 | 用户把校验误认为数据备份 | 唯一物理副本损坏后无法恢复文件内容 | Web UI、API 和部署文档明确 P0 无冗余；重要数据保留独立外部备份，多副本进入后续版本 |
-| 节点路径解析和搜索成本过高 | 深层路径或大目录查询变慢 | 以 `(principal_id, parent_id, normalized_name)` 索引逐段解析；完整路径只作可重建索引，并用深目录与大目录数据验证 |
+| 节点路径解析和搜索成本过高 | 深层路径或大目录查询变慢 | 以 `(user_id, parent_id, normalized_name)` 索引逐段解析；完整路径只作可重建索引，并用深目录与大目录数据验证 |
 | 多目标调度过早复杂化 | 延误单目标数据安全 | P0 先完成单目标，P1 再开启多个 ACTIVE Target |
 | 持久化 Session 扩大攻击面 | token 泄露或撤销困难 | 只存哈希、短 access TTL、一次性 refresh 轮换、数量上限和全局撤销 |
 | React 与 Go API 契约漂移 | 页面调用失败或错误语义不一致 | 生成或共享版本化契约，M4 逐页建立 Handler、权限和状态测试矩阵 |
