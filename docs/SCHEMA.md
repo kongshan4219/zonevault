@@ -37,38 +37,27 @@
 数据库触发器不承载业务状态机。不能由单行 DDL 表达的约束由明确锁顺序的 Repository 事务实现，
 并有并发、回滚与故障注入测试。
 
-### 1.3 权威边界
-
-| 数据 | 权威位置 |
-| :--- | :--- |
-| 逻辑路径 | `entries.parent_id + normalized_name`；不保存权威完整路径。 |
-| 当前副本 | `content_objects.active_placement_id`；不增加 `is_current`。 |
-| 物理分配 | `hm_smr_extents` 与未解决 `zone_quarantine_incidents`。 |
-| Zone 设备视图 | `zone_observations`，仅作带时间缓存，不授权分配或 Reset。 |
-| 当前设备路径/健康 | `storage_targets` 的 `observed_*` 字段，仅作最新观察；动作前必须实时核验。 |
-| 运行配置 | 配置文件；数据库不保存 MySQL 密码、监听地址、Prometheus token 或 Spool 根路径。 |
-
 ## 2. 全部数据库表目录
 
-| 序号 | 表名 | 领域 | 权威级别 | 备份策略 | 主要职责 |
-| :---: | :--- | :--- | :--- | :--- | :--- |
-| 1 | `schema_migrations` | Schema | Marker、journal 与成功历史 | Header only | 数据库身份、Migration 尝试、版本和 manifest。 |
-| 2 | `users` | 身份与配额 | 权威 | 导出 | 统一用户名、凭据、账号状态、文件树用量和配额。 |
-| 3 | `roles` | RBAC | 权威/固定目录 | 内置 Header；自定义导出 | 通用管理与文件角色。 |
-| 4 | `role_permissions` | RBAC | 权威/固定绑定 | 内置 Header；自定义导出 | 角色到固定 permission code 的绑定。 |
-| 5 | `user_role_bindings` | RBAC | 权威 | 导出 | User 与角色多对多绑定。 |
-| 6 | `sessions` | 管理会话 | 敏感运行状态 | 排除 | User 管理 Session、token 哈希和 refresh 轮换。 |
-| 7 | `entries` | 文件树 | 权威 | 导出 | User 私有树节点、名称和 Content 引用。 |
-| 8 | `content_objects` | 内容 | 权威 | 导出 | 不可变内容身份、状态和当前 Placement 指针。 |
-| 9 | `upload_sessions` | 上传 | 持久协调状态 | 导出 | 上传、Spool、配额预占和提交责任。 |
-| 10 | `storage_targets` | 存储 | 稳定身份权威 + 最新观察 | 导出权威列 | HM-SMR Target 生命周期、几何和最新核验。 |
-| 11 | `content_placements` | 放置 | 权威 | 导出 | Content generation、Target 和写入状态。 |
-| 12 | `hm_smr_extents` | HM-SMR | 权威分配账本 | 导出 | Placement 的有序 Zone 物理范围。 |
-| 13 | `zone_observations` | HM-SMR 观察 | 非权威缓存 | 排除 | 每个几何 generation/Zone 的最近设备观察。 |
-| 14 | `zone_quarantine_incidents` | HM-SMR 安全 | 权威隔离账本 | 导出 | Zone 隔离、Reset 和事故历史。 |
-| 15 | `runtime_leases` | 运行时所有权 | 权威运行状态 | 排除 | Lease owner、expiry 和 Fence。 |
-| 16 | `jobs` | 后台作业 | 权威协调状态 | 导出 | Job、当前尝试、进度和类型化递归删除游标。 |
-| 17 | `audit_events` | 审计 | 只追加权威历史 | 导出 | 管理、文件和系统审计。 |
+| 序号 | 表名 | 领域 | 备份策略 | 主要职责 |
+| :---: | :--- | :--- | :--- | :--- |
+| 1 | `schema_migrations` | Schema | Header only | 数据库身份、Migration 尝试、版本和 manifest。 |
+| 2 | `users` | 身份与配额 | 导出 | 统一用户名、凭据、账号状态、文件树用量和配额。 |
+| 3 | `roles` | RBAC | 内置 Header；自定义导出 | 通用管理与文件角色。 |
+| 4 | `role_permissions` | RBAC | 内置 Header；自定义导出 | 角色到固定 permission code 的绑定。 |
+| 5 | `user_role_bindings` | RBAC | 导出 | User 与角色多对多绑定。 |
+| 6 | `sessions` | 管理会话 | 排除 | User 管理 Session、token 哈希和 refresh 轮换。 |
+| 7 | `entries` | 文件树 | 导出 | User 私有树节点、名称和 Content 引用。 |
+| 8 | `content_objects` | 内容 | 导出 | 不可变内容身份、状态和当前 Placement 指针。 |
+| 9 | `upload_sessions` | 上传 | 导出 | 上传、Spool、配额预占和提交责任。 |
+| 10 | `storage_targets` | 存储 | 导出权威列 | HM-SMR Target 生命周期、几何和最新核验。 |
+| 11 | `content_placements` | 放置 | 导出 | Content generation、Target 和写入状态。 |
+| 12 | `hm_smr_extents` | HM-SMR | 导出 | Placement 的有序 Zone 物理范围。 |
+| 13 | `zone_observations` | HM-SMR 观察 | 排除 | 每个几何 generation/Zone 的最近设备观察。 |
+| 14 | `zone_quarantine_incidents` | HM-SMR 安全 | 导出 | Zone 隔离、Reset 和事故历史。 |
+| 15 | `runtime_leases` | 运行时所有权 | 排除 | Lease owner、expiry 和 Fence。 |
+| 16 | `jobs` | 后台作业 | 导出 | Job、当前尝试、进度和类型化递归删除游标。 |
+| 17 | `audit_events` | 审计 | 导出 | 管理、文件和系统审计。 |
 
 | 关系规则 | 约束 |
 | :--- | :--- |
