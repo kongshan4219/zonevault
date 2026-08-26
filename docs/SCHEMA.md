@@ -4,8 +4,7 @@
 
 状态：草案，待批准后实现
 
-基线：[`PRD.md`](PRD.md) 1.3、[`REQUIREMENTS.md`](REQUIREMENTS.md) 1.6、
-[`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md) 1.2
+产品需求、需求追踪与 M1 生命周期设计文档已移除，本文档目前独立作为唯一保留的设计文档。
 
 ## 1. 文档目的与边界
 
