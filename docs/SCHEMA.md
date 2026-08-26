@@ -8,33 +8,20 @@
 
 ## 1. 文档目的与边界
 
-本文把 M1 已批准的状态机、事务边界和恢复责任转换为 MySQL 8.4 的逻辑 DDL 契约。它固定表的
+本文把状态机、事务边界和恢复责任转换为 MySQL 8.4 的逻辑 DDL 契约。它固定表的
 职责、关键字段、约束、索引、初始化和 Migration 行为，为后续 SQL、Go Repository 和隔离 MySQL
 测试提供共同输入。
 
-本版仍是设计证据，不是可运行 Schema，不使任何需求成为 `IMPLEMENTED` 或 `VERIFIED`。批准后才会
-建立 Migration、生成 DDL，并在隔离临时 MySQL 8.4 中验证。
+本版仍是设计证据，不是可运行 Schema。批准后才会建立 Migration、生成 DDL，并在隔离临时 MySQL 8.4 中验证。
 
 本设计不定义 HTTP 字段、React 类型或 Go 包结构，不增加 CLI 命令，也不授权连接开发或生产数据库、
 操作真实 HM-SMR/ZBD 设备或活动服务。
 
-### 1.1 需求映射
-
-| 设计范围 | 主要需求 ID |
-| :--- | :--- |
-| Schema 生命周期与启动门禁 | `ZV-FR-CONFIG-002`、`ZV-FR-OPS-001`、`002`、`ZV-FR-SCHEMA-001` 至 `004` |
-| User、RBAC、凭据与会话 | `ZV-FR-ID-001` 至 `005`、`007` 至 `010`、`ZV-FR-ADMIN-001`、`002`、`005`、`006` |
-| 文件树、内容、上传和配额 | `ZV-FR-ENTRY-001`、`002`、`004` 至 `006`、`008`、`011`、`012`；`ZV-FR-CONTENT-001`、`002`；`ZV-FR-UPLOAD-002`、`004`、`006`；`ZV-FR-QUOTA-001` 至 `003` |
-| Target、Placement、Extent 与 Zone | `ZV-FR-TARGET-001`、`003`、`007`；`ZV-FR-PLACE-001` 至 `003`；`ZV-FR-HMSMR-001` 至 `003` |
-| 删除、恢复、Job、Lease 与 Fence | `ZV-FR-DELETE-001` 至 `003`、`ZV-FR-GC-001`、`004`、`005`、`ZV-FR-REC-001`、`003`、`ZV-FR-JOB-001`、`002`、`ZV-FR-LEASE-001`、`002` |
-| 审计与备份恢复 | `ZV-FR-AUDIT-001`、`002`、`ZV-FR-BACKUP-001` 至 `003` |
-| 横向门禁 | `ZV-NFR-DATA-001`、`ZV-NFR-CRASH-001`、`ZV-NFR-DB-001`、`ZV-NFR-TEST-001` |
-
-### 1.2 收敛依据
+### 1.1 收敛依据
 
 本版参考相邻 `smr-manager` 新设计中“Schema history 单表、Session 自含 token、Job 自含尝试状态、
-Target 自含后端详情”的做法，但只吸收符合 ZoneVault 已批准产品边界的部分。ZoneVault 没有 Namespace、
-S3 Access Key 或多后端需求，因此不引入对应表；已批准的持久 Zone observation 则继续保留。
+Target 自含后端详情”的做法，但只吸收符合 ZoneVault 产品边界的部分。ZoneVault 没有 Namespace、
+S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observation 缓存则继续保留。
 
 | 0.2 设计 | 0.3 处理 | 原因 |
 | :--- | :--- | :--- |
@@ -734,18 +721,18 @@ Zone observation 为空；服务重新核验 Schema、引用/用量和真实 Tar
 | 排除 | Session/token、Lease、Target `observed_*` 和 Zone observation 不进入备份。 |
 | 恢复门禁 | 引用、用量、active pointer、Job owner 和实时 Target 核验通过前 readiness 关闭。 |
 
-测试只使用临时 MySQL、临时目录和合成设备标识。自动化结果不能替代 M7 真实硬件验收。
+测试只使用临时 MySQL、临时目录和合成设备标识。自动化结果不能替代真实硬件验收。
 
 ## 15. M2 分阶段退出条件
 
 | 阶段 | 状态 | 退出证据 |
 | :--- | :--- | :--- |
-| M2-D1 逻辑 Schema 设计 | `IN_PROGRESS` | 本文获批准，所有 M1 不变量有 DDL/Repository/启动责任。 |
+| M2-D1 逻辑 Schema 设计 | `IN_PROGRESS` | 本文获批准，所有已定义状态机不变量有 DDL/Repository/启动责任。 |
 | M2-D2 Migration 与初始化实现 | `NOT_STARTED` | SQL/Go、固定 manifest、空库及失败注入测试。 |
 | M2-D3 备份恢复实现 | `NOT_STARTED` | 固定格式、有界解析、事务回滚和敏感字段排除测试。 |
 | M2-D4 性能与完整门禁 | `NOT_STARTED` | 代表性 EXPLAIN/Zone observation 测试及全量隔离 MySQL 门禁。 |
 
-M2 只有 D1 至 D4 全部完成、相关需求达到 `VERIFIED` 且用户批准后才能退出。本文获批本身只完成设计，
+M2 只有 D1 至 D4 全部完成且用户批准后才能退出。本文获批本身只完成设计，
 不能替代 DDL、Migration、备份恢复或测试。
 
 ## 16. 待评审结论
