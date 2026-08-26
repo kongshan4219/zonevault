@@ -22,7 +22,8 @@
 | JSON | 仅用于有版本、大小上限且非关系权威的进度或脱敏详情。 |
 | 删除 | 业务实体显式改变状态；所有业务外键使用默认 `NO ACTION/RESTRICT`，禁止业务级 `CASCADE DELETE`。 |
 
-普通业务表包含 `created_at`、`updated_at` 和单调 `version`；只追加历史表可省略后两者。DDL 必须显式
+普通业务表包含 `created_at` 和 `updated_at`；只追加历史表可省略。乐观并发使用 `updated_at` 做条件
+比较（`UPDATE ... WHERE id=? AND updated_at=?`），不再单独维护整数版本计数器。DDL 必须显式
 写出字符集、排序规则、引擎、主键、外键、`CHECK` 和索引。Repository 禁止 `INSERT IGNORE`、
 `UPDATE IGNORE`、`REPLACE` 和关闭 `foreign_key_checks`。
 
@@ -30,8 +31,8 @@
 
 | 层次 | 必须保证的内容 |
 | :--- | :--- |
-| DDL | 单行状态形状、非负数、对齐、稳定唯一键、外键、P0 `replica_no=0`、同 Zone 单一未解决 Quarantine。 |
-| Repository 短事务 | 父目录当时为 ACTIVE 目录、根保护、无环、版本 CAS、Content 当前指针、用量守恒、Extent 连续且不重叠。 |
+| DDL | 单行状态形状、非负数、对齐、稳定唯一键、外键、P0 `replica_no=0`。 |
+| Repository 短事务 | 父目录当时为 ACTIVE 目录、根保护、无环、`updated_at` 条件更新、Content 当前指针、用量守恒、Extent 连续且不重叠、ACTIVE 兄弟规范名唯一、每 User 最多一个根、同 Zone 单一未解决 Quarantine、`schema_migrations` 同 `version` 最多一行 `SUCCEEDED`。 |
 | 启动/Reconcile | 每 User 恰有一个根、引用和用量汇总、当前 Placement、设备观察漂移、权限 manifest 完整。 |
 
 数据库触发器不承载业务状态机。不能由单行 DDL 表达的约束由明确锁顺序的 Repository 事务实现，
@@ -74,8 +75,7 @@
 | `id` | `BINARY(16)` | `NOT NULL` | PK | 每次 Migration 尝试 ID。 |
 | `product_marker` | `VARBINARY(32)` | `NOT NULL` | `CHECK (= BINARY 'zonevault')` | ZoneVault 数据库标记。 |
 | `database_uuid` | `BINARY(16)` | `NOT NULL` | INDEX | 数据库实例身份；所有行必须相同。 |
-| `version` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)` | 目标 Schema 版本。 |
-| `successful_version` | `BIGINT UNSIGNED` GENERATED | `NULL` | UNIQUE | `state=SUCCEEDED` 时等于 `version`，否则 NULL。 |
+| `version` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)`；INDEX | 目标 Schema 版本。 |
 | `name` | `VARCHAR(191)` | `NOT NULL` | — | 稳定 Migration 名称。 |
 | `direction` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (INITIALIZE,UP,ROLLBACK)` | 执行方向。 |
 | `state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (RUNNING,SUCCEEDED,FAILED,ROLLED_BACK)` | 尝试状态。 |
@@ -94,7 +94,8 @@
 
 | 表级规则 | 定义 |
 | :--- | :--- |
-| 当前版本 | `successful_version` 最大且连续的一行是最近成功版本；真实对象必须匹配其 `to_manifest_sha256`。 |
+| 当前版本 | `state=SUCCEEDED` 且 `version` 最大的一行是最近成功版本；真实对象必须匹配其 `to_manifest_sha256`。 |
+| 唯一成功 | Repository 写入 `SUCCEEDED` 前，在同一事务内检查同一 `version` 没有其它 `SUCCEEDED` 行。 |
 | 失败恢复 | RUNNING/FAILED 行保存逐步 journal；只补偿本 attempt 创建且摘要精确匹配的对象。 |
 | 数据库身份 | 第一行生成 `database_uuid`；后续事务验证新行与第一行一致。 |
 | READY | 不持久化可漂移的 READY 标志；每次启动以成功版本、manifest、初始数据和运行 Lease 共同裁决。 |
@@ -124,7 +125,6 @@
 | `last_login_at` | `DATETIME(6)` | `NULL` | — | 最近成功登录。 |
 | `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
 | `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
-| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 | 表级规则 | 定义 |
 | :--- | :--- |
@@ -146,7 +146,6 @@
 | `state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (ACTIVE,DISABLED)` | 角色状态。 |
 | `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
 | `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
-| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 ### 4.3 `role_permissions`
 
@@ -197,7 +196,6 @@
 | `source_hash` | `BINARY(32)` | `NULL` | — | 来源摘要。 |
 | `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
 | `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
-| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 | 会话事务 | 定义 |
 | :--- | :--- |
@@ -223,17 +221,14 @@
 | `content_id` | `BINARY(16)` | `NULL` | FK → `content_objects.id`；INDEX | 文件 Content；删除后保留。 |
 | `etag_version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | 强 ETag 版本输入。 |
 | `deleted_at` | `DATETIME(6)` | `NULL` | 与 state 成对检查 | 逻辑删除时间。 |
-| `active_normalized_name` | `VARBINARY(1020)` GENERATED | `NULL` | UNIQUE(`user_id`,`parent_id`,`active_normalized_name`) | ACTIVE 非根规范名，否则 NULL。 |
-| `root_user_id` | `BINARY(16)` GENERATED | `NULL` | UNIQUE | 根时为 User ID，否则 NULL。 |
 | `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
 | `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
-| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 | 表级规则 | 定义 |
 | :--- | :--- |
 | 跨主体隔离 | 复合父外键阻止跨 User 父子关系。 |
 | 类型形状 | FILE 的 `content_id` 非空，DIRECTORY 为空；根必须是 ACTIVE 目录。 |
-| 唯一性 | 生成列唯一索引保证 ACTIVE 兄弟规范名唯一、每 User 最多一个根。 |
+| 唯一性 | Repository 责任：写入前在同一事务内检查 ACTIVE 兄弟规范名唯一、每 User 最多一个根。 |
 | 查询索引 | `(user_id,parent_id,state,normalized_name,id)` 支持目录 keyset；`(user_id,state,content_id,id)` 支持引用与用量检查。 |
 | Repository 责任 | 父为 ACTIVE 目录、至少一个根、根保护、无环和 DELETED 祖先不可见。 |
 
@@ -249,21 +244,19 @@
 | `size_bytes` | `BIGINT UNSIGNED` | `NOT NULL` | 联合 UNIQUE | 逻辑长度，允许空文件。 |
 | `state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (WRITING,AVAILABLE,FAILED,DELETED,RECLAIMED)` | Content 状态。 |
 | `active_placement_id` | `BINARY(16)` | `NULL` | 后加复合 FK | 当前权威 Placement。 |
-| `writer_owner_id` | `BINARY(16)` | `NULL` | 组合检查 | 当前 writer owner。 |
-| `writer_fence` | `BIGINT UNSIGNED` | `NULL` | 组合检查；`CHECK (>0 OR NULL)` | writer Fence。 |
-| `writer_lease_expires_at` | `DATETIME(6)` | `NULL` | INDEX(`state`,`writer_lease_expires_at`,`id`) | writer 到期。 |
+| `writer_ref_type` | `VARCHAR(16)` ASCII | `NULL` | 组合检查；`CHECK IN (UPLOAD_SESSION,JOB) OR NULL` | 当前写入责任方类型。 |
+| `writer_ref_id` | `BINARY(16)` | `NULL` | 组合检查；INDEX(`state`,`writer_ref_type`,`writer_ref_id`) | 当前写入责任方 ID（按类型指向 `upload_sessions` 或 `jobs`，无 FK）。 |
 | `failure_category` | `VARCHAR(64)` ASCII | `NULL` | — | 脱敏失败类别。 |
 | `strong_verified_at` | `DATETIME(6)` | `NULL` | — | 最近强校验时间。 |
 | `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
 | `updated_at` | `DATETIME(6)` | `NOT NULL` | INDEX(`state`,`updated_at`,`id`) | 更新时间。 |
-| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 | 表级规则 | 定义 |
 | :--- | :--- |
 | 不可变身份 | `(sha256,size_bytes)` 唯一且创建后不可更新。 |
 | 当前指针 | AVAILABLE 当且仅当 pointer 非空；后加 FK 保证 pointer 属于同一 Content。 |
 | 发布守卫 | pointer 必须指向 `replica_no=0` 的 LIVE Placement，由锁定双方的事务保证。 |
-| writer | owner/Fence/expiry 整组存在或整组为空；超时行可恢复扫描。 |
+| writer | `writer_ref_type`/`writer_ref_id` 整组存在或整组为空；恢复扫描按类型查询 `upload_sessions.owner_expires_at` 或 `jobs.lease_expires_at` 判断是否超时可接管。 |
 
 ### 5.3 `upload_sessions`
 
@@ -296,7 +289,6 @@
 | `expires_at` | `DATETIME(6)` | `NOT NULL` | INDEX | Session 过期。 |
 | `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
 | `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
-| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 | 表级规则 | 定义 |
 | :--- | :--- |
@@ -332,7 +324,6 @@
 | `removed_at` | `DATETIME(6)` | `NULL` | 与 REMOVED 成对检查 | 逻辑移除时间。 |
 | `created_at` | `DATETIME(6)` | `NOT NULL` | — | 注册时间。 |
 | `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
-| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 | 表级规则 | 定义 |
 | :--- | :--- |
@@ -352,9 +343,8 @@
 | `generation` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)`；联合 UNIQUE | Content generation。 |
 | `state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (PLANNED,WRITING,LIVE,FAILED,GARBAGE,RECLAIMED)` | Placement 状态。 |
 | `physical_bytes` | `BIGINT UNSIGNED` | `NOT NULL` | — | 计划物理占用。 |
-| `writer_owner_id` | `BINARY(16)` | `NULL` | 组合检查 | writer owner。 |
-| `writer_fence` | `BIGINT UNSIGNED` | `NULL` | 组合检查；`CHECK (>0 OR NULL)` | writer Fence。 |
-| `writer_lease_expires_at` | `DATETIME(6)` | `NULL` | INDEX(`state`,`writer_lease_expires_at`,`id`) | writer 到期。 |
+| `writer_ref_type` | `VARCHAR(16)` ASCII | `NULL` | 组合检查；`CHECK IN (UPLOAD_SESSION,JOB) OR NULL` | 当前写入责任方类型。 |
+| `writer_ref_id` | `BINARY(16)` | `NULL` | 组合检查；INDEX(`state`,`writer_ref_type`,`writer_ref_id`) | 当前写入责任方 ID（按类型指向 `upload_sessions` 或 `jobs`，无 FK）。 |
 | `planned_at` | `DATETIME(6)` | `NOT NULL` | — | Extent 计划提交时间。 |
 | `write_started_at` | `DATETIME(6)` | `NULL` | — | 写入开始。 |
 | `write_completed_at` | `DATETIME(6)` | `NULL` | — | 写入完成。 |
@@ -364,13 +354,12 @@
 | `failure_category` | `VARCHAR(64)` ASCII | `NULL` | — | 脱敏失败类别。 |
 | `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
 | `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
-| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 | 表级规则 | 定义 |
 | :--- | :--- |
 | P0 副本 | `replica_no=0`；同 Content/generation 唯一。 |
 | LIVE | 必须有强校验时间和摘要；发布事务比较摘要与 Content。 |
-| 所有权 | owner/Fence/expiry 整组一致；旧 owner 的更新必须匹配当前 Fence 和未过期租约。 |
+| 所有权 | `writer_ref_type`/`writer_ref_id` 整组一致；按类型查询 `upload_sessions`/`jobs` 判断当前 Fence 和租约是否有效。 |
 | 不可变计划 | 已提交计划的 Content、Target、generation 和 physical bytes 不可就地修改。 |
 
 ### 6.3 `hm_smr_extents`
@@ -415,7 +404,6 @@
 | `error_category` | `VARCHAR(64)` ASCII | `NULL` | — | 脱敏异常类别。 |
 | `observed_at` | `DATETIME(6)` | `NOT NULL` | INDEX(`target_id`,`observed_at`) | 观察时间。 |
 | `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 缓存更新时间。 |
-| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 | 表级规则 | 定义 |
 | :--- | :--- |
@@ -430,22 +418,21 @@
 | `target_id` | `BINARY(16)` | `NOT NULL` | FK → `storage_targets.id` | Target。 |
 | `geometry_generation` | `BIGINT UNSIGNED` | `NOT NULL` | `CHECK (>0)` | 几何代次。 |
 | `zone_no` | `BIGINT UNSIGNED` | `NOT NULL` | — | Zone 编号。 |
-| `state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (QUARANTINED,RESETTING,RESOLVED)` | 事故状态。 |
-| `open_incident` | `TINYINT UNSIGNED` GENERATED | `NULL` | UNIQUE(`target_id`,`geometry_generation`,`zone_no`,`open_incident`) | 未解决时 1，否则 NULL。 |
+| `state` | `VARCHAR(16)` ASCII | `NOT NULL` | `CHECK IN (QUARANTINED,RESETTING,RESOLVED)`；INDEX(`target_id`,`geometry_generation`,`zone_no`,`state`) | 事故状态。 |
 | `reason_category` | `VARCHAR(64)` ASCII | `NOT NULL` | — | 脱敏隔离原因。 |
 | `source_placement_id` | `BINARY(16)` | `NULL` | FK → `content_placements.id` | 来源 Placement。 |
 | `source_job_id` | `BINARY(16)` | `NULL` | FK → `jobs.id` | 来源 Job。 |
-| `reset_owner_id` | `BINARY(16)` | `NULL` | RESETTING 形状检查 | Reset owner。 |
-| `reset_fence` | `BIGINT UNSIGNED` | `NULL` | RESETTING 形状检查；`CHECK (>0 OR NULL)` | Reset Fence。 |
+| `reset_job_id` | `BINARY(16)` | `NULL` | RESETTING 形状检查；FK → `jobs.id` | 执行 Reset 的 Job。 |
 | `first_observed_at` | `DATETIME(6)` | `NOT NULL` | — | 首次观察。 |
 | `last_observed_at` | `DATETIME(6)` | `NOT NULL` | `CHECK (>= first_observed_at)` | 最近观察。 |
 | `resolved_at` | `DATETIME(6)` | `NULL` | RESOLVED 形状检查 | 解决时间。 |
 | `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
 | `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
-| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
-生成列令未解决状态为 1、已解决状态为 NULL，因此同一 Zone 同时最多一个未解决轮次，又能保留多次事故
-历史。RESETTING 必须有 owner/Fence；RESOLVED 必须有解决时间。
+Repository 责任：新建 QUARANTINED 行前，在同一事务内检查同一 `(target_id,geometry_generation,zone_no)`
+没有其它 `state` 非 RESOLVED 的行，从而保证同一 Zone 同时最多一个未解决轮次，同时保留多次事故历史。
+RESETTING 必须有 `reset_job_id`，其 Fence/租约以 `jobs.owner_id`/`jobs.fence`/`jobs.lease_expires_at`
+为准；RESOLVED 必须有解决时间。
 
 ## 7. Job、Lease 与恢复所有权
 
@@ -460,7 +447,6 @@
 | `acquired_at` | `DATETIME(6)` | `NULL` | — | 最近取得时间。 |
 | `renewed_at` | `DATETIME(6)` | `NULL` | — | 最近续租时间。 |
 | `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
-| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 | 初始 `lease_key` | 作用 |
 | :--- | :--- |
@@ -510,7 +496,6 @@ Fence 达上限时失败关闭，不回绕；事务用数据库时间裁决。
 | `completed_at` | `DATETIME(6)` | `NULL` | 终态形状检查 | 完成时间。 |
 | `created_at` | `DATETIME(6)` | `NOT NULL` | — | 创建时间。 |
 | `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
-| `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
 | 表级规则 | 定义 |
 | :--- | :--- |
