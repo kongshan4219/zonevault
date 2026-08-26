@@ -8,5 +8,7 @@ ZoneVault 是面向 Linux Host-Managed SMR/ZBD 和 `zonefs` 的本地归档存�
 当前阶段：产品与架构定义。
 
 - [产品需求文档](docs/PRD.md)
+- [P0 需求与状态追踪](docs/REQUIREMENTS.md)
+- [M1 生命周期、事务与崩溃恢复设计](docs/LIFECYCLE_DESIGN.md)
 
 本仓库从空白 Schema 和新代码基开始实现。

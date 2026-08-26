@@ -2,7 +2,7 @@
 
 版本：1.0
 
-状态：M0 已批准，实现尚未开始
+状态：M0 已批准，M1 设计进行中
 
 批准日期：2026-08-26
 
@@ -48,14 +48,15 @@ HTTP 字段和工程包结构也不会因 M0 批准而自动确定。任何新�
 - 失败路径、授权和崩溃恢复测试结果。
 - 需要真实硬件的项目只记录“自动化通过”与“硬件待验收”的独立状态，不相互替代。
 
-当前所有需求尚未开始，证据统一记为 `—`。
+M1 关联需求已进入设计阶段，证据指向 [`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md)；其他需求
+尚未开始。设计证据只支持 `IN_PROGRESS`，不表示生产实现或自动化验证完成。
 
 ## 3. 里程碑状态
 
 | 里程碑 | 范围 | 状态 | 退出证据 |
 | :--- | :--- | :--- | :--- |
 | M0 | 产品定稿与 P0 行为批准 | `VERIFIED` | PRD 1.0；产品负责人于 2026-08-26 批准 M0 范围 |
-| M1 | 生命周期、状态机、事务与崩溃恢复设计 | `NOT_STARTED` | — |
+| M1 | 生命周期、状态机、事务与崩溃恢复设计 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md) 0.1 评审草案；内部决策待批准 |
 | M2 | MySQL 8.4 Schema、Migration 与初始化基线 | `NOT_STARTED` | — |
 | M3 | 核心服务与单目标 HM-SMR 后端 | `NOT_STARTED` | — |
 | M4 | Web UI 与管理面 | `NOT_STARTED` | — |
@@ -116,18 +117,18 @@ PRD 来源：[第 8.4 节](PRD.md#84-用户文件树与-entry)
 
 | 需求 ID | 计划里程碑 | 实现状态 | 验证证据 |
 | :--- | :--- | :--- | :--- |
-| `ZV-FR-ENTRY-001` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-ENTRY-002` | M1/M2/M3 | `NOT_STARTED` | — |
+| `ZV-FR-ENTRY-001` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.2](LIFECYCLE_DESIGN.md#32-entry) |
+| `ZV-FR-ENTRY-002` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.2](LIFECYCLE_DESIGN.md#32-entry) |
 | `ZV-FR-ENTRY-003` | M3/M4/M5 | `NOT_STARTED` | — |
-| `ZV-FR-ENTRY-004` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-ENTRY-005` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-ENTRY-006` | M1/M2/M3 | `NOT_STARTED` | — |
+| `ZV-FR-ENTRY-004` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §4](LIFECYCLE_DESIGN.md#4-并发与锁顺序) |
+| `ZV-FR-ENTRY-005` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.5](LIFECYCLE_DESIGN.md#55-新建目录移动重命名与复制) |
+| `ZV-FR-ENTRY-006` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.2](LIFECYCLE_DESIGN.md#32-entry) |
 | `ZV-FR-ENTRY-007` | M3/M5 | `NOT_STARTED` | — |
 | `ZV-FR-ENTRY-008` | M2/M3/M5 | `NOT_STARTED` | — |
 | `ZV-FR-ENTRY-009` | M3/M5 | `NOT_STARTED` | — |
 | `ZV-FR-ENTRY-010` | M3/M4/M5 | `NOT_STARTED` | — |
-| `ZV-FR-ENTRY-011` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-ENTRY-012` | M1/M2/M3/M5 | `NOT_STARTED` | — |
+| `ZV-FR-ENTRY-011` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §2](LIFECYCLE_DESIGN.md#2-全局不变量) |
+| `ZV-FR-ENTRY-012` | M1/M2/M3/M5 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.5](LIFECYCLE_DESIGN.md#55-新建目录移动重命名与复制) |
 
 ### 4.5 Content、上传与去重
 
@@ -135,14 +136,14 @@ PRD 来源：[第 8.5 节](PRD.md#85-content上传与去重)
 
 | 需求 ID | 计划里程碑 | 实现状态 | 验证证据 |
 | :--- | :--- | :--- | :--- |
-| `ZV-FR-CONTENT-001` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-CONTENT-002` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-UPLOAD-001` | M1/M3/M5 | `NOT_STARTED` | — |
-| `ZV-FR-UPLOAD-002` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-UPLOAD-003` | M1/M3 | `NOT_STARTED` | — |
-| `ZV-FR-UPLOAD-004` | M1/M2/M3 | `NOT_STARTED` | — |
+| `ZV-FR-CONTENT-001` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.3](LIFECYCLE_DESIGN.md#33-contentobject) |
+| `ZV-FR-CONTENT-002` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.3](LIFECYCLE_DESIGN.md#33-contentobject) |
+| `ZV-FR-UPLOAD-001` | M1/M3/M5 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.2](LIFECYCLE_DESIGN.md#52-上传新文件) |
+| `ZV-FR-UPLOAD-002` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.2](LIFECYCLE_DESIGN.md#52-上传新文件) |
+| `ZV-FR-UPLOAD-003` | M1/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.2](LIFECYCLE_DESIGN.md#52-上传新文件) |
+| `ZV-FR-UPLOAD-004` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.3](LIFECYCLE_DESIGN.md#53-去重与等待者) |
 | `ZV-FR-UPLOAD-005` | M3/M5 | `NOT_STARTED` | — |
-| `ZV-FR-UPLOAD-006` | M1/M2/M3/M5 | `NOT_STARTED` | — |
+| `ZV-FR-UPLOAD-006` | M1/M2/M3/M5 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.4](LIFECYCLE_DESIGN.md#54-覆盖文件) |
 | `ZV-FR-UPLOAD-007` | M5 | `NOT_STARTED` | — |
 | `ZV-FR-UPLOAD-008` | M3/M5 | `NOT_STARTED` | — |
 | `ZV-FR-UPLOAD-009` | M4/M5 | `NOT_STARTED` | — |
@@ -171,14 +172,14 @@ PRD 来源：[第 8.7 节](PRD.md#87-storagetarget-与设备)
 
 | 需求 ID | 计划里程碑 | 实现状态 | 验证证据 |
 | :--- | :--- | :--- | :--- |
-| `ZV-FR-TARGET-001` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-TARGET-002` | M1/M3 | `NOT_STARTED` | — |
-| `ZV-FR-TARGET-003` | M1/M2/M3 | `NOT_STARTED` | — |
+| `ZV-FR-TARGET-001` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.5](LIFECYCLE_DESIGN.md#35-storagetarget) |
+| `ZV-FR-TARGET-002` | M1/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.5](LIFECYCLE_DESIGN.md#35-storagetarget) |
+| `ZV-FR-TARGET-003` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.5](LIFECYCLE_DESIGN.md#35-storagetarget) |
 | `ZV-FR-TARGET-006` | M3/M4 | `NOT_STARTED` | — |
-| `ZV-FR-TARGET-007` | M1/M2/M3 | `NOT_STARTED` | — |
+| `ZV-FR-TARGET-007` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.5](LIFECYCLE_DESIGN.md#35-storagetarget) |
 | `ZV-FR-DEV-001` | M3/M4 | `NOT_STARTED` | — |
 | `ZV-FR-DEV-002` | M3/M4/M7 | `NOT_STARTED` | — |
-| `ZV-FR-DEV-003` | M1/M3 | `NOT_STARTED` | — |
+| `ZV-FR-DEV-003` | M1/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §4](LIFECYCLE_DESIGN.md#4-并发与锁顺序) |
 | `ZV-FR-DEV-004` | M3 | `NOT_STARTED` | — |
 
 ### 4.8 Placement 与 HM-SMR Extent
@@ -187,14 +188,14 @@ PRD 来源：[第 8.8 节](PRD.md#88-placement-与-hm-smr-extent)
 
 | 需求 ID | 计划里程碑 | 实现状态 | 验证证据 |
 | :--- | :--- | :--- | :--- |
-| `ZV-FR-PLACE-001` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-PLACE-002` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-PLACE-003` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-HMSMR-001` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-HMSMR-002` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-HMSMR-003` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-HMSMR-004` | M1/M3 | `NOT_STARTED` | — |
-| `ZV-FR-HMSMR-005` | M1/M3 | `NOT_STARTED` | — |
+| `ZV-FR-PLACE-001` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.4](LIFECYCLE_DESIGN.md#34-contentplacement) |
+| `ZV-FR-PLACE-002` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.4](LIFECYCLE_DESIGN.md#34-contentplacement) |
+| `ZV-FR-PLACE-003` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.8](LIFECYCLE_DESIGN.md#58-placement-搬迁) |
+| `ZV-FR-HMSMR-001` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.6](LIFECYCLE_DESIGN.md#36-hmsmr-extent) |
+| `ZV-FR-HMSMR-002` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.6](LIFECYCLE_DESIGN.md#36-hmsmr-extent) |
+| `ZV-FR-HMSMR-003` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.8](LIFECYCLE_DESIGN.md#38-jobleasefence-与-quarantine) |
+| `ZV-FR-HMSMR-004` | M1/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.6](LIFECYCLE_DESIGN.md#36-hmsmr-extent) |
+| `ZV-FR-HMSMR-005` | M1/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.6](LIFECYCLE_DESIGN.md#36-hmsmr-extent) |
 
 ### 4.9 删除、GC 与回收
 
@@ -202,14 +203,14 @@ PRD 来源：[第 8.9 节](PRD.md#89-删除gcplacement-搬迁与-drain)
 
 | 需求 ID | 计划里程碑 | 实现状态 | 验证证据 |
 | :--- | :--- | :--- | :--- |
-| `ZV-FR-DELETE-001` | M1/M2/M3/M5 | `NOT_STARTED` | — |
-| `ZV-FR-DELETE-002` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-DELETE-003` | M1/M2/M3/M4/M5 | `NOT_STARTED` | — |
-| `ZV-FR-GC-001` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-GC-002` | M1/M3 | `NOT_STARTED` | — |
+| `ZV-FR-DELETE-001` | M1/M2/M3/M5 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.6](LIFECYCLE_DESIGN.md#56-删除文件与空目录) |
+| `ZV-FR-DELETE-002` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.6](LIFECYCLE_DESIGN.md#56-删除文件与空目录) |
+| `ZV-FR-DELETE-003` | M1/M2/M3/M4/M5 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.7](LIFECYCLE_DESIGN.md#57-递归目录删除) |
+| `ZV-FR-GC-001` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.6](LIFECYCLE_DESIGN.md#56-删除文件与空目录) |
+| `ZV-FR-GC-002` | M1/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.9](LIFECYCLE_DESIGN.md#59-zone-gc-与-reset) |
 | `ZV-FR-GC-003` | M3/M4 | `NOT_STARTED` | — |
-| `ZV-FR-GC-004` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-GC-005` | M1/M2/M3/M7 | `NOT_STARTED` | — |
+| `ZV-FR-GC-004` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.8](LIFECYCLE_DESIGN.md#58-placement-搬迁) |
+| `ZV-FR-GC-005` | M1/M2/M3/M7 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.9](LIFECYCLE_DESIGN.md#59-zone-gc-与-reset) |
 
 ### 4.10 恢复、作业与运行时租约
 
@@ -217,13 +218,13 @@ PRD 来源：[第 8.10 节](PRD.md#810-恢复作业与运行时租约)
 
 | 需求 ID | 计划里程碑 | 实现状态 | 验证证据 |
 | :--- | :--- | :--- | :--- |
-| `ZV-FR-REC-001` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-REC-002` | M1/M3 | `NOT_STARTED` | — |
-| `ZV-FR-REC-003` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-JOB-001` | M1/M2/M3/M4 | `NOT_STARTED` | — |
-| `ZV-FR-JOB-002` | M1/M2/M3/M4 | `NOT_STARTED` | — |
-| `ZV-FR-LEASE-001` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-FR-LEASE-002` | M1/M2/M3 | `NOT_STARTED` | — |
+| `ZV-FR-REC-001` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §6](LIFECYCLE_DESIGN.md#6-崩溃恢复矩阵) |
+| `ZV-FR-REC-002` | M1/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §6](LIFECYCLE_DESIGN.md#6-崩溃恢复矩阵) |
+| `ZV-FR-REC-003` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §6](LIFECYCLE_DESIGN.md#6-崩溃恢复矩阵) |
+| `ZV-FR-JOB-001` | M1/M2/M3/M4 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.8](LIFECYCLE_DESIGN.md#38-jobleasefence-与-quarantine) |
+| `ZV-FR-JOB-002` | M1/M2/M3/M4 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.8](LIFECYCLE_DESIGN.md#38-jobleasefence-与-quarantine) |
+| `ZV-FR-LEASE-001` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.8](LIFECYCLE_DESIGN.md#38-jobleasefence-与-quarantine) |
+| `ZV-FR-LEASE-002` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.8](LIFECYCLE_DESIGN.md#38-jobleasefence-与-quarantine) |
 
 ### 4.11 配额与用量
 
@@ -231,9 +232,9 @@ PRD 来源：[第 8.11 节](PRD.md#811-配额与用量)
 
 | 需求 ID | 计划里程碑 | 实现状态 | 验证证据 |
 | :--- | :--- | :--- | :--- |
-| `ZV-FR-QUOTA-001` | M1/M2/M3/M4/M5 | `NOT_STARTED` | — |
+| `ZV-FR-QUOTA-001` | M1/M2/M3/M4/M5 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.7](LIFECYCLE_DESIGN.md#37-uploadsession-与配额预占) |
 | `ZV-FR-QUOTA-002` | M2/M3/M4 | `NOT_STARTED` | — |
-| `ZV-FR-QUOTA-003` | M1/M2/M3/M5 | `NOT_STARTED` | — |
+| `ZV-FR-QUOTA-003` | M1/M2/M3/M5 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3.7](LIFECYCLE_DESIGN.md#37-uploadsession-与配额预占) |
 
 ### 4.12 HTTP 文件 API
 
@@ -293,19 +294,19 @@ PRD 来源：[第 11 节](PRD.md#11-非功能需求)。这些需求全部属于�
 
 | 需求 ID | 计划里程碑 | 实现状态 | 验证证据 |
 | :--- | :--- | :--- | :--- |
-| `ZV-NFR-DATA-001` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-NFR-CRASH-001` | M1/M2/M3 | `NOT_STARTED` | — |
-| `ZV-NFR-SAFE-001` | M1/M3/M4/M7 | `NOT_STARTED` | — |
+| `ZV-NFR-DATA-001` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §2](LIFECYCLE_DESIGN.md#2-全局不变量) |
+| `ZV-NFR-CRASH-001` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §6](LIFECYCLE_DESIGN.md#6-崩溃恢复矩阵) |
+| `ZV-NFR-SAFE-001` | M1/M3/M4/M7 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.9](LIFECYCLE_DESIGN.md#59-zone-gc-与-reset) |
 | `ZV-NFR-PERF-001` | M3/M5 | `NOT_STARTED` | — |
 | `ZV-NFR-PERF-002` | M3/M4/M5 | `NOT_STARTED` | — |
 | `ZV-NFR-PERF-003` | M3/M5 | `NOT_STARTED` | — |
 | `ZV-NFR-SEC-001` | M3/M4 | `NOT_STARTED` | — |
 | `ZV-NFR-SEC-002` | M3/M4/M5 | `NOT_STARTED` | — |
 | `ZV-NFR-SEC-003` | M3/M4/M5 | `NOT_STARTED` | — |
-| `ZV-NFR-BACKEND-001` | M1/M3/M5 | `NOT_STARTED` | — |
+| `ZV-NFR-BACKEND-001` | M1/M3/M5 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §3](LIFECYCLE_DESIGN.md#3-模型与所有权) |
 | `ZV-NFR-OPS-001` | M3/M4 | `NOT_STARTED` | — |
 | `ZV-NFR-OPS-002` | M3 | `NOT_STARTED` | — |
-| `ZV-NFR-DB-001` | M1/M2/M3 | `NOT_STARTED` | — |
+| `ZV-NFR-DB-001` | M1/M2/M3 | `IN_PROGRESS` | [`LIFECYCLE_DESIGN.md` §5.1](LIFECYCLE_DESIGN.md#51-通用规则) |
 | `ZV-NFR-TEST-001` | M2/M3/M4/M5 | `NOT_STARTED` | — |
 | `ZV-NFR-ARCH-001` | M4/M5 | `NOT_STARTED` | — |
 | `ZV-NFR-ARCH-002` | M3/M4/M5 | `NOT_STARTED` | — |
@@ -363,8 +364,8 @@ PRD 来源：[第 11 节](PRD.md#11-非功能需求)。这些需求全部属于�
 
 | 决策 ID | 决策点 | 当前状态 | 阻塞里程碑 |
 | :--- | :--- | :--- | :--- |
-| `ZV-D-006` | 是否持久化 Zone 状态缓存 | `NOT_STARTED` | M2 |
-| `ZV-D-008` | 当前 Placement generation 的数据库表示 | `NOT_STARTED` | M2 |
+| `ZV-D-006` | 是否持久化 Zone 状态缓存 | `IN_PROGRESS` | M2；[`LIFECYCLE_DESIGN.md` §10.1](LIFECYCLE_DESIGN.md#101-zv-d-006zone-状态缓存) 提案待批准 |
+| `ZV-D-008` | 当前 Placement generation 的数据库表示 | `IN_PROGRESS` | M2；[`LIFECYCLE_DESIGN.md` §10.2](LIFECYCLE_DESIGN.md#102-zv-d-008当前-placement-generation-表示) 提案待批准 |
 
 ## 8. 变更与完成规则
 
