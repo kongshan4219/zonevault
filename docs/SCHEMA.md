@@ -1,44 +1,12 @@
-# ZoneVault M2 MySQL 8.4 Schema 设计
+# ZoneVault MySQL 8.4 Schema 设计
 
 版本：0.5
 
 状态：草案，待批准后实现
 
-产品需求、需求追踪与 M1 生命周期设计文档已移除，本文档目前独立作为唯一保留的设计文档。
+## 1. Schema 总体规则
 
-## 1. 文档目的与边界
-
-本文把状态机、事务边界和恢复责任转换为 MySQL 8.4 的逻辑 DDL 契约。它固定表的
-职责、关键字段、约束、索引、初始化和 Migration 行为，为后续 SQL、Go Repository 和隔离 MySQL
-测试提供共同输入。
-
-本版仍是设计证据，不是可运行 Schema。批准后才会建立 Migration、生成 DDL，并在隔离临时 MySQL 8.4 中验证。
-
-本设计不定义 HTTP 字段、React 类型或 Go 包结构，不增加 CLI 命令，也不授权连接开发或生产数据库、
-操作真实 HM-SMR/ZBD 设备或活动服务。
-
-### 1.1 收敛依据
-
-本版参考相邻 `smr-manager` 新设计中“Schema history 单表、Session 自含 token、Job 自含尝试状态、
-Target 自含后端详情”的做法，但只吸收符合 ZoneVault 产品边界的部分。ZoneVault 没有 Namespace、
-S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observation 缓存则继续保留。
-
-| 0.2 设计 | 0.3 处理 | 原因 |
-| :--- | :--- | :--- |
-| `schema_metadata`、`schema_history`、`schema_migration_attempts` | 合并为 `schema_migrations` | 一张尝试/成功记录表即可表达 marker、版本、manifest、journal 和失败状态。 |
-| `system_state` | 删除 | 首次引导由固定 User `admin` 的 `must_change_password` 表达；全局串行化改用命名 Lease。 |
-| `admin_permissions` | 删除 | 权限目录是随二进制发布的固定 manifest；数据库只保存角色到 permission code 的绑定。 |
-| `admin_session_tokens` | 合入 `sessions` | 每个管理 Session 只保留当前 access/refresh 哈希和 refresh generation。 |
-| `storage_target_observations` | 合入 `storage_targets` | P0 只有 HM-SMR/zonefs 后端，只需保存最新非权威观察，不保留独立 Target 观察历史。 |
-| `job_attempts`、`recursive_delete_jobs` | 合入 `jobs` | P0 只需当前尝试、租约、进度与类型化递归删除游标；尝试结果另有统一审计。 |
-| `authentication_throttles` | 删除 | 账号锁定字段合入 `users`；来源限速是单实例内有界短期运行状态，不成为业务元数据。 |
-| `admin_principals`、`file_users` | 合并为 `users` | 用户名、密码和账号状态统一；管理/文件能力全部由 RBAC 授予，配额保留为 User 属性。 |
-| `admin_roles`、`admin_role_permissions`、`admin_role_bindings`、`admin_sessions` | 泛化为 `roles`、`role_permissions`、`user_role_bindings`、`sessions` | 去掉 Admin 专属命名，同一 User 可同时拥有管理和文件角色。 |
-| 表总数 | **27 → 17** | 不削弱 Entry/Content/Placement、持久写入意图、Zone 安全账本或审计边界。 |
-
-## 2. Schema 总体规则
-
-### 2.1 数据库与类型约定
+### 1.1 数据库与类型约定
 
 | 项目 | 约定 |
 | :--- | :--- |
@@ -58,7 +26,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 写出字符集、排序规则、引擎、主键、外键、`CHECK` 和索引。Repository 禁止 `INSERT IGNORE`、
 `UPDATE IGNORE`、`REPLACE` 和关闭 `foreign_key_checks`。
 
-### 2.2 约束责任分层
+### 1.2 约束责任分层
 
 | 层次 | 必须保证的内容 |
 | :--- | :--- |
@@ -69,7 +37,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 数据库触发器不承载业务状态机。不能由单行 DDL 表达的约束由明确锁顺序的 Repository 事务实现，
 并有并发、回滚与故障注入测试。
 
-### 2.3 权威边界
+### 1.3 权威边界
 
 | 数据 | 权威位置 |
 | :--- | :--- |
@@ -80,7 +48,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 | 当前设备路径/健康 | `storage_targets` 的 `observed_*` 字段，仅作最新观察；动作前必须实时核验。 |
 | 运行配置 | 配置文件；数据库不保存 MySQL 密码、监听地址、Prometheus token 或 Spool 根路径。 |
 
-## 3. 全部数据库表目录
+## 2. 全部数据库表目录
 
 | 序号 | 表名 | 领域 | 权威级别 | 备份策略 | 主要职责 |
 | :---: | :--- | :--- | :--- | :--- | :--- |
@@ -108,9 +76,9 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 | Content/Placement 循环 | 基础表创建后再增加 `content_objects(id,active_placement_id)` 到 `content_placements(content_id,id)` 的复合外键。 |
 | READY 门禁 | 17 张表、全部键/约束/索引、权限 manifest 和固定初始数据验证完成前不得开放 readiness。 |
 
-## 4. Schema 与初始化元数据
+## 3. Schema 与初始化元数据
 
-### 4.1 `schema_migrations`
+### 3.1 `schema_migrations`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -143,9 +111,9 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 | READY | 不持久化可漂移的 READY 标志；每次启动以成功版本、manifest、初始数据和运行 Lease 共同裁决。 |
 | 禁止内容 | 不记录 SQL 正文、DSN、数据库密码或堆栈。 |
 
-## 5. User、RBAC 与会话
+## 4. User、RBAC 与会话
 
-### 5.1 `users`
+### 4.1 `users`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -177,7 +145,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 | 首次引导 | 固定 `admin` 的 `must_change_password=true` 时只允许本机改密；readiness 失败。 |
 | 来源限速 | 账号锁定持久化在本行；来源 key 使用进程内有界 TTL limiter，不存在账号走相同路径和通用响应。 |
 
-### 5.2 `roles`
+### 4.2 `roles`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -191,7 +159,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 | `updated_at` | `DATETIME(6)` | `NOT NULL` | — | 更新时间。 |
 | `version` | `BIGINT UNSIGNED` | `NOT NULL DEFAULT 1` | `CHECK (>0)` | CAS 版本。 |
 
-### 5.3 `role_permissions`
+### 4.3 `role_permissions`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -206,7 +174,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 | 文件权限 | `file.read`、`file.write`、`file.delete` 等 code 与管理 code 处于同一目录，但不会互相隐式包含。 |
 | 内置角色 | `SUPER_ADMIN`、`OPERATOR`、`AUDITOR`、`FILE_OWNER` 的绑定由 manifest 固定；自定义角色只可绑定已知 code。 |
 
-### 5.4 `user_role_bindings`
+### 4.4 `user_role_bindings`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -222,7 +190,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 | 最后 Super Admin | 不得停用、解绑或删除最后一个具备有效 `SUPER_ADMIN` 的 ACTIVE User。 |
 | 立即生效 | 角色或绑定变化递增受影响 User 的 `auth_version`；每次请求仍从数据库/有版本缓存解析实时权限。 |
 
-### 5.5 `sessions`
+### 4.5 `sessions`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -250,9 +218,9 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 | 请求授权 | access token 只认证 Session；授权继续解析当前 Role/permission，不能信任 token 中的旧权限声明。 |
 | 明文边界 | token 明文不进入数据库、日志、审计或备份。 |
 
-## 6. 文件树、内容、上传与配额
+## 5. 文件树、内容、上传与配额
 
-### 6.1 `entries`
+### 5.1 `entries`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -283,7 +251,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 不建立闭包表。路径解析逐段查询；ID 查询、搜索和统计以有界祖先检查排除 DELETED 祖先，目录移动只
 更新必要节点。
 
-### 6.2 `content_objects`
+### 5.2 `content_objects`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -308,7 +276,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 | 发布守卫 | pointer 必须指向 `replica_no=0` 的 LIVE Placement，由锁定双方的事务保证。 |
 | writer | owner/Fence/expiry 整组存在或整组为空；超时行可恢复扫描。 |
 
-### 6.3 `upload_sessions`
+### 5.3 `upload_sessions`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -348,9 +316,9 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 | 恢复 | FAILED 不等于清理完成；Spool 与 reservation 分别记录责任。 |
 | 路径安全 | `spool_id` 只能由应用解析到配置的 Spool 根，数据库不保存绝对宿主机路径。 |
 
-## 7. 存储目标、Placement 与 HM-SMR 私有表
+## 6. 存储目标、Placement 与 HM-SMR 私有表
 
-### 7.1 `storage_targets`
+### 6.1 `storage_targets`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -384,7 +352,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 | 激活串行化 | 激活事务取得 `target-activation` Lease/Fence，再验证当前 P0 目标数量和实时设备状态。 |
 | 移除 | REMOVED 为终态；有受保护 Placement、Job 或历史引用时拒绝。 |
 
-### 7.2 `content_placements`
+### 6.2 `content_placements`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -416,7 +384,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 | 所有权 | owner/Fence/expiry 整组一致；旧 owner 的更新必须匹配当前 Fence 和未过期租约。 |
 | 不可变计划 | 已提交计划的 Content、Target、generation 和 physical bytes 不可就地修改。 |
 
-### 7.3 `hm_smr_extents`
+### 6.3 `hm_smr_extents`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -442,7 +410,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 | 不可变性 | 顺序、范围、Target 和 geometry generation 创建后不可更新。 |
 | Repository 责任 | ordinal 连续、逻辑长度和等于 Content、物理范围合法且不重叠、写前再次核验实时写指针。 |
 
-### 7.4 `zone_observations`
+### 6.4 `zone_observations`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -464,9 +432,8 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 | :--- | :--- |
 | 更新 | 只有更新的 `observed_at` 可以覆盖现行值。 |
 | 非权威性 | Extent 不引用此表；缓存缺失或过期不能授权分配、写入或 Reset。 |
-| 验证 | M2 用代表性 Zone 数量测试扫描时延、upsert 写放大和陈旧观察行为。 |
 
-### 7.5 `zone_quarantine_incidents`
+### 6.5 `zone_quarantine_incidents`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -491,9 +458,9 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 生成列令未解决状态为 1、已解决状态为 NULL，因此同一 Zone 同时最多一个未解决轮次，又能保留多次事故
 历史。RESETTING 必须有 owner/Fence；RESOLVED 必须有解决时间。
 
-## 8. Job、Lease 与恢复所有权
+## 7. Job、Lease 与恢复所有权
 
-### 8.1 `runtime_leases`
+### 7.1 `runtime_leases`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -519,7 +486,7 @@ S3 Access Key 或多后端需求，因此不引入对应表；持久 Zone observ
 取得过期 Lease 的条件更新同时写新 owner、`fence=fence+1` 和 expiry；续租与释放包含旧 owner/Fence。
 Fence 达上限时失败关闭，不回绕；事务用数据库时间裁决。
 
-### 8.2 `jobs`
+### 7.2 `jobs`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -563,9 +530,9 @@ Fence 达上限时失败关闭，不回绕；事务用数据库时间裁决。
 | 尝试历史 | 本表只保存当前/最近尝试；每次开始与结果写 `audit_events`，不为重复字段另建表。 |
 | 递归删除 | `type=RECURSIVE_DELETE` 时三个 `recursive_*` 字段整组存在；其他类型整组为空。游标只沿稳定 Entry ID 子树。 |
 
-## 9. 审计与认证节流
+## 8. 审计与认证节流
 
-### 9.1 `audit_events`
+### 8.1 `audit_events`
 
 | 字段 | MySQL 类型 | 空值/默认 | 键与约束 | 语义 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -596,158 +563,3 @@ Fence 达上限时失败关闭，不回绕；事务用数据库时间裁决。
 | 分页 | 管理/文件行为通过 `domain` 分开查询；主体、动作、目标、结果、request ID 和时间均有受控索引。 |
 | 禁止内容 | 密码、密码哈希、token/hash、SQL、文件内容、DSN、Spool/设备绝对路径和堆栈。 |
 | Job 尝试 | Job 开始、接管、成功、失败和取消均记录事件，替代独立 attempt 历史表。 |
-
-## 10. 初始数据与空库初始化
-
-### 10.1 固定初始数据
-
-| 初始化对象 | 固定内容 |
-| :--- | :--- |
-| Schema | 首条 `schema_migrations` INITIALIZE/RUNNING 行生成 product marker 与 database UUID。 |
-| 权限 | 二进制携带稳定 permission manifest；不创建权限目录表。 |
-| 角色 | 创建内置 `SUPER_ADMIN`、`OPERATOR`、`AUDITOR`、`FILE_OWNER` 及其固定权限绑定。 |
-| User | 创建固定 `admin`、随机盐 PHC(`admininit`)、`must_change_password=true`，并绑定 `SUPER_ADMIN`。 |
-| Lease | 创建第 8.1 节固定 key 的空槽，不预置 owner 或有效 expiry。 |
-
-`admininit` 明文只来自已批准的编译时常量，不进入 SQL、Migration history、日志、审计或备份。首次改密
-事务写新随机盐哈希、清除 `must_change_password`、递增 `auth_version` 并撤销全部引导 Session；完成前
-readiness 失败。
-
-### 10.2 初始化判定
-
-启动先验证配置和 MySQL 8.4，再以固定名称取得 MySQL advisory lock，避免两个空库初始化者竞争。
-
-| 数据库状态 | 行为 |
-| :--- | :--- |
-| 真空数据库 | 先建 `schema_migrations` 并写 RUNNING marker，执行 V1，校验 manifest/初始数据后标记 SUCCEEDED。 |
-| 完整支持版本 | 验证成功版本、manifest、固定权限/角色/Admin，再取得实例 Lease；不重写 Schema。 |
-| ZoneVault 旧版本 | 取得 schema-maintenance Lease/Fence，追加 UP/RUNNING 尝试并执行有序 Migration；成功前不开放 API。 |
-| 非空但无 marker | 视为外部或错误数据库，拒绝初始化和 readiness，不删除对象。 |
-| RUNNING/FAILED 或对象不完整 | 只按 journal 证明安全的同版本恢复或补偿；不能证明时失败关闭。 |
-| 数据库版本更新或 history/manifest 漂移 | 拒绝启动和 readiness，不猜测兼容。 |
-
-advisory lock 只覆盖第一张表尚不存在的窗口，不代替持久 Lease/Fence。锁名由数据库名固定哈希生成，
-不含 DSN 或密码。
-
-## 11. Migration、失败回滚与发布
-
-| 规则 | 要求 |
-| :--- | :--- |
-| 发布资源 | 每个 Migration 包含版本、名称、前置版本/manifest、步骤、后置验证、补偿、计划 SHA-256 和应用版本范围；已发布版本不可改写。 |
-| DDL 现实 | MySQL 单条 DDL 原子但多条 DDL 不构成事务；每步前后更新 `schema_migrations` journal。 |
-| 演进顺序 | 优先 expand → backfill → validate → contract；backfill 用有界 keyset 和稳定游标。 |
-| 失败补偿 | 只处理本 attempt 创建且 manifest 精确匹配的对象；补偿后重验旧 manifest。 |
-| 不可逆步骤 | 发布前建立并验证恢复副本，不在普通启动中自动 contract。 |
-| 成功提交 | 全部后置检查通过后把本 attempt 标记 SUCCEEDED；唯一生成列阻止重复成功版本。 |
-| 服务门禁 | 成功版本、manifest、固定数据和实例 Lease 全部通过前不注册业务路由。 |
-
-## 12. 备份与受控恢复格式
-
-| 项目 | 规则 |
-| :--- | :--- |
-| Header | 魔数 `ZONEVAULT-METADATA-BACKUP`、格式/Schema 版本、database UUID、创建时间、固定表 manifest、行数和整体 SHA-256。 |
-| 负载 | 导出器生成的受限 SQL 数据表示；导入器有界解析固定 INSERT 子集，绝不直接执行上传文本。 |
-| 拒绝输入 | DDL、注释指令、变量、函数、表达式、未知表/列、重复表段、额外语句和尾随内容。 |
-| 写入 | 只通过内置映射和参数化语句，在单一事务内按父子拓扑写入；任一错误全部回滚。 |
-| 目标 | 当前版本结构完整且除固定种子外无业务行；不覆盖、不合并活动数据。 |
-| 循环引用 | 先插入无 pointer 的非可读 Content，再插入 Placement/Extent、恢复 pointer，最后插入 Entry。 |
-| 敏感性 | 备份含密码哈希、用户名、文件名和审计，按高敏感数据处理；响应禁止缓存。 |
-
-### 12.1 固定表集
-
-| 分类 | 表 | 规则 |
-| :--- | :--- | :--- |
-| 固定清单 | permission manifest、内置 `roles` 和对应 `role_permissions` | 只写 Header；目标 Migration 生成并验证。 |
-| 权威元数据 | `users`、自定义 `roles`/`role_permissions`、`user_role_bindings`、`entries`、`content_objects`、`storage_targets`、`content_placements`、`hm_smr_extents`、`zone_quarantine_incidents` | 导出；`storage_targets.observed_*` 导入时清空。 |
-| 持久工作 | `upload_sessions`、`jobs` | 导出；导入时清除 owner/expiry，使恢复器按状态接管。 |
-| 历史 | `audit_events` | 导出并保留事件 ID/时间。 |
-| Schema | marker、database UUID、版本、history | 只进入签名 Header；目标 Schema 由当前二进制先安装验证。 |
-| 排除 | `sessions`、`runtime_leases`、`zone_observations` | 不导出；凭据或可重建运行状态。 |
-
-恢复提交后，Lease 和管理 Session 为空，Job/Placement/Content writer 所有权过期，Target 最新观察与
-Zone observation 为空；服务重新核验 Schema、引用/用量和真实 Target 后才开放 readiness。恢复不写介质，
-也不声称恢复文件字节。
-
-## 13. 必需查询与索引门禁
-
-| 查询族 | 主要索引起点 |
-| :--- | :--- |
-| 目录列表/逐段路径 | Entry `(user,parent,state,normalized_name,id)` |
-| Entry 祖先可见性 | Entry `(user,id,parent,state)` |
-| Content 身份收敛 | Content `(sha256,size)` unique |
-| Content ACTIVE 引用 | Entry `(user,state,content,id)` |
-| 过期上传/writer | Session/Content/Placement `(state,expiry,id)` |
-| 当前 Placement | Content 主键读 pointer，再按 Placement 主键；禁止 `MAX(generation)` |
-| Zone 占用/GC | Extent `(target,geometry,zone,offset)`，Placement `(target,state,id)` |
-| 未解决 Quarantine | unique `(target,geometry,zone,open_incident)` |
-| Job 领取/管理 | `(state,lease_expiry,priority,created,id)`、`(type,state,created,id)` |
-| Audit | `(domain,time,id)` 加主体/动作/目标/结果/request ID 的受控组合 |
-| Reconcile | 各状态表 `(state,updated_at,id)` 和外键反向索引 |
-
-实现 DDL 前必须记录代表性数据量的 `EXPLAIN`，证明上述在线查询无无界全表扫描。
-
-## 14. 一致性与故障验证矩阵
-
-### 14.1 DDL/Repository 约束测试
-
-| 测试族 | 必须覆盖 |
-| :--- | :--- |
-| 唯一性 | 全局 User 用户名、Content 身份、ACTIVE 同名 Entry、User 根、Placement generation、成功 Schema 版本和未解决 Quarantine 的并发冲突。 |
-| 引用与形状 | 跨 User 父引用、文件/目录 Content、P0 replica、Extent 对齐/长度、Content active pointer 同 Content。 |
-| 事务守卫 | 父状态、目录环、Extent 连续/覆盖、配额更新、最后引用删除、最后 Super Admin。 |
-| 递归删除 | 根隐藏与 Job 同时提交或同时不存在；类型化字段和游标可幂等续跑。 |
-| Lease/Fence | Lease 重取递增 Fence；旧 owner 不能提交 Job、Placement、Quarantine、Migration 或进度。 |
-| 历史保留 | 所有业务外键无 CASCADE DELETE；软删除后审计和物理历史仍可查。 |
-| 认证 | refresh 并发轮换只有一个成功；旧 token、撤销 Session、旧 auth_version 和账号锁定全部拒绝。 |
-
-### 14.2 初始化与 Migration
-
-| 场景 | 期望 |
-| :--- | :--- |
-| 真空初始化 | 一次创建 17 表、全部键/索引/`CHECK`、固定角色/User/Lease，并验证 manifest。 |
-| 双初始化者 | 只有一个执行，另一方只观察最终一致结果。 |
-| 故障注入 | 每步前后退出后，结果是真空或存在可证明恢复/补偿且 readiness 关闭的 marker。 |
-| 漂移拒绝 | 非空无 marker、缺对象、错误约束、成功版本缺口、checksum 漂移和新版本数据库均拒绝。 |
-| 升级补偿 | 每步失败后恢复旧 manifest，旧版本仍可读；旧 Fence 不能提交。 |
-| 幂等种子 | 重试不重复权限、角色、Admin 或覆盖用户修改。 |
-
-### 14.3 备份恢复
-
-| 测试族 | 必须覆盖 |
-| :--- | :--- |
-| 往返 | 固定表集、最大允许输入、Content/Placement 循环引用、密码哈希和审计保留。 |
-| 拒绝 | 截断/篡改 checksum、未知表/列/SQL、重复主键、错误外键、错误 Schema 版本。 |
-| 原子性 | 任一解析、约束或提交失败时无部分数据，临时文件始终清理。 |
-| 排除 | Session/token、Lease、Target `observed_*` 和 Zone observation 不进入备份。 |
-| 恢复门禁 | 引用、用量、active pointer、Job owner 和实时 Target 核验通过前 readiness 关闭。 |
-
-测试只使用临时 MySQL、临时目录和合成设备标识。自动化结果不能替代真实硬件验收。
-
-## 15. M2 分阶段退出条件
-
-| 阶段 | 状态 | 退出证据 |
-| :--- | :--- | :--- |
-| M2-D1 逻辑 Schema 设计 | `IN_PROGRESS` | 本文获批准，所有已定义状态机不变量有 DDL/Repository/启动责任。 |
-| M2-D2 Migration 与初始化实现 | `NOT_STARTED` | SQL/Go、固定 manifest、空库及失败注入测试。 |
-| M2-D3 备份恢复实现 | `NOT_STARTED` | 固定格式、有界解析、事务回滚和敏感字段排除测试。 |
-| M2-D4 性能与完整门禁 | `NOT_STARTED` | 代表性 EXPLAIN/Zone observation 测试及全量隔离 MySQL 门禁。 |
-
-M2 只有 D1 至 D4 全部完成且用户批准后才能退出。本文获批本身只完成设计，
-不能替代 DDL、Migration、备份恢复或测试。
-
-## 16. 待评审结论
-
-| 编号 | 待确认内部表示 |
-| :---: | :--- |
-| 1 | Schema marker、尝试 journal 与成功 history 合并为 `schema_migrations`。 |
-| 2 | 首次引导只由固定 User `admin` 的 `must_change_password` 表达，不保留 `system_state`。 |
-| 3 | 权限目录由二进制 manifest 固定，数据库只保存 `permission_code` 绑定。 |
-| 4 | 每个管理 Session 一行保存当前 access/refresh hash，不保留独立 token 历史表。 |
-| 5 | Target 最新观察合入 `storage_targets`；Zone observation 仍为独立持久缓存。 |
-| 6 | Job 当前尝试和递归删除游标合入 `jobs`，尝试历史由统一审计表达。 |
-| 7 | 账号锁定持久化，来源限速使用单实例内有界 TTL limiter，不建认证节流表。 |
-| 8 | 主键继续使用服务端 UUIDv7 `BINARY(16)`；状态继续使用 `VARCHAR + CHECK`。 |
-| 9 | 文件树不建闭包表；Content 当前副本继续使用 `active_placement_id`。 |
-| 10 | 备份导入只解析固定受限数据子集并参数化写入，不执行上传 SQL。 |
-
-任一结论改变时，先更新本文及受影响约束/测试矩阵，再进入实现。
