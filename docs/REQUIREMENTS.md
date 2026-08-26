@@ -1,6 +1,6 @@
 # ZoneVault 可实现需求与追踪基线
 
-版本：1.3
+版本：1.4
 
 状态：M0、M1 已批准，M2 Schema 设计中（未批准）
 
@@ -58,7 +58,7 @@ M1/M2 设计范围的需求仍未开始。
 | :--- | :--- | :--- | :--- |
 | M0 | 产品定稿与 P0 行为批准 | `VERIFIED` | PRD 1.0；产品负责人于 2026-08-26 批准 M0 范围 |
 | M1 | 生命周期、状态机、事务与崩溃恢复设计 | `VERIFIED` | [`LIFECYCLE_DESIGN.md`](LIFECYCLE_DESIGN.md) 1.0；用户于 2026-08-26 批准 M1 及两项内部表示 |
-| M2 | MySQL 8.4 Schema、Migration 与初始化基线 | `IN_PROGRESS` | [`SCHEMA.md`](SCHEMA.md) 0.2 草案；仅为设计证据，尚无 DDL、Migration 或隔离 MySQL 测试 |
+| M2 | MySQL 8.4 Schema、Migration 与初始化基线 | `IN_PROGRESS` | [`SCHEMA.md`](SCHEMA.md) 0.3 草案；参考相邻项目收敛为 18 表，仅为设计证据，尚无 DDL、Migration 或隔离 MySQL 测试 |
 | M3 | 核心服务与单目标 HM-SMR 后端 | `NOT_STARTED` | — |
 | M4 | Web UI 与管理面 | `NOT_STARTED` | — |
 | M5 | HTTP 文件能力与端到端契约 | `NOT_STARTED` | — |
@@ -270,7 +270,7 @@ PRD 来源：[第 8.14 节](PRD.md#814-运行时与可观测性)
 | 需求 ID | 计划里程碑 | 实现状态 | 验证证据 |
 | :--- | :--- | :--- | :--- |
 | `ZV-FR-OPS-001` | M2/M3 | `IN_PROGRESS` | [`SCHEMA.md` §8.1](SCHEMA.md#81-runtime_leases) |
-| `ZV-FR-OPS-002` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §4.1](SCHEMA.md#41-schema_metadata)、[`SCHEMA.md` §10](SCHEMA.md#10-初始数据与空库初始化) |
+| `ZV-FR-OPS-002` | M2/M3/M4 | `IN_PROGRESS` | [`SCHEMA.md` §4.1](SCHEMA.md#41-schema_migrations)、[`SCHEMA.md` §10](SCHEMA.md#10-初始数据与空库初始化) |
 | `ZV-FR-OPS-003` | M3/M4 | `NOT_STARTED` | — |
 | `ZV-FR-OPS-004` | M3/M4/M5 | `NOT_STARTED` | — |
 | `ZV-FR-OPS-005` | M3/M4 | `NOT_STARTED` | — |
