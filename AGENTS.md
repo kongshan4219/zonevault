@@ -81,7 +81,7 @@ AI 负责分析、列方案、设计、实现和自验证，用户负责判断�
 - 不得停止、重启、替换或重配活动实例。
 - 不得对真实设备或数据执行写入、初始化、挂载、卸载、Reset、格式化、恢复、Truncate 或 GC。
 - 任何真实环境变更都必须先获得用户对确切命令、目标、影响和恢复方案的明确批准。
-- 测试只使用临时 MySQL、目录、配置、锁、日志和合成设备标识。
+- 测试使用 `config.json` 配置的 MySQL，以及临时目录、配置、锁、日志和合成设备标识。
 - 开发构建输出到 `/tmp`，不运行 `go install`，不覆盖已安装二进制。
 
 ## 7. 验证门禁
@@ -89,10 +89,10 @@ AI 负责分析、列方案、设计、实现和自验证，用户负责判断�
 | 修改类型 | 最小验证 |
 | :--- | :--- |
 | Go 代码 | 相关包测试，再执行 `env GOCACHE=/tmp/zonevault-go-build-cache go test ./...` |
-| CLI、启动或配置 | 全部 Go 测试，再执行 `go build -buildvcs=false -o /tmp/zonevault-dev-build .` |
+| CLI、启动或配置 | 全部 Go 测试，再执行 `go build -buildvcs=false -o /tmp/zonevault-dev-build ./cmd/zonevaultd` |
 | React 源码 | `npm --prefix web-ui run build`，再构建 Go 二进制到 `/tmp` |
 | HTTP API | 相关 Handler 测试、全部 Go 测试，并同步检查 `docs/HTTP_API.md` |
-| 数据库表结构 | 对隔离临时 MySQL 运行全量测试，并同步检查 `docs/SCHEMA.md` |
+| 数据库表结构 | 对 `config.json` 配置的 MySQL 运行全量测试，并同步检查 `docs/SCHEMA.md` |
 | 纯文档 | `git diff --check`、失效引用和切片/API 一致性检查 |
 
 UI 相关切片在交付前自行运行并截图确认渲染结果。
