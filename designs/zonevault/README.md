@@ -10,13 +10,13 @@
 （或任意 `pages/*.html`）即可，也可以起一个本地静态文件服务器。
 
 ```sh
-python3 -m http.server 8000 --directory designs/zonevault-console
+python3 -m http.server 8000 --directory designs/zonevault
 ```
 
 ## 结构
 
 ```
-zonevault-console/
+zonevault/
   index.html         切片原型索引（导航页）
   styles.css          共享设计 token 与组件样式，所有页面引用同一份
   js/prototype-kit.js 共享的"原型场景切换条"小工具
@@ -37,8 +37,8 @@ zonevault-console/
 
 ## 在线浏览：claude.ai/design
 
-这个目录同步维护在 claude.ai/design 项目 **ZoneVault Console**：
-<https://claude.ai/design/p/38ac9aba-9466-46d8-afc0-3b95fb225cf0>
+这个目录同步维护在 claude.ai/design 项目 **ZoneVault**：
+<https://claude.ai/design/p/9bbd3324-a129-441f-bfeb-9faf911cece3>
 
 这个仓库目录是唯一源码；claude.ai/design 项目是它的只读镜像，方便在线打开看，不在网页上直接
 改。本地文件有增删改之后，需要让 Claude 用 `DesignSync` 工具重新推一次（list_files 对比 →

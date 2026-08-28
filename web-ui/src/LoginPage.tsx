@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { ApiError, login } from "./api";
+import { ApiError, login, type LoginResult } from "./api";
 
 // 和已确认原型里那条装饰性侧栏保持一致
 // (docs/slices/01-login.md §2,已发布的 Artifact c076beec-...)。
@@ -8,7 +8,7 @@ const ZONE_FILLS = [100, 100, 100, 100, 100, 100, 100, 62, 0, 0, 0, 0, 0, 0, 0, 
 type Alert = { kind: "danger" | "warning"; message: string } | null;
 
 interface Props {
-  onLoggedIn: () => void;
+  onLoggedIn: (username: string, result: LoginResult) => void;
 }
 
 export default function LoginPage({ onLoggedIn }: Props) {
@@ -60,8 +60,9 @@ export default function LoginPage({ onLoggedIn }: Props) {
     setErrorCode(null);
     setPasswordInvalid(false);
     try {
-      await login(username.trim(), password);
-      onLoggedIn();
+      const trimmedUsername = username.trim();
+      const result = await login(trimmedUsername, password);
+      onLoggedIn(trimmedUsername, result);
       return;
     } catch (err) {
       const apiErr = err instanceof ApiError ? err : new ApiError("NETWORK", "无法连接到服务器，请检查网络后重试。");

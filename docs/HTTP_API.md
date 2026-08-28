@@ -21,7 +21,7 @@
 
 ## 2. `POST /api/v1/auth/login`
 
-切片 [01-login](slices/01-login.md)。
+切片 [01-login](slices/01-login.md)、[02-home-shell](slices/02-home-shell.md)。
 
 请求:
 
@@ -29,7 +29,8 @@
 { "username": "admin", "password": "••••••••" }
 ```
 
-成功响应:`200 {}`,同时下发:
+成功响应:`200 { "isAdmin": true }`(`isAdmin` 对应 `users.is_admin`,决定 Web 端是否展示
+"后台管理"入口,见 [02-home-shell.md](slices/02-home-shell.md)),同时下发:
 
 | Cookie | 属性 |
 | :--- | :--- |

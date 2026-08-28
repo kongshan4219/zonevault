@@ -73,6 +73,7 @@ func (e *LoginError) Unwrap() error { return e.Err }
 type LoginResult struct {
 	SessionToken string // 原始 token;服务端只存它的 SHA-256
 	ExpiresAt    time.Time
+	IsAdmin      bool // 对应 users.is_admin,决定 Web 端是否展示后台管理入口
 }
 
 // Service 实现 docs/slices/01-login.md 里描述的登录/登出业务逻辑。
@@ -182,13 +183,14 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 		passwordHash string
 		state        string
 		mustChange   bool
+		isAdmin      bool
 		failedCount  uint
 		lockedUntil  sql.NullTime
 	)
 	row := tx.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT id, password_hash, state, must_change_password, failed_login_count, locked_until"+
+		"SELECT id, password_hash, state, must_change_password, is_admin, failed_login_count, locked_until"+
 			" FROM `%s` WHERE username = ? FOR UPDATE", cfg.usersTable), username)
-	if err := row.Scan(&id, &passwordHash, &state, &mustChange, &failedCount, &lockedUntil); err != nil {
+	if err := row.Scan(&id, &passwordHash, &state, &mustChange, &isAdmin, &failedCount, &lockedUntil); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// 和密码错误返回同样的结果:不能让调用方从响应里判断出这个
 			// 用户名是否存在(§5)。
@@ -278,7 +280,7 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 		return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("commit: %w", err)}
 	}
 	committed = true
-	return &LoginResult{SessionToken: token, ExpiresAt: expiresAt}, nil
+	return &LoginResult{SessionToken: token, ExpiresAt: expiresAt, IsAdmin: isAdmin}, nil
 }
 
 // Logout 实现 docs/slices/01-login.md §5 的 POST /api/v1/auth/logout:如果

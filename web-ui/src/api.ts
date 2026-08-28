@@ -32,7 +32,11 @@ async function toApiError(res: Response): Promise<ApiError> {
   return new ApiError("UNKNOWN", `请求失败 (HTTP ${res.status})`);
 }
 
-export async function login(username: string, password: string): Promise<void> {
+export interface LoginResult {
+  isAdmin: boolean;
+}
+
+export async function login(username: string, password: string): Promise<LoginResult> {
   let res: Response;
   try {
     res = await fetch("/api/v1/auth/login", {
@@ -47,6 +51,8 @@ export async function login(username: string, password: string): Promise<void> {
   if (!res.ok) {
     throw await toApiError(res);
   }
+  const body = (await res.json()) as Partial<LoginResult>;
+  return { isAdmin: body.isAdmin === true };
 }
 
 export async function logout(): Promise<void> {

@@ -132,28 +132,34 @@ func createUsersAndSessions(t *testing.T, db *sql.DB, prefix string) {
 		t.Fatalf("load embedded migrations: %v", err)
 	}
 	ctx := testCtx(t)
-	for _, name := range []string{"users", "sessions"} {
+	// "users_add_is_admin" 是 0004 的增量 ALTER,针对的还是 users 表,所以
+	// 重命名逻辑和 "users" 用同一套(替换 `users` 反引号标识符)。
+	for _, spec := range []struct{ migrationName, table string }{
+		{"users", "users"},
+		{"users_add_is_admin", "users"},
+		{"sessions", "sessions"},
+	} {
 		var m migrate.Migration
 		var found bool
 		for _, cand := range source {
-			if cand.Name == name {
+			if cand.Name == spec.migrationName {
 				m, found = cand, true
 				break
 			}
 		}
 		if !found {
-			t.Fatalf("embedded migration %q not found", name)
+			t.Fatalf("embedded migration %q not found", spec.migrationName)
 		}
-		ddl := strings.ReplaceAll(m.SQL, "`"+name+"`", "`"+prefix+name+"`")
-		if !strings.Contains(ddl, "`"+prefix+name+"`") {
-			t.Fatalf("could not point the %s migration at %s%s", name, prefix, name)
+		ddl := strings.ReplaceAll(m.SQL, "`"+spec.table+"`", "`"+prefix+spec.table+"`")
+		if !strings.Contains(ddl, "`"+prefix+spec.table+"`") {
+			t.Fatalf("could not point the %s migration at %s%s", spec.migrationName, prefix, spec.table)
 		}
 		// CHECK 约束的名字是整个 schema 级别唯一的,不是表级别的,所以如果
 		// 不把它也重命名,第二个 fixture(或者另一个包并发跑的 fixture)
 		// 就会跟第一个撞名。
 		ddl = strings.ReplaceAll(ddl, "`chk_users_state`", "`"+prefix+"chk_users_state`")
 		if _, err := db.ExecContext(ctx, ddl); err != nil {
-			t.Fatalf("create %s%s: %v", prefix, name, err)
+			t.Fatalf("apply %s against %s%s: %v", spec.migrationName, prefix, spec.table, err)
 		}
 	}
 }
@@ -169,9 +175,9 @@ func insertUser(t *testing.T, db *sql.DB, prefix, username, password string, opt
 		t.Fatalf("hash password: %v", err)
 	}
 	_, err = db.ExecContext(testCtx(t), fmt.Sprintf(
-		"INSERT INTO `%susers` (username, password_hash, state, must_change_password, failed_login_count, created_at, updated_at)"+
-			" VALUES (?, ?, ?, ?, ?, NOW(3), NOW(3))", prefix),
-		username, string(hash), o.state, o.mustChange, o.failedCount)
+		"INSERT INTO `%susers` (username, password_hash, state, must_change_password, is_admin, failed_login_count, created_at, updated_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, NOW(3), NOW(3))", prefix),
+		username, string(hash), o.state, o.mustChange, o.isAdmin, o.failedCount)
 	if err != nil {
 		t.Fatalf("insert user %s: %v", username, err)
 	}
@@ -180,11 +186,13 @@ func insertUser(t *testing.T, db *sql.DB, prefix, username, password string, opt
 type userRowOpts struct {
 	state       string
 	mustChange  bool
+	isAdmin     bool
 	failedCount uint
 }
 
 func withState(state string) func(*userRowOpts) { return func(o *userRowOpts) { o.state = state } }
 func withMustChange() func(*userRowOpts)        { return func(o *userRowOpts) { o.mustChange = true } }
+func withAdmin() func(*userRowOpts)             { return func(o *userRowOpts) { o.isAdmin = true } }
 func withFailedCount(n uint) func(*userRowOpts) { return func(o *userRowOpts) { o.failedCount = n } }
 
 func sessionCount(t *testing.T, db *sql.DB, prefix string) int {
@@ -234,8 +242,8 @@ func TestHandleLoginSuccessSetsSessionCookie(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if got := strings.TrimSpace(rec.Body.String()); got != "{}" {
-		t.Errorf("body = %q, want {}", got)
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"isAdmin":false}` {
+		t.Errorf("body = %q, want {\"isAdmin\":false}", got)
 	}
 	cookies := rec.Result().Cookies()
 	if len(cookies) != 1 {
@@ -256,6 +264,20 @@ func TestHandleLoginSuccessSetsSessionCookie(t *testing.T) {
 	}
 	if n := sessionCount(t, db, prefix); n != 1 {
 		t.Errorf("sessions rows = %d, want 1", n)
+	}
+}
+
+func TestHandleLoginSuccessReportsIsAdmin(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+
+	rec := doLogin(t, s, `{"username":"admin","password":"correct horse"}`)
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"isAdmin":true}` {
+		t.Errorf("body = %q, want {\"isAdmin\":true}", got)
 	}
 }
 
