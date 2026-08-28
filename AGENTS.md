@@ -85,15 +85,16 @@ AI 负责分析、列方案、设计、实现和自验证，用户负责判断�
   `zvtest_<pid>_<序号>_` 前缀的表：每个测试 fixture 用完即删，绝不读写不带前缀的真实业务表
   （`users`、`sessions`、`schema_migrations` 等）。其余测试用临时目录、配置、锁、日志和合成
   设备标识。用户自己执行 `go run` 时才会真正使用这个库里的正式表。
-- 开发构建输出到 `/tmp`，不运行 `go install`，不覆盖已安装二进制。
+- 开发构建输出到项目内的 `build/` 目录（已加入 `.gitignore`），不运行
+  `go install`，不覆盖已安装二进制。
 
 ## 7. 验证门禁
 
 | 修改类型 | 最小验证 |
 | :--- | :--- |
 | Go 代码 | 相关包测试，再执行 `env GOCACHE=/tmp/zonevault-go-build-cache go test ./...` |
-| CLI、启动或配置 | 全部 Go 测试，再执行 `go build -buildvcs=false -o /tmp/zonevault-dev-build ./cmd/zonevaultd` |
-| React 源码 | `npm --prefix web-ui run build`，再构建 Go 二进制到 `/tmp` |
+| CLI、启动或配置 | 全部 Go 测试，再执行 `go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd` |
+| React 源码 | `npm --prefix web-ui run build`，再构建 Go 二进制到 `build/` |
 | HTTP API | 相关 Handler 测试、全部 Go 测试，并同步检查 `docs/HTTP_API.md` |
 | 数据库表结构 | 对 `config.json` 配置的 MySQL（`zvtest_` 前缀隔离）运行全量测试，并同步检查 `docs/SCHEMA.md` |
 | 纯文档 | `git diff --check`、失效引用和切片/API 一致性检查 |

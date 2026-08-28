@@ -2,6 +2,9 @@
 config.json
 *.log
 
+# Dev build output (AGENTS.md §6)
+/build/
+
 # Editors and OS
 .idea/
 .vscode/
