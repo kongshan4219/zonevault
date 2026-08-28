@@ -372,6 +372,96 @@ func TestHandleLoginPasswordResetRequired(t *testing.T) {
 	}
 }
 
+func doSession(t *testing.T, s *Server, cookie *http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("GET", "/api/v1/auth/session", nil)
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	s.handleSession(rec, req)
+	return rec
+}
+
+func TestHandleSessionWithoutCookie(t *testing.T) {
+	db, prefix := newFixture(t)
+	s := newTestServer(db, prefix, epoch)
+
+	rec := doSession(t, s, nil)
+	if rec.Code != 401 {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeNotAuthenticated {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeNotAuthenticated)
+	}
+}
+
+func TestHandleSessionWithUnknownCookie(t *testing.T) {
+	db, prefix := newFixture(t)
+	s := newTestServer(db, prefix, epoch)
+
+	rec := doSession(t, s, &http.Cookie{Name: cookieName, Value: "not-a-real-token"})
+	if rec.Code != 401 {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeNotAuthenticated {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeNotAuthenticated)
+	}
+}
+
+func TestHandleSessionWithValidCookieReportsUsernameAndIsAdmin(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+
+	loginRec := doLogin(t, s, `{"username":"admin","password":"correct horse"}`)
+	cookie := loginRec.Result().Cookies()[0]
+
+	rec := doSession(t, s, cookie)
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"username":"admin","isAdmin":true}` {
+		t.Errorf("body = %q, want {\"username\":\"admin\",\"isAdmin\":true}", got)
+	}
+}
+
+func TestHandleSessionWithExpiredCookie(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse")
+	s := newTestServer(db, prefix, epoch)
+
+	loginRec := doLogin(t, s, `{"username":"admin","password":"correct horse"}`)
+	cookie := loginRec.Result().Cookies()[0]
+
+	afterExpiry := newTestServer(db, prefix, epoch.Add(13*time.Hour))
+	rec := doSession(t, afterExpiry, cookie)
+	if rec.Code != 401 {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeNotAuthenticated {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeNotAuthenticated)
+	}
+}
+
+func TestHandleSessionAfterLogoutIsUnauthenticated(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse")
+	s := newTestServer(db, prefix, epoch)
+
+	loginRec := doLogin(t, s, `{"username":"admin","password":"correct horse"}`)
+	cookie := loginRec.Result().Cookies()[0]
+
+	logoutReq := httptest.NewRequest("POST", "/api/v1/auth/logout", nil)
+	logoutReq.AddCookie(cookie)
+	s.handleLogout(httptest.NewRecorder(), logoutReq)
+
+	rec := doSession(t, s, cookie)
+	if rec.Code != 401 {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+}
+
 func TestHandleLogoutClearsCookieAndDeletesSession(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "admin", "correct horse")

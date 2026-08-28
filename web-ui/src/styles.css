@@ -326,6 +326,24 @@ form {
   animation: spin 0.8s linear infinite;
 }
 
+/* 会话校验过渡态(docs/slices/03-session-restore.md §2):全屏 + 居中加载圆圈,
+   不复用 .spinner 默认的白色系边框(那是给 accent 背景的按钮用的),这里在
+   普通页面背景上,边框颜色改用 --border-strong/--accent。 */
+.session-check-stage {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  background: var(--bg);
+}
+
+.spinner.spinner-lg {
+  width: 28px;
+  height: 28px;
+  border-width: 3px;
+  border-color: var(--border-strong);
+  border-top-color: var(--accent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .spinner {
     animation-duration: 1.6s;

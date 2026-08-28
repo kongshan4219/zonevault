@@ -29,6 +29,7 @@ func NewMux(authService *auth.Service) http.Handler {
 	s := &Server{Auth: authService}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	mux.HandleFunc("GET /api/v1/auth/session", s.handleSession)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	return mux
 }

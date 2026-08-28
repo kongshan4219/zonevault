@@ -36,6 +36,14 @@ export interface LoginResult {
   isAdmin: boolean;
 }
 
+// SessionResult 比 LoginResult 多一个 username:登录时前端已经有表单里刚
+// 输入的用户名,刷新场景走的是这个接口,前端没有其它来源能拿到用户名
+// (docs/slices/03-session-restore.md §4)。
+export interface SessionResult {
+  username: string;
+  isAdmin: boolean;
+}
+
 export async function login(username: string, password: string): Promise<LoginResult> {
   let res: Response;
   try {
@@ -53,6 +61,27 @@ export async function login(username: string, password: string): Promise<LoginRe
   }
   const body = (await res.json()) as Partial<LoginResult>;
   return { isAdmin: body.isAdmin === true };
+}
+
+// checkSession 用浏览器自动带上的现有 zv_session Cookie 做无感校验
+// (docs/slices/03-session-restore.md §5)。401 走 toApiError 抛出
+// ApiError("NOT_AUTHENTICATED", ...),调用方按这个 code 区分"未登录"和真正
+// 的网络错误。
+export async function checkSession(): Promise<SessionResult> {
+  let res: Response;
+  try {
+    res = await fetch("/api/v1/auth/session", {
+      method: "GET",
+      credentials: "same-origin",
+    });
+  } catch {
+    throw new ApiError("NETWORK", "无法连接到服务器，请检查网络后重试。");
+  }
+  if (!res.ok) {
+    throw await toApiError(res);
+  }
+  const body = (await res.json()) as Partial<SessionResult>;
+  return { username: body.username ?? "", isAdmin: body.isAdmin === true };
 }
 
 export async function logout(): Promise<void> {

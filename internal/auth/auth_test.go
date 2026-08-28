@@ -215,6 +215,18 @@ func userRow(t *testing.T, db *sql.DB, prefix string, id uint64) (failedCount ui
 	return failedCount, lockedUntil, lastLogin
 }
 
+// insertSession 直接写一行 sessions,不走 Login,这样可以自由构造过期/未过期
+// 的场景,而不用真的等 12 小时。
+func insertSession(t *testing.T, db *sql.DB, prefix string, userID uint64, token string, expiresAt, createdAt time.Time) {
+	t.Helper()
+	_, err := db.ExecContext(testCtx(t), fmt.Sprintf(
+		"INSERT INTO `%ssessions` (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)", prefix),
+		hashToken(token), userID, expiresAt, createdAt)
+	if err != nil {
+		t.Fatalf("insert session: %v", err)
+	}
+}
+
 func sessionCount(t *testing.T, db *sql.DB, prefix, tokenHash string) int {
 	t.Helper()
 	var n int
@@ -469,6 +481,74 @@ func TestLoginRequiresPasswordReset(t *testing.T) {
 	_, loginErr := svc.Login(testCtx(t), "admin", "admininit")
 	if loginErr == nil || loginErr.Code != CodePasswordResetRequired {
 		t.Fatalf("Login = %v, want %s", loginErr, CodePasswordResetRequired)
+	}
+}
+
+func TestCheckSessionRejectsEmptyToken(t *testing.T) {
+	db, prefix := newFixture(t)
+	svc := newService(db, prefix, epoch)
+
+	_, sessErr := svc.CheckSession(testCtx(t), "")
+	if sessErr == nil || sessErr.Code != CodeNotAuthenticated {
+		t.Fatalf("CheckSession(\"\") = %v, want %s", sessErr, CodeNotAuthenticated)
+	}
+}
+
+func TestCheckSessionRejectsUnknownToken(t *testing.T) {
+	db, prefix := newFixture(t)
+	svc := newService(db, prefix, epoch)
+
+	_, sessErr := svc.CheckSession(testCtx(t), "not-a-real-token")
+	if sessErr == nil || sessErr.Code != CodeNotAuthenticated {
+		t.Fatalf("CheckSession(unknown) = %v, want %s", sessErr, CodeNotAuthenticated)
+	}
+}
+
+func TestCheckSessionRejectsExpiredTokenAndKeepsTheRow(t *testing.T) {
+	db, prefix := newFixture(t)
+	id := insertUser(t, db, prefix, seedUser{Username: "admin", Password: "correct horse"})
+	insertSession(t, db, prefix, id, "expired-token", epoch.Add(-time.Second), epoch.Add(-13*time.Hour))
+	svc := newService(db, prefix, epoch)
+
+	_, sessErr := svc.CheckSession(testCtx(t), "expired-token")
+	if sessErr == nil || sessErr.Code != CodeNotAuthenticated {
+		t.Fatalf("CheckSession(expired) = %v, want %s", sessErr, CodeNotAuthenticated)
+	}
+	if n := sessionCount(t, db, prefix, hashToken("expired-token")); n != 1 {
+		t.Errorf("expired session rows = %d, want 1 (must not be deleted by a read-only check)", n)
+	}
+}
+
+func TestCheckSessionSucceedsAndReportsUsernameAndIsAdmin(t *testing.T) {
+	db, prefix := newFixture(t)
+	id := insertUser(t, db, prefix, seedUser{Username: "admin", Password: "correct horse", IsAdmin: true})
+	insertSession(t, db, prefix, id, "valid-token", epoch.Add(time.Hour), epoch)
+	svc := newService(db, prefix, epoch)
+
+	result, sessErr := svc.CheckSession(testCtx(t), "valid-token")
+	if sessErr != nil {
+		t.Fatalf("CheckSession: %v", sessErr)
+	}
+	if result.Username != "admin" {
+		t.Errorf("Username = %q, want %q", result.Username, "admin")
+	}
+	if !result.IsAdmin {
+		t.Error("IsAdmin = false, want true")
+	}
+}
+
+func TestCheckSessionReportsIsAdminFalseForNonAdmin(t *testing.T) {
+	db, prefix := newFixture(t)
+	id := insertUser(t, db, prefix, seedUser{Username: "someone", Password: "correct horse"})
+	insertSession(t, db, prefix, id, "valid-token", epoch.Add(time.Hour), epoch)
+	svc := newService(db, prefix, epoch)
+
+	result, sessErr := svc.CheckSession(testCtx(t), "valid-token")
+	if sessErr != nil {
+		t.Fatalf("CheckSession: %v", sessErr)
+	}
+	if result.IsAdmin {
+		t.Error("IsAdmin = true, want false")
 	}
 }
 

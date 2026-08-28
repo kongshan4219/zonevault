@@ -25,6 +25,9 @@ const (
 	CodeAccountLocked         = "ACCOUNT_LOCKED"
 	CodeAccountDisabled       = "ACCOUNT_DISABLED"
 	CodePasswordResetRequired = "PASSWORD_RESET_REQUIRED"
+	// CodeNotAuthenticated 是切片 03(docs/slices/03-session-restore.md)里
+	// CheckSession 的失败结果:没带 Cookie,或 Cookie 对应的会话不存在/已过期。
+	CodeNotAuthenticated = "NOT_AUTHENTICATED"
 	// CodeInternal 不属于本切片设计好的状态机;它用来描述上面这些有限的登录
 	// 结果都无法覆盖的、意料之外的数据库/传输层故障。
 	CodeInternal = "INTERNAL_ERROR"
@@ -281,6 +284,47 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 	}
 	committed = true
 	return &LoginResult{SessionToken: token, ExpiresAt: expiresAt, IsAdmin: isAdmin}, nil
+}
+
+// SessionResult 是 CheckSession 成功时返回的结果。
+type SessionResult struct {
+	Username string // 对应 users.username,登录响应本身不带,只有刷新场景需要
+	IsAdmin  bool
+}
+
+// CheckSession 实现 docs/slices/03-session-restore.md §5 的
+// GET /api/v1/auth/session:校验 token 对应的 sessions 行是否存在且未过期。
+// 这是纯只读校验——不刷新 expires_at、不检查 users.state,理由见该文档 §3
+// 决策 4。
+func (s *Service) CheckSession(ctx context.Context, token string) (*SessionResult, *LoginError) {
+	if token == "" {
+		return nil, &LoginError{Code: CodeNotAuthenticated}
+	}
+
+	cfg, err := s.resolve()
+	if err != nil {
+		return nil, &LoginError{Code: CodeInternal, Err: err}
+	}
+
+	var (
+		username  string
+		isAdmin   bool
+		expiresAt time.Time
+	)
+	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT u.username, u.is_admin, s.expires_at"+
+			" FROM `%s` s JOIN `%s` u ON u.id = s.user_id WHERE s.token_hash = ?",
+		cfg.sessionsTable, cfg.usersTable), hashToken(token))
+	if err := row.Scan(&username, &isAdmin, &expiresAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, &LoginError{Code: CodeNotAuthenticated}
+		}
+		return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("check session: %w", err)}
+	}
+	if !expiresAt.After(cfg.now()) {
+		return nil, &LoginError{Code: CodeNotAuthenticated}
+	}
+	return &SessionResult{Username: username, IsAdmin: isAdmin}, nil
 }
 
 // Logout 实现 docs/slices/01-login.md §5 的 POST /api/v1/auth/logout:如果
