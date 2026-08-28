@@ -1,26 +1,35 @@
 import { useEffect, useState } from "react";
+import { BrowserRouter, Navigate, Outlet, Routes, Route } from "react-router-dom";
 import LoginPage from "./LoginPage";
 import HomeShell from "./HomeShell";
-import AdminPlaceholder from "./AdminPlaceholder";
+import AdminLayout from "./AdminLayout";
+import UserManagementPage from "./UserManagementPage";
+import DevicesComingSoon from "./DevicesComingSoon";
 import SessionCheck from "./SessionCheck";
 import { ApiError, checkSession, type LoginResult } from "./api";
 
-// 没有引入路由:docs/slices/01-login.md §3 决策 8 定下的先例——切片 02
-// (docs/slices/02-home-shell.md)、切片 03(docs/slices/03-session-restore.md)
-// 都延续同样的取舍,继续用本地状态切视图。
-//
-// 应用启动时始终先经过 "checking":用现有 zv_session Cookie 校验一次会话
-// (docs/slices/03-session-restore.md),再决定落到 home 还是 login,取代
-// 切片 01/02 时期"默认渲染登录视图,刷新即登出"的临时状态。
-type View = "checking" | "login" | "home" | "admin-placeholder";
+// 切片 04(docs/slices/04-admin-console.md §1 决策 3)引入了 react-router-dom,
+// 推翻了 docs/slices/01-login.md §3 决策 8 / docs/slices/02-home-shell.md §3
+// 决策 1"不引入路由库"的先例——后台会有多个子页面,继续用本地 state 切视图
+// 不再够用。会话校验("checking")仍然是挂载路由之前的独立前置步骤,和之前
+// 一样。
 
-interface Session {
+export interface Session {
   username: string;
   isAdmin: boolean;
 }
 
+// AuthOutletContext 是登录后受保护路由树共享的会话信息,通过 <Outlet
+// context={...}> 逐层往下传,子页面用 useOutletContext<AuthOutletContext>()
+// 读取,不用一层层手动传 props。
+export interface AuthOutletContext {
+  username: string;
+  isAdmin: boolean;
+  onLoggedOut: () => void;
+}
+
 export default function App() {
-  const [view, setView] = useState<View>("checking");
+  const [checking, setChecking] = useState(true);
   const [session, setSession] = useState<Session | null>(null);
   const [sessionCheckError, setSessionCheckError] = useState<ApiError | undefined>(undefined);
 
@@ -30,7 +39,6 @@ export default function App() {
       .then((result) => {
         if (cancelled) return;
         setSession({ username: result.username, isAdmin: result.isAdmin });
-        setView("home");
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -41,7 +49,9 @@ export default function App() {
         if (apiErr.code !== "NOT_AUTHENTICATED") {
           setSessionCheckError(apiErr);
         }
-        setView("login");
+      })
+      .finally(() => {
+        if (!cancelled) setChecking(false);
       });
     return () => {
       cancelled = true;
@@ -50,32 +60,43 @@ export default function App() {
 
   function handleLoggedIn(username: string, result: LoginResult) {
     setSession({ username, isAdmin: result.isAdmin });
-    setView("home");
   }
 
   function handleLoggedOut() {
     setSession(null);
-    setView("login");
   }
 
-  if (view === "checking") {
+  if (checking) {
     return <SessionCheck />;
   }
 
-  if (view === "login" || !session) {
-    return <LoginPage onLoggedIn={handleLoggedIn} initialError={sessionCheckError} />;
-  }
-
-  if (view === "admin-placeholder") {
-    return <AdminPlaceholder onBack={() => setView("home")} />;
-  }
+  const authContext: AuthOutletContext | null = session
+    ? { username: session.username, isAdmin: session.isAdmin, onLoggedOut: handleLoggedOut }
+    : null;
 
   return (
-    <HomeShell
-      username={session.username}
-      isAdmin={session.isAdmin}
-      onLoggedOut={handleLoggedOut}
-      onOpenAdmin={() => setView("admin-placeholder")}
-    />
+    <BrowserRouter>
+      <Routes>
+        <Route
+          path="/login"
+          element={
+            session ? (
+              <Navigate to="/" replace />
+            ) : (
+              <LoginPage onLoggedIn={handleLoggedIn} initialError={sessionCheckError} />
+            )
+          }
+        />
+        <Route element={authContext ? <Outlet context={authContext} /> : <Navigate to="/login" replace />}>
+          <Route path="/" element={<HomeShell />} />
+          <Route path="/admin" element={<AdminLayout />}>
+            <Route index element={<Navigate to="users" replace />} />
+            <Route path="users" element={<UserManagementPage />} />
+            <Route path="devices" element={<DevicesComingSoon />} />
+          </Route>
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </BrowserRouter>
   );
 }

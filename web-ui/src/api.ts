@@ -96,3 +96,97 @@ export async function logout(): Promise<void> {
     // 一个过期 Cookie,而不是完全没有 Cookie。
   }
 }
+
+// ---- docs/slices/04-admin-console.md §5 的后台用户管理接口 ----
+// 下面这组函数比上面三个多了一个共享的 adminFetch 包装,是因为这里有六个
+// 结构几乎一样的调用,重复六份 try/catch 比抽一个小 helper 更难读;上面
+// login/checkSession/logout 已经各自独立成型,不在这次改动里顺手合并。
+
+async function adminFetch(path: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(path, { credentials: "same-origin", ...init });
+  } catch {
+    throw new ApiError("NETWORK", "无法连接到服务器，请检查网络后重试。");
+  }
+}
+
+export type UserState = "ACTIVE" | "DISABLED";
+export type UserStatusFilter = "all" | "active" | "disabled" | "locked";
+
+export interface AdminUser {
+  id: number;
+  username: string;
+  isAdmin: boolean;
+  state: UserState;
+  locked: boolean;
+  lockedUntil: string | null;
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+
+export interface ListUsersParams {
+  q?: string;
+  status?: UserStatusFilter;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface ListUsersResult {
+  items: AdminUser[];
+  total: number;
+}
+
+export async function listUsers(params: ListUsersParams): Promise<ListUsersResult> {
+  const q = new URLSearchParams();
+  if (params.q) q.set("q", params.q);
+  if (params.status) q.set("status", params.status);
+  if (params.page) q.set("page", String(params.page));
+  if (params.pageSize) q.set("pageSize", String(params.pageSize));
+  const res = await adminFetch(`/api/v1/admin/users?${q.toString()}`);
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as ListUsersResult;
+}
+
+export interface CreateUserParams {
+  username: string;
+  password: string;
+  isAdmin: boolean;
+  mustChangePassword: boolean;
+}
+
+export async function createUser(params: CreateUserParams): Promise<AdminUser> {
+  const res = await adminFetch("/api/v1/admin/users", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as AdminUser;
+}
+
+export async function setUserEnabled(id: number, enabled: boolean): Promise<void> {
+  const res = await adminFetch(`/api/v1/admin/users/${id}/${enabled ? "enable" : "disable"}`, {
+    method: "POST",
+  });
+  if (!res.ok) throw await toApiError(res);
+}
+
+export async function setUserRole(id: number, isAdmin: boolean): Promise<void> {
+  const res = await adminFetch(`/api/v1/admin/users/${id}/role`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ isAdmin }),
+  });
+  if (!res.ok) throw await toApiError(res);
+}
+
+// resetUserPassword 返回后端新生成的一次性明文密码(docs/slices/04-admin-console.md
+// §4.6):只在这一次调用里出现,调用方展示给管理员一次后不再能找回。
+export async function resetUserPassword(id: number): Promise<string> {
+  const res = await adminFetch(`/api/v1/admin/users/${id}/reset-password`, {
+    method: "POST",
+  });
+  if (!res.ok) throw await toApiError(res);
+  const body = (await res.json()) as { password?: string };
+  return body.password ?? "";
+}
