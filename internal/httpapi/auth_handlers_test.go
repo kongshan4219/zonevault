@@ -26,9 +26,9 @@ import (
 	"zonevault/internal/migrate"
 )
 
-// Same harness as internal/auth/auth_test.go and internal/migrate/migrate_test.go:
-// connect once to config.json's MySQL, isolate each fixture under its own
-// zvtest_<pid>_<n>_ table prefix. See AGENTS.md §6.
+// 和 internal/auth/auth_test.go、internal/migrate/migrate_test.go 用的是同一套
+// 工具:只连一次 config.json 里的 MySQL,每个 fixture 用自己专属的
+// zvtest_<pid>_<n>_ 表名前缀隔离。见 AGENTS.md §6。
 
 var (
 	testDBOnce   sync.Once
@@ -148,9 +148,9 @@ func createUsersAndSessions(t *testing.T, db *sql.DB, prefix string) {
 		if !strings.Contains(ddl, "`"+prefix+name+"`") {
 			t.Fatalf("could not point the %s migration at %s%s", name, prefix, name)
 		}
-		// CHECK constraint names are unique per schema, not per table, so a
-		// second fixture (or a concurrently running package's fixture)
-		// collides with the first unless this is renamed too.
+		// CHECK 约束的名字是整个 schema 级别唯一的,不是表级别的,所以如果
+		// 不把它也重命名,第二个 fixture(或者另一个包并发跑的 fixture)
+		// 就会跟第一个撞名。
 		ddl = strings.ReplaceAll(ddl, "`chk_users_state`", "`"+prefix+"chk_users_state`")
 		if _, err := db.ExecContext(ctx, ddl); err != nil {
 			t.Fatalf("create %s%s: %v", prefix, name, err)

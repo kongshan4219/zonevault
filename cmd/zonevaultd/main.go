@@ -1,9 +1,9 @@
-// Command zonevaultd is the ZoneVault server.
+// zonevaultd 命令是 ZoneVault 的服务端。
 //
-// Startup is: read config.json, connect to MySQL, bring the schema up to date
-// (or verify it, with -check), then serve the HTTP API and the embedded React
-// UI on listen_addr. `set-admin-password` is a separate one-shot subcommand
-// (see set_admin_password.go) that never starts the server.
+// 启动流程是:读取 config.json、连接 MySQL、把 schema 更新到最新(或用 -check
+// 只校验),然后在 listen_addr 上提供 HTTP API 和内嵌的 React UI。
+// `set-admin-password` 是一个独立的一次性子命令(见 set_admin_password.go),
+// 不会启动服务。
 package main
 
 import (
@@ -60,9 +60,8 @@ func run(args []string, stdin io.Reader, out io.Writer) error {
 		return err
 	}
 
-	// multiStatements is on because a migration file may hold more than one
-	// statement. This pool exists only for the schema step, and is closed
-	// before the application pool in serve() opens its own.
+	// multiStatements 开着是因为一个迁移文件里可能不止一条语句。这个连接池
+	// 只在 schema 这一步用,serve() 打开自己的连接池之前会先把它关掉。
 	schemaDB, err := sql.Open("mysql", cfg.MySQL.DSN(true))
 	if err != nil {
 		return fmt.Errorf("open mysql: %w", err)
@@ -104,11 +103,10 @@ func run(args []string, stdin io.Reader, out io.Writer) error {
 	return serve(cfg, out)
 }
 
-// serve opens the application database pool and blocks, handling HTTP
-// requests until the listener fails.
+// serve 打开应用侧的数据库连接池并阻塞,持续处理 HTTP 请求,直到监听失败为止。
 func serve(cfg *config.Config, out io.Writer) error {
-	// multiStatements stays off here: application queries are never more than
-	// one statement, unlike the migration pool above.
+	// multiStatements 这里保持关闭:不像上面的迁移连接池,应用查询永远只有
+	// 一条语句。
 	db, err := sql.Open("mysql", cfg.MySQL.DSN(false))
 	if err != nil {
 		return fmt.Errorf("open mysql: %w", err)
@@ -148,9 +146,9 @@ func checkSummary(s *migrate.Status) string {
 }
 
 func runSummary(s *migrate.Status) string {
-	// A fresh database gets its bookkeeping table from version 0000, which is
-	// applied by bootstrapping rather than by the pending loop, so say so
-	// instead of reporting an empty run as "up to date".
+	// 全新的数据库靠版本 0000 拿到记账表,而 0000 是通过 bootstrap 而不是
+	// 常规的待执行循环跑的,所以这里要单独说明,不能把这次空跑报告成
+	// "已是最新"。
 	prefix := ""
 	if s.Bootstrapped {
 		prefix = "schema initialized"

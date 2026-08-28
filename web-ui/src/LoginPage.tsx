@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ApiError, login } from "./api";
 
-// Matches the confirmed prototype's decorative rail
-// (docs/slices/01-login.md §2, published artifact c076beec-...).
+// 和已确认原型里那条装饰性侧栏保持一致
+// (docs/slices/01-login.md §2,已发布的 Artifact c076beec-...)。
 const ZONE_FILLS = [100, 100, 100, 100, 100, 100, 100, 62, 0, 0, 0, 0, 0, 0, 0, 0];
 
 type Alert = { kind: "danger" | "warning"; message: string } | null;
@@ -34,9 +34,8 @@ export default function LoginPage({ onLoggedIn }: Props) {
 
   const isLocked = lockedUntil !== null && remainingSeconds > 0;
 
-  // Alert styling follows the confirmed prototype: locked and
-  // password-reset-required render as "warning", everything else as
-  // "danger" (docs/slices/01-login.md §2/§4).
+  // 提示条的样式遵循已确认的原型:锁定和需改密提示渲染成"warning",
+  // 其它都渲染成"danger"(docs/slices/01-login.md §2/§4)。
   const alertKind: Alert = useMemo(() => {
     if (isLocked) {
       const m = Math.floor(remainingSeconds / 60);

@@ -8,11 +8,10 @@ import (
 	"zonevault/internal/auth"
 )
 
-// sessionCookieMaxAge is the Cookie's Max-Age: 12 hours, matching
-// auth.Service's default SessionTTL. It is not derived from that value
-// because the Cookie is written before Login returns, and the two are
-// independently pinned to the same confirmed number in
-// docs/slices/01-login.md §5/§1 rather than coupled in code.
+// sessionCookieMaxAge 是 Cookie 的 Max-Age:12 小时,和 auth.Service 默认的
+// SessionTTL 一致。这里没有直接引用那个值,因为 Cookie 是在 Login 返回之前
+// 就写好的;两处各自独立地固定成 docs/slices/01-login.md §5/§1 确认过的
+// 同一个数字,而不是在代码层面耦合。
 const sessionCookieMaxAge = 12 * 60 * 60
 
 type loginRequest struct {

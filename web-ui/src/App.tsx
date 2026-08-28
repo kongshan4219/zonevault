@@ -2,10 +2,9 @@ import { useState } from "react";
 import LoginPage from "./LoginPage";
 import PlaceholderHome from "./PlaceholderHome";
 
-// No router: this slice explicitly avoids adding a routing dependency and
-// switches views with local state instead (docs/slices/01-login.md §3
-// decision 8). Reloading the page returns to the login view because there is
-// no session-check endpoint yet — expected for now, not a bug.
+// 没有引入路由:本切片明确不新增路由依赖,改用本地状态切换视图
+// (docs/slices/01-login.md §3 决策 8)。刷新页面会回到登录视图,是因为目前
+// 还没有会话状态检测接口——这是暂时的状态,不是 bug。
 type View = "login" | "home";
 
 export default function App() {

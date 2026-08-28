@@ -1,9 +1,9 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-// Output goes straight into internal/webui/dist: Go's go:embed cannot reach
-// outside its own package directory with "..", so the build's outDir is
-// where the embedded package lives rather than the conventional web-ui/dist.
+// 构建产物直接输出到 internal/webui/dist:Go 的 go:embed 没法用 ".." 跳出
+// 自己的包目录,所以把 outDir 指向那个内嵌包所在的位置,而不是常规的
+// web-ui/dist。
 export default defineConfig({
   plugins: [react()],
   build: {

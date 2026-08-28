@@ -11,20 +11,20 @@ import (
 )
 
 const (
-	// DefaultTableName is the bookkeeping table. Version 0000 creates it.
+	// DefaultTableName 是记账表的名字,版本 0000 负责创建它。
 	DefaultTableName = "schema_migrations"
 
-	// lockName is the MySQL advisory lock that serialises concurrent starts.
-	// Two instances booting at once must not both apply the same file.
+	// lockName 是用来串行化并发启动的 MySQL 咨询锁名。
+	// 两个实例同时启动时,不能都去执行同一个文件。
 	lockName = "zonevault:schema"
 
 	defaultLockTimeout = 30 * time.Second
 
-	// maxErrorText bounds what gets stored in schema_migrations.error_text.
+	// maxErrorText 限制写入 schema_migrations.error_text 的长度上限。
 	maxErrorText = 2000
 )
 
-// State is the lifecycle of a single migration row.
+// State 是单条迁移记录的生命周期状态。
 type State string
 
 const (
@@ -33,8 +33,8 @@ const (
 	StateFailed    State = "FAILED"
 )
 
-// Startup refuses to continue on any of these: the schema in front of us is
-// not the schema this build was written against.
+// 启动时遇到以下任何一种情况都会拒绝继续:说明当前数据库的 schema 和这次构建
+// 所依据的 schema 对不上。
 var (
 	ErrDirty            = errors.New("an earlier migration did not finish")
 	ErrUnknownVersion   = errors.New("the database records a migration this build does not ship")
@@ -43,11 +43,11 @@ var (
 	ErrLockTimeout      = errors.New("timed out waiting for the schema lock")
 )
 
-// identifierPattern guards the injected table name against SQL injection; it
-// cannot be a bound parameter because it is an identifier.
+// identifierPattern 用来防止拼接进 SQL 的表名被注入;它不能用绑定参数,因为这里
+// 是标识符而不是值。
 var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
-// AppliedRecord is one row of the bookkeeping table.
+// AppliedRecord 是记账表里的一行记录。
 type AppliedRecord struct {
 	Version    uint64
 	Name       string
@@ -55,35 +55,34 @@ type AppliedRecord struct {
 	State      State
 	ErrorText  string
 	StartedAt  time.Time
-	FinishedAt time.Time // zero while the row is RUNNING
+	FinishedAt time.Time // 行处于 RUNNING 状态时为零值
 }
 
-// Status is what startup learned about the schema.
+// Status 是启动时探测到的 schema 情况。
 type Status struct {
-	Initialized  bool // the bookkeeping table exists
-	Bootstrapped bool // this Run created the bookkeeping table
+	Initialized  bool // 记账表是否存在
+	Bootstrapped bool // 这次 Run 是否创建了记账表
 	Current      uint64
 	Applied      []AppliedRecord
 	Pending      []Migration
-	Migrated     []Migration // what this Run applied; always empty for Check
+	Migrated     []Migration // 这次 Run 实际执行了什么;Check 调用永远为空
 }
 
-// Runner compares Source against what the database has recorded.
+// Runner 负责把 Source 和数据库里记录的状态做比对。
 type Runner struct {
 	DB     *sql.DB
 	Source []Migration
 
-	// TableName defaults to DefaultTableName. Tests point it at their own
-	// prefixed table so they never touch the real bookkeeping row set.
+	// TableName 默认取 DefaultTableName。测试会把它指向自己专用的前缀表,
+	// 这样就不会碰到真正的记账数据。
 	TableName string
 
-	// LockTimeout defaults to defaultLockTimeout.
+	// LockTimeout 默认取 defaultLockTimeout。
 	LockTimeout time.Duration
 }
 
-// Check verifies the recorded schema against Source and reports what is
-// pending, without writing anything. It is safe against a database that has
-// never been initialised.
+// Check 用 Source 校验已记录的 schema,报告哪些还没执行,过程中不写入任何内容。
+// 即便数据库从未初始化过,调用它也是安全的。
 func (r *Runner) Check(ctx context.Context) (*Status, error) {
 	table, err := r.prepare()
 	if err != nil {
@@ -120,8 +119,8 @@ func (r *Runner) Check(ctx context.Context) (*Status, error) {
 	return status, nil
 }
 
-// Run verifies the recorded schema and applies whatever is missing, in version
-// order. Any verification failure aborts before a single statement is applied.
+// Run 校验已记录的 schema,并按版本顺序把缺的都执行掉。任何一步校验失败都会在
+// 执行第一条语句之前就中止。
 func (r *Runner) Run(ctx context.Context) (*Status, error) {
 	table, err := r.prepare()
 	if err != nil {
@@ -164,7 +163,7 @@ func (r *Runner) Run(ctx context.Context) (*Status, error) {
 	return status, nil
 }
 
-// prepare validates the runner and returns the bookkeeping table name.
+// prepare 校验 Runner 本身是否合法,并返回记账表的表名。
 func (r *Runner) prepare() (string, error) {
 	if r.DB == nil {
 		return "", errors.New("migrate: no database handle")
@@ -179,8 +178,8 @@ func (r *Runner) prepare() (string, error) {
 	if len(r.Source) == 0 {
 		return "", errors.New("migrate: empty migration source")
 	}
-	// LoadFS already guarantees contiguity from 0000; re-check here because
-	// Source can also be assembled by hand.
+	// LoadFS 已经保证了从 0000 开始连续,这里再查一遍是因为 Source 也可能是
+	// 手工拼出来的。
 	first := r.Source[0]
 	if first.Version != 0 {
 		return "", fmt.Errorf("migrate: the first migration must be version 0000, got %s", first.FileName)
@@ -191,9 +190,8 @@ func (r *Runner) prepare() (string, error) {
 	return table, nil
 }
 
-// withLock runs fn while holding the advisory lock on a dedicated connection.
-// MySQL advisory locks are connection-scoped, so the lock must be taken and
-// released on the same *sql.Conn rather than through the pool.
+// withLock 在持有咨询锁的专用连接上执行 fn。MySQL 的咨询锁是连接级别的,所以
+// 加锁和释放锁必须用同一个 *sql.Conn,不能走连接池。
 func (r *Runner) withLock(ctx context.Context, fn func(context.Context, *sql.Conn) error) error {
 	conn, err := r.DB.Conn(ctx)
 	if err != nil {
@@ -218,17 +216,15 @@ func (r *Runner) withLock(ctx context.Context, fn func(context.Context, *sql.Con
 		return fmt.Errorf("%w after %s; another instance is migrating", ErrLockTimeout, timeout)
 	}
 	defer func() {
-		// Best effort. Closing the connection would drop the lock anyway, but
-		// the connection goes back to the pool for reuse.
+		// 尽力而为即可。关闭连接本来就会释放锁,这里只是让连接能回到池里复用。
 		var released sql.NullInt64
 		_ = conn.QueryRowContext(context.WithoutCancel(ctx), "SELECT RELEASE_LOCK(?)", lockName).Scan(&released)
 	}()
 	return fn(ctx, conn)
 }
 
-// bootstrap runs version 0000 unconditionally. It creates the bookkeeping
-// table if absent and makes sure the table describes its own creation, so
-// version 0 is not a blind spot in the checksum chain.
+// bootstrap 无条件执行版本 0000。它会在记账表不存在时创建它,并确保这张表把
+// 自己的创建过程也记录下来,这样版本 0 就不会成为校验和链条里的盲区。
 func (r *Runner) bootstrap(ctx context.Context, conn *sql.Conn, table string) error {
 	first := r.Source[0]
 	if _, err := conn.ExecContext(ctx, first.SQL); err != nil {
@@ -275,8 +271,8 @@ func (r *Runner) loadApplied(ctx context.Context, conn *sql.Conn, table string) 
 	return out, nil
 }
 
-// verify is the "does the database still match the SQL we ship" check. It
-// returns the migrations that still need to run.
+// verify 就是那句"数据库现在的状态是不是还和我们要发布的 SQL 一致"的检查。
+// 它返回还需要执行的迁移列表。
 func (r *Runner) verify(applied []AppliedRecord) ([]Migration, error) {
 	bySource := make(map[uint64]Migration, len(r.Source))
 	for _, m := range r.Source {
@@ -285,8 +281,8 @@ func (r *Runner) verify(applied []AppliedRecord) ([]Migration, error) {
 	highest := r.Source[len(r.Source)-1].Version
 
 	for i, rec := range applied {
-		// applied is ordered by version and version is the primary key, so an
-		// index mismatch means a row is missing from the sequence.
+		// applied 是按 version 排序的,而 version 又是主键,所以下标和
+		// version 对不上就说明序列里缺了一行。
 		if rec.Version != uint64(i) {
 			return nil, fmt.Errorf("%w: version %04d is recorded but %04d is not", ErrVersionGap, rec.Version, i)
 		}
@@ -309,8 +305,8 @@ func (r *Runner) verify(applied []AppliedRecord) ([]Migration, error) {
 		}
 	}
 
-	// Versions are contiguous from 0000 on both sides, so anything numbered at
-	// or beyond the applied count has not run yet.
+	// 两边的版本号都是从 0000 开始连续的,所以编号达到或超过已执行数量的,
+	// 就是还没跑过的。
 	var pending []Migration
 	for _, m := range r.Source {
 		if m.Version >= uint64(len(applied)) {
@@ -320,9 +316,8 @@ func (r *Runner) verify(applied []AppliedRecord) ([]Migration, error) {
 	return pending, nil
 }
 
-// apply records the attempt before executing, because MySQL commits DDL
-// implicitly: if the statement dies halfway there is no transaction to roll
-// back, and the FAILED row is the only trace left for whoever repairs it.
+// apply 在真正执行之前先把这次尝试记下来,因为 MySQL 的 DDL 是隐式提交的:
+// 语句执行到一半挂掉也没有事务可以回滚,FAILED 这一行就是留给修复者的唯一线索。
 func (r *Runner) apply(ctx context.Context, conn *sql.Conn, table string, m Migration) error {
 	_, err := conn.ExecContext(ctx,
 		"INSERT INTO `"+table+"` (version, name, checksum, state, started_at) VALUES (?, ?, ?, ?, NOW(3))",

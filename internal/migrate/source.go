@@ -1,13 +1,10 @@
-// Package migrate creates and verifies the ZoneVault database schema.
+// migrate 包负责创建和校验 ZoneVault 的数据库 schema。
 //
-// Every table is created or altered by a standalone file under sql/, named
-// NNNN_<name>.up.sql and compiled into the binary. The database records which
-// of those files it has run together with each file's SHA-256, so startup can
-// tell whether the schema it is about to use still matches the SQL shipped in
-// this build.
+// 每张表的建表或改表都是 sql/ 目录下一个独立的文件,命名为 NNNN_<name>.up.sql,
+// 编译进二进制。数据库会记录自己跑过哪些文件以及每个文件的 SHA-256,这样启动
+// 时就能判断即将使用的 schema 是否还和这次构建里的 SQL 一致。
 //
-// Version 0000 is special: it creates the bookkeeping table itself, so it runs
-// unconditionally and is idempotent.
+// 版本 0000 比较特殊:它负责创建记账表本身,所以是无条件执行、幂等的。
 package migrate
 
 import (
@@ -25,31 +22,30 @@ import (
 //go:embed sql/*.up.sql
 var embedded embed.FS
 
-// sourceDir is the directory holding migration files, in the embedded FS and
-// in any fs.FS a test supplies.
+// sourceDir 是迁移文件所在的目录,不管是嵌入的 FS 还是测试传入的 fs.FS 都用
+// 这个名字。
 const sourceDir = "sql"
 
-// fileNamePattern is the only accepted migration file name form.
+// fileNamePattern 是唯一允许的迁移文件命名形式。
 var fileNamePattern = regexp.MustCompile(`^([0-9]{4})_([a-z0-9_]+)\.up\.sql$`)
 
-// Migration is one NNNN_<name>.up.sql file.
+// Migration 对应一个 NNNN_<name>.up.sql 文件。
 type Migration struct {
 	Version  uint64
 	Name     string
 	FileName string
 	SQL      string
-	Checksum string // lowercase hex SHA-256 of SQL
+	Checksum string // SQL 内容的小写十六进制 SHA-256
 }
 
-// EmbeddedSource returns the migration set compiled into this binary.
+// EmbeddedSource 返回编译进这个二进制的迁移集合。
 func EmbeddedSource() ([]Migration, error) {
 	return LoadFS(embedded)
 }
 
-// LoadFS reads every migration under the sql directory of fsys, ordered by
-// version. Versions must run from 0000 upwards without gaps or duplicates, and
-// any file that does not match the naming rule is an error rather than
-// something to skip quietly.
+// LoadFS 读取 fsys 的 sql 目录下的每一个迁移文件,按版本号排序。版本号必须从
+// 0000 开始连续递增,不允许缺号或重号;任何不符合命名规则的文件都是错误,不会
+// 被静默跳过。
 func LoadFS(fsys fs.FS) ([]Migration, error) {
 	entries, err := fs.ReadDir(fsys, sourceDir)
 	if err != nil {

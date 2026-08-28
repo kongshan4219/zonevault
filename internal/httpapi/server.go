@@ -1,7 +1,6 @@
-// Package httpapi implements the versioned HTTP API described in
-// docs/slices/01-login.md §5 and (once it exists) docs/HTTP_API.md: JSON
-// request/response bodies under /api/v1/, and a single error envelope shape
-// for every failure.
+// httpapi 包实现 docs/slices/01-login.md §5 以及(建好之后的)docs/HTTP_API.md
+// 里描述的版本化 HTTP API:/api/v1/ 下的 JSON 请求/响应体,以及统一的一套
+// 错误信封结构。
 package httpapi
 
 import (
@@ -12,22 +11,20 @@ import (
 	"zonevault/internal/auth"
 )
 
-// cookieName is the session cookie every slice after this one authenticates
-// against.
+// cookieName 是这个切片之后所有切片都会用来做身份认证的会话 Cookie。
 const cookieName = "zv_session"
 
-// maxBodyBytes bounds request bodies this API parses as JSON; the login
-// payload is two short strings and never needs to be larger than this.
+// maxBodyBytes 限制这个 API 解析 JSON 的请求体大小;登录请求体就两个短字符串,
+// 不会超过这个值。
 const maxBodyBytes = 4096
 
-// Server holds the dependencies HTTP handlers need.
+// Server 持有 HTTP handler 需要用到的依赖。
 type Server struct {
 	Auth *auth.Service
 }
 
-// NewMux builds the HTTP handler for the versioned API. Method+path routing
-// uses the standard library's ServeMux pattern syntax (Go 1.22+), so no
-// router dependency is needed.
+// NewMux 构建这套版本化 API 的 HTTP handler。方法+路径的路由用标准库
+// ServeMux 自带的模式匹配语法(Go 1.22+),不需要额外引入路由库。
 func NewMux(authService *auth.Service) http.Handler {
 	s := &Server{Auth: authService}
 	mux := http.NewServeMux()

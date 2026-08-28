@@ -21,11 +21,10 @@ import (
 	"zonevault/internal/migrate"
 )
 
-// This harness is deliberately a copy of internal/migrate/migrate_test.go's:
-// connect once to the MySQL named in config.json, isolate every fixture under
-// its own zvtest_<pid>_<n>_ table prefix, and drop it before/after. See
-// AGENTS.md §6. It is duplicated rather than shared because the two packages'
-// fixtures build different tables from different sources.
+// 这套工具是特意从 internal/migrate/migrate_test.go 复制过来的:只连一次
+// config.json 里的 MySQL,每个 fixture 用自己专属的 zvtest_<pid>_<n>_ 表名
+// 前缀隔离,用前用后都删掉。见 AGENTS.md §6。之所以复制而不是共用,是因为两个
+// 包的 fixture 从不同的源构建出不同的表。
 
 var (
 	testDBOnce   sync.Once
@@ -82,9 +81,8 @@ func testCtx(t *testing.T) context.Context {
 	return ctx
 }
 
-// newFixture hands a test its own users/sessions table pair, built from the
-// real embedded migration SQL so the tests exercise the exact shape
-// production uses, empty before and after.
+// newFixture 给一个测试分配它自己的 users/sessions 表,用真实的嵌入迁移 SQL
+// 建出来,这样测试用的表结构和生产环境完全一致,前后都是空的。
 func newFixture(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	db := testDB(t)
@@ -125,9 +123,9 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
 	}
 }
 
-// createUsersAndSessions derives the fixture's users/sessions tables from the
-// real 0001/0003 migration files, so a schema change to either table breaks
-// this test rather than silently drifting from it.
+// createUsersAndSessions 用真实的 0001/0003 迁移文件推导出 fixture 的
+// users/sessions 表,这样两张表的 schema 一旦改动,这里的测试会直接报错,
+// 而不是悄悄和真实表不一致。
 func createUsersAndSessions(t *testing.T, db *sql.DB, prefix string) {
 	t.Helper()
 	source, err := migrate.EmbeddedSource()
@@ -144,9 +142,9 @@ func createUsersAndSessions(t *testing.T, db *sql.DB, prefix string) {
 		if !strings.Contains(ddl, "`"+prefix+name+"`") {
 			t.Fatalf("could not point the %s migration at %s%s", name, prefix, name)
 		}
-		// CHECK constraint names are unique per schema, not per table, so a
-		// second fixture (or a concurrently running package's fixture)
-		// collides with the first unless this is renamed too.
+		// CHECK 约束的名字是整个 schema 级别唯一的,不是表级别的,所以如果
+		// 不把它也重命名,第二个 fixture(或者另一个包并发跑的 fixture)
+		// 就会跟第一个撞名。
 		ddl = strings.ReplaceAll(ddl, "`chk_users_state`", "`"+prefix+"chk_users_state`")
 		if _, err := db.ExecContext(ctx, ddl); err != nil {
 			t.Fatalf("create %s%s: %v", prefix, name, err)
@@ -163,11 +161,11 @@ func findMigration(source []migrate.Migration, name string) (migrate.Migration, 
 	return migrate.Migration{}, false
 }
 
-// seedUser is what a test asks insertUser to create.
+// seedUser 是测试要求 insertUser 创建的内容。
 type seedUser struct {
 	Username           string
 	Password           string
-	State              string // defaults to StateActive
+	State              string // 默认是 StateActive
 	MustChangePassword bool
 	FailedLoginCount   uint
 	LockedUntil        *time.Time
@@ -179,8 +177,8 @@ func insertUser(t *testing.T, db *sql.DB, prefix string, u seedUser) uint64 {
 	if state == "" {
 		state = StateActive
 	}
-	// MinCost keeps the many logins in this test file fast; production
-	// hashing (the seed migration and the CLI) uses bcrypt.DefaultCost.
+	// 用 MinCost 是为了让这个文件里大量的登录测试跑得快;生产环境的哈希
+	// (种子迁移和 CLI)用的是 bcrypt.DefaultCost。
 	hash, err := bcrypt.GenerateFromPassword([]byte(u.Password), bcrypt.MinCost)
 	if err != nil {
 		t.Fatalf("hash password for %s: %v", u.Username, err)
@@ -358,8 +356,8 @@ func TestLoginDuringLockDoesNotExtendOrCount(t *testing.T) {
 	}
 	firstLock := epoch.Add(defaultLockDuration)
 
-	// Advance the clock, but stay inside the lock window. Even the correct
-	// password must be rejected without touching the lock or the count.
+	// 把时钟往后拨,但还留在锁定窗口以内。即便密码是对的,也必须被拒绝,
+	// 而且不能改动锁定状态或计数。
 	svc2 := newService(db, prefix, epoch.Add(5*time.Minute))
 	_, loginErr := svc2.Login(testCtx(t), "admin", "correct horse")
 	if loginErr == nil || loginErr.Code != CodeAccountLocked {
@@ -385,8 +383,8 @@ func TestLoginAfterLockExpiresGetsAFreshCount(t *testing.T) {
 		svc.Login(testCtx(t), "admin", "wrong")
 	}
 
-	// Past the 15 minute lock: one more wrong attempt should land at count 1,
-	// not immediately re-lock on stale history.
+	// 已经过了 15 分钟的锁定期:再错一次应该让计数落在 1,而不是因为
+	// 历史计数没清就立刻又被锁上。
 	past := epoch.Add(defaultLockDuration + time.Second)
 	svc2 := newService(db, prefix, past)
 	_, loginErr := svc2.Login(testCtx(t), "admin", "wrong")
@@ -401,7 +399,7 @@ func TestLoginAfterLockExpiresGetsAFreshCount(t *testing.T) {
 		t.Errorf("locked_until = %v, want NULL", lockedUntil.Time)
 	}
 
-	// And the correct password now succeeds outright.
+	// 而这时候用正确密码就应该直接登录成功。
 	svc3 := newService(db, prefix, past.Add(time.Second))
 	result, loginErr := svc3.Login(testCtx(t), "admin", "correct horse")
 	if loginErr != nil {

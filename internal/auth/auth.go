@@ -1,6 +1,5 @@
-// Package auth implements slice 01's login: password verification against the
-// users table, failed-attempt lockout, and session issuance/teardown backed by
-// the sessions table. See docs/slices/01-login.md for the confirmed design.
+// auth 包实现切片 01 的登录能力:对照 users 表校验密码、处理连续失败锁定,
+// 以及基于 sessions 表的会话签发/注销。确认过的设计见 docs/slices/01-login.md。
 package auth
 
 import (
@@ -18,22 +17,20 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// Error codes returned to the HTTP layer. These are the stable ASCII values
-// from docs/slices/01-login.md §5; the client branches on Code, never on the
-// human-readable message.
+// 下面这些是返回给 HTTP 层的错误码。它们是 docs/slices/01-login.md §5 里定义
+// 的稳定 ASCII 值;客户端按 Code 分支处理,绝不依赖人类可读的 message。
 const (
 	CodeInvalidRequest        = "INVALID_REQUEST"
 	CodeInvalidCredentials    = "INVALID_CREDENTIALS"
 	CodeAccountLocked         = "ACCOUNT_LOCKED"
 	CodeAccountDisabled       = "ACCOUNT_DISABLED"
 	CodePasswordResetRequired = "PASSWORD_RESET_REQUIRED"
-	// CodeInternal is not part of the slice's designed state machine; it
-	// covers an unexpected database/transport failure that the finite set of
-	// login outcomes above does not describe.
+	// CodeInternal 不属于本切片设计好的状态机;它用来描述上面这些有限的登录
+	// 结果都无法覆盖的、意料之外的数据库/传输层故障。
 	CodeInternal = "INTERNAL_ERROR"
 )
 
-// Account states stored in users.state.
+// 账号状态,存在 users.state 里。
 const (
 	StateActive   = "ACTIVE"
 	StateDisabled = "DISABLED"
@@ -46,23 +43,21 @@ const (
 	defaultLockDuration  = 15 * time.Minute
 	defaultSessionTTL    = 12 * time.Hour
 
-	// sessionTokenBytes is the raw random size backing a session token;
-	// 32 bytes matches the entropy migrate.go's checksum-style hex fields use
-	// elsewhere in this codebase.
+	// sessionTokenBytes 是会话 token 底层随机字节的长度;32 字节的熵和这个
+	// 代码库里 migrate.go 那种校验和风格的十六进制字段是同一个量级。
 	sessionTokenBytes = 32
 )
 
-// identifierPattern guards table names injected into SQL text; it mirrors
-// internal/migrate's check because table identifiers cannot be bound
-// parameters. Only test fixtures override the defaults, but the check stays
-// so a mistake fails loudly instead of building malformed SQL.
+// identifierPattern 用来防住拼接进 SQL 文本的表名;它和 internal/migrate 的
+// 检查是一样的思路,因为表名是标识符,没法用绑定参数。只有测试 fixture 会覆盖
+// 默认值,但这个检查还是留着,这样一旦写错就会立刻报错,而不是拼出畸形 SQL。
 var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
-// LoginError is what Login returns on any non-success outcome.
+// LoginError 是 Login 在任何非成功结果下返回的错误。
 type LoginError struct {
 	Code        string
-	LockedUntil time.Time // set only when Code == CodeAccountLocked
-	Err         error     // set only when Code == CodeInternal
+	LockedUntil time.Time // 只有 Code == CodeAccountLocked 时才有意义
+	Err         error     // 只有 Code == CodeInternal 时才有意义
 }
 
 func (e *LoginError) Error() string {
@@ -74,29 +69,28 @@ func (e *LoginError) Error() string {
 
 func (e *LoginError) Unwrap() error { return e.Err }
 
-// LoginResult is what Login returns on success.
+// LoginResult 是 Login 成功时返回的结果。
 type LoginResult struct {
-	SessionToken string // raw token; only its SHA-256 is stored server-side
+	SessionToken string // 原始 token;服务端只存它的 SHA-256
 	ExpiresAt    time.Time
 }
 
-// Service implements the login/logout business logic described in
-// docs/slices/01-login.md.
+// Service 实现 docs/slices/01-login.md 里描述的登录/登出业务逻辑。
 type Service struct {
 	DB *sql.DB
 
-	// UsersTable and SessionsTable default to "users" and "sessions". Tests
-	// point them at zvtest_<pid>_<n>_ prefixed tables so they never touch the
-	// real business tables (AGENTS.md §6).
+	// UsersTable 和 SessionsTable 默认是 "users" 和 "sessions"。测试会把它们
+	// 指向 zvtest_<pid>_<n>_ 前缀的表,这样就不会碰到真正的业务表
+	// (AGENTS.md §6)。
 	UsersTable    string
 	SessionsTable string
 
-	// Now defaults to time.Now. Tests override it to control lockout timing.
+	// Now 默认是 time.Now。测试会覆盖它来控制锁定相关的时间判断。
 	Now func() time.Time
 
-	// LockThreshold, LockDuration and SessionTTL default to the values
-	// confirmed in docs/slices/01-login.md §4/§1: 5 failures, 15 minute
-	// lockout, 12 hour session.
+	// LockThreshold、LockDuration 和 SessionTTL 默认取
+	// docs/slices/01-login.md §4/§1 确认过的值:连续失败 5 次、锁定 15
+	// 分钟、会话 12 小时。
 	LockThreshold uint
 	LockDuration  time.Duration
 	SessionTTL    time.Duration
@@ -157,10 +151,9 @@ func (s *Service) resolve() (*resolved, error) {
 	}, nil
 }
 
-// Login implements docs/slices/01-login.md §5 POST /api/v1/auth/login and the
-// lockout rules in §4. username/password are trimmed of surrounding
-// whitespace before anything else; an empty result after trimming is a
-// server-side INVALID_REQUEST regardless of what the client already checked.
+// Login 实现 docs/slices/01-login.md §5 的 POST /api/v1/auth/login 以及 §4
+// 的锁定规则。username/password 会先去掉首尾空白;去空白后为空一律是服务端的
+// INVALID_REQUEST,不管客户端有没有先做过校验。
 func (s *Service) Login(ctx context.Context, username, password string) (*LoginResult, *LoginError) {
 	username = strings.TrimSpace(username)
 	password = strings.TrimSpace(password)
@@ -197,8 +190,8 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 			" FROM `%s` WHERE username = ? FOR UPDATE", cfg.usersTable), username)
 	if err := row.Scan(&id, &passwordHash, &state, &mustChange, &failedCount, &lockedUntil); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			// Same response as a wrong password: existence of the username
-			// must not be observable (§5).
+			// 和密码错误返回同样的结果:不能让调用方从响应里判断出这个
+			// 用户名是否存在(§5)。
 			return nil, &LoginError{Code: CodeInvalidCredentials}
 		}
 		return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("look up %s: %w", username, err)}
@@ -210,8 +203,8 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 		return nil, &LoginError{Code: CodeAccountLocked, LockedUntil: lockedUntil.Time}
 	}
 	if lockedUntil.Valid {
-		// The lock has expired: reset before evaluating this attempt, so it
-		// gets the full set of chances rather than resuming a stale count.
+		// 锁定已经过期:在判断这次尝试之前先重置,这样它拿到的是完整的
+		// 机会次数,而不是接着一个陈旧的计数继续算。
 		failedCount = 0
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 			"UPDATE `%s` SET failed_login_count = 0, locked_until = NULL, updated_at = ? WHERE id = ?",
@@ -247,9 +240,9 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 		return nil, &LoginError{Code: CodeInvalidCredentials}
 	}
 
-	// Password matched. Any lock-reset update staged above is committed
-	// below regardless of which branch runs next: the lock naturally
-	// expired, so persisting that is correct independent of account state.
+	// 密码匹配。不管接下来走哪个分支,上面暂存的锁定重置都要提交:
+	// 锁定本来就是自然过期的,所以不管账号处于什么状态,把这次重置落盘
+	// 都是对的。
 	if state == StateDisabled {
 		if err := tx.Commit(); err != nil {
 			return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("commit: %w", err)}
@@ -288,9 +281,9 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 	return &LoginResult{SessionToken: token, ExpiresAt: expiresAt}, nil
 }
 
-// Logout implements docs/slices/01-login.md §5 POST /api/v1/auth/logout:
-// delete the session row if there is one. An empty or unknown token is not an
-// error, matching the endpoint's "always 200" contract.
+// Logout 实现 docs/slices/01-login.md §5 的 POST /api/v1/auth/logout:如果
+// 有对应的会话行就删掉。token 为空或查无此会话都不算错误,符合这个接口
+// "永远返回 200" 的约定。
 func (s *Service) Logout(ctx context.Context, token string) error {
 	if token == "" {
 		return nil
@@ -307,8 +300,8 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	return nil
 }
 
-// newSessionToken returns a fresh random token and the hash stored in the
-// sessions table for it. The raw token exists only in the response Cookie.
+// newSessionToken 返回一个新的随机 token,以及它在 sessions 表里对应存的哈希。
+// 原始 token 只会出现在响应的 Cookie 里。
 func newSessionToken() (token, tokenHash string, err error) {
 	raw := make([]byte, sessionTokenBytes)
 	if _, err := rand.Read(raw); err != nil {

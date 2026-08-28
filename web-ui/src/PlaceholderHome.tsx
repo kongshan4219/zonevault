@@ -1,9 +1,8 @@
 import { useState } from "react";
 import { logout } from "./api";
 
-// Deliberate placeholder (docs/slices/01-login.md §3 decision 8): carries no
-// product design intent. The real landing page gets its own prototype
-// confirmation in a later slice.
+// 故意做成占位页(docs/slices/01-login.md §3 决策 8):不承载任何产品设计
+// 意图。真正的落地页会在后续切片里单独走原型确认。
 interface Props {
   onLoggedOut: () => void;
 }

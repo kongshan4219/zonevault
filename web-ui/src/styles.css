@@ -100,8 +100,8 @@ input:focus-visible {
   box-shadow: var(--shadow);
 }
 
-/* Decorative rail evoking ZoneVault's underlying zone mechanic; static, not
-   bound to real device state (see docs/slices/01-login.md §2). */
+/* 呼应 ZoneVault 底层 zone 机制的装饰性侧栏;纯静态展示,
+   不绑定真实设备状态(见 docs/slices/01-login.md §2)。*/
 .zone-rail {
   display: flex;
   flex: 0 0 60px;

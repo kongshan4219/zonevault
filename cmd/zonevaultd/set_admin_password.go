@@ -16,17 +16,16 @@ import (
 	"zonevault/internal/config"
 )
 
-// usersTable is the real production table; a small identifier check guards
-// the one test-only override the same way internal/auth and internal/migrate
-// already do, since the name is interpolated into SQL text.
+// defaultUsersTable 是真实生产环境用的表名;这里做一个简单的标识符校验,防住
+// 测试用的那一个覆盖值,和 internal/auth、internal/migrate 的做法一样,因为
+// 这个表名是拼进 SQL 文本里的。
 const defaultUsersTable = "users"
 
 var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
-// runSetAdminPassword implements the `zonevaultd set-admin-password` CLI from
-// docs/slices/01-login.md §5: read a new password interactively (never as a
-// command-line argument, so it never lands in shell history or a process
-// listing) and set it on the seeded admin account.
+// runSetAdminPassword 实现 docs/slices/01-login.md §5 里的
+// `zonevaultd set-admin-password` CLI:交互式读取新密码(绝不接受命令行参数,
+// 避免留在 shell 历史或进程列表里),然后写到种子管理员账号上。
 func runSetAdminPassword(args []string, stdin io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("zonevaultd set-admin-password", flag.ContinueOnError)
 	configPath := fs.String("config", "config.json", "path to config.json")
@@ -64,9 +63,9 @@ func runSetAdminPassword(args []string, stdin io.Reader, out io.Writer) error {
 	return nil
 }
 
-// updateAdminPassword hashes password and writes it to the admin row,
-// clearing must_change_password. usersTable defaults to "users" in
-// production; tests point it at a zvtest_-prefixed table (AGENTS.md §6).
+// updateAdminPassword 对 password 做哈希后写入 admin 行,并清空
+// must_change_password。usersTable 在生产环境默认是 "users";测试会把它指向
+// 带 zvtest_ 前缀的表(AGENTS.md §6)。
 func updateAdminPassword(ctx context.Context, db *sql.DB, usersTable, password string) error {
 	password = strings.TrimSpace(password)
 	if password == "" {
@@ -99,10 +98,9 @@ func updateAdminPassword(ctx context.Context, db *sql.DB, usersTable, password s
 	return nil
 }
 
-// readLine reads one line without echo suppression: golang.org/x/term was not
-// part of the dependency approved for this slice (only golang.org/x/crypto/
-// bcrypt was, see docs/slices/01-login.md §3 decision 4), so the typed
-// password is visible in the terminal. Revisit if that trade-off changes.
+// readLine 读一行输入,不做回显遮蔽:golang.org/x/term 不在本切片获批准的依赖
+// 范围内(只批准了 golang.org/x/crypto/bcrypt,见 docs/slices/01-login.md §3
+// 决策 4),所以输入的密码在终端上是可见的。如果这个取舍以后要改,再来调整。
 func readLine(r io.Reader) (string, error) {
 	scanner := bufio.NewScanner(r)
 	if !scanner.Scan() {

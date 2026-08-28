@@ -1,6 +1,5 @@
-// Thin client for the versioned HTTP API described in
-// docs/slices/01-login.md §5. Every endpoint returns the same error envelope
-// shape: { error: { code, message, lockedUntil? } }.
+// docs/slices/01-login.md §5 里那套版本化 HTTP API 的一个轻量客户端。
+// 每个接口返回的错误信封结构都一样:{ error: { code, message, lockedUntil? } }。
 
 export class ApiError extends Error {
   code: string;
@@ -28,7 +27,7 @@ async function toApiError(res: Response): Promise<ApiError> {
       return new ApiError(body.error.code, body.error.message ?? "", body.error.lockedUntil);
     }
   } catch {
-    // Body wasn't the expected envelope; fall through to a generic error.
+    // 响应体不是预期的信封结构;走到下面的兜底通用错误。
   }
   return new ApiError("UNKNOWN", `请求失败 (HTTP ${res.status})`);
 }
@@ -57,8 +56,8 @@ export async function logout(): Promise<void> {
       credentials: "same-origin",
     });
   } catch {
-    // Best-effort: the placeholder view switches back to the login form
-    // regardless (see PlaceholderHome), so a network failure here just means
-    // the next protected request finds a stale cookie instead of none.
+    // 尽力而为即可:占位视图无论如何都会切回登录表单(见
+    // PlaceholderHome),这里网络请求失败只是意味着下一次受保护请求带的是
+    // 一个过期 Cookie,而不是完全没有 Cookie。
   }
 }

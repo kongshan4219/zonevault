@@ -22,10 +22,10 @@ import (
 	"zonevault/internal/migrate"
 )
 
-// Same harness as internal/auth/auth_test.go: connect once to config.json's
-// MySQL, isolate each fixture under its own zvtest_<pid>_<n>_ table prefix
-// (AGENTS.md §6). updateAdminPassword takes a table name precisely so this
-// package's tests never touch the real "users" table.
+// 和 internal/auth/auth_test.go 用的是同一套工具:只连一次 config.json 里的
+// MySQL,每个 fixture 用自己专属的 zvtest_<pid>_<n>_ 表名前缀隔离(AGENTS.md
+// §6)。updateAdminPassword 特意把表名做成参数,就是为了让这个包的测试永远不会
+// 碰到真正的 "users" 表。
 
 var (
 	testDBOnce   sync.Once
@@ -106,9 +106,8 @@ func newUsersFixture(t *testing.T) (*sql.DB, string) {
 		t.Fatal("embedded migration \"users\" not found")
 	}
 	ddl := strings.ReplaceAll(usersDDL, "`users`", "`"+prefix+"users`")
-	// CHECK constraint names are unique per schema, not per table, so a
-	// second fixture (or a concurrently running package's fixture) collides
-	// with the first unless this is renamed too.
+	// CHECK 约束的名字是整个 schema 级别唯一的,不是表级别的,所以如果不把它
+	// 也重命名,第二个 fixture(或者另一个包并发跑的 fixture)就会跟第一个撞名。
 	ddl = strings.ReplaceAll(ddl, "`chk_users_state`", "`"+prefix+"chk_users_state`")
 	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
 		t.Fatalf("create %susers: %v", prefix, err)
@@ -231,9 +230,8 @@ func TestReadLineFailsOnEmptyInput(t *testing.T) {
 	}
 }
 
-// run must reach runSetAdminPassword's own config loading rather than the
-// server-startup path; a config path that cannot exist proves the dispatch
-// happened without needing a real database.
+// run 必须真的走到 runSetAdminPassword 自己的配置加载逻辑,而不是服务器启动
+// 那条路径;用一个必然不存在的配置路径,不需要真实数据库就能证明分发是对的。
 func TestRunDispatchesSetAdminPasswordSubcommand(t *testing.T) {
 	err := run([]string{"set-admin-password", "-config", filepath.Join(t.TempDir(), "absent.json")}, bytes.NewBufferString(""), &bytes.Buffer{})
 	if err == nil {
