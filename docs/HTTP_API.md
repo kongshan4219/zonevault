@@ -82,3 +82,82 @@
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
+
+## 5. 后台管理接口(`/api/v1/admin/*`)
+
+切片 [04-admin-console](slices/04-admin-console.md)。这组接口在 §1 的会话校验之外,额外要求
+`users.is_admin = TRUE`;用户资源用 `users.id`(`BIGINT`)定位,不用 `username`(`username`
+允许任意 Unicode,不适合塞进 URL 路径)。
+
+每个接口都可能返回下面两种鉴权失败,以下各节不再重复列出:
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 401 | `NOT_AUTHENTICATED` | 未带 `zv_session` Cookie,或会话不存在/已过期(判断逻辑同 §3) |
+| 403 | `FORBIDDEN` | 会话有效但 `users.is_admin = FALSE` |
+
+### 5.1 `GET /api/v1/admin/users`
+
+查询参数:`q`(用户名子串,可省略)、`status`(`all`/`active`/`disabled`/`locked`,默认
+`all`)、`page`(默认 1)、`pageSize`(默认 20,上限 100)。
+
+成功响应 `200`:
+
+```json
+{
+  "items": [
+    { "id": 1, "username": "admin", "isAdmin": true, "state": "ACTIVE",
+      "locked": false, "lockedUntil": null,
+      "lastLoginAt": "2026-08-28T01:12:00Z", "createdAt": "2026-08-20T00:00:00Z" }
+  ],
+  "total": 5
+}
+```
+
+`locked` 是派生字段(`locked_until` 是否仍在服务端当前时间之后),由服务端算好下发,不是
+`state` 的一部分;`state=DISABLED` 和 `locked=true` 是两个独立维度,可以同时成立。
+
+### 5.2 `POST /api/v1/admin/users`(新建用户)
+
+请求:`{ "username": "lucy", "password": "at-least-8-chars", "isAdmin": false, "mustChangePassword": true }`
+
+成功响应:`201`,响应体是新建用户的行(形状同 §5.1 的 `items[]` 元素,不含密码)。
+
+失败响应:
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | 用户名去空白后为空,或密码短于 8 位,或请求体不是合法 JSON |
+| 409 | `USERNAME_TAKEN` | 用户名已存在 |
+| 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
+
+### 5.3 `POST /api/v1/admin/users/{id}/disable`、`POST /api/v1/admin/users/{id}/enable`
+
+无请求体。成功 `200 {}`。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `CANNOT_MODIFY_SELF` | 仅 `disable`:`{id}` 等于当前会话所属用户(防自锁,见切片文档 §4.7) |
+| 404 | `USER_NOT_FOUND` | `{id}` 不存在 |
+| 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
+
+### 5.4 `POST /api/v1/admin/users/{id}/role`(设为管理员 / 取消管理员)
+
+请求:`{ "isAdmin": false }`。成功 `200 {}`。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `CANNOT_MODIFY_SELF` | `isAdmin=false` 且 `{id}` 等于当前会话所属用户 |
+| 404 | `USER_NOT_FOUND` | `{id}` 不存在 |
+| 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
+
+### 5.5 `POST /api/v1/admin/users/{id}/reset-password`
+
+无请求体。成功响应:`200 { "password": "k7Qm2xF9pR4t..." }`——服务端生成一个随机密码
+(16 位,字母+数字),写回 `password_hash` 并把 `must_change_password` 强制置为
+`true`;明文密码只在这一次响应体里出现,不落库、不写日志。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 404 | `USER_NOT_FOUND` | `{id}` 不存在 |
+| 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
