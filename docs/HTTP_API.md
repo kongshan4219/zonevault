@@ -15,8 +15,8 @@
 
   `code` 是稳定的 ASCII 值,前端按 `code` 分支处理;`message` 是人类可读文案,仅作兜底展示。
   部分错误在 `error` 对象里附加额外字段(例如 `ACCOUNT_LOCKED` 附 `lockedUntil`)。
-- 认证方式是单一 Session Cookie(`zv_session`),`HttpOnly; Secure; SameSite=Lax`;没有独立的
-  会话状态检测接口,受保护接口(本文件涉及的当前接口暂无)按 Cookie 是否能定位到未过期会话判断。
+- 认证方式是单一 Session Cookie(`zv_session`),`HttpOnly; Secure; SameSite=Lax`;`GET
+  /api/v1/auth/session`(见 §3)可以校验这个 Cookie 当前是否能定位到未过期会话。
 - 请求体大小上限 4096 字节,超出的请求按格式错误处理。
 
 ## 2. `POST /api/v1/auth/login`
@@ -51,7 +51,26 @@
 `username` 按原样字节精确匹配(不做大小写折叠或 Unicode 规范化)。锁定策略、失败计数重置规则
 见 [01-login.md §4](slices/01-login.md#4-字段与状态)。
 
-## 3. `POST /api/v1/auth/logout`
+## 3. `GET /api/v1/auth/session`
+
+切片 [03-session-restore](slices/03-session-restore.md)。无请求体、无查询参数,身份完全来自
+`zv_session` Cookie。
+
+用于前端刷新页面后无感恢复登录态:纯只读校验,不刷新/延长会话过期时间,不检查
+`users.state`/`must_change_password`(见 [03-session-restore.md §5](slices/03-session-restore.md)
+"不做的事")。
+
+成功响应:`200 { "username": "admin", "isAdmin": true }`——比登录成功响应多一个 `username`
+字段(登录时前端已经有表单输入的用户名,这个接口是刷新场景下前端唯一能拿到用户名的地方)。
+
+失败响应:
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 401 | `NOT_AUTHENTICATED` | 未带 `zv_session` Cookie,或 Cookie 对应的会话不存在/已过期 |
+| 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
+
+## 4. `POST /api/v1/auth/logout`
 
 切片 [01-login](slices/01-login.md)。无请求体。
 

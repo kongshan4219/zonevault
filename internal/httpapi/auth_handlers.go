@@ -52,6 +52,29 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, loginResponse{IsAdmin: result.IsAdmin})
 }
 
+// sessionResponse 是会话校验成功时的响应体;比 loginResponse 多一个
+// username——登录时前端已经有表单里刚输入的用户名,这个接口是刷新场景下
+// 前端唯一能拿到用户名的地方(docs/slices/03-session-restore.md §4)。
+type sessionResponse struct {
+	Username string `json:"username"`
+	IsAdmin  bool   `json:"isAdmin"`
+}
+
+func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
+	var token string
+	if c, err := r.Cookie(cookieName); err == nil {
+		token = c.Value
+	}
+
+	result, sessionErr := s.Auth.CheckSession(r.Context(), token)
+	if sessionErr != nil {
+		status, message := mapSessionError(sessionErr)
+		writeError(w, status, sessionErr.Code, message, time.Time{})
+		return
+	}
+	writeJSON(w, http.StatusOK, sessionResponse{Username: result.Username, IsAdmin: result.IsAdmin})
+}
+
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	var token string
 	if c, err := r.Cookie(cookieName); err == nil {
@@ -72,6 +95,15 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 	writeOK(w)
+}
+
+func mapSessionError(e *auth.LoginError) (status int, message string) {
+	switch e.Code {
+	case auth.CodeNotAuthenticated:
+		return http.StatusUnauthorized, "未登录或登录状态已失效"
+	default:
+		return http.StatusInternalServerError, "服务器内部错误，请稍后重试"
+	}
 }
 
 func mapLoginError(e *auth.LoginError) (status int, message string) {

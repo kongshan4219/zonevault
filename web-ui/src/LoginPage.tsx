@@ -9,15 +9,19 @@ type Alert = { kind: "danger" | "warning"; message: string } | null;
 
 interface Props {
   onLoggedIn: (username: string, result: LoginResult) => void;
+  // 会话校验请求网络错误时,App 会带着这个 prop 渲染登录页(见
+  // docs/slices/03-session-restore.md §4 的"服务不可用"状态),复用登录页
+  // 已有的错误展示,不新增视图。
+  initialError?: ApiError;
 }
 
-export default function LoginPage({ onLoggedIn }: Props) {
+export default function LoginPage({ onLoggedIn, initialError }: Props) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [passwordInvalid, setPasswordInvalid] = useState(false);
-  const [errorCode, setErrorCode] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState("");
+  const [errorCode, setErrorCode] = useState<string | null>(initialError?.code ?? null);
+  const [errorMessage, setErrorMessage] = useState(initialError?.message ?? "");
   const [lockedUntil, setLockedUntil] = useState<Date | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
 

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>会话校验中 · ZoneVault 原型</title>
+    <link rel="stylesheet" href="../styles.css" />
+    <style>
+      .stage {
+        display: grid;
+        place-items: center;
+        min-height: calc(100vh - 46px);
+        background: var(--bg);
+      }
+
+      .spinner-lg {
+        width: 28px;
+        height: 28px;
+        border-width: 3px;
+        border-color: var(--border-strong);
+        border-top-color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="proto-bar">
+      <span class="proto-label">原型场景 · 仅预览用</span>
+      <div class="proto-scenarios" id="scenarios"></div>
+    </div>
+
+    <div class="stage">
+      <span class="spinner spinner-lg" role="status" aria-label="正在校验登录状态"></span>
+    </div>
+
+    <script src="../js/prototype-kit.js"></script>
+    <script>
+      (function () {
+        // 只有一个场景:这个页面本身就是几百毫秒到几秒的过渡态。校验成功后
+        // 跳到 home-shell.html,校验失败(未登录/网络错误)落回 login.html
+        // 已有的错误态,不在这里重复设计。场景条按约定保留,方便后续扩展。
+        var scenarios = [
+          {
+            key: "checking",
+            label: "校验中",
+            apply: function () {},
+          },
+        ];
+
+        initScenarioBar(document.getElementById("scenarios"), scenarios, "checking");
+      })();
+    </script>
+  </body>
+</html>
