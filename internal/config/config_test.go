@@ -20,8 +20,8 @@ func writeConfig(t *testing.T, body string) string {
 }
 
 func TestLoadReadsMySQLSectionAndIgnoresUnknownKeys(t *testing.T) {
-	// The real config.json already carries keys belonging to later slices.
-	// Loading must not care about them.
+	// 真实的 config.json 里已经带有属于后续切片的字段,
+	// 加载逻辑不应该关心它们。
 	path := writeConfig(t, `{
 	  "listen_addr": ":28282",
 	  "mysql": {
@@ -76,7 +76,7 @@ func TestLoadReportsMissingFile(t *testing.T) {
 func TestDSN(t *testing.T) {
 	m := MySQLConfig{
 		Host: "192.0.2.10", Port: 32351, User: "zonevault",
-		// A password with DSN metacharacters must survive intact.
+		// 密码里带 DSN 元字符也必须原样保留。
 		Password: "p@ss/w:rd?x", Database: "zonevault", TLS: "preferred",
 	}
 
@@ -88,8 +88,8 @@ func TestDSN(t *testing.T) {
 		t.Errorf("DSN(true) = %q, want multiStatements enabled", m.DSN(true))
 	}
 
-	// Round-tripping through the driver's own parser is what actually matters:
-	// it proves the password survived and the connection settings arrive.
+	// 真正要验证的是能被驱动自己的解析器原样解析回来:
+	// 这才能证明密码和各项连接配置都完整送达。
 	parsed, err := mysql.ParseDSN(plain)
 	if err != nil {
 		t.Fatalf("ParseDSN(%q): %v", plain, err)

@@ -1,0 +1,317 @@
+// auth 包实现切片 01 的登录能力:对照 users 表校验密码、处理连续失败锁定,
+// 以及基于 sessions 表的会话签发/注销。确认过的设计见 docs/slices/01-login.md。
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+// 下面这些是返回给 HTTP 层的错误码。它们是 docs/slices/01-login.md §5 里定义
+// 的稳定 ASCII 值;客户端按 Code 分支处理,绝不依赖人类可读的 message。
+const (
+	CodeInvalidRequest        = "INVALID_REQUEST"
+	CodeInvalidCredentials    = "INVALID_CREDENTIALS"
+	CodeAccountLocked         = "ACCOUNT_LOCKED"
+	CodeAccountDisabled       = "ACCOUNT_DISABLED"
+	CodePasswordResetRequired = "PASSWORD_RESET_REQUIRED"
+	// CodeInternal 不属于本切片设计好的状态机;它用来描述上面这些有限的登录
+	// 结果都无法覆盖的、意料之外的数据库/传输层故障。
+	CodeInternal = "INTERNAL_ERROR"
+)
+
+// 账号状态,存在 users.state 里。
+const (
+	StateActive   = "ACTIVE"
+	StateDisabled = "DISABLED"
+)
+
+const (
+	defaultUsersTable    = "users"
+	defaultSessionsTable = "sessions"
+	defaultLockThreshold = 5
+	defaultLockDuration  = 15 * time.Minute
+	defaultSessionTTL    = 12 * time.Hour
+
+	// sessionTokenBytes 是会话 token 底层随机字节的长度;32 字节的熵和这个
+	// 代码库里 migrate.go 那种校验和风格的十六进制字段是同一个量级。
+	sessionTokenBytes = 32
+)
+
+// identifierPattern 用来防住拼接进 SQL 文本的表名;它和 internal/migrate 的
+// 检查是一样的思路,因为表名是标识符,没法用绑定参数。只有测试 fixture 会覆盖
+// 默认值,但这个检查还是留着,这样一旦写错就会立刻报错,而不是拼出畸形 SQL。
+var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+
+// LoginError 是 Login 在任何非成功结果下返回的错误。
+type LoginError struct {
+	Code        string
+	LockedUntil time.Time // 只有 Code == CodeAccountLocked 时才有意义
+	Err         error     // 只有 Code == CodeInternal 时才有意义
+}
+
+func (e *LoginError) Error() string {
+	if e.Err != nil {
+		return fmt.Sprintf("auth: %s: %v", e.Code, e.Err)
+	}
+	return "auth: " + e.Code
+}
+
+func (e *LoginError) Unwrap() error { return e.Err }
+
+// LoginResult 是 Login 成功时返回的结果。
+type LoginResult struct {
+	SessionToken string // 原始 token;服务端只存它的 SHA-256
+	ExpiresAt    time.Time
+}
+
+// Service 实现 docs/slices/01-login.md 里描述的登录/登出业务逻辑。
+type Service struct {
+	DB *sql.DB
+
+	// UsersTable 和 SessionsTable 默认是 "users" 和 "sessions"。测试会把它们
+	// 指向 zvtest_<pid>_<n>_ 前缀的表,这样就不会碰到真正的业务表
+	// (AGENTS.md §6)。
+	UsersTable    string
+	SessionsTable string
+
+	// Now 默认是 time.Now。测试会覆盖它来控制锁定相关的时间判断。
+	Now func() time.Time
+
+	// LockThreshold、LockDuration 和 SessionTTL 默认取
+	// docs/slices/01-login.md §4/§1 确认过的值:连续失败 5 次、锁定 15
+	// 分钟、会话 12 小时。
+	LockThreshold uint
+	LockDuration  time.Duration
+	SessionTTL    time.Duration
+}
+
+type resolved struct {
+	db            *sql.DB
+	usersTable    string
+	sessionsTable string
+	now           func() time.Time
+	lockThreshold uint
+	lockDuration  time.Duration
+	sessionTTL    time.Duration
+}
+
+func (s *Service) resolve() (*resolved, error) {
+	if s.DB == nil {
+		return nil, errors.New("auth: no database handle")
+	}
+	usersTable := s.UsersTable
+	if usersTable == "" {
+		usersTable = defaultUsersTable
+	}
+	sessionsTable := s.SessionsTable
+	if sessionsTable == "" {
+		sessionsTable = defaultSessionsTable
+	}
+	if !identifierPattern.MatchString(usersTable) {
+		return nil, fmt.Errorf("auth: invalid users table name %q", usersTable)
+	}
+	if !identifierPattern.MatchString(sessionsTable) {
+		return nil, fmt.Errorf("auth: invalid sessions table name %q", sessionsTable)
+	}
+	now := s.Now
+	if now == nil {
+		now = time.Now
+	}
+	threshold := s.LockThreshold
+	if threshold == 0 {
+		threshold = defaultLockThreshold
+	}
+	lockDuration := s.LockDuration
+	if lockDuration <= 0 {
+		lockDuration = defaultLockDuration
+	}
+	sessionTTL := s.SessionTTL
+	if sessionTTL <= 0 {
+		sessionTTL = defaultSessionTTL
+	}
+	return &resolved{
+		db:            s.DB,
+		usersTable:    usersTable,
+		sessionsTable: sessionsTable,
+		now:           now,
+		lockThreshold: threshold,
+		lockDuration:  lockDuration,
+		sessionTTL:    sessionTTL,
+	}, nil
+}
+
+// Login 实现 docs/slices/01-login.md §5 的 POST /api/v1/auth/login 以及 §4
+// 的锁定规则。username/password 会先去掉首尾空白;去空白后为空一律是服务端的
+// INVALID_REQUEST,不管客户端有没有先做过校验。
+func (s *Service) Login(ctx context.Context, username, password string) (*LoginResult, *LoginError) {
+	username = strings.TrimSpace(username)
+	password = strings.TrimSpace(password)
+	if username == "" || password == "" {
+		return nil, &LoginError{Code: CodeInvalidRequest}
+	}
+
+	cfg, err := s.resolve()
+	if err != nil {
+		return nil, &LoginError{Code: CodeInternal, Err: err}
+	}
+
+	tx, err := cfg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("begin: %w", err)}
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			tx.Rollback()
+		}
+	}()
+
+	var (
+		id           uint64
+		passwordHash string
+		state        string
+		mustChange   bool
+		failedCount  uint
+		lockedUntil  sql.NullTime
+	)
+	row := tx.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT id, password_hash, state, must_change_password, failed_login_count, locked_until"+
+			" FROM `%s` WHERE username = ? FOR UPDATE", cfg.usersTable), username)
+	if err := row.Scan(&id, &passwordHash, &state, &mustChange, &failedCount, &lockedUntil); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			// 和密码错误返回同样的结果:不能让调用方从响应里判断出这个
+			// 用户名是否存在(§5)。
+			return nil, &LoginError{Code: CodeInvalidCredentials}
+		}
+		return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("look up %s: %w", username, err)}
+	}
+
+	now := cfg.now()
+
+	if lockedUntil.Valid && lockedUntil.Time.After(now) {
+		return nil, &LoginError{Code: CodeAccountLocked, LockedUntil: lockedUntil.Time}
+	}
+	if lockedUntil.Valid {
+		// 锁定已经过期:在判断这次尝试之前先重置,这样它拿到的是完整的
+		// 机会次数,而不是接着一个陈旧的计数继续算。
+		failedCount = 0
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+			"UPDATE `%s` SET failed_login_count = 0, locked_until = NULL, updated_at = ? WHERE id = ?",
+			cfg.usersTable), now, id); err != nil {
+			return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("clear expired lock: %w", err)}
+		}
+	}
+
+	if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(password)) != nil {
+		failedCount++
+		if failedCount >= cfg.lockThreshold {
+			until := now.Add(cfg.lockDuration)
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+				"UPDATE `%s` SET failed_login_count = ?, locked_until = ?, updated_at = ? WHERE id = ?",
+				cfg.usersTable), failedCount, until, now, id); err != nil {
+				return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("record lock: %w", err)}
+			}
+			if err := tx.Commit(); err != nil {
+				return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("commit: %w", err)}
+			}
+			committed = true
+			return nil, &LoginError{Code: CodeAccountLocked, LockedUntil: until}
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+			"UPDATE `%s` SET failed_login_count = ?, updated_at = ? WHERE id = ?",
+			cfg.usersTable), failedCount, now, id); err != nil {
+			return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("record failure: %w", err)}
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("commit: %w", err)}
+		}
+		committed = true
+		return nil, &LoginError{Code: CodeInvalidCredentials}
+	}
+
+	// 密码匹配。不管接下来走哪个分支,上面暂存的锁定重置都要提交:
+	// 锁定本来就是自然过期的,所以不管账号处于什么状态,把这次重置落盘
+	// 都是对的。
+	if state == StateDisabled {
+		if err := tx.Commit(); err != nil {
+			return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("commit: %w", err)}
+		}
+		committed = true
+		return nil, &LoginError{Code: CodeAccountDisabled}
+	}
+	if mustChange {
+		if err := tx.Commit(); err != nil {
+			return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("commit: %w", err)}
+		}
+		committed = true
+		return nil, &LoginError{Code: CodePasswordResetRequired}
+	}
+
+	token, tokenHash, err := newSessionToken()
+	if err != nil {
+		return nil, &LoginError{Code: CodeInternal, Err: err}
+	}
+	expiresAt := now.Add(cfg.sessionTTL)
+
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+		"UPDATE `%s` SET failed_login_count = 0, locked_until = NULL, last_login_at = ?, updated_at = ? WHERE id = ?",
+		cfg.usersTable), now, now, id); err != nil {
+		return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("record success: %w", err)}
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+		"INSERT INTO `%s` (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+		cfg.sessionsTable), tokenHash, id, expiresAt, now); err != nil {
+		return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("create session: %w", err)}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("commit: %w", err)}
+	}
+	committed = true
+	return &LoginResult{SessionToken: token, ExpiresAt: expiresAt}, nil
+}
+
+// Logout 实现 docs/slices/01-login.md §5 的 POST /api/v1/auth/logout:如果
+// 有对应的会话行就删掉。token 为空或查无此会话都不算错误,符合这个接口
+// "永远返回 200" 的约定。
+func (s *Service) Logout(ctx context.Context, token string) error {
+	if token == "" {
+		return nil
+	}
+	cfg, err := s.resolve()
+	if err != nil {
+		return err
+	}
+	_, err = cfg.db.ExecContext(ctx, fmt.Sprintf(
+		"DELETE FROM `%s` WHERE token_hash = ?", cfg.sessionsTable), hashToken(token))
+	if err != nil {
+		return fmt.Errorf("auth: logout: %w", err)
+	}
+	return nil
+}
+
+// newSessionToken 返回一个新的随机 token,以及它在 sessions 表里对应存的哈希。
+// 原始 token 只会出现在响应的 Cookie 里。
+func newSessionToken() (token, tokenHash string, err error) {
+	raw := make([]byte, sessionTokenBytes)
+	if _, err := rand.Read(raw); err != nil {
+		return "", "", fmt.Errorf("generate session token: %w", err)
+	}
+	token = hex.EncodeToString(raw)
+	return token, hashToken(token), nil
+}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}

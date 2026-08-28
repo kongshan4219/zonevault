@@ -1,8 +1,9 @@
-// Command zonevaultd is the ZoneVault server.
+// zonevaultd 命令是 ZoneVault 的服务端。
 //
-// Startup so far is: read config.json, connect to MySQL, bring the schema up to
-// date (or verify it, with -check), report what happened. Later slices append
-// their listener to the end of that sequence; nothing before it changes.
+// 启动流程是:读取 config.json、连接 MySQL、把 schema 更新到最新(或用 -check
+// 只校验),然后在 listen_addr 上提供 HTTP API 和内嵌的 React UI。
+// `set-admin-password` 是一个独立的一次性子命令(见 set_admin_password.go),
+// 不会启动服务。
 package main
 
 import (
@@ -12,14 +13,18 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
 
+	"zonevault/internal/auth"
 	"zonevault/internal/config"
+	"zonevault/internal/httpapi"
 	"zonevault/internal/migrate"
+	"zonevault/internal/webui"
 )
 
 const (
@@ -28,13 +33,17 @@ const (
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout); err != nil {
+	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "zonevaultd: "+err.Error())
 		os.Exit(1)
 	}
 }
 
-func run(args []string, out io.Writer) error {
+func run(args []string, stdin io.Reader, out io.Writer) error {
+	if len(args) > 0 && args[0] == "set-admin-password" {
+		return runSetAdminPassword(args[1:], stdin, out)
+	}
+
 	fs := flag.NewFlagSet("zonevaultd", flag.ContinueOnError)
 	configPath := fs.String("config", "config.json", "path to config.json")
 	checkOnly := fs.Bool("check", false, "verify the schema and exit non-zero if it is not up to date, without changing anything")
@@ -51,26 +60,27 @@ func run(args []string, out io.Writer) error {
 		return err
 	}
 
-	// multiStatements is on because a migration file may hold more than one
-	// statement. This pool exists only for the schema step.
-	db, err := sql.Open("mysql", cfg.MySQL.DSN(true))
+	// multiStatements 开着是因为一个迁移文件里可能不止一条语句。这个连接池
+	// 只在 schema 这一步用,serve() 打开自己的连接池之前会先把它关掉。
+	schemaDB, err := sql.Open("mysql", cfg.MySQL.DSN(true))
 	if err != nil {
 		return fmt.Errorf("open mysql: %w", err)
 	}
-	defer db.Close()
-	db.SetMaxOpenConns(4)
+	schemaDB.SetMaxOpenConns(4)
 
 	pingCtx, cancelPing := context.WithTimeout(context.Background(), connectTimeout)
 	defer cancelPing()
-	if err := db.PingContext(pingCtx); err != nil {
+	if err := schemaDB.PingContext(pingCtx); err != nil {
+		schemaDB.Close()
 		return fmt.Errorf("connect to mysql %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), schemaTimeout)
-	defer cancel()
-	runner := &migrate.Runner{DB: db, Source: source}
+	runner := &migrate.Runner{DB: schemaDB, Source: source}
 
 	if *checkOnly {
+		defer cancel()
+		defer schemaDB.Close()
 		status, err := runner.Check(ctx)
 		if err != nil {
 			return err
@@ -83,11 +93,43 @@ func run(args []string, out io.Writer) error {
 	}
 
 	status, err := runner.Run(ctx)
+	cancel()
+	schemaDB.Close()
 	if err != nil {
 		return err
 	}
 	fmt.Fprintln(out, runSummary(status))
-	return nil
+
+	return serve(cfg, out)
+}
+
+// serve 打开应用侧的数据库连接池并阻塞,持续处理 HTTP 请求,直到监听失败为止。
+func serve(cfg *config.Config, out io.Writer) error {
+	// multiStatements 这里保持关闭:不像上面的迁移连接池,应用查询永远只有
+	// 一条语句。
+	db, err := sql.Open("mysql", cfg.MySQL.DSN(false))
+	if err != nil {
+		return fmt.Errorf("open mysql: %w", err)
+	}
+	defer db.Close()
+
+	pingCtx, cancel := context.WithTimeout(context.Background(), connectTimeout)
+	defer cancel()
+	if err := db.PingContext(pingCtx); err != nil {
+		return fmt.Errorf("connect to mysql %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
+	}
+
+	ui, err := webui.Handler()
+	if err != nil {
+		return fmt.Errorf("load embedded web UI: %w", err)
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}))
+	mux.Handle("/", ui)
+
+	fmt.Fprintf(out, "listening on %s\n", cfg.ListenAddr)
+	return http.ListenAndServe(cfg.ListenAddr, mux)
 }
 
 func checkSummary(s *migrate.Status) string {
@@ -104,9 +146,9 @@ func checkSummary(s *migrate.Status) string {
 }
 
 func runSummary(s *migrate.Status) string {
-	// A fresh database gets its bookkeeping table from version 0000, which is
-	// applied by bootstrapping rather than by the pending loop, so say so
-	// instead of reporting an empty run as "up to date".
+	// 全新的数据库靠版本 0000 拿到记账表,而 0000 是通过 bootstrap 而不是
+	// 常规的待执行循环跑的,所以这里要单独说明,不能把这次空跑报告成
+	// "已是最新"。
 	prefix := ""
 	if s.Bootstrapped {
 		prefix = "schema initialized"

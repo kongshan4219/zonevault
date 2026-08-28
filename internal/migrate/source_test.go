@@ -29,8 +29,7 @@ func TestEmbeddedSourceIsWellFormed(t *testing.T) {
 		}
 	}
 
-	// Version 0000 must create the bookkeeping table, because Runner applies it
-	// unconditionally to bootstrap everything else.
+	// 版本 0000 必须创建记账表,因为 Runner 会无条件执行它来引导其它一切。
 	first := source[0]
 	if first.Name != DefaultTableName {
 		t.Errorf("first migration = %s, want %s", first.FileName, DefaultTableName)

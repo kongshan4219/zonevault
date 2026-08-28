@@ -22,10 +22,9 @@ import (
 	"zonevault/internal/config"
 )
 
-// These tests run against the MySQL named in config.json, per AGENTS.md §6.
-// Isolation is by table name: every fixture owns a zvtest_<pid>_<n>_ prefix and
-// drops everything under it, so no test ever touches the real schema_migrations
-// table or any ZoneVault table.
+// 这些测试按 AGENTS.md §6 的要求,直接连 config.json 里配置的 MySQL。隔离靠表名
+// 前缀实现:每个 fixture 拥有自己的 zvtest_<pid>_<n>_ 前缀,并把这个前缀下的一切
+// 都删掉,所以没有任何测试会碰到真正的 schema_migrations 表或其它 ZoneVault 表。
 
 var (
 	testDBOnce   sync.Once
@@ -68,8 +67,8 @@ func testDB(t *testing.T) *sql.DB {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := db.PingContext(ctx); err != nil {
-			// A configured but unreachable database is a failure, never a skip:
-			// silently green schema tests are worse than red ones.
+			// 配置了但连不上的数据库算失败,绝不是跳过:
+			// 悄悄变绿的 schema 测试比标红还糟糕。
 			db.Close()
 			testDBErr = fmt.Errorf("connect to %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
 			return
@@ -92,7 +91,7 @@ func testCtx(t *testing.T) context.Context {
 	return ctx
 }
 
-// newFixture hands a test its own table namespace, empty before and after.
+// newFixture 给一个测试分配它自己的表命名空间,前后都是空的。
 func newFixture(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	db := testDB(t)
@@ -102,8 +101,8 @@ func newFixture(t *testing.T) (*sql.DB, string) {
 	return db, prefix
 }
 
-// dropPrefixed filters in Go rather than with LIKE, because '_' is a LIKE
-// wildcard and every prefix is full of them.
+// dropPrefixed 用 Go 代码过滤而不是 SQL 的 LIKE,因为 '_' 是 LIKE 的通配符,
+// 而每个前缀里都全是下划线。
 func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
 	t.Helper()
 	ctx := testCtx(t)
@@ -134,8 +133,8 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
 	}
 }
 
-// bookkeepingDDL derives the fixture's bookkeeping table from the real 0000
-// file, so the tests exercise the exact shape production uses.
+// bookkeepingDDL 从真实的 0000 文件推导出 fixture 用的记账表,这样测试用的就是
+// 生产环境实际用的那个表结构。
 func bookkeepingDDL(t *testing.T, table string) string {
 	t.Helper()
 	body, err := embedded.ReadFile(sourceDir + "/0000_" + DefaultTableName + ".up.sql")
@@ -149,8 +148,8 @@ func bookkeepingDDL(t *testing.T, table string) string {
 	return ddl
 }
 
-// testSource builds a migration set for one fixture: 0000 creates the prefixed
-// bookkeeping table, and each name gets its own numbered file after it.
+// testSource 为一个 fixture 构造一套迁移:0000 创建带前缀的记账表,之后每个
+// name 各自拥有一个编号递增的文件。
 func testSource(t *testing.T, prefix string, names ...string) []Migration {
 	t.Helper()
 	files := fstest.MapFS{
@@ -183,8 +182,7 @@ func newRunner(db *sql.DB, prefix string, source []Migration) *Runner {
 	}
 }
 
-// replaceSQL rewrites one migration's body and its checksum with it, standing
-// in for someone editing a file on disk.
+// replaceSQL 改写一条迁移的内容和对应的校验和,模拟有人直接改了磁盘上的文件。
 func replaceSQL(source []Migration, version int, body string) []Migration {
 	out := append([]Migration(nil), source...)
 	sum := sha256.Sum256([]byte(body))
@@ -269,7 +267,7 @@ func TestRunCreatesSchemaFromScratch(t *testing.T) {
 	}
 	mustExist(t, db, prefix+DefaultTableName, prefix+"alpha", prefix+"beta")
 
-	// Version 0 records its own file, so nothing in the chain is unchecked.
+	// 版本 0 会记录自己那个文件,所以整条链条里没有校验不到的环节。
 	rows := appliedRows(t, db, prefix)
 	if rows[0].Version != 0 || rows[0].Checksum != source[0].Checksum {
 		t.Errorf("row 0 = %+v, want version 0 with checksum %s", rows[0], source[0].Checksum)
@@ -329,8 +327,8 @@ func TestRunRejectsEditedMigration(t *testing.T) {
 		t.Fatalf("first Run: %v", err)
 	}
 
-	// 0001 was already applied; editing it must stop startup, and must stop it
-	// before the untouched 0002 gets a chance to run.
+	// 0001 已经执行过了;改动它必须让启动中止,而且要在还没被碰过的 0002
+	// 有机会执行之前就中止。
 	edited := replaceSQL(testSource(t, prefix, "alpha", "beta"), 1,
 		"CREATE TABLE IF NOT EXISTS `"+prefix+"alpha` (`id` INT UNSIGNED NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB;\n")
 
@@ -350,7 +348,7 @@ func TestRunRejectsDatabaseAheadOfCode(t *testing.T) {
 	if _, err := newRunner(db, prefix, testSource(t, prefix, "alpha", "beta")).Run(testCtx(t)); err != nil {
 		t.Fatalf("first Run: %v", err)
 	}
-	// A rolled-back deployment: the database knows 0002, this build does not.
+	// 模拟一次被回滚的部署:数据库知道 0002,但这次构建不知道。
 	_, err := newRunner(db, prefix, testSource(t, prefix, "alpha")).Run(testCtx(t))
 	if !errors.Is(err, ErrUnknownVersion) {
 		t.Fatalf("Run error = %v, want ErrUnknownVersion", err)
@@ -410,7 +408,7 @@ func TestRunRecordsAFailedMigration(t *testing.T) {
 		t.Errorf("error %q does not name the failing file", err)
 	}
 
-	// MySQL cannot roll back DDL, so the row is the only trace of what broke.
+	// MySQL 的 DDL 没法回滚,所以这一行是留下来说明哪里出问题的唯一线索。
 	rows := appliedRows(t, db, prefix)
 	if len(rows) != 3 {
 		t.Fatalf("bookkeeping has %d rows, want 3", len(rows))
@@ -424,7 +422,7 @@ func TestRunRecordsAFailedMigration(t *testing.T) {
 	mustExist(t, db, prefix+"alpha")
 	mustNotExist(t, db, prefix+"beta")
 
-	// And the next start refuses to continue over the wreckage.
+	// 而且下一次启动会拒绝在这片狼藉上继续。
 	if _, err := newRunner(db, prefix, broken).Run(testCtx(t)); !errors.Is(err, ErrDirty) {
 		t.Fatalf("restart error = %v, want ErrDirty", err)
 	}
@@ -503,7 +501,7 @@ func TestCheckReportsPendingThenUpToDate(t *testing.T) {
 	if got, want := fileNames(status.Pending), "0002_beta.up.sql"; got != want {
 		t.Errorf("Pending = %s, want %s", got, want)
 	}
-	// Check must not have applied it.
+	// Check 不能真的把它执行掉。
 	mustNotExist(t, db, prefix+"beta")
 
 	if _, err := newRunner(db, prefix, full).Run(testCtx(t)); err != nil {

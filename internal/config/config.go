@@ -1,4 +1,4 @@
-// Package config loads the ZoneVault runtime configuration from config.json.
+// config 包负责从 config.json 加载 ZoneVault 的运行时配置。
 package config
 
 import (
@@ -12,18 +12,18 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-// Collation is applied to every connection and to every table ZoneVault
-// creates. Binary collation keeps comparisons case- and accent-sensitive.
+// Collation 应用于每个连接和 ZoneVault 创建的每张表。二进制排序规则保证比较时
+// 大小写和重音敏感。
 const Collation = "utf8mb4_bin"
 
-// Config mirrors the subset of config.json that the confirmed slices need.
-// Unknown keys are ignored, so a later slice adds its own section without
-// disturbing the ones already in use.
+// Config 只镜像 config.json 中已确认切片需要的那部分字段。未知字段会被忽略,
+// 这样后续切片新增自己的配置段时,不会影响已经在用的字段。
 type Config struct {
-	MySQL MySQLConfig `json:"mysql"`
+	MySQL      MySQLConfig `json:"mysql"`
+	ListenAddr string      `json:"listen_addr"`
 }
 
-// MySQLConfig describes the connection to the runtime metadata database.
+// MySQLConfig 描述连接运行时元数据库所需的信息。
 type MySQLConfig struct {
 	Host     string `json:"host"`
 	Port     int    `json:"port"`
@@ -33,8 +33,7 @@ type MySQLConfig struct {
 	TLS      string `json:"tls"`
 }
 
-// tlsModes are the tls= values go-sql-driver understands on its own, without a
-// separately registered TLS configuration.
+// tlsModes 是 go-sql-driver 自己就能识别的 tls= 取值,不需要额外注册 TLS 配置。
 var tlsModes = map[string]bool{
 	"":            true,
 	"false":       true,
@@ -43,7 +42,7 @@ var tlsModes = map[string]bool{
 	"preferred":   true,
 }
 
-// Load reads and validates config.json.
+// Load 读取并校验 config.json。
 func Load(path string) (*Config, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -56,10 +55,13 @@ func Load(path string) (*Config, error) {
 	if err := cfg.MySQL.Validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	if cfg.ListenAddr == "" {
+		return nil, fmt.Errorf("%s: listen_addr is empty", path)
+	}
 	return &cfg, nil
 }
 
-// Validate reports whether the mysql section is usable.
+// Validate 检查 mysql 配置段是否可用。
 func (m MySQLConfig) Validate() error {
 	switch {
 	case m.Host == "":
@@ -76,11 +78,10 @@ func (m MySQLConfig) Validate() error {
 	return nil
 }
 
-// DSN builds the go-sql-driver connection string.
+// DSN 构造 go-sql-driver 使用的连接字符串。
 //
-// multiStatements is enabled only for the migration connection, never for the
-// application pool: a single migration file may hold more than one statement,
-// application queries never should.
+// multiStatements 只对迁移连接开启,应用连接池永远不开:单个迁移文件可能包含多条
+// 语句,而业务查询不应该出现这种情况。
 func (m MySQLConfig) DSN(multiStatements bool) string {
 	c := mysql.NewConfig()
 	c.Net = "tcp"
