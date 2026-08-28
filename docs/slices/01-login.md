@@ -1,6 +1,6 @@
 # 切片 01：登录
 
-状态：设计与验收标准已确认，新依赖 `golang.org/x/crypto` 已获批准（2026-08-28），待开始实现
+状态：实现完成，待用户黑盒验收
 分支：`feature/slice-01-login`
 
 ## 1. 可行性
@@ -38,13 +38,14 @@
 | # | 决策 | 选定 | 被否方案与理由 |
 | :-- | :--- | :--- | :--- |
 | 1 | 会话维持 | 单一 Session Cookie,固定 12 小时过期,无刷新 | 见 §1 会话方案对比表 |
-| 2 | 初始管理员账号引导 | Migration 直接插入 `admin` 行,密码固定为 `admininit` 的 bcrypt 哈希,`must_change_password=true`;改密走新增 CLI 子命令 `zonevaultd set-admin-password` | **运行时检测空表自动生成随机密码并打印日志**:用户明确要求改为迁移文件里的固定种子数据 + 独立 CLI 命令,不做运行时自动生成。 |
+| 2 | 初始管理员账号引导 | Migration 直接插入 `admin` 行,密码固定为 `admininit` 的 bcrypt 哈希,允许直接用它登录 Web(`must_change_password=false`,2026-08-28 修订,见决策 9);`zonevaultd set-admin-password` CLI 仍可用于随时改密,但不再是登录前的强制前置步骤 | **运行时检测空表自动生成随机密码并打印日志**:用户明确要求改为迁移文件里的固定种子数据 + 独立 CLI 命令,不做运行时自动生成。 |
 | 3 | Web 修改密码功能范围 | 拆到下一个独立切片,本切片只做登录 + CLI 引导改密 | **并入本切片**:Web 修改密码是新页面/新交互,需要独立的原型确认(正常态/空态/错误态),且需要旧密码校验这条独立规则,与"每次只做一个切片"的范围不符(AGENTS.md §4)。 |
 | 4 | 密码哈希算法 | `golang.org/x/crypto/bcrypt`(新增运行时依赖,已获用户同意,2026-08-28,AGENTS.md §1) | **标准库自制哈希方案**:标准库没有专门的密码哈希算法(PBKDF2/bcrypt/argon2 均不在 stdlib),自制方案安全风险高于引入一个经过审计的标准库扩展包。 |
 | 5 | 登出 | 本切片一并实现 `POST /api/v1/auth/logout` | 若不做登出,会话只能等 12 小时自然过期,可用性太差;登出只是清 Cookie + 删 `sessions` 行,没有独立 UI 状态,不需要单独原型确认。 |
 | 6 | 用户名字符集 | 允许任意 Unicode(含中文) | — |
 | 7 | 用户名唯一性与查找 | 不设 `normalized_username`;`username` 直接建 `UNIQUE KEY`,按原样字节精确匹配(沿用表级 `utf8mb4_bin`,大小写/全半角敏感)。登录 `SELECT` 用 `username` 定位到行取得 `id` 后,后续所有写操作(`failed_login_count`/`locked_until`/`last_login_at` 更新、`sessions.user_id`、CLI 改密)一律以 `id` 为键 | **trim+NFKC+大小写折叠归一化到独立列**:用户明确要求去掉这条流水线,改用 `id` 承担查找/引用职责;副作用是撤销上一轮待批准的 `golang.org/x/text/unicode/norm` 依赖,登录改为大小写/全半角敏感的精确匹配。 |
 | 8 | 登录成功后的落地页 | 用户明确要求先用临时占位页面顶上,不做真实主页设计。前端不引入路由库(未新增依赖),登录成功后由根组件本地状态把视图从登录表单切到占位内容;刷新页面会因没有会话状态检测接口而回到登录页,这是临时状态,不是 bug | **等主页设计出来再实现登录跳转**:登出/登录闭环需要能跑通才能验收(§7),不能无限期搁置;真实主页留给后续切片按 AGENTS.md §4 走完整的原型确认流程,现在只搭一个不承载任何产品设计意图的占位视图。 |
+| 9 | 初始管理员账号是否需先改密才能登录(修订决策 2) | 不需要:`admin`/`admininit` 允许直接登录 Web,不强制先跑 CLI。由新增的 `0004_users_allow_initial_admin_login.up.sql` 把种子行的 `must_change_password` 由 `TRUE` 改回 `FALSE`(0002 已在真实库执行过,按 `docs/SCHEMA.md` §2 不可改动,故加新文件而非编辑 0002) | **保留决策 2 原状(登录前强制 CLI 改密)**:用户在验收自测时明确要求改为允许直接登录(2026-08-28,"需要允许初始密码直接登录")。**权衡**:已知弱点是 `admininit` 是公开写在本文档里的固定密码,允许它直接登录意味着任何拿到 Web 入口地址的人都能登录,不再有"先接触服务器本机"这层门槛;是否接受这个安全取舍由用户拍板决定,登录后应尽快用 CLI 或未来的 Web 改密功能换掉。`must_change_password` 字段和 `403 PASSWORD_RESET_REQUIRED` 分支代码保留不删——它是通用的"该账号需要改密才能登录"机制,只是现在没有任何代码会把它设为 `TRUE`,留给后续切片(例如管理员强制重置他人密码)复用。 |
 
 ## 4. 字段与状态
 
@@ -177,6 +178,9 @@ CREATE TABLE sessions (
 - `0002_users_seed_admin.up.sql`——插入 `admin` 行,`password_hash` 是 `admininit` 的
   bcrypt 哈希(迁移脚本里是预计算的固定值,不在库里出现明文),`must_change_password=TRUE`。
 - `0003_sessions.up.sql`——建 `sessions` 表,`user_id` 不建外键约束,一致性由应用层保证。
+- `0004_users_allow_initial_admin_login.up.sql`——把 `admin` 行的 `must_change_password`
+  改回 `FALSE`(见 §3 决策 9);0002 已在真实库执行过按规则不可改动,故用新文件覆盖种子值,不
+  是编辑 0002。
 
 `docs/SCHEMA.md` 里超出以上字段的草稿(配额、用量等列)不在本切片范围,留给后续切片。
 
@@ -196,13 +200,17 @@ CREATE TABLE sessions (
    `locked_until=NULL`,再按正常流程判断(即解锁后重新拥有完整 5 次机会,不会因历史计数立即
    再次锁定)。
 7. `state=DISABLED` → `403 ACCOUNT_DISABLED`。
-8. `must_change_password=TRUE` → `403 PASSWORD_RESET_REQUIRED`。
+8. `must_change_password=TRUE` → `403 PASSWORD_RESET_REQUIRED`(通用机制;见 §3 决策 9,种子
+   `admin` 行不再处于这个状态,需要手工把某行的 `must_change_password` 置 `TRUE` 才能触发)。
 9. 登出:`200`,清 Cookie,对应 `sessions` 行删除;用旧 Cookie 再请求受保护资源视为未登录。
 10. `zonevaultd set-admin-password` 交互式设置新密码后,`admin` 的 `must_change_password=FALSE`,
     可用新密码登录。
-11. 迁移执行后 `users` 表只有 `admin` 一行,`password_hash` 是 `admininit` 的哈希而非明文。
-12. 前端登录页在真实构建产物下渲染正确,黑盒验收覆盖:正常登录、凭据错误提示、锁定倒计时、
-    需改密提示、登录成功后切到占位主页并能用占位页上的按钮登出回到登录页。
+11. 迁移执行后 `users` 表只有 `admin` 一行,`password_hash` 是 `admininit` 的哈希而非明文,
+    `must_change_password=FALSE`(0004,见 §3 决策 9),可直接用 `admin`/`admininit` 登录 Web。
+12. 前端登录页在真实构建产物下渲染正确,黑盒验收覆盖:用 `admin`/`admininit` 直接登录成功、
+    凭据错误提示、锁定倒计时、登录成功后切到占位主页并能用占位页上的按钮登出回到登录页。
+    "需改密提示"态不在默认种子数据下可触发,已在自验证中用手工构造的账号状态截图确认(见交付
+    记录),不要求黑盒验收覆盖。
 13. Go 测试覆盖:第 5 次失败返回 `ACCOUNT_LOCKED`、锁定期内不顺延且不累加计数、锁定过期后计数
     自动重置、`DISABLED`、`PASSWORD_RESET_REQUIRED`、用户名大小写敏感不匹配、空白用户名/密码
     的服务端校验、Cookie 属性、Session 创建与登出、CLI 命令。

@@ -49,6 +49,48 @@
 (`CREATE TABLE IF NOT EXISTS` 保证幂等),执行后用 `INSERT IGNORE` 补上自己的行。这样版本 0
 也在校验和链条里,不是盲区。
 
+### 3.2 `users`
+
+系统用户账号。由 `0001_users.up.sql` 创建、`0002_users_seed_admin.up.sql` 播种(切片
+[01-login](slices/01-login.md))。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 主键。登录成功后所有关联/更新都以此为键 |
+| `username` | `VARCHAR(64) NOT NULL` | 登录用户名,允许任意 Unicode(含中文);唯一键,按原样字节精确匹配,不做大小写折叠或规范化 |
+| `password_hash` | `VARCHAR(255) NOT NULL` | bcrypt 哈希,不落明文密码 |
+| `state` | `VARCHAR(16) NOT NULL DEFAULT 'ACTIVE'` | 账号状态,`ACTIVE` 或 `DISABLED`(`CHECK` 约束) |
+| `must_change_password` | `BOOLEAN NOT NULL DEFAULT FALSE` | 为 `TRUE` 时登录返回 `403 PASSWORD_RESET_REQUIRED` |
+| `failed_login_count` | `INT UNSIGNED NOT NULL DEFAULT 0` | 连续登录失败次数,登录成功或锁定过期后清零 |
+| `locked_until` | `DATETIME(3) NULL` | 锁定截止时间(UTC),`NULL` 表示未锁定 |
+| `last_login_at` | `DATETIME(3) NULL` | 最近一次登录成功时间(UTC) |
+| `created_at` | `DATETIME(3) NOT NULL` | 行创建时间(UTC) |
+| `updated_at` | `DATETIME(3) NOT NULL` | 行最近更新时间(UTC) |
+
+主键 `(id)`,唯一键 `uq_users_username (username)`。
+
+**种子数据**:`0002_users_seed_admin.up.sql` 插入唯一一行 `admin`,`password_hash` 是
+`admininit` 的 bcrypt 哈希。`0004_users_allow_initial_admin_login.up.sql` 把这一行的
+`must_change_password` 改回 `FALSE`,允许用 `admin`/`admininit` 直接登录 Web(用户明确要求,
+2026-08-28;原先 0002 播种时是 `TRUE`,但 0002 已在真实库上执行过,不可改动,故用新文件覆盖)。
+`zonevaultd set-admin-password` CLI 仍然可用,用于随时把密码改成别的值;暂不提供 Web 改密接口
+(留给后续切片)。
+
+### 3.3 `sessions`
+
+登录会话:token 哈希到用户的映射。由 `0003_sessions.up.sql` 创建(切片
+[01-login](slices/01-login.md))。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `token_hash` | `CHAR(64) NOT NULL` | 会话 token 的小写十六进制 SHA-256,原始 token 只出现在 `zv_session` Cookie 里 |
+| `user_id` | `BIGINT UNSIGNED NOT NULL` | 所属用户 `id`,对应 `users.id`,应用层维护,无外键约束 |
+| `expires_at` | `DATETIME(3) NOT NULL` | 会话过期时间(UTC),登录后固定 12 小时,不支持刷新 |
+| `created_at` | `DATETIME(3) NOT NULL` | 会话创建时间(UTC) |
+
+主键 `(token_hash)`,索引 `idx_sessions_user_id (user_id)`、`idx_sessions_expires_at
+(expires_at)`。登出删除对应行;没有后台清理过期行的任务(留给后续切片按需处理)。
+
 ## 4. 启动时的校验
 
 `zonevaultd` 在做任何别的事之前,先把 `schema_migrations` 的记录和二进制里实际存在的 `.sql`

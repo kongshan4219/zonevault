@@ -20,7 +20,8 @@ const Collation = "utf8mb4_bin"
 // Unknown keys are ignored, so a later slice adds its own section without
 // disturbing the ones already in use.
 type Config struct {
-	MySQL MySQLConfig `json:"mysql"`
+	MySQL      MySQLConfig `json:"mysql"`
+	ListenAddr string      `json:"listen_addr"`
 }
 
 // MySQLConfig describes the connection to the runtime metadata database.
@@ -55,6 +56,9 @@ func Load(path string) (*Config, error) {
 	}
 	if err := cfg.MySQL.Validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if cfg.ListenAddr == "" {
+		return nil, fmt.Errorf("%s: listen_addr is empty", path)
 	}
 	return &cfg, nil
 }

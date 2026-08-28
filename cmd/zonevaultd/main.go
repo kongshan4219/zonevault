@@ -1,8 +1,9 @@
 // Command zonevaultd is the ZoneVault server.
 //
-// Startup so far is: read config.json, connect to MySQL, bring the schema up to
-// date (or verify it, with -check), report what happened. Later slices append
-// their listener to the end of that sequence; nothing before it changes.
+// Startup is: read config.json, connect to MySQL, bring the schema up to date
+// (or verify it, with -check), then serve the HTTP API and the embedded React
+// UI on listen_addr. `set-admin-password` is a separate one-shot subcommand
+// (see set_admin_password.go) that never starts the server.
 package main
 
 import (
@@ -12,14 +13,18 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
 
+	"zonevault/internal/auth"
 	"zonevault/internal/config"
+	"zonevault/internal/httpapi"
 	"zonevault/internal/migrate"
+	"zonevault/internal/webui"
 )
 
 const (
@@ -28,13 +33,17 @@ const (
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout); err != nil {
+	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "zonevaultd: "+err.Error())
 		os.Exit(1)
 	}
 }
 
-func run(args []string, out io.Writer) error {
+func run(args []string, stdin io.Reader, out io.Writer) error {
+	if len(args) > 0 && args[0] == "set-admin-password" {
+		return runSetAdminPassword(args[1:], stdin, out)
+	}
+
 	fs := flag.NewFlagSet("zonevaultd", flag.ContinueOnError)
 	configPath := fs.String("config", "config.json", "path to config.json")
 	checkOnly := fs.Bool("check", false, "verify the schema and exit non-zero if it is not up to date, without changing anything")
@@ -52,25 +61,27 @@ func run(args []string, out io.Writer) error {
 	}
 
 	// multiStatements is on because a migration file may hold more than one
-	// statement. This pool exists only for the schema step.
-	db, err := sql.Open("mysql", cfg.MySQL.DSN(true))
+	// statement. This pool exists only for the schema step, and is closed
+	// before the application pool in serve() opens its own.
+	schemaDB, err := sql.Open("mysql", cfg.MySQL.DSN(true))
 	if err != nil {
 		return fmt.Errorf("open mysql: %w", err)
 	}
-	defer db.Close()
-	db.SetMaxOpenConns(4)
+	schemaDB.SetMaxOpenConns(4)
 
 	pingCtx, cancelPing := context.WithTimeout(context.Background(), connectTimeout)
 	defer cancelPing()
-	if err := db.PingContext(pingCtx); err != nil {
+	if err := schemaDB.PingContext(pingCtx); err != nil {
+		schemaDB.Close()
 		return fmt.Errorf("connect to mysql %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), schemaTimeout)
-	defer cancel()
-	runner := &migrate.Runner{DB: db, Source: source}
+	runner := &migrate.Runner{DB: schemaDB, Source: source}
 
 	if *checkOnly {
+		defer cancel()
+		defer schemaDB.Close()
 		status, err := runner.Check(ctx)
 		if err != nil {
 			return err
@@ -83,11 +94,44 @@ func run(args []string, out io.Writer) error {
 	}
 
 	status, err := runner.Run(ctx)
+	cancel()
+	schemaDB.Close()
 	if err != nil {
 		return err
 	}
 	fmt.Fprintln(out, runSummary(status))
-	return nil
+
+	return serve(cfg, out)
+}
+
+// serve opens the application database pool and blocks, handling HTTP
+// requests until the listener fails.
+func serve(cfg *config.Config, out io.Writer) error {
+	// multiStatements stays off here: application queries are never more than
+	// one statement, unlike the migration pool above.
+	db, err := sql.Open("mysql", cfg.MySQL.DSN(false))
+	if err != nil {
+		return fmt.Errorf("open mysql: %w", err)
+	}
+	defer db.Close()
+
+	pingCtx, cancel := context.WithTimeout(context.Background(), connectTimeout)
+	defer cancel()
+	if err := db.PingContext(pingCtx); err != nil {
+		return fmt.Errorf("connect to mysql %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
+	}
+
+	ui, err := webui.Handler()
+	if err != nil {
+		return fmt.Errorf("load embedded web UI: %w", err)
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}))
+	mux.Handle("/", ui)
+
+	fmt.Fprintf(out, "listening on %s\n", cfg.ListenAddr)
+	return http.ListenAndServe(cfg.ListenAddr, mux)
 }
 
 func checkSummary(s *migrate.Status) string {
