@@ -1,0 +1,230 @@
+// 本文件实现 docs/slices/04-admin-console.md §5 的一组后台管理接口:
+// /api/v1/admin/users 及其子资源。这组接口在既有的会话校验之外,额外要求
+// users.is_admin = TRUE——见该文档 §1 决策 3 连带影响 2:现有三个接口都不
+// 校验 is_admin,这里是第一批要做这件事的。
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"zonevault/internal/auth"
+)
+
+// requireAdmin 校验请求带有效会话且 users.is_admin = TRUE;不满足时直接写好
+// 错误响应并返回 ok=false。调用方在 ok=false 时必须立刻 return,不能继续
+// 处理请求。成功时返回会话所属用户的 id,供防自锁校验使用(§4.7)。
+func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (userID uint64, ok bool) {
+	var token string
+	if c, err := r.Cookie(cookieName); err == nil {
+		token = c.Value
+	}
+	result, sessErr := s.Auth.CheckSession(r.Context(), token)
+	if sessErr != nil {
+		status, message := mapSessionError(sessErr)
+		writeError(w, status, sessErr.Code, message, time.Time{})
+		return 0, false
+	}
+	if !result.IsAdmin {
+		writeError(w, http.StatusForbidden, auth.CodeForbidden, "没有权限执行此操作", time.Time{})
+		return 0, false
+	}
+	return result.UserID, true
+}
+
+// parsePathID 解析路径里的 {id},格式不对时直接当作"找不到这个用户"处理——
+// 一个不是合法数字的 id 必然查不到任何行,没必要单独区分成 400。
+func parsePathID(w http.ResponseWriter, r *http.Request) (uint64, bool) {
+	id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusNotFound, auth.CodeUserNotFound, "找不到指定的用户", time.Time{})
+		return 0, false
+	}
+	return id, true
+}
+
+// adminUserResponse 是 §5 里 GET/POST /api/v1/admin/users 响应体里的一行。
+type adminUserResponse struct {
+	ID          uint64  `json:"id"`
+	Username    string  `json:"username"`
+	IsAdmin     bool    `json:"isAdmin"`
+	State       string  `json:"state"`
+	Locked      bool    `json:"locked"`
+	LockedUntil *string `json:"lockedUntil"`
+	LastLoginAt *string `json:"lastLoginAt"`
+	CreatedAt   string  `json:"createdAt"`
+}
+
+func toAdminUserResponse(u auth.AdminUser) adminUserResponse {
+	return adminUserResponse{
+		ID:          u.ID,
+		Username:    u.Username,
+		IsAdmin:     u.IsAdmin,
+		State:       u.State,
+		Locked:      u.Locked,
+		LockedUntil: formatTimePtr(u.LockedUntil),
+		LastLoginAt: formatTimePtr(u.LastLoginAt),
+		CreatedAt:   u.CreatedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+func formatTimePtr(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	s := t.UTC().Format(time.RFC3339)
+	return &s
+}
+
+type listUsersResponse struct {
+	Items []adminUserResponse `json:"items"`
+	Total int                 `json:"total"`
+}
+
+func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	q := r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("page"))
+	pageSize, _ := strconv.Atoi(q.Get("pageSize"))
+
+	result, adminErr := s.Auth.ListUsers(r.Context(), auth.ListUsersParams{
+		Query:    strings.TrimSpace(q.Get("q")),
+		Status:   q.Get("status"),
+		Page:     page,
+		PageSize: pageSize,
+	})
+	if adminErr != nil {
+		status, message := mapAdminError(adminErr)
+		writeError(w, status, adminErr.Code, message, time.Time{})
+		return
+	}
+	items := make([]adminUserResponse, len(result.Items))
+	for i, u := range result.Items {
+		items[i] = toAdminUserResponse(u)
+	}
+	writeJSON(w, http.StatusOK, listUsersResponse{Items: items, Total: result.Total})
+}
+
+type createUserRequest struct {
+	Username           string `json:"username"`
+	Password           string `json:"password"`
+	IsAdmin            bool   `json:"isAdmin"`
+	MustChangePassword bool   `json:"mustChangePassword"`
+}
+
+func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	var req createUserRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, auth.CodeInvalidRequest, "请求格式不正确", time.Time{})
+		return
+	}
+	user, adminErr := s.Auth.CreateUser(r.Context(), auth.CreateUserParams{
+		Username:           req.Username,
+		Password:           req.Password,
+		IsAdmin:            req.IsAdmin,
+		MustChangePassword: req.MustChangePassword,
+	})
+	if adminErr != nil {
+		status, message := mapAdminError(adminErr)
+		writeError(w, status, adminErr.Code, message, time.Time{})
+		return
+	}
+	writeJSON(w, http.StatusCreated, toAdminUserResponse(*user))
+}
+
+func (s *Server) handleDisableUser(w http.ResponseWriter, r *http.Request) {
+	s.handleSetEnabled(w, r, false)
+}
+
+func (s *Server) handleEnableUser(w http.ResponseWriter, r *http.Request) {
+	s.handleSetEnabled(w, r, true)
+}
+
+func (s *Server) handleSetEnabled(w http.ResponseWriter, r *http.Request, enabled bool) {
+	actingID, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	targetID, ok := parsePathID(w, r)
+	if !ok {
+		return
+	}
+	if adminErr := s.Auth.SetUserEnabled(r.Context(), actingID, targetID, enabled); adminErr != nil {
+		status, message := mapAdminError(adminErr)
+		writeError(w, status, adminErr.Code, message, time.Time{})
+		return
+	}
+	writeOK(w)
+}
+
+type setRoleRequest struct {
+	IsAdmin bool `json:"isAdmin"`
+}
+
+func (s *Server) handleSetUserRole(w http.ResponseWriter, r *http.Request) {
+	actingID, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	targetID, ok := parsePathID(w, r)
+	if !ok {
+		return
+	}
+	var req setRoleRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, auth.CodeInvalidRequest, "请求格式不正确", time.Time{})
+		return
+	}
+	if adminErr := s.Auth.SetUserRole(r.Context(), actingID, targetID, req.IsAdmin); adminErr != nil {
+		status, message := mapAdminError(adminErr)
+		writeError(w, status, adminErr.Code, message, time.Time{})
+		return
+	}
+	writeOK(w)
+}
+
+type resetPasswordResponse struct {
+	Password string `json:"password"`
+}
+
+func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	targetID, ok := parsePathID(w, r)
+	if !ok {
+		return
+	}
+	password, adminErr := s.Auth.ResetUserPassword(r.Context(), targetID)
+	if adminErr != nil {
+		status, message := mapAdminError(adminErr)
+		writeError(w, status, adminErr.Code, message, time.Time{})
+		return
+	}
+	writeJSON(w, http.StatusOK, resetPasswordResponse{Password: password})
+}
+
+func mapAdminError(e *auth.AdminError) (status int, message string) {
+	switch e.Code {
+	case auth.CodeInvalidRequest:
+		return http.StatusBadRequest, "用户名不能为空，密码至少 8 位"
+	case auth.CodeUsernameTaken:
+		return http.StatusConflict, "用户名已存在"
+	case auth.CodeUserNotFound:
+		return http.StatusNotFound, "找不到指定的用户"
+	case auth.CodeCannotModifySelf:
+		return http.StatusBadRequest, "不能对当前登录账号执行此操作"
+	default:
+		return http.StatusInternalServerError, "服务器内部错误，请稍后重试"
+	}
+}

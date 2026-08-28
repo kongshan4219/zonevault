@@ -1,24 +1,23 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useNavigate, useOutletContext } from "react-router-dom";
 import { logout } from "./api";
+import type { AuthOutletContext } from "./App";
 
 // 真实实现,对应 designs/zonevault/pages/home-shell.html 确认过的网盘式布局
 // (docs/slices/02-home-shell.md)。文件浏览本身(空态之外的真实列表/上传/新建
 // 文件夹)还没有存储后端可接,先只做导航壳:侧栏、顶栏、用户菜单里的"登出"和
 // "后台管理"是本切片唯一两个有真实功能逻辑的入口,其余按钮保持"即将开放"的
-// 禁用态,不假装能用。
-interface Props {
-  username: string;
-  isAdmin: boolean;
-  onLoggedOut: () => void;
-  onOpenAdmin: () => void;
-}
+// 禁用态,不假装能用。"后台管理"从切片 02 的占位跳转换成切片 04
+// (docs/slices/04-admin-console.md)的真实路由 /admin/users。
 
 function avatarInitial(username: string): string {
   const first = Array.from(username.trim())[0] ?? "?";
   return first.toUpperCase();
 }
 
-export default function HomeShell({ username, isAdmin, onLoggedOut, onOpenAdmin }: Props) {
+export default function HomeShell() {
+  const { username, isAdmin, onLoggedOut } = useOutletContext<AuthOutletContext>();
+  const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
@@ -52,7 +51,7 @@ export default function HomeShell({ username, isAdmin, onLoggedOut, onOpenAdmin 
 
   function handleOpenAdmin() {
     setMenuOpen(false);
-    onOpenAdmin();
+    navigate("/admin/users");
   }
 
   const initial = avatarInitial(username);
