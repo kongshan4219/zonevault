@@ -1,4 +1,4 @@
-BIN := /tmp/zonevault-dev-build
+BIN := build/zonevaultd
 
 .PHONY: dev build build-ui
 
@@ -13,6 +13,6 @@ dev: build-ui
 	go run ./cmd/zonevaultd
 
 # 对应 AGENTS.md §7 "CLI、启动或配置" 门禁:先重建前端产物再编译二进制,
-# 产物固定放到 /tmp,不覆盖已安装的二进制。
+# 产物固定放到项目内的 build/(已加入 .gitignore),不覆盖已安装的二进制。
 build: build-ui
 	go build -buildvcs=false -o $(BIN) ./cmd/zonevaultd
