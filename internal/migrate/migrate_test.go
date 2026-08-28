@@ -255,6 +255,9 @@ func TestRunCreatesSchemaFromScratch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
+	if !status.Bootstrapped {
+		t.Error("Bootstrapped = false on an empty database, want true")
+	}
 	if status.Current != 2 {
 		t.Errorf("Current = %d, want 2", status.Current)
 	}
@@ -294,6 +297,9 @@ func TestRunIsIdempotent(t *testing.T) {
 	}
 	if len(status.Migrated) != 0 {
 		t.Errorf("second Run applied %s, want nothing", fileNames(status.Migrated))
+	}
+	if status.Bootstrapped {
+		t.Error("Bootstrapped = true on the second Run, want false")
 	}
 	if status.Current != 2 || len(status.Applied) != 3 {
 		t.Errorf("Current = %d with %d rows, want 2 with 3", status.Current, len(status.Applied))

@@ -1,0 +1,69 @@
+# ZoneVault 数据库表结构
+
+本文件记录**当前事实**:已验收切片实际建出来的 MySQL 表。随切片增长,不预先写全,也不收录尚未
+确认的功能。超出已验收范围的表和字段不属于本文件。
+
+运行时元数据库固定为 MySQL 8.4。
+
+## 1. 通用约定
+
+- 引擎 `InnoDB`,字符集 `utf8mb4`,排序规则 `utf8mb4_bin`(表和连接都是)。
+- 不使用 `BINARY` / `VARBINARY`,二进制值用十六进制或 Base64 字符串列存放。
+- 时间列用 `DATETIME(3)`,存 UTC。连接以 `loc=UTC` + `parseTime=true` 打开。
+
+## 2. 变更方式
+
+数据库当作源码维护:一步步建,需要改就直接改,没有版本化迁移/回滚框架。
+
+- 每个建表、改表、删表动作都是一个独立文件 `internal/migrate/sql/NNNN_<name>.up.sql`,由
+  `go:embed` 编译进二进制。**`.sql` 文件就是被执行的原文**,代码里不写内联 DDL。
+- 文件名必须匹配 `^[0-9]{4}_[a-z0-9_]+\.up\.sql$`。编号从 `0000` 起连续,不允许缺号或重号。
+  一个版本一张表,不把多张表塞进一个文件。目录里出现任何不匹配的文件都是错误,不会被静默跳过。
+- **已经执行过的 `.sql` 文件从此不可改动。** 需要改表就加下一个编号的文件写 `ALTER TABLE`。
+  启动时的校验和比对就是这条约定的强制机制(见第 4 节)。
+- 没有 `.down.sql`,不做回滚。MySQL 的 DDL 隐式提交、无法回滚,失败只能人工修复。
+- "数据库到了哪个版本"就等于"跑到了哪个 `.sql` 文件":`schema_migrations` 里
+  `MAX(version) WHERE state='SUCCEEDED'`,没有另一张版本表。
+
+新增或修改表的完整动作是:写下一个编号的 `.sql` 文件 → 跑门禁 → 更新本文件。
+
+## 3. 表
+
+### 3.1 `schema_migrations`
+
+记录本数据库跑过哪些迁移文件。由 `0000_schema_migrations.up.sql` 创建(切片 00)。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `version` | `INT UNSIGNED NOT NULL` | 主键。迁移文件的 `NNNN` 前缀 |
+| `name` | `VARCHAR(128) NOT NULL` | 迁移文件名的 `<name>` 部分 |
+| `checksum` | `CHAR(64) NOT NULL` | 执行当时该文件的小写十六进制 SHA-256 |
+| `state` | `ENUM('RUNNING','SUCCEEDED','FAILED') NOT NULL` | 行的生命周期 |
+| `error_text` | `TEXT NULL` | `state='FAILED'` 时的 MySQL 报错,截断到 2000 字节 |
+| `started_at` | `DATETIME(3) NOT NULL` | 开始执行时刻 |
+| `finished_at` | `DATETIME(3) NULL` | 结束时刻,`RUNNING` 期间为 `NULL` |
+
+主键 `(version)`,无其它索引。
+
+**版本 0000 是自举文件**:它创建 `schema_migrations` 自己,所以每次启动无条件执行
+(`CREATE TABLE IF NOT EXISTS` 保证幂等),执行后用 `INSERT IGNORE` 补上自己的行。这样版本 0
+也在校验和链条里,不是盲区。
+
+## 4. 启动时的校验
+
+`zonevaultd` 在做任何别的事之前,先把 `schema_migrations` 的记录和二进制里实际存在的 `.sql`
+文件集比对。以下任一条不满足即拒绝启动,错误消息点名具体文件或版本:
+
+| 情况 | 含义 |
+| :--- | :--- |
+| 存在 `state != 'SUCCEEDED'` 的行 | 上次迁移中断或失败。DDL 无法回滚,必须人工修复 schema 并删掉该行 |
+| 已应用版本序列有缺口 | 记账表被手工改过 |
+| 记录的版本在代码里不存在 | 库比代码新,通常是回滚了代码没回滚库 |
+| 文件 SHA-256 与记录的 `checksum` 不等 | 该 `.sql` 在执行之后被改动过 |
+
+校验通过后,版本号大于已应用最大值的文件按序执行:先插 `RUNNING` 行 → 执行 → 更新为
+`SUCCEEDED`;失败则更新为 `FAILED` 并写入 `error_text`,中止启动。整个过程持有 MySQL 咨询锁
+`GET_LOCK('zonevault:schema', 30)`,串行化并发启动的多个实例。
+
+`zonevaultd -check` 是只读模式:只校验并列出待执行项,不写库(库未初始化时连
+`schema_migrations` 都不会创建),发现待执行项或校验失败时退出 1。

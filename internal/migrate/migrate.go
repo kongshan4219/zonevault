@@ -60,11 +60,12 @@ type AppliedRecord struct {
 
 // Status is what startup learned about the schema.
 type Status struct {
-	Initialized bool // the bookkeeping table exists
-	Current     uint64
-	Applied     []AppliedRecord
-	Pending     []Migration
-	Migrated    []Migration // what this Run applied; always empty for Check
+	Initialized  bool // the bookkeeping table exists
+	Bootstrapped bool // this Run created the bookkeeping table
+	Current      uint64
+	Applied      []AppliedRecord
+	Pending      []Migration
+	Migrated     []Migration // what this Run applied; always empty for Check
 }
 
 // Runner compares Source against what the database has recorded.
@@ -128,6 +129,11 @@ func (r *Runner) Run(ctx context.Context) (*Status, error) {
 	}
 	status := &Status{Initialized: true}
 	err = r.withLock(ctx, func(ctx context.Context, conn *sql.Conn) error {
+		existed, err := tableExists(ctx, conn, table)
+		if err != nil {
+			return err
+		}
+		status.Bootstrapped = !existed
 		if err := r.bootstrap(ctx, conn, table); err != nil {
 			return err
 		}

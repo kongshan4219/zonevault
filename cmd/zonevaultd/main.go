@@ -104,11 +104,24 @@ func checkSummary(s *migrate.Status) string {
 }
 
 func runSummary(s *migrate.Status) string {
-	if len(s.Migrated) == 0 {
-		return fmt.Sprintf("schema up to date at version %04d (%d applied, 0 pending)", s.Current, len(s.Applied))
+	// A fresh database gets its bookkeeping table from version 0000, which is
+	// applied by bootstrapping rather than by the pending loop, so say so
+	// instead of reporting an empty run as "up to date".
+	prefix := ""
+	if s.Bootstrapped {
+		prefix = "schema initialized"
+		if len(s.Migrated) == 0 {
+			return fmt.Sprintf("%s at version %04d (%d applied)", prefix, s.Current, len(s.Applied))
+		}
+		prefix += " and migrated"
+	} else {
+		if len(s.Migrated) == 0 {
+			return fmt.Sprintf("schema up to date at version %04d (%d applied, 0 pending)", s.Current, len(s.Applied))
+		}
+		prefix = "schema migrated"
 	}
 	from := s.Current - uint64(len(s.Migrated))
-	return fmt.Sprintf("schema migrated %04d -> %04d: applied %s", from, s.Current, names(s.Migrated))
+	return fmt.Sprintf("%s %04d -> %04d: applied %s", prefix, from, s.Current, names(s.Migrated))
 }
 
 func names(ms []migrate.Migration) string {
