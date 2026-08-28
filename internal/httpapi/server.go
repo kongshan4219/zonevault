@@ -31,6 +31,13 @@ func NewMux(authService *auth.Service) http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("GET /api/v1/auth/session", s.handleSession)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+	// docs/slices/04-admin-console.md §5:后台用户管理,鉴权见 requireAdmin。
+	mux.HandleFunc("GET /api/v1/admin/users", s.handleListUsers)
+	mux.HandleFunc("POST /api/v1/admin/users", s.handleCreateUser)
+	mux.HandleFunc("POST /api/v1/admin/users/{id}/disable", s.handleDisableUser)
+	mux.HandleFunc("POST /api/v1/admin/users/{id}/enable", s.handleEnableUser)
+	mux.HandleFunc("POST /api/v1/admin/users/{id}/role", s.handleSetUserRole)
+	mux.HandleFunc("POST /api/v1/admin/users/{id}/reset-password", s.handleResetPassword)
 	return mux
 }
 

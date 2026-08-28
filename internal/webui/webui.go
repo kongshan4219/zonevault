@@ -12,18 +12,45 @@ import (
 	"embed"
 	"io/fs"
 	"net/http"
+	"net/url"
+	"path"
+	"strings"
 )
 
 //go:embed all:dist
 var distFS embed.FS
 
-// Handler 提供构建好的单页应用。因为没有前端路由(见
-// docs/slices/01-login.md §3 决策 8),一个普通的静态文件服务器就够了:
-// 这个应用不会请求任何构建产物里没有的路径。
+// Handler 提供构建好的单页应用。切片 04(docs/slices/04-admin-console.md §1
+// 决策 3)引入了前端路由(react-router-dom),docs/slices/01-login.md §3
+// 决策 8 那条"没有前端路由,普通静态文件服务器就够了"的前提不再成立:浏览器
+// 直接访问或刷新 /admin/users 这类深链会请求这个路径本身,构建产物里没有
+// 这个文件,所以要加一层 SPA fallback。
 func Handler() (http.Handler, error) {
 	sub, err := fs.Sub(distFS, "dist")
 	if err != nil {
 		return nil, err
 	}
-	return http.FileServer(http.FS(sub)), nil
+	return spaFallback(sub, http.FileServer(http.FS(sub))), nil
+}
+
+// spaFallback 在请求路径不对应任何构建产物文件时把请求改写成 "/" 再交给
+// next,让前端路由决定渲染哪个页面。真实存在的文件(index.html、assets 下的
+// JS/CSS)照常由 next 直接提供,不受影响。
+func spaFallback(fsys fs.FS, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upath := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		if upath == "" {
+			upath = "."
+		}
+		if info, err := fs.Stat(fsys, upath); err == nil && !info.IsDir() {
+			next.ServeHTTP(w, r)
+			return
+		}
+		r2 := new(http.Request)
+		*r2 = *r
+		r2.URL = new(url.URL)
+		*r2.URL = *r.URL
+		r2.URL.Path = "/"
+		next.ServeHTTP(w, r2)
+	})
 }

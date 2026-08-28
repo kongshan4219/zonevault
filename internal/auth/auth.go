@@ -28,6 +28,12 @@ const (
 	// CodeNotAuthenticated 是切片 03(docs/slices/03-session-restore.md)里
 	// CheckSession 的失败结果:没带 Cookie,或 Cookie 对应的会话不存在/已过期。
 	CodeNotAuthenticated = "NOT_AUTHENTICATED"
+	// 下面四个是切片 04(docs/slices/04-admin-console.md §5)后台管理接口新增的
+	// 错误码。
+	CodeForbidden        = "FORBIDDEN"          // 会话有效但 is_admin = FALSE
+	CodeUsernameTaken    = "USERNAME_TAKEN"     // 新建用户时用户名已存在
+	CodeUserNotFound     = "USER_NOT_FOUND"     // 目标用户 id 不存在
+	CodeCannotModifySelf = "CANNOT_MODIFY_SELF" // 停用/取消自己的管理员身份(防自锁,见 §4.7)
 	// CodeInternal 不属于本切片设计好的状态机;它用来描述上面这些有限的登录
 	// 结果都无法覆盖的、意料之外的数据库/传输层故障。
 	CodeInternal = "INTERNAL_ERROR"
@@ -288,6 +294,7 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 
 // SessionResult 是 CheckSession 成功时返回的结果。
 type SessionResult struct {
+	UserID   uint64 // 对应 users.id;切片 04(docs/slices/04-admin-console.md §5)的后台管理接口用它做鉴权和防自锁判断,HTTP 响应体不下发这个字段
 	Username string // 对应 users.username,登录响应本身不带,只有刷新场景需要
 	IsAdmin  bool
 }
@@ -307,15 +314,16 @@ func (s *Service) CheckSession(ctx context.Context, token string) (*SessionResul
 	}
 
 	var (
+		userID    uint64
 		username  string
 		isAdmin   bool
 		expiresAt time.Time
 	)
 	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT u.username, u.is_admin, s.expires_at"+
+		"SELECT u.id, u.username, u.is_admin, s.expires_at"+
 			" FROM `%s` s JOIN `%s` u ON u.id = s.user_id WHERE s.token_hash = ?",
 		cfg.sessionsTable, cfg.usersTable), hashToken(token))
-	if err := row.Scan(&username, &isAdmin, &expiresAt); err != nil {
+	if err := row.Scan(&userID, &username, &isAdmin, &expiresAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, &LoginError{Code: CodeNotAuthenticated}
 		}
@@ -324,7 +332,7 @@ func (s *Service) CheckSession(ctx context.Context, token string) (*SessionResul
 	if !expiresAt.After(cfg.now()) {
 		return nil, &LoginError{Code: CodeNotAuthenticated}
 	}
-	return &SessionResult{Username: username, IsAdmin: isAdmin}, nil
+	return &SessionResult{UserID: userID, Username: username, IsAdmin: isAdmin}, nil
 }
 
 // Logout 实现 docs/slices/01-login.md §5 的 POST /api/v1/auth/logout:如果
