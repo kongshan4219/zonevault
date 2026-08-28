@@ -133,21 +133,27 @@ func createUsersAndSessions(t *testing.T, db *sql.DB, prefix string) {
 		t.Fatalf("load embedded migrations: %v", err)
 	}
 	ctx := testCtx(t)
-	for _, name := range []string{"users", "sessions"} {
-		m, ok := findMigration(source, name)
+	// "users_add_is_admin" 是 0004 的增量 ALTER,针对的还是 users 表,所以
+	// 重命名逻辑和 "users" 用同一套(替换 `users` 反引号标识符)。
+	for _, spec := range []struct{ migrationName, table string }{
+		{"users", "users"},
+		{"users_add_is_admin", "users"},
+		{"sessions", "sessions"},
+	} {
+		m, ok := findMigration(source, spec.migrationName)
 		if !ok {
-			t.Fatalf("embedded migration %q not found", name)
+			t.Fatalf("embedded migration %q not found", spec.migrationName)
 		}
-		ddl := strings.ReplaceAll(m.SQL, "`"+name+"`", "`"+prefix+name+"`")
-		if !strings.Contains(ddl, "`"+prefix+name+"`") {
-			t.Fatalf("could not point the %s migration at %s%s", name, prefix, name)
+		ddl := strings.ReplaceAll(m.SQL, "`"+spec.table+"`", "`"+prefix+spec.table+"`")
+		if !strings.Contains(ddl, "`"+prefix+spec.table+"`") {
+			t.Fatalf("could not point the %s migration at %s%s", spec.migrationName, prefix, spec.table)
 		}
 		// CHECK 约束的名字是整个 schema 级别唯一的,不是表级别的,所以如果
 		// 不把它也重命名,第二个 fixture(或者另一个包并发跑的 fixture)
 		// 就会跟第一个撞名。
 		ddl = strings.ReplaceAll(ddl, "`chk_users_state`", "`"+prefix+"chk_users_state`")
 		if _, err := db.ExecContext(ctx, ddl); err != nil {
-			t.Fatalf("create %s%s: %v", prefix, name, err)
+			t.Fatalf("apply %s against %s%s: %v", spec.migrationName, prefix, spec.table, err)
 		}
 	}
 }
@@ -167,6 +173,7 @@ type seedUser struct {
 	Password           string
 	State              string // 默认是 StateActive
 	MustChangePassword bool
+	IsAdmin            bool
 	FailedLoginCount   uint
 	LockedUntil        *time.Time
 }
@@ -184,9 +191,9 @@ func insertUser(t *testing.T, db *sql.DB, prefix string, u seedUser) uint64 {
 		t.Fatalf("hash password for %s: %v", u.Username, err)
 	}
 	res, err := db.ExecContext(testCtx(t), fmt.Sprintf(
-		"INSERT INTO `%susers` (username, password_hash, state, must_change_password, failed_login_count, locked_until, created_at, updated_at)"+
-			" VALUES (?, ?, ?, ?, ?, ?, NOW(3), NOW(3))", prefix),
-		u.Username, string(hash), state, u.MustChangePassword, u.FailedLoginCount, u.LockedUntil)
+		"INSERT INTO `%susers` (username, password_hash, state, must_change_password, is_admin, failed_login_count, locked_until, created_at, updated_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, NOW(3), NOW(3))", prefix),
+		u.Username, string(hash), state, u.MustChangePassword, u.IsAdmin, u.FailedLoginCount, u.LockedUntil)
 	if err != nil {
 		t.Fatalf("insert user %s: %v", u.Username, err)
 	}
@@ -244,6 +251,9 @@ func TestLoginSucceeds(t *testing.T) {
 	if result.SessionToken == "" {
 		t.Error("SessionToken is empty")
 	}
+	if result.IsAdmin {
+		t.Error("IsAdmin = true, want false for a non-admin seed user")
+	}
 	wantExpiry := epoch.Add(defaultSessionTTL)
 	if !result.ExpiresAt.Equal(wantExpiry) {
 		t.Errorf("ExpiresAt = %v, want %v", result.ExpiresAt, wantExpiry)
@@ -260,6 +270,20 @@ func TestLoginSucceeds(t *testing.T) {
 	}
 	if n := sessionCount(t, db, prefix, hashToken(result.SessionToken)); n != 1 {
 		t.Errorf("sessions rows for the issued token = %d, want 1", n)
+	}
+}
+
+func TestLoginReturnsIsAdminTrueForAdminUser(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "correct horse", IsAdmin: true})
+
+	svc := newService(db, prefix, epoch)
+	result, loginErr := svc.Login(testCtx(t), "admin", "correct horse")
+	if loginErr != nil {
+		t.Fatalf("Login: %v", loginErr)
+	}
+	if !result.IsAdmin {
+		t.Error("IsAdmin = false, want true for an is_admin=TRUE user")
 	}
 }
 

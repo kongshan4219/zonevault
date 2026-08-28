@@ -19,6 +19,12 @@ type loginRequest struct {
 	Password string `json:"password"`
 }
 
+// loginResponse 是登录成功时的响应体;isAdmin 决定 Web 端是否展示"后台管理"
+// 入口(docs/slices/02-home-shell.md)。
+type loginResponse struct {
+	IsAdmin bool `json:"isAdmin"`
+}
+
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req loginRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
@@ -43,7 +49,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
 	})
-	writeOK(w)
+	writeJSON(w, http.StatusOK, loginResponse{IsAdmin: result.IsAdmin})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
