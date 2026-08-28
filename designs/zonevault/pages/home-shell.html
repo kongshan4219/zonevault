@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>默认首页 · 我的文件 · ZoneVault 原型</title>
+    <link rel="stylesheet" href="../styles.css" />
+    <style>
+      .page {
+        display: flex;
+        min-height: 100vh;
+        flex-direction: column;
+      }
+
+      .top-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 18px 32px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+      }
+
+      .user-chip {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .avatar {
+        display: grid;
+        flex: 0 0 auto;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .username {
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .btn {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 14px;
+        border-radius: 8px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: border-color 120ms ease, background 120ms ease, color 120ms ease, opacity 120ms ease;
+      }
+
+      .btn svg { width: 15px; height: 15px; flex: 0 0 auto; }
+
+      .btn-secondary {
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text-secondary);
+      }
+
+      .btn-secondary:hover:not(:disabled) {
+        border-color: var(--accent);
+        color: var(--text);
+      }
+
+      .btn-primary {
+        border: 0;
+        background: var(--accent);
+        color: var(--accent-ink);
+      }
+
+      .btn-primary:hover:not(:disabled) { background: var(--accent-strong); }
+
+      .btn:disabled { cursor: not-allowed; opacity: 0.5; }
+
+      .toolbar {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 16px 32px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface-raised);
+      }
+
+      .breadcrumb {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--text);
+        font-size: 13.5px;
+        font-weight: 600;
+      }
+
+      .breadcrumb svg {
+        width: 16px;
+        height: 16px;
+        color: var(--text-muted);
+      }
+
+      .toolbar-spacer { flex: 1 1 auto; }
+
+      .toolbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .view-toggle {
+        display: flex;
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+
+      .view-toggle button {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border: 0;
+        background: var(--surface);
+        color: var(--text-muted);
+        cursor: pointer;
+      }
+
+      .view-toggle button + button { border-left: 1px solid var(--border-strong); }
+
+      .view-toggle button.is-active {
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      .view-toggle svg { width: 16px; height: 16px; }
+
+      #alertSlot { padding: 16px 32px 0; }
+      #alertSlot .alert { margin: 0; }
+
+      .content {
+        display: flex;
+        flex: 1 1 auto;
+        padding: 24px 32px 32px;
+      }
+
+      .drop-zone {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        padding: 48px 24px;
+        border: 2px dashed var(--border-strong);
+        border-radius: 16px;
+        text-align: center;
+        transition: border-color 150ms ease, background 150ms ease;
+      }
+
+      .drop-zone svg {
+        width: 56px;
+        height: 56px;
+        color: var(--text-muted);
+      }
+
+      .drop-zone h3 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+      }
+
+      .drop-zone p {
+        margin: 0;
+        max-width: 320px;
+        color: var(--text-secondary);
+        font-size: 13px;
+        line-height: 1.6;
+      }
+
+      .drop-zone.is-dragover {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+      }
+
+      .drop-zone.is-error {
+        border-style: solid;
+        border-color: var(--danger);
+        background: var(--danger-soft);
+      }
+
+      .drop-zone.is-error svg { color: var(--danger); }
+
+      @media (max-width: 640px) {
+        .top-bar { padding: 14px 18px; }
+
+        .toolbar {
+          flex-wrap: wrap;
+          padding: 14px 18px;
+        }
+
+        .toolbar-spacer { display: none; }
+
+        .toolbar-actions { flex-wrap: wrap; }
+
+        #alertSlot { padding: 14px 18px 0; }
+
+        .content { padding: 20px 18px 24px; }
+
+        .drop-zone { padding: 36px 18px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="proto-bar">
+      <span class="proto-label">原型场景 · 仅预览用</span>
+      <div class="proto-scenarios" id="scenarios"></div>
+    </div>
+
+    <div class="page">
+      <header class="top-bar">
+        <div class="brand-row">
+          <div class="brand-mark">Z</div>
+          <div class="brand-text">
+            <h1>ZoneVault</h1>
+            <p>存储管理控制台</p>
+          </div>
+        </div>
+
+        <div class="user-chip">
+          <span class="avatar" id="avatarInitial">A</span>
+          <span class="username" id="usernameLabel">admin</span>
+          <button class="btn btn-secondary" id="logoutBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+              <polyline points="16 17 21 12 16 7"></polyline>
+              <line x1="21" y1="12" x2="9" y2="12"></line>
+            </svg>
+            <span id="logoutLabel">登出</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="toolbar">
+        <div class="breadcrumb">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
+          </svg>
+          我的文件
+        </div>
+
+        <div class="toolbar-spacer"></div>
+
+        <div class="toolbar-actions">
+          <button class="btn btn-secondary" id="newFolderBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
+              <line x1="12" y1="10.5" x2="12" y2="14.5"></line>
+              <line x1="10" y1="12.5" x2="14" y2="12.5"></line>
+            </svg>
+            新建文件夹
+          </button>
+          <button class="btn btn-primary" id="uploadBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 16V4"></path>
+              <polyline points="6 10 12 4 18 10"></polyline>
+              <path d="M4 20h16"></path>
+            </svg>
+            上传
+          </button>
+          <div class="view-toggle" role="group" aria-label="视图切换">
+            <button type="button" id="viewListBtn" class="is-active" title="列表视图" aria-pressed="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="8" y1="6" x2="21" y2="6"></line>
+                <line x1="8" y1="12" x2="21" y2="12"></line>
+                <line x1="8" y1="18" x2="21" y2="18"></line>
+                <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                <line x1="3" y1="18" x2="3.01" y2="18"></line>
+              </svg>
+            </button>
+            <button type="button" id="viewGridBtn" title="网格视图" aria-pressed="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7"></rect>
+                <rect x="14" y="3" width="7" height="7"></rect>
+                <rect x="14" y="14" width="7" height="7"></rect>
+                <rect x="3" y="14" width="7" height="7"></rect>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="alertSlot"></div>
+
+      <div class="content">
+        <div class="drop-zone" id="dropZone">
+          <svg id="dropIcon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 16v-4a3 3 0 0 1 3-3h8l3 4h17a3 3 0 0 1 3 3v2"></path>
+            <path d="M4 16h40l-3 18a3 3 0 0 1-3 2.9H10a3 3 0 0 1-3-2.9L4 16z"></path>
+          </svg>
+          <h3 id="dropTitle">这里还没有文件</h3>
+          <p id="dropDesc">将文件拖拽到此处，或点击上方"上传"按钮开始添加。</p>
+        </div>
+      </div>
+    </div>
+
+    <script src="../js/prototype-kit.js"></script>
+    <script>
+      (function () {
+        var logoutBtn = document.getElementById("logoutBtn");
+        var logoutLabel = document.getElementById("logoutLabel");
+        var alertSlot = document.getElementById("alertSlot");
+        var dropZone = document.getElementById("dropZone");
+        var dropIcon = document.getElementById("dropIcon");
+        var dropTitle = document.getElementById("dropTitle");
+        var dropDesc = document.getElementById("dropDesc");
+        var newFolderBtn = document.getElementById("newFolderBtn");
+        var uploadBtn = document.getElementById("uploadBtn");
+        var viewListBtn = document.getElementById("viewListBtn");
+        var viewGridBtn = document.getElementById("viewGridBtn");
+
+        var emptyIconPath =
+          '<path d="M6 16v-4a3 3 0 0 1 3-3h8l3 4h17a3 3 0 0 1 3 3v2"></path>' +
+          '<path d="M4 16h40l-3 18a3 3 0 0 1-3 2.9H10a3 3 0 0 1-3-2.9L4 16z"></path>';
+        var errorIconPath =
+          '<circle cx="24" cy="24" r="19"></circle>' +
+          '<line x1="24" y1="15" x2="24" y2="27"></line>' +
+          '<circle cx="24" cy="33" r="0.6" fill="currentColor"></circle>';
+        var retryIconSvg =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M21 12a9 9 0 1 1-3-6.7"></path><polyline points="21 3 21 9 15 9"></polyline></svg>';
+
+        function renderAlert(kind, html) {
+          if (!kind) {
+            alertSlot.innerHTML = "";
+            return;
+          }
+          alertSlot.innerHTML =
+            '<div class="alert ' + kind + '"><span class="dot"></span><div>' + html + "</div></div>";
+        }
+
+        function setToolbarEnabled(enabled) {
+          newFolderBtn.disabled = !enabled;
+          uploadBtn.disabled = !enabled;
+        }
+
+        function showEmpty() {
+          dropZone.classList.remove("is-dragover", "is-error");
+          dropIcon.innerHTML = emptyIconPath;
+          dropTitle.textContent = "这里还没有文件";
+          dropDesc.innerHTML = '将文件拖拽到此处，或点击上方"上传"按钮开始添加。';
+        }
+
+        function showDragover() {
+          dropZone.classList.add("is-dragover");
+          dropZone.classList.remove("is-error");
+          dropIcon.innerHTML = emptyIconPath;
+          dropTitle.textContent = "松开鼠标上传文件";
+          dropDesc.textContent = "文件会上传到当前目录“我的文件”。";
+        }
+
+        function showLoadError() {
+          dropZone.classList.add("is-error");
+          dropZone.classList.remove("is-dragover");
+          dropIcon.innerHTML = errorIconPath;
+          dropTitle.textContent = "文件列表加载失败";
+          dropDesc.innerHTML =
+            '请检查网络后重试。<br><button type="button" class="btn btn-secondary" id="retryBtn" style="margin-top:10px">' +
+            retryIconSvg +
+            "重试</button>";
+        }
+
+        var scenarios = [
+          {
+            key: "empty",
+            label: "空态·暂无文件",
+            apply: function () {
+              logoutBtn.disabled = false;
+              logoutLabel.textContent = "登出";
+              setToolbarEnabled(true);
+              renderAlert(null, "");
+              showEmpty();
+            },
+          },
+          {
+            key: "dragover",
+            label: "拖拽悬停",
+            apply: function () {
+              logoutBtn.disabled = false;
+              logoutLabel.textContent = "登出";
+              setToolbarEnabled(true);
+              renderAlert(null, "");
+              showDragover();
+            },
+          },
+          {
+            key: "load-error",
+            label: "错误·加载失败",
+            apply: function () {
+              logoutBtn.disabled = false;
+              logoutLabel.textContent = "登出";
+              setToolbarEnabled(false);
+              renderAlert(null, "");
+              showLoadError();
+            },
+          },
+          {
+            key: "logout-error",
+            label: "错误·登出失败",
+            apply: function () {
+              logoutBtn.disabled = false;
+              logoutLabel.textContent = "登出";
+              setToolbarEnabled(true);
+              showEmpty();
+              renderAlert("danger", "登出失败，请检查网络后重试。");
+            },
+          },
+        ];
+
+        logoutBtn.addEventListener("click", function () {
+          // 原型演示：真实实现里点击后应调用 POST /api/v1/auth/logout。
+        });
+
+        viewListBtn.addEventListener("click", function () {
+          viewListBtn.classList.add("is-active");
+          viewListBtn.setAttribute("aria-pressed", "true");
+          viewGridBtn.classList.remove("is-active");
+          viewGridBtn.setAttribute("aria-pressed", "false");
+        });
+
+        viewGridBtn.addEventListener("click", function () {
+          viewGridBtn.classList.add("is-active");
+          viewGridBtn.setAttribute("aria-pressed", "true");
+          viewListBtn.classList.remove("is-active");
+          viewListBtn.setAttribute("aria-pressed", "false");
+        });
+
+        ["dragenter", "dragover"].forEach(function (evt) {
+          dropZone.addEventListener(evt, function (e) {
+            e.preventDefault();
+            if (!dropZone.classList.contains("is-error")) dropZone.classList.add("is-dragover");
+          });
+        });
+        ["dragleave", "drop"].forEach(function (evt) {
+          dropZone.addEventListener(evt, function (e) {
+            e.preventDefault();
+            dropZone.classList.remove("is-dragover");
+          });
+        });
+
+        initScenarioBar(document.getElementById("scenarios"), scenarios, "empty");
+      })();
+    </script>
+  </body>
+</html>
