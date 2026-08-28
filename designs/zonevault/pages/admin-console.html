@@ -1,0 +1,1518 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>后台管理 · 用户管理 · ZoneVault 原型</title>
+    <link rel="stylesheet" href="../styles.css" />
+    <style>
+      /* 本页专属样式：外壳骨架借鉴 smr-manager 的 AdminLayout（分组侧栏 + 定高顶栏 +
+         内容区），颜色/字体/圆角全部沿用 ../styles.css 的既有 token，不新增颜色。
+         用户下拉直接复用 home-shell.html 已确认的 .user-trigger/.user-dropdown 结构。 */
+      .page-wrap {
+        display: flex;
+        min-height: 100vh;
+        flex-direction: column;
+      }
+
+      .admin-shell {
+        display: flex;
+        flex: 1 1 auto;
+        align-items: stretch;
+      }
+
+      /* ---- 侧栏 ---- */
+      .admin-sidebar {
+        display: flex;
+        flex: 0 0 232px;
+        flex-direction: column;
+        padding: 20px 16px;
+        background: var(--surface);
+        border-right: 1px solid var(--border);
+      }
+
+      .admin-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 2px 4px 20px;
+      }
+
+      .admin-brand .mark {
+        display: grid;
+        flex: 0 0 auto;
+        place-items: center;
+        width: 30px;
+        height: 30px;
+        border-radius: 9px;
+        background: var(--accent);
+        color: var(--accent-ink);
+        font-family: var(--font-mono);
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .admin-brand .names {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .admin-brand .name {
+        font-family: var(--font-mono);
+        font-size: 14.5px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+      }
+
+      .admin-brand .sub {
+        font-size: 11.5px;
+        color: var(--text-muted);
+      }
+
+      .nav-group {
+        margin-bottom: 16px;
+      }
+
+      .nav-group:last-child {
+        margin-bottom: 0;
+      }
+
+      .nav-label {
+        padding: 4px 10px 6px;
+        color: var(--text-muted);
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      .nav-item {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        height: 34px;
+        padding: 0 10px 0 14px;
+        margin-top: 2px;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 13px;
+        font-weight: 500;
+        text-align: left;
+        cursor: pointer;
+        transition: background 120ms ease, color 120ms ease;
+      }
+
+      .nav-item svg {
+        width: 17px;
+        height: 17px;
+        flex: 0 0 auto;
+      }
+
+      .nav-item:hover {
+        background: var(--bg-well);
+        color: var(--text);
+      }
+
+      .nav-item.is-active {
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 600;
+      }
+
+      .nav-item .badge {
+        margin-left: auto;
+        flex: 0 0 auto;
+        padding: 2px 7px;
+        border-radius: 999px;
+        background: var(--bg-well);
+        color: var(--text-muted);
+        font-size: 10px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .nav-item.is-active .badge {
+        background: var(--surface);
+      }
+
+      .nav-accent {
+        position: absolute;
+        left: 0;
+        top: 8px;
+        bottom: 8px;
+        width: 3px;
+        border-radius: 2px;
+        background: transparent;
+      }
+
+      .nav-item.is-active .nav-accent {
+        background: var(--accent);
+      }
+
+      .sidebar-foot {
+        margin-top: auto;
+        padding-top: 14px;
+        border-top: 1px solid var(--border);
+      }
+
+      .back-link {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        width: 100%;
+        padding: 9px 10px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 13px;
+        font-weight: 500;
+        text-align: left;
+        cursor: pointer;
+        transition: background 120ms ease, color 120ms ease;
+      }
+
+      .back-link svg {
+        width: 16px;
+        height: 16px;
+        flex: 0 0 auto;
+      }
+
+      .back-link:hover {
+        background: var(--bg-well);
+        color: var(--text);
+      }
+
+      /* ---- 主列 ---- */
+      .admin-main {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        min-width: 0;
+      }
+
+      .admin-topbar {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: center;
+        gap: 10px;
+        height: 56px;
+        padding: 0 24px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+      }
+
+      .admin-topbar .title {
+        font-size: 14.5px;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      .admin-topbar-spacer {
+        flex: 1 1 auto;
+      }
+
+      /* ---- 用户下拉：复用 home-shell.html 已确认的结构与取值 ---- */
+      .avatar {
+        display: grid;
+        flex: 0 0 auto;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .username {
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .user-menu {
+        position: relative;
+      }
+
+      .user-trigger {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 10px 5px 5px;
+        border: 1px solid transparent;
+        border-radius: 999px;
+        background: transparent;
+        cursor: pointer;
+        transition: background 120ms ease, border-color 120ms ease;
+      }
+
+      .user-trigger:hover {
+        background: var(--bg-well);
+      }
+
+      .user-trigger.is-open {
+        background: var(--bg-well);
+        border-color: var(--border);
+      }
+
+      .user-trigger .chevron {
+        width: 14px;
+        height: 14px;
+        color: var(--text-muted);
+        transition: transform 150ms ease;
+      }
+
+      .user-trigger.is-open .chevron {
+        transform: rotate(180deg);
+      }
+
+      .user-dropdown {
+        position: absolute;
+        top: calc(100% + 8px);
+        right: 0;
+        z-index: 20;
+        display: none;
+        flex-direction: column;
+        width: 232px;
+        padding: 6px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+
+      .user-dropdown.is-open {
+        display: flex;
+      }
+
+      .dropdown-header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 8px 10px;
+      }
+
+      .dropdown-username {
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .dropdown-role {
+        margin-top: 1px;
+        color: var(--text-muted);
+        font-size: 11.5px;
+      }
+
+      .menu-divider {
+        height: 1px;
+        margin: 4px 6px;
+        background: var(--border);
+      }
+
+      .menu-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 10px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 500;
+        text-align: left;
+        cursor: pointer;
+        transition: background 120ms ease, opacity 120ms ease;
+      }
+
+      .menu-item:hover:not(:disabled) {
+        background: var(--bg-well);
+      }
+
+      .menu-item svg {
+        width: 16px;
+        height: 16px;
+        flex: 0 0 auto;
+        color: var(--text-secondary);
+      }
+
+      /* ---- 通用按钮：沿用 home-shell.html 的 .btn/.btn-secondary，
+         另加本页需要的 .btn-primary/.btn-danger（accent 实心 / danger 描边，
+         视觉语言与 login.html 的 .submit-btn 一致，不发明新配色） ---- */
+      .btn {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 14px;
+        border-radius: 8px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: border-color 120ms ease, background 120ms ease, color 120ms ease, opacity 120ms ease;
+      }
+
+      .btn svg {
+        width: 15px;
+        height: 15px;
+        flex: 0 0 auto;
+      }
+
+      .btn-secondary {
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text-secondary);
+      }
+
+      .btn-secondary:hover:not(:disabled) {
+        border-color: var(--accent);
+        color: var(--text);
+      }
+
+      .btn-primary {
+        border: 0;
+        background: var(--accent);
+        color: var(--accent-ink);
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        background: var(--accent-strong);
+      }
+
+      .btn-danger {
+        border: 1px solid var(--danger);
+        background: transparent;
+        color: var(--danger);
+      }
+
+      .btn-danger:hover:not(:disabled) {
+        background: var(--danger-soft);
+      }
+
+      .btn:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
+
+      /* ---- 内容区 ---- */
+      .admin-content {
+        flex: 1 1 auto;
+        padding: 24px;
+        overflow-y: auto;
+      }
+
+      #adminAlertSlot {
+        padding: 0 24px;
+      }
+
+      #adminAlertSlot .alert {
+        margin: 0 0 16px;
+      }
+
+      .page-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 18px;
+      }
+
+      .page-title {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
+      }
+
+      .page-subtitle {
+        margin: 4px 0 0;
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+
+      .page-header .actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 0 0 auto;
+      }
+
+      .panel-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 20px;
+      }
+
+      /* ---- 筛选条 ---- */
+      .filter-bar {
+        display: flex;
+        align-items: flex-end;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+
+      .filter-item {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .filter-item label {
+        font-size: 11.5px;
+        color: var(--text-muted);
+      }
+
+      .filter-item input,
+      .filter-item select {
+        height: 32px;
+        width: 200px;
+        padding: 0 10px;
+        border: 1px solid var(--border-strong);
+        border-radius: 7px;
+        background: var(--bg-well);
+        color: var(--text);
+        font-size: 12.5px;
+        transition: border-color 120ms ease, background 120ms ease;
+      }
+
+      .filter-item input:focus,
+      .filter-item select:focus {
+        background: var(--surface);
+        border-color: var(--accent);
+        outline: none;
+      }
+
+      .filter-ops {
+        display: flex;
+        gap: 8px;
+        margin-left: auto;
+      }
+
+      /* ---- 表格 ---- */
+      .data-table-wrap {
+        width: 100%;
+        overflow-x: auto;
+      }
+
+      .data-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+
+      .data-table th {
+        padding: 8px 12px;
+        text-align: left;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-muted);
+        border-bottom: 1px solid var(--border);
+        white-space: nowrap;
+      }
+
+      .data-table th.align-right,
+      .data-table td.align-right {
+        text-align: right;
+      }
+
+      .data-table td {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border);
+        color: var(--text);
+        vertical-align: middle;
+      }
+
+      .data-table tbody tr {
+        transition: background 120ms ease;
+      }
+
+      .data-table tbody tr:hover {
+        background: var(--bg-well);
+      }
+
+      .data-table td.mono {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+
+      .muted-cell {
+        color: var(--text-muted);
+      }
+
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+
+      .tag + .tag {
+        margin-left: 5px;
+      }
+
+      .tag-accent {
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      .tag-neutral {
+        background: var(--bg-well);
+        color: var(--text-secondary);
+      }
+
+      .tag-success {
+        background: var(--success-soft);
+        color: var(--success);
+      }
+
+      .tag-warning {
+        background: var(--warning-soft);
+        color: var(--warning);
+      }
+
+      .tag-danger {
+        background: var(--danger-soft);
+        color: var(--danger);
+      }
+
+      .row-ops {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 2px;
+      }
+
+      .op-btn {
+        padding: 5px 8px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 120ms ease, color 120ms ease;
+      }
+
+      .op-btn:hover {
+        background: var(--bg-well);
+        color: var(--text);
+      }
+
+      .op-btn.danger {
+        color: var(--danger);
+      }
+
+      .op-btn.danger:hover {
+        background: var(--danger-soft);
+      }
+
+      /* ---- 表格的空/加载/错误态 ---- */
+      .table-empty,
+      .table-loading,
+      .table-error {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 52px 12px;
+        text-align: center;
+      }
+
+      .table-empty svg {
+        width: 38px;
+        height: 38px;
+        color: var(--text-muted);
+        opacity: 0.55;
+      }
+
+      .table-empty p,
+      .table-loading p {
+        margin: 0;
+        color: var(--text-muted);
+        font-size: 13px;
+      }
+
+      .table-loading .spinner {
+        width: 22px;
+        height: 22px;
+        border-width: 2.5px;
+        border-color: var(--border-strong);
+        border-top-color: var(--accent);
+      }
+
+      .table-error .alert {
+        max-width: 380px;
+        margin: 0;
+      }
+
+      /* ---- 分页 ---- */
+      .pagination {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 2px 0;
+        color: var(--text-muted);
+        font-size: 12.5px;
+      }
+
+      .pager {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .page-btn {
+        min-width: 26px;
+        height: 26px;
+        padding: 0 6px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 12.5px;
+        cursor: pointer;
+      }
+
+      .page-btn:hover:not(:disabled):not(.is-active) {
+        background: var(--bg-well);
+        color: var(--text);
+      }
+
+      .page-btn.is-active {
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 600;
+      }
+
+      .page-btn:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+
+      .footnote {
+        margin: 14px 2px 0;
+        color: var(--text-muted);
+        font-size: 12px;
+        line-height: 1.6;
+      }
+
+      /* ---- 设备与 Zone 占位视图（复用 home-shell.html 的 .drop-zone 意向：
+         真实可达但明确未完成，而不是死链接） ---- */
+      .coming-soon {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        min-height: 360px;
+        padding: 48px 24px;
+        border: 2px dashed var(--border-strong);
+        border-radius: 20px;
+        text-align: center;
+      }
+
+      .coming-soon-badge {
+        display: grid;
+        place-items: center;
+        width: 80px;
+        height: 80px;
+        border-radius: 50%;
+        background: var(--accent-soft);
+      }
+
+      .coming-soon-badge svg {
+        width: 38px;
+        height: 38px;
+        color: var(--accent);
+      }
+
+      .coming-soon h3 {
+        margin: 0;
+        font-size: 15.5px;
+        font-weight: 600;
+      }
+
+      .coming-soon p {
+        margin: 0;
+        max-width: 340px;
+        color: var(--text-secondary);
+        font-size: 13px;
+        line-height: 1.6;
+      }
+
+      /* ---- 弹窗 ---- */
+      .dialog-mask {
+        position: fixed;
+        inset: 0;
+        z-index: 900;
+        display: none;
+        align-items: flex-start;
+        justify-content: center;
+        padding: 10vh 16px 16px;
+        background: rgba(15, 18, 24, 0.5);
+        overflow-y: auto;
+      }
+
+      .dialog-mask.is-open {
+        display: flex;
+      }
+
+      .dialog-panel {
+        width: 100%;
+        max-width: 440px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: var(--shadow);
+      }
+
+      .dialog-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 18px 20px 0;
+      }
+
+      .dialog-title {
+        margin: 0;
+        font-size: 15.5px;
+        font-weight: 600;
+      }
+
+      .dialog-close {
+        border: 0;
+        background: transparent;
+        color: var(--text-muted);
+        font-size: 19px;
+        line-height: 1;
+        padding: 3px 7px;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+
+      .dialog-close:hover {
+        background: var(--bg-well);
+        color: var(--text);
+      }
+
+      .dialog-body {
+        padding: 16px 20px;
+      }
+
+      .dialog-body p {
+        margin: 0 0 14px;
+        color: var(--text-secondary);
+        font-size: 13.5px;
+        line-height: 1.6;
+      }
+
+      .dialog-body p:last-child {
+        margin-bottom: 0;
+      }
+
+      .dialog-body .alert {
+        margin: 0 0 14px;
+      }
+
+      .dialog-foot {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 4px 20px 20px;
+      }
+
+      .form-field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 14px;
+      }
+
+      .form-field:last-child {
+        margin-bottom: 0;
+      }
+
+      .form-field label {
+        color: var(--text-secondary);
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+
+      .form-field input,
+      .form-field select {
+        width: 100%;
+        padding: 10px 12px;
+        border: 1px solid var(--border-strong);
+        border-radius: 9px;
+        background: var(--bg-well);
+        color: var(--text);
+        font-size: 13.5px;
+        transition: border-color 120ms ease, background 120ms ease;
+      }
+
+      .form-field input:focus,
+      .form-field select:focus {
+        background: var(--surface);
+        border-color: var(--accent);
+        outline: none;
+      }
+
+      .checkbox-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        margin-bottom: 12px;
+      }
+
+      .checkbox-row:last-child {
+        margin-bottom: 0;
+      }
+
+      .checkbox-row input[type="checkbox"] {
+        margin-top: 2px;
+        width: 15px;
+        height: 15px;
+        accent-color: var(--accent);
+        cursor: pointer;
+      }
+
+      .checkbox-text {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .checkbox-label {
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--text);
+      }
+
+      .checkbox-hint {
+        font-size: 11.5px;
+        color: var(--text-muted);
+      }
+
+      .target-username {
+        font-family: var(--font-mono);
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      @media (max-width: 760px) {
+        .admin-shell {
+          flex-direction: column;
+        }
+
+        .admin-sidebar {
+          flex: 0 0 auto;
+        }
+
+        .admin-topbar {
+          padding: 0 18px;
+        }
+
+        #adminAlertSlot {
+          padding: 0 18px;
+        }
+
+        .admin-content {
+          padding: 18px;
+        }
+
+        .filter-item input,
+        .filter-item select {
+          width: 100%;
+        }
+
+        .filter-bar {
+          flex-direction: column;
+          align-items: stretch;
+        }
+
+        .filter-ops {
+          margin-left: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page-wrap">
+      <div class="proto-bar">
+        <span class="proto-label">原型场景 · 仅预览用</span>
+        <div class="proto-scenarios" id="scenarios"></div>
+      </div>
+
+      <div class="admin-shell">
+        <aside class="admin-sidebar">
+          <div class="admin-brand">
+            <div class="mark">Z</div>
+            <div class="names">
+              <div class="name">ZoneVault</div>
+              <div class="sub">管理控制台</div>
+            </div>
+          </div>
+
+          <nav aria-label="后台导航">
+            <div class="nav-group">
+              <div class="nav-label">身份</div>
+              <button type="button" class="nav-item is-active" id="navUsers">
+                <span class="nav-accent"></span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="8" r="3.2"></circle>
+                  <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"></path>
+                </svg>
+                用户管理
+              </button>
+            </div>
+            <div class="nav-group">
+              <div class="nav-label">存储</div>
+              <button type="button" class="nav-item" id="navDevices">
+                <span class="nav-accent"></span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <ellipse cx="12" cy="6" rx="8" ry="3"></ellipse>
+                  <path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6"></path>
+                  <path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"></path>
+                </svg>
+                设备与 Zone
+                <span class="badge">即将开放</span>
+              </button>
+            </div>
+          </nav>
+
+          <div class="sidebar-foot">
+            <button type="button" class="back-link" id="backToFilesBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="19" y1="12" x2="5" y2="12"></line>
+                <polyline points="12 19 5 12 12 5"></polyline>
+              </svg>
+              返回我的文件
+            </button>
+          </div>
+        </aside>
+
+        <div class="admin-main">
+          <header class="admin-topbar">
+            <div class="title" id="topbarTitle">用户管理</div>
+            <div class="admin-topbar-spacer"></div>
+
+            <div class="user-menu" id="userMenu">
+              <button class="user-trigger" id="userTrigger" type="button" aria-haspopup="true" aria-expanded="false">
+                <span class="avatar">A</span>
+                <span class="username">admin</span>
+                <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+
+              <div class="user-dropdown" id="userDropdown" role="menu">
+                <div class="dropdown-header">
+                  <span class="avatar" aria-hidden="true">A</span>
+                  <div>
+                    <div class="dropdown-username">admin</div>
+                    <div class="dropdown-role">管理员</div>
+                  </div>
+                </div>
+                <div class="menu-divider"></div>
+                <button class="menu-item" type="button" role="menuitem" id="backToFilesMenuItem">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="19" y1="12" x2="5" y2="12"></line>
+                    <polyline points="12 19 5 12 12 5"></polyline>
+                  </svg>
+                  返回我的文件
+                </button>
+                <div class="menu-divider"></div>
+                <button class="menu-item" type="button" role="menuitem">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                    <polyline points="16 17 21 12 16 7"></polyline>
+                    <line x1="21" y1="12" x2="9" y2="12"></line>
+                  </svg>
+                  登出
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <div id="adminAlertSlot"></div>
+
+          <main class="admin-content">
+            <div id="usersView">
+              <div class="page-header">
+                <div>
+                  <h1 class="page-title">用户管理</h1>
+                  <p class="page-subtitle">管理登录账号、角色与锁定状态</p>
+                </div>
+                <div class="actions">
+                  <button type="button" class="btn btn-primary" id="createUserBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="12" y1="5" x2="12" y2="19"></line>
+                      <line x1="5" y1="12" x2="19" y2="12"></line>
+                    </svg>
+                    新建用户
+                  </button>
+                </div>
+              </div>
+
+              <div class="panel-card">
+                <div class="filter-bar">
+                  <div class="filter-item">
+                    <label for="searchInput">用户名</label>
+                    <input type="text" id="searchInput" placeholder="搜索用户名" />
+                  </div>
+                  <div class="filter-item">
+                    <label for="statusFilter">状态</label>
+                    <select id="statusFilter">
+                      <option>全部</option>
+                      <option>正常</option>
+                      <option>已停用</option>
+                      <option>锁定中</option>
+                    </select>
+                  </div>
+                  <div class="filter-ops">
+                    <button type="button" class="btn btn-secondary">查询</button>
+                    <button type="button" class="btn btn-secondary">重置</button>
+                  </div>
+                </div>
+
+                <div class="data-table-wrap">
+                  <table class="data-table" id="usersTable">
+                    <thead>
+                      <tr>
+                        <th>用户名</th>
+                        <th>角色</th>
+                        <th>状态</th>
+                        <th>最近登录</th>
+                        <th>创建时间</th>
+                        <th class="align-right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody id="usersTableBody"></tbody>
+                  </table>
+
+                  <div class="table-loading" id="usersLoading" style="display: none">
+                    <span class="spinner" aria-hidden="true"></span>
+                    <p>正在加载用户列表…</p>
+                  </div>
+
+                  <div class="table-empty" id="usersEmpty" style="display: none">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="8" r="3.2"></circle>
+                      <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"></path>
+                    </svg>
+                    <p id="usersEmptyText">暂无匹配的账号</p>
+                  </div>
+
+                  <div class="table-error" id="usersError" style="display: none">
+                    <div class="alert danger">
+                      <span class="dot"></span>
+                      <div>加载用户列表失败，请检查网络后重试。</div>
+                    </div>
+                    <button type="button" class="btn btn-secondary" id="retryUsersBtn">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 12a9 9 0 1 1-3-6.7"></path>
+                        <polyline points="21 3 21 9 15 9"></polyline>
+                      </svg>
+                      重试
+                    </button>
+                  </div>
+                </div>
+
+                <div class="pagination" id="usersPagination">
+                  <span id="paginationSummary">共 5 条</span>
+                  <div class="pager">
+                    <button type="button" class="page-btn" disabled>‹</button>
+                    <button type="button" class="page-btn is-active">1</button>
+                    <button type="button" class="page-btn" disabled>›</button>
+                  </div>
+                </div>
+              </div>
+
+              <p class="footnote">连续登录失败 5 次自动锁定 30 分钟；停用账号会立即拒绝其后续登录请求，不影响其已建立的会话在自然过期前继续有效。</p>
+            </div>
+
+            <div id="comingSoonView" style="display: none">
+              <div class="page-header">
+                <div>
+                  <h1 class="page-title">设备与 Zone</h1>
+                  <p class="page-subtitle">Host-Managed SMR/ZBD 设备与 zonefs 挂载管理</p>
+                </div>
+              </div>
+
+              <div class="coming-soon">
+                <div class="coming-soon-badge">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <ellipse cx="12" cy="6" rx="8" ry="3"></ellipse>
+                    <path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6"></path>
+                    <path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"></path>
+                  </svg>
+                </div>
+                <h3>设备与 Zone 管理即将推出</h3>
+                <p>存储后端（Host-Managed SMR/ZBD、zonefs）还未实现，设备登记与 Zone 状态管理会在存储后端就绪之后单独确认原型和交互。</p>
+              </div>
+            </div>
+          </main>
+        </div>
+      </div>
+    </div>
+
+    <!-- 新建用户 -->
+    <div class="dialog-mask" id="createUserDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">新建用户</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <div class="form-field">
+            <label for="newUsername">用户名</label>
+            <input type="text" id="newUsername" placeholder="例如 lucy" />
+          </div>
+          <div class="form-field">
+            <label for="newPassword">初始密码</label>
+            <input type="text" id="newPassword" placeholder="至少 8 位" />
+          </div>
+          <div class="checkbox-row">
+            <input type="checkbox" id="newIsAdmin" />
+            <div class="checkbox-text">
+              <label class="checkbox-label" for="newIsAdmin">设为管理员</label>
+              <span class="checkbox-hint">管理员可以访问这个后台控制台</span>
+            </div>
+          </div>
+          <div class="checkbox-row">
+            <input type="checkbox" id="newMustChange" checked />
+            <div class="checkbox-text">
+              <label class="checkbox-label" for="newMustChange">要求首次登录时修改密码</label>
+              <span class="checkbox-hint">开启后，该账号用初始密码登录会被要求先改密</span>
+            </div>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-primary">创建</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 停用用户二次确认 -->
+    <div class="dialog-mask" id="disableUserDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">停用用户</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <p>停用后 <span class="target-username">intern</span> 将无法登录，直到重新启用；该账号当前已建立的会话不会立即失效，会在自然过期前继续有效。</p>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-danger" data-close-dialog>确认停用</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="../js/prototype-kit.js"></script>
+    <script>
+      (function () {
+        var userMenuEl = document.getElementById("userMenu");
+        var userTrigger = document.getElementById("userTrigger");
+        var userDropdown = document.getElementById("userDropdown");
+        var navUsers = document.getElementById("navUsers");
+        var navDevices = document.getElementById("navDevices");
+        var usersView = document.getElementById("usersView");
+        var comingSoonView = document.getElementById("comingSoonView");
+        var topbarTitle = document.getElementById("topbarTitle");
+        var adminAlertSlot = document.getElementById("adminAlertSlot");
+        var usersTableBody = document.getElementById("usersTableBody");
+        var usersTable = document.getElementById("usersTable");
+        var usersLoading = document.getElementById("usersLoading");
+        var usersEmpty = document.getElementById("usersEmpty");
+        var usersEmptyText = document.getElementById("usersEmptyText");
+        var usersError = document.getElementById("usersError");
+        var usersPagination = document.getElementById("usersPagination");
+        var searchInput = document.getElementById("searchInput");
+        var createUserDialog = document.getElementById("createUserDialog");
+        var disableUserDialog = document.getElementById("disableUserDialog");
+        var createUserBtn = document.getElementById("createUserBtn");
+
+        var allUsers = [
+          { username: "admin", isAdmin: true, status: "active", lastLogin: "2026-08-28 09:12", createdAt: "2026-08-20" },
+          { username: "reviewer", isAdmin: true, status: "active", lastLogin: "2026-08-28 07:55", createdAt: "2026-08-21" },
+          { username: "ops", isAdmin: false, status: "active", lastLogin: "2026-08-27 22:40", createdAt: "2026-08-22" },
+          { username: "intern", isAdmin: false, status: "locked", lastLogin: "2026-08-26 08:03", createdAt: "2026-08-24", lockedUntil: "09:42" },
+          { username: "temp-guest", isAdmin: false, status: "disabled", lastLogin: null, createdAt: "2026-08-25" },
+        ];
+
+        function statusTag(user) {
+          if (user.status === "disabled") return '<span class="tag tag-danger">已停用</span>';
+          if (user.status === "locked") return '<span class="tag tag-warning">锁定中 · 至 ' + user.lockedUntil + '</span>';
+          return '<span class="tag tag-success">正常</span>';
+        }
+
+        function roleTag(user) {
+          return user.isAdmin ? '<span class="tag tag-accent">管理员</span>' : '<span class="tag tag-neutral">普通用户</span>';
+        }
+
+        function opsCell(user) {
+          var toggle =
+            user.status === "disabled"
+              ? '<button type="button" class="op-btn">启用</button>'
+              : '<button type="button" class="op-btn danger" data-open-dialog="disableUserDialog" data-target="' + user.username + '">停用</button>';
+          var role = user.isAdmin
+            ? '<button type="button" class="op-btn">取消管理员</button>'
+            : '<button type="button" class="op-btn">设为管理员</button>';
+          return '<div class="row-ops">' + toggle + '<button type="button" class="op-btn">重置密码</button>' + role + "</div>";
+        }
+
+        function renderRows(list) {
+          usersTableBody.innerHTML = list
+            .map(function (u) {
+              return (
+                "<tr>" +
+                '<td class="mono">' + u.username + "</td>" +
+                "<td>" + roleTag(u) + "</td>" +
+                "<td>" + statusTag(u) + "</td>" +
+                '<td class="mono' + (u.lastLogin ? "" : " muted-cell") + '">' + (u.lastLogin || "从未登录") + "</td>" +
+                '<td class="mono">' + u.createdAt + "</td>" +
+                '<td class="align-right">' + opsCell(u) + "</td>" +
+                "</tr>"
+              );
+            })
+            .join("");
+        }
+
+        function setUsersState(mode, opts) {
+          opts = opts || {};
+          usersTable.style.display = mode === "rows" ? "" : "none";
+          usersLoading.style.display = mode === "loading" ? "flex" : "none";
+          usersEmpty.style.display = mode === "empty" ? "flex" : "none";
+          usersError.style.display = mode === "error" ? "flex" : "none";
+          usersPagination.style.display = mode === "rows" ? "flex" : "none";
+
+          if (mode === "rows") {
+            renderRows(opts.rows || allUsers);
+            document.getElementById("paginationSummary").textContent = "共 " + (opts.rows || allUsers).length + " 条";
+          }
+          if (mode === "empty") {
+            usersEmptyText.textContent = opts.emptyText || "暂无匹配的账号";
+          }
+          searchInput.value = opts.searchValue || "";
+        }
+
+        function renderAdminAlert(kind, html) {
+          if (!kind) {
+            adminAlertSlot.innerHTML = "";
+            return;
+          }
+          adminAlertSlot.innerHTML = '<div class="alert ' + kind + '"><span class="dot"></span><div>' + html + "</div></div>";
+        }
+
+        function openMenu() {
+          userDropdown.classList.add("is-open");
+          userTrigger.classList.add("is-open");
+          userTrigger.setAttribute("aria-expanded", "true");
+        }
+
+        function closeMenu() {
+          userDropdown.classList.remove("is-open");
+          userTrigger.classList.remove("is-open");
+          userTrigger.setAttribute("aria-expanded", "false");
+        }
+
+        function openDialog(id) {
+          document.getElementById(id).classList.add("is-open");
+        }
+
+        function closeAllDialogs() {
+          createUserDialog.classList.remove("is-open");
+          disableUserDialog.classList.remove("is-open");
+        }
+
+        function showUsersNav() {
+          navUsers.classList.add("is-active");
+          navDevices.classList.remove("is-active");
+          topbarTitle.textContent = "用户管理";
+          usersView.style.display = "";
+          comingSoonView.style.display = "none";
+        }
+
+        function showDevicesNav() {
+          navDevices.classList.add("is-active");
+          navUsers.classList.remove("is-active");
+          topbarTitle.textContent = "设备与 Zone";
+          usersView.style.display = "none";
+          comingSoonView.style.display = "";
+          renderAdminAlert(null, "");
+        }
+
+        userTrigger.addEventListener("click", function (e) {
+          e.stopPropagation();
+          if (userDropdown.classList.contains("is-open")) {
+            closeMenu();
+          } else {
+            openMenu();
+          }
+        });
+
+        document.addEventListener("click", function (e) {
+          if (!userMenuEl.contains(e.target)) closeMenu();
+          if (e.target.classList && e.target.classList.contains("dialog-mask")) closeAllDialogs();
+        });
+
+        document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape") {
+            closeMenu();
+            closeAllDialogs();
+          }
+        });
+
+        navUsers.addEventListener("click", function () {
+          closeAllDialogs();
+          showUsersNav();
+        });
+
+        navDevices.addEventListener("click", function () {
+          closeAllDialogs();
+          showDevicesNav();
+        });
+
+        createUserBtn.addEventListener("click", function () {
+          openDialog("createUserDialog");
+        });
+
+        document.getElementById("retryUsersBtn").addEventListener("click", function () {
+          setUsersState("loading");
+          window.setTimeout(function () {
+            setUsersState("rows");
+          }, 700);
+        });
+
+        Array.prototype.forEach.call(document.querySelectorAll("[data-open-dialog]"), function (btn) {
+          btn.addEventListener("click", function () {
+            var targetName = btn.getAttribute("data-target");
+            if (targetName) {
+              document.querySelector("#disableUserDialog .target-username").textContent = targetName;
+            }
+            openDialog(btn.getAttribute("data-open-dialog"));
+          });
+        });
+
+        Array.prototype.forEach.call(document.querySelectorAll("[data-close-dialog]"), function (btn) {
+          btn.addEventListener("click", closeAllDialogs);
+        });
+
+        var scenarios = [
+          {
+            key: "list",
+            label: "正常态·用户列表",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              showUsersNav();
+              renderAdminAlert(null, "");
+              setUsersState("rows", { rows: allUsers });
+            },
+          },
+          {
+            key: "empty-fresh",
+            label: "空态·仅内置管理员",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              showUsersNav();
+              renderAdminAlert(null, "");
+              setUsersState("rows", { rows: [allUsers[0]] });
+            },
+          },
+          {
+            key: "empty-search",
+            label: "空态·搜索无结果",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              showUsersNav();
+              renderAdminAlert(null, "");
+              setUsersState("empty", { emptyText: '没有匹配 "zzz" 的账号', searchValue: "zzz" });
+            },
+          },
+          {
+            key: "loading",
+            label: "加载中",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              showUsersNav();
+              renderAdminAlert(null, "");
+              setUsersState("loading");
+            },
+          },
+          {
+            key: "load-error",
+            label: "错误·加载失败",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              showUsersNav();
+              renderAdminAlert(null, "");
+              setUsersState("error");
+            },
+          },
+          {
+            key: "dialog-create",
+            label: "弹窗·新建用户",
+            apply: function () {
+              closeMenu();
+              showUsersNav();
+              renderAdminAlert(null, "");
+              setUsersState("rows", { rows: allUsers });
+              closeAllDialogs();
+              openDialog("createUserDialog");
+            },
+          },
+          {
+            key: "dialog-disable",
+            label: "弹窗·停用确认",
+            apply: function () {
+              closeMenu();
+              showUsersNav();
+              renderAdminAlert(null, "");
+              setUsersState("rows", { rows: allUsers });
+              closeAllDialogs();
+              document.querySelector("#disableUserDialog .target-username").textContent = "intern";
+              openDialog("disableUserDialog");
+            },
+          },
+          {
+            key: "coming-soon",
+            label: "即将开放·设备与 Zone",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              showDevicesNav();
+            },
+          },
+        ];
+
+        initScenarioBar(document.getElementById("scenarios"), scenarios, "list");
+      })();
+    </script>
+  </body>
+</html>
