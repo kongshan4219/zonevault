@@ -22,12 +22,6 @@
         background: var(--surface);
       }
 
-      .user-chip {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-      }
-
       .avatar {
         display: grid;
         flex: 0 0 auto;
@@ -46,6 +40,104 @@
         font-size: 13px;
         font-weight: 600;
       }
+
+      .user-menu { position: relative; }
+
+      .user-trigger {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 10px 5px 5px;
+        border: 1px solid transparent;
+        border-radius: 999px;
+        background: transparent;
+        cursor: pointer;
+        transition: background 120ms ease, border-color 120ms ease;
+      }
+
+      .user-trigger:hover { background: var(--bg-well); }
+
+      .user-trigger.is-open {
+        background: var(--bg-well);
+        border-color: var(--border);
+      }
+
+      .user-trigger .chevron {
+        width: 14px;
+        height: 14px;
+        color: var(--text-muted);
+        transition: transform 150ms ease;
+      }
+
+      .user-trigger.is-open .chevron { transform: rotate(180deg); }
+
+      .user-dropdown {
+        position: absolute;
+        top: calc(100% + 8px);
+        right: 0;
+        z-index: 20;
+        display: none;
+        flex-direction: column;
+        width: 232px;
+        padding: 6px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+
+      .user-dropdown.is-open { display: flex; }
+
+      .dropdown-header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 8px 10px;
+      }
+
+      .dropdown-username {
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .dropdown-role {
+        margin-top: 1px;
+        color: var(--text-muted);
+        font-size: 11.5px;
+      }
+
+      .menu-divider {
+        height: 1px;
+        margin: 4px 6px;
+        background: var(--border);
+      }
+
+      .menu-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 10px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 500;
+        text-align: left;
+        cursor: pointer;
+        transition: background 120ms ease, opacity 120ms ease;
+      }
+
+      .menu-item:hover:not(:disabled) { background: var(--bg-well); }
+
+      .menu-item svg {
+        width: 16px;
+        height: 16px;
+        flex: 0 0 auto;
+        color: var(--text-secondary);
+      }
+
+      .menu-item:disabled { cursor: not-allowed; opacity: 0.55; }
 
       .btn {
         display: flex;
@@ -234,17 +326,41 @@
           </div>
         </div>
 
-        <div class="user-chip">
-          <span class="avatar" id="avatarInitial">A</span>
-          <span class="username" id="usernameLabel">admin</span>
-          <button class="btn btn-secondary" id="logoutBtn" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-              <polyline points="16 17 21 12 16 7"></polyline>
-              <line x1="21" y1="12" x2="9" y2="12"></line>
+        <div class="user-menu" id="userMenu">
+          <button class="user-trigger" id="userTrigger" type="button" aria-haspopup="true" aria-expanded="false">
+            <span class="avatar" id="avatarInitial">A</span>
+            <span class="username" id="usernameLabel">admin</span>
+            <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
-            <span id="logoutLabel">登出</span>
           </button>
+
+          <div class="user-dropdown" id="userDropdown" role="menu">
+            <div class="dropdown-header">
+              <span class="avatar" id="dropdownAvatarInitial" aria-hidden="true">A</span>
+              <div>
+                <div class="dropdown-username" id="dropdownUsername">admin</div>
+                <div class="dropdown-role" id="dropdownRole">管理员</div>
+              </div>
+            </div>
+            <div class="menu-divider"></div>
+            <button class="menu-item" id="adminEntryItem" type="button" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+              </svg>
+              后台管理
+            </button>
+            <div class="menu-divider" id="menuDivider"></div>
+            <button class="menu-item" id="logoutItem" type="button" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                <polyline points="16 17 21 12 16 7"></polyline>
+                <line x1="21" y1="12" x2="9" y2="12"></line>
+              </svg>
+              <span id="logoutLabel">登出</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -315,7 +431,14 @@
     <script src="../js/prototype-kit.js"></script>
     <script>
       (function () {
-        var logoutBtn = document.getElementById("logoutBtn");
+        var userMenuEl = document.getElementById("userMenu");
+        var userTrigger = document.getElementById("userTrigger");
+        var userDropdown = document.getElementById("userDropdown");
+        var dropdownUsername = document.getElementById("dropdownUsername");
+        var dropdownRole = document.getElementById("dropdownRole");
+        var adminEntryItem = document.getElementById("adminEntryItem");
+        var menuDivider = document.getElementById("menuDivider");
+        var logoutItem = document.getElementById("logoutItem");
         var logoutLabel = document.getElementById("logoutLabel");
         var alertSlot = document.getElementById("alertSlot");
         var dropZone = document.getElementById("dropZone");
@@ -352,6 +475,31 @@
           uploadBtn.disabled = !enabled;
         }
 
+        function openMenu() {
+          userDropdown.classList.add("is-open");
+          userTrigger.classList.add("is-open");
+          userTrigger.setAttribute("aria-expanded", "true");
+        }
+
+        function closeMenu() {
+          userDropdown.classList.remove("is-open");
+          userTrigger.classList.remove("is-open");
+          userTrigger.setAttribute("aria-expanded", "false");
+        }
+
+        function setRole(isAdmin) {
+          dropdownRole.textContent = isAdmin ? "管理员" : "普通用户";
+          adminEntryItem.style.display = isAdmin ? "" : "none";
+          menuDivider.style.display = isAdmin ? "" : "none";
+        }
+
+        function setIdentity(username, initial) {
+          document.getElementById("usernameLabel").textContent = username;
+          document.getElementById("avatarInitial").textContent = initial;
+          document.getElementById("dropdownAvatarInitial").textContent = initial;
+          dropdownUsername.textContent = username;
+        }
+
         function showEmpty() {
           dropZone.classList.remove("is-dragover", "is-error");
           dropIcon.innerHTML = emptyIconPath;
@@ -383,7 +531,10 @@
             key: "empty",
             label: "空态·暂无文件",
             apply: function () {
-              logoutBtn.disabled = false;
+              closeMenu();
+              setIdentity("admin", "A");
+              setRole(true);
+              logoutItem.disabled = false;
               logoutLabel.textContent = "登出";
               setToolbarEnabled(true);
               renderAlert(null, "");
@@ -391,10 +542,41 @@
             },
           },
           {
+            key: "menu-admin",
+            label: "用户菜单·管理员",
+            apply: function () {
+              setIdentity("admin", "A");
+              setRole(true);
+              logoutItem.disabled = false;
+              logoutLabel.textContent = "登出";
+              setToolbarEnabled(true);
+              renderAlert(null, "");
+              showEmpty();
+              openMenu();
+            },
+          },
+          {
+            key: "menu-member",
+            label: "用户菜单·普通用户",
+            apply: function () {
+              setIdentity("lucy", "L");
+              setRole(false);
+              logoutItem.disabled = false;
+              logoutLabel.textContent = "登出";
+              setToolbarEnabled(true);
+              renderAlert(null, "");
+              showEmpty();
+              openMenu();
+            },
+          },
+          {
             key: "dragover",
             label: "拖拽悬停",
             apply: function () {
-              logoutBtn.disabled = false;
+              closeMenu();
+              setIdentity("admin", "A");
+              setRole(true);
+              logoutItem.disabled = false;
               logoutLabel.textContent = "登出";
               setToolbarEnabled(true);
               renderAlert(null, "");
@@ -405,7 +587,10 @@
             key: "load-error",
             label: "错误·加载失败",
             apply: function () {
-              logoutBtn.disabled = false;
+              closeMenu();
+              setIdentity("admin", "A");
+              setRole(true);
+              logoutItem.disabled = false;
               logoutLabel.textContent = "登出";
               setToolbarEnabled(false);
               renderAlert(null, "");
@@ -413,10 +598,27 @@
             },
           },
           {
+            key: "logging-out",
+            label: "登出中",
+            apply: function () {
+              setIdentity("admin", "A");
+              setRole(true);
+              logoutItem.disabled = true;
+              logoutLabel.innerHTML = '<span class="spinner" aria-hidden="true"></span>登出中…';
+              setToolbarEnabled(true);
+              renderAlert(null, "");
+              showEmpty();
+              openMenu();
+            },
+          },
+          {
             key: "logout-error",
             label: "错误·登出失败",
             apply: function () {
-              logoutBtn.disabled = false;
+              closeMenu();
+              setIdentity("admin", "A");
+              setRole(true);
+              logoutItem.disabled = false;
               logoutLabel.textContent = "登出";
               setToolbarEnabled(true);
               showEmpty();
@@ -425,7 +627,28 @@
           },
         ];
 
-        logoutBtn.addEventListener("click", function () {
+        userTrigger.addEventListener("click", function (e) {
+          e.stopPropagation();
+          if (userDropdown.classList.contains("is-open")) {
+            closeMenu();
+          } else {
+            openMenu();
+          }
+        });
+
+        document.addEventListener("click", function (e) {
+          if (!userMenuEl.contains(e.target)) closeMenu();
+        });
+
+        document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape") closeMenu();
+        });
+
+        adminEntryItem.addEventListener("click", function () {
+          // 原型演示：真实实现里点击后应跳转到后台管理入口（路由待定）。
+        });
+
+        logoutItem.addEventListener("click", function () {
           // 原型演示：真实实现里点击后应调用 POST /api/v1/auth/logout。
         });
 
