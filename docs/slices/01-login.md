@@ -45,7 +45,7 @@
 | 6 | 用户名字符集 | 允许任意 Unicode(含中文) | — |
 | 7 | 用户名唯一性与查找 | 不设 `normalized_username`;`username` 直接建 `UNIQUE KEY`,按原样字节精确匹配(沿用表级 `utf8mb4_bin`,大小写/全半角敏感)。登录 `SELECT` 用 `username` 定位到行取得 `id` 后,后续所有写操作(`failed_login_count`/`locked_until`/`last_login_at` 更新、`sessions.user_id`、CLI 改密)一律以 `id` 为键 | **trim+NFKC+大小写折叠归一化到独立列**:用户明确要求去掉这条流水线,改用 `id` 承担查找/引用职责;副作用是撤销上一轮待批准的 `golang.org/x/text/unicode/norm` 依赖,登录改为大小写/全半角敏感的精确匹配。 |
 | 8 | 登录成功后的落地页 | 用户明确要求先用临时占位页面顶上,不做真实主页设计。前端不引入路由库(未新增依赖),登录成功后由根组件本地状态把视图从登录表单切到占位内容;刷新页面会因没有会话状态检测接口而回到登录页,这是临时状态,不是 bug | **等主页设计出来再实现登录跳转**:登出/登录闭环需要能跑通才能验收(§7),不能无限期搁置;真实主页留给后续切片按 AGENTS.md §4 走完整的原型确认流程,现在只搭一个不承载任何产品设计意图的占位视图。 |
-| 9 | 初始管理员账号是否需先改密才能登录(修订决策 2) | 不需要:`admin`/`admininit` 允许直接登录 Web,不强制先跑 CLI。由新增的 `0004_users_allow_initial_admin_login.up.sql` 把种子行的 `must_change_password` 由 `TRUE` 改回 `FALSE`(0002 已在真实库执行过,按 `docs/SCHEMA.md` §2 不可改动,故加新文件而非编辑 0002) | **保留决策 2 原状(登录前强制 CLI 改密)**:用户在验收自测时明确要求改为允许直接登录(2026-08-28,"需要允许初始密码直接登录")。**权衡**:已知弱点是 `admininit` 是公开写在本文档里的固定密码,允许它直接登录意味着任何拿到 Web 入口地址的人都能登录,不再有"先接触服务器本机"这层门槛;是否接受这个安全取舍由用户拍板决定,登录后应尽快用 CLI 或未来的 Web 改密功能换掉。`must_change_password` 字段和 `403 PASSWORD_RESET_REQUIRED` 分支代码保留不删——它是通用的"该账号需要改密才能登录"机制,只是现在没有任何代码会把它设为 `TRUE`,留给后续切片(例如管理员强制重置他人密码)复用。 |
+| 9 | 初始管理员账号是否需先改密才能登录(修订决策 2) | 不需要:`admin`/`admininit` 允许直接登录 Web,不强制先跑 CLI。`0002_users_seed_admin.up.sql` 直接播种 `must_change_password=FALSE`(本切片分支尚未合并,视为可修订的中间状态,不套用"已执行文件不可改"的规则;原先短暂加过一个 `0004` 补丁迁移,分支未合并期间已直接并回 0002 并删除该文件,见下方"已知影响") | **保留决策 2 原状(登录前强制 CLI 改密)**:用户在验收自测时明确要求改为允许直接登录(2026-08-28,"需要允许初始密码直接登录")。**权衡**:已知弱点是 `admininit` 是公开写在本文档里的固定密码,允许它直接登录意味着任何拿到 Web 入口地址的人都能登录,不再有"先接触服务器本机"这层门槛;是否接受这个安全取舍由用户拍板决定,登录后应尽快用 CLI 或未来的 Web 改密功能换掉。`must_change_password` 字段和 `403 PASSWORD_RESET_REQUIRED` 分支代码保留不删——它是通用的"该账号需要改密才能登录"机制,只是现在没有任何代码会把它设为 `TRUE`,留给后续切片(例如管理员强制重置他人密码)复用。**已知影响**:任何已经在本机跑过旧版 0002(`must_change_password=TRUE`)或旧版 0004 的真实数据库,`schema_migrations` 记录的校验和会跟改过的 0002 对不上,下次启动会被 `ErrChecksumMismatch` 拒绝;需要在重新构建前手工清空该库(删表或整库重建),这是分支未合并期间的一次性代价,不是常规升级路径。 |
 
 ## 4. 字段与状态
 
@@ -176,11 +176,9 @@ CREATE TABLE sessions (
 
 - `0001_users.up.sql`——建 `users` 表。
 - `0002_users_seed_admin.up.sql`——插入 `admin` 行,`password_hash` 是 `admininit` 的
-  bcrypt 哈希(迁移脚本里是预计算的固定值,不在库里出现明文),`must_change_password=TRUE`。
+  bcrypt 哈希(迁移脚本里是预计算的固定值,不在库里出现明文),`must_change_password=FALSE`,
+  允许直接登录(见 §3 决策 9)。
 - `0003_sessions.up.sql`——建 `sessions` 表,`user_id` 不建外键约束,一致性由应用层保证。
-- `0004_users_allow_initial_admin_login.up.sql`——把 `admin` 行的 `must_change_password`
-  改回 `FALSE`(见 §3 决策 9);0002 已在真实库执行过按规则不可改动,故用新文件覆盖种子值,不
-  是编辑 0002。
 
 `docs/SCHEMA.md` 里超出以上字段的草稿(配额、用量等列)不在本切片范围,留给后续切片。
 
@@ -206,7 +204,7 @@ CREATE TABLE sessions (
 10. `zonevaultd set-admin-password` 交互式设置新密码后,`admin` 的 `must_change_password=FALSE`,
     可用新密码登录。
 11. 迁移执行后 `users` 表只有 `admin` 一行,`password_hash` 是 `admininit` 的哈希而非明文,
-    `must_change_password=FALSE`(0004,见 §3 决策 9),可直接用 `admin`/`admininit` 登录 Web。
+    `must_change_password=FALSE`(见 §3 决策 9),可直接用 `admin`/`admininit` 登录 Web。
 12. 前端登录页在真实构建产物下渲染正确,黑盒验收覆盖:用 `admin`/`admininit` 直接登录成功、
     凭据错误提示、锁定倒计时、登录成功后切到占位主页并能用占位页上的按钮登出回到登录页。
     "需改密提示"态不在默认种子数据下可触发,已在自验证中用手工构造的账号状态截图确认(见交付

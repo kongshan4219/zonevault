@@ -70,9 +70,8 @@
 主键 `(id)`,唯一键 `uq_users_username (username)`。
 
 **种子数据**:`0002_users_seed_admin.up.sql` 插入唯一一行 `admin`,`password_hash` 是
-`admininit` 的 bcrypt 哈希。`0004_users_allow_initial_admin_login.up.sql` 把这一行的
-`must_change_password` 改回 `FALSE`,允许用 `admin`/`admininit` 直接登录 Web(用户明确要求,
-2026-08-28;原先 0002 播种时是 `TRUE`,但 0002 已在真实库上执行过,不可改动,故用新文件覆盖)。
+`admininit` 的 bcrypt 哈希,`must_change_password=FALSE`——允许直接用 `admin`/`admininit`
+登录 Web(用户明确要求,2026-08-28,见 [01-login.md §3 决策 9](slices/01-login.md))。
 `zonevaultd set-admin-password` CLI 仍然可用,用于随时把密码改成别的值;暂不提供 Web 改密接口
 (留给后续切片)。
 
