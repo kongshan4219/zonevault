@@ -1,6 +1,6 @@
 # 切片 04：后台管理控制台
 
-状态：字段/接口/数据设计完成，待实现
+状态：实现完成，待用户黑盒验收
 分支：`feature/slice-04-admin-console`
 
 ## 1. 可行性
@@ -359,3 +359,27 @@ VALUES (?, ?, 'ACTIVE', ?, ?, 0, ?, ?)
 10. 黑盒验收：管理员账号登录后台，走一遍"新建用户 → 用新用户登录（普通用户身份，看不到
     后台管理入口）→ 回后台重置该用户密码 → 用新密码登录 → 停用该用户 → 该用户登录被拒绝"
     完整链路；用内置 `admin` 账号验证"停用/取消管理员"按钮对自己那一行确实禁用。
+
+**自验证记录（2026-08-29）：**
+
+1–8 由 Go 测试覆盖：`internal/auth/admin_test.go`、`internal/httpapi/admin_handlers_test.go`、
+`internal/webui/webui_test.go` 新增 20+ 个用例，针对 `config.json` 配置的真实 MySQL、
+`zvtest_` 前缀隔离表运行通过；`go test ./...` 全量无回归。`npm --prefix web-ui run build`/
+`npm run lint` 通过，零警告（和改动前基线一致）。
+
+验收标准 9、10 描述的"真实交互"和"完整黑盒链路"，本轮没有用未连接任何服务的静态截图代替
+（那是 [03-session-restore.md](03-session-restore.md) 在没有可用验证手段时的退让），而是用
+`zvtest_` 前缀表起了一个真实绑定 `httpapi` + `webui`（含 SPA fallback）的临时服务，无头
+Chrome 走了一遍完整交互：登录 → 后台用户列表（真实数据）→ 深链硬刷新 `/admin/users`（验证
+SPA fallback 在真实内嵌服务器里生效，不是只在隔离的 Go test 里）→ 搜索过滤 → 新建用户 →
+重置密码（响应体是后端真实生成的随机密码，不是写死的示例值）→ 自锁校验（`admin` 自己那一行
+的"停用"/"取消管理员"按钮确认为禁用态且带提示文案）→ 停用用户（行状态实时更新）→ 设备与
+Zone 占位页 → 登出 → 非管理员账号（`ops`）直接访问 `/admin/users` 被退回首页。全程截图核对，
+过程中发现并修好一个真实 bug：表格行内按钮最初用一次性 `document.querySelectorAll` 绑定点击
+事件，晚于 `renderRows` 动态渲染出来的行，导致真实点击完全没反应（只有场景栏按钮能触发），
+已改成事件委托。验证完成后已清理全部 `zvtest_verify_` 前缀表；只读确认过验证前后
+`config.json` 里真实的 `users`（1 行,种子 `admin`）/`sessions` 表行数未受影响。
+
+**未覆盖**：黑盒验收标准 10 本身仍然是用户视角的最终确认——AI 用的是自己新建的 `zvtest_`
+临时账号，不是用户自己在生产环境里实际操作；真实设备、`zonefs`、生产配置和 `config.json`
+配置的正式数据库全程未被写入。
