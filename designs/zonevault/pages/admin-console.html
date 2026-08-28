@@ -917,6 +917,20 @@
         color: var(--text);
       }
 
+      .generated-password {
+        padding: 12px 14px;
+        border: 1px solid var(--border-strong);
+        border-radius: 9px;
+        background: var(--bg-well);
+        color: var(--text);
+        font-family: var(--font-mono);
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        text-align: center;
+        user-select: all;
+      }
+
       @media (max-width: 760px) {
         .admin-shell {
           flex-direction: column;
@@ -1146,7 +1160,7 @@
                 </div>
               </div>
 
-              <p class="footnote">连续登录失败 5 次自动锁定 30 分钟；停用账号会立即拒绝其后续登录请求，不影响其已建立的会话在自然过期前继续有效。</p>
+              <p class="footnote">连续登录失败 5 次自动锁定 30 分钟，到期自动解除，本轮不提供人工解锁；停用账号会立即拒绝其后续登录请求，不影响其已建立的会话在自然过期前继续有效；不能停用或取消当前登录账号的管理员身份，避免误操作把自己锁在后台外面。</p>
             </div>
 
             <div id="comingSoonView" style="display: none">
@@ -1229,6 +1243,40 @@
       </div>
     </div>
 
+    <!-- 重置密码：第一步确认 -->
+    <div class="dialog-mask" id="resetPasswordConfirmDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">重置密码</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <p>确定要为 <span class="target-username" id="resetConfirmTarget">intern</span> 重置密码吗？系统会生成一个新的随机密码，<strong>原密码立即失效</strong>，该账号下次登录会被要求先修改密码。</p>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-primary" id="confirmResetBtn">确认重置</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 重置密码：第二步展示结果（只展示一次） -->
+    <div class="dialog-mask" id="resetPasswordResultDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">已重置密码</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <p><span class="target-username" id="resetResultTarget">intern</span> 的新密码如下，请立即安全地告知本人——这个密码只会展示这一次，关闭后无法再次查看。</p>
+          <div class="generated-password" id="generatedPasswordText">k7Qm2xF9pR4t</div>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>完成</button>
+        </div>
+      </div>
+    </div>
+
     <script src="../js/prototype-kit.js"></script>
     <script>
       (function () {
@@ -1251,7 +1299,12 @@
         var searchInput = document.getElementById("searchInput");
         var createUserDialog = document.getElementById("createUserDialog");
         var disableUserDialog = document.getElementById("disableUserDialog");
+        var resetPasswordConfirmDialog = document.getElementById("resetPasswordConfirmDialog");
+        var resetPasswordResultDialog = document.getElementById("resetPasswordResultDialog");
         var createUserBtn = document.getElementById("createUserBtn");
+
+        // 当前登录账号：用于防自锁——不能停用/取消自己的管理员身份（见切片文档 §3 决策 4）
+        var CURRENT_USERNAME = "admin";
 
         var allUsers = [
           { username: "admin", isAdmin: true, status: "active", lastLogin: "2026-08-28 09:12", createdAt: "2026-08-20" },
@@ -1272,14 +1325,30 @@
         }
 
         function opsCell(user) {
-          var toggle =
-            user.status === "disabled"
-              ? '<button type="button" class="op-btn">启用</button>'
-              : '<button type="button" class="op-btn danger" data-open-dialog="disableUserDialog" data-target="' + user.username + '">停用</button>';
-          var role = user.isAdmin
-            ? '<button type="button" class="op-btn">取消管理员</button>'
-            : '<button type="button" class="op-btn">设为管理员</button>';
-          return '<div class="row-ops">' + toggle + '<button type="button" class="op-btn">重置密码</button>' + role + "</div>";
+          var isSelf = user.username === CURRENT_USERNAME;
+
+          var toggle;
+          if (user.status === "disabled") {
+            toggle = '<button type="button" class="op-btn">启用</button>';
+          } else if (isSelf) {
+            toggle = '<button type="button" class="op-btn" disabled title="不能停用当前登录账号">停用</button>';
+          } else {
+            toggle = '<button type="button" class="op-btn danger" data-open-dialog="disableUserDialog" data-target="' + user.username + '">停用</button>';
+          }
+
+          var role;
+          if (user.isAdmin) {
+            role = isSelf
+              ? '<button type="button" class="op-btn" disabled title="不能取消当前登录账号的管理员身份">取消管理员</button>'
+              : '<button type="button" class="op-btn">取消管理员</button>';
+          } else {
+            role = '<button type="button" class="op-btn">设为管理员</button>';
+          }
+
+          var resetBtn =
+            '<button type="button" class="op-btn" data-open-dialog="resetPasswordConfirmDialog" data-target="' + user.username + '">重置密码</button>';
+
+          return '<div class="row-ops">' + toggle + resetBtn + role + "</div>";
         }
 
         function renderRows(list) {
@@ -1344,6 +1413,8 @@
         function closeAllDialogs() {
           createUserDialog.classList.remove("is-open");
           disableUserDialog.classList.remove("is-open");
+          resetPasswordConfirmDialog.classList.remove("is-open");
+          resetPasswordResultDialog.classList.remove("is-open");
         }
 
         function showUsersNav() {
@@ -1373,6 +1444,19 @@
         });
 
         document.addEventListener("click", function (e) {
+          // 事件委托：表格行是动态渲染的（renderRows 每次重建 tbody），行内"停用"/"重置密码"
+          // 按钮在页面加载时还不存在，一次性 querySelectorAll 绑不到它们，必须委托到 document。
+          var trigger = e.target.closest && e.target.closest("[data-open-dialog]");
+          if (trigger) {
+            var targetName = trigger.getAttribute("data-target");
+            var dialogId = trigger.getAttribute("data-open-dialog");
+            if (targetName) {
+              var span = document.querySelector("#" + dialogId + " .target-username");
+              if (span) span.textContent = targetName;
+            }
+            openDialog(dialogId);
+            return;
+          }
           if (!userMenuEl.contains(e.target)) closeMenu();
           if (e.target.classList && e.target.classList.contains("dialog-mask")) closeAllDialogs();
         });
@@ -1405,14 +1489,13 @@
           }, 700);
         });
 
-        Array.prototype.forEach.call(document.querySelectorAll("[data-open-dialog]"), function (btn) {
-          btn.addEventListener("click", function () {
-            var targetName = btn.getAttribute("data-target");
-            if (targetName) {
-              document.querySelector("#disableUserDialog .target-username").textContent = targetName;
-            }
-            openDialog(btn.getAttribute("data-open-dialog"));
-          });
+        document.getElementById("confirmResetBtn").addEventListener("click", function () {
+          var targetName = document.getElementById("resetConfirmTarget").textContent;
+          closeAllDialogs();
+          document.getElementById("resetResultTarget").textContent = targetName;
+          // 展示的密码是原型示例值，不是真实生成结果；真实实现由后端生成随机密码。
+          document.getElementById("generatedPasswordText").textContent = "k7Qm2xF9pR4t";
+          openDialog("resetPasswordResultDialog");
         });
 
         Array.prototype.forEach.call(document.querySelectorAll("[data-close-dialog]"), function (btn) {
@@ -1498,6 +1581,33 @@
               closeAllDialogs();
               document.querySelector("#disableUserDialog .target-username").textContent = "intern";
               openDialog("disableUserDialog");
+            },
+          },
+          {
+            key: "dialog-reset-confirm",
+            label: "弹窗·重置密码确认",
+            apply: function () {
+              closeMenu();
+              showUsersNav();
+              renderAdminAlert(null, "");
+              setUsersState("rows", { rows: allUsers });
+              closeAllDialogs();
+              document.getElementById("resetConfirmTarget").textContent = "intern";
+              openDialog("resetPasswordConfirmDialog");
+            },
+          },
+          {
+            key: "dialog-reset-result",
+            label: "弹窗·重置密码结果",
+            apply: function () {
+              closeMenu();
+              showUsersNav();
+              renderAdminAlert(null, "");
+              setUsersState("rows", { rows: allUsers });
+              closeAllDialogs();
+              document.getElementById("resetResultTarget").textContent = "intern";
+              document.getElementById("generatedPasswordText").textContent = "k7Qm2xF9pR4t";
+              openDialog("resetPasswordResultDialog");
             },
           },
           {

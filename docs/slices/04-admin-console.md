@@ -1,6 +1,6 @@
 # 切片 04：后台管理控制台
 
-状态：原型已确认，待设计字段与状态
+状态：字段/接口/数据设计完成，待实现
 分支：`feature/slice-04-admin-console`
 
 ## 1. 可行性
@@ -86,16 +86,19 @@ token 和 `.brand-row`/`.alert`/`.badge`/`.proto-bar` 共享类，不新起一�
 首次登录改密（`must_change_password`——切片 01 就有的字段和 `403 PASSWORD_RESET_REQUIRED`
 分支，一直没有 Web 入口能触发，这里是第一次真正用上）。
 
-**场景切换条覆盖的状态**（8 个）：
+**场景切换条覆盖的状态**（10 个，比最初设计多了重置密码的两步弹窗——见 §3 决策 4）：
 
-1. 正常态 · 用户列表（含一行已停用、一行锁定中、一行从未登录，混合展示所有状态）
+1. 正常态 · 用户列表（含一行已停用、一行锁定中、一行从未登录，混合展示所有状态；
+   当前登录账号 `admin` 那一行的"停用"/"取消管理员"按钮呈禁用态，见 §3 决策 5）
 2. 空态 · 只有内置管理员一个账号（全新系统的初始状态）
 3. 空态 · 搜索无结果
 4. 加载中
 5. 错误 · 列表加载失败（`.alert.danger` + 重试按钮，风格对齐首页导航壳的"错误·加载失败"场景）
 6. 弹窗 · 新建用户
 7. 弹窗 · 停用用户二次确认（危险操作，参考同类确认弹窗的克制程度，不做多余的二次输入）
-8. 即将开放 · 设备与 Zone 占位页（点击侧栏对应项时的内容区展示，非独立场景按钮，随导航联动）
+8. 弹窗 · 重置密码确认（第一步：确认要重置，说明原密码立即失效）
+9. 弹窗 · 重置密码结果（第二步：只展示一次生成的新密码，原型里是示例值，真实密码由后端生成）
+10. 即将开放 · 设备与 Zone 占位页（点击侧栏对应项时的内容区展示，非独立场景按钮，随导航联动）
 
 **从 smr-manager 借的骨架特征（精确值）：**
 
@@ -135,22 +138,224 @@ token 和 `.brand-row`/`.alert`/`.badge`/`.proto-bar` 共享类，不新起一�
 
 ## 3. 已确认的决策
 
-见 §1 方案对比表的三条决策。
+前三条见 §1 方案对比表。原型走查确认后，设计字段与状态时又浮现三个原型没有覆盖到的真实
+产品决策（原型里"重置密码"按钮当时没有接任何弹窗，"设为/取消管理员"也只是静态展示），
+逐一请用户拍板：
+
+| # | 决策点 | 选定方案 | 被否方案与理由 |
+| :-- | :--- | :--- | :--- |
+| 4 | 重置密码怎么做 | 系统生成随机密码，弹窗只展示一次（2026-08-28，用户确认） | **管理员手动输入新密码**：管理员会知道且可能代填一个弱密码，随机生成规避这个风险；弹窗"只展示一次"是因为密码只在响应体里出现这一次，服务端不落明文、不二次展示 |
+| 5 | 防自锁保护 | 需要：不允许当前登录管理员停用自己的账号、或取消自己的管理员身份（2026-08-28，用户确认） | **不做限制**：内置只有一个管理员账号时，一次误操作会把所有人挡在后台外面，且没有其它恢复入口（`zonevaultd set-admin-password` 只改密码，不改 `is_admin`/`state`）；见 §4 关于"如何保证系统至少有一个启用中的管理员"的推导 |
+| 6 | 是否加"解锁"操作 | 本轮不做（2026-08-28，用户确认） | **本轮加上**：现有锁定策略从 [01-login.md §4](01-login.md) 起就是"失败 5 次自动锁 30 分钟，到期自动解除"，系统里从未有过人工解锁的能力；本轮只做用户生命周期最基本的动作（新建/停用/启用/改密/角色），解锁是一个新能力，留给真有需求时的后续切片 |
 
 ## 4. 字段与状态
 
-待定——本轮只做到原型确认，字段与状态设计留给下一步。
+### 4.1 列表筛选与分页（客户端状态）
+
+| 状态 | 说明 |
+| :--- | :--- |
+| `search`（字符串） | 用户名子串匹配，去首尾空白；和登录用户名匹配一样按字节精确比较（`utf8mb4_bin`），不做大小写折叠 |
+| `statusFilter` | `all`/`active`/`disabled`/`locked` 四选一，默认 `all` |
+| `page`/`pageSize` | 默认第 1 页、每页 20 条 |
+
+### 4.2 每行的派生状态
+
+`locked`（是否锁定中）不是存储字段，是 `locked_until IS NOT NULL AND locked_until > 当前时间`
+的派生值。为避免浏览器和服务器时钟不一致导致前端误判，这个布尔值由**服务端计算好**随行数据
+下发（`locked` 字段），前端不用 `lockedUntil` 自己和本地时间比较；`lockedUntil` 仍然下发，
+只用于展示"锁定中 · 至 HH:mm"。
+
+`state`（`ACTIVE`/`DISABLED`）与"是否锁定"是两个独立维度（[SCHEMA.md §3.2](../SCHEMA.md)
+本就如此）：一个 `DISABLED` 账号也可能同时 `locked_until` 未过期，界面上优先展示"已停用"
+标签（停用是管理员主动动作，优先级高于自动锁定这个被动状态）。
+
+### 4.3 新建用户
+
+字段：`username`（非空去空白）、`password`（明文，长度 ≥ 8 位——原型输入框提示"至少 8 位"，
+本切片新定这条最小密码策略，此前系统没有任何地方校验密码长度）、`isAdmin`（默认 `false`）、
+`mustChangePassword`（默认 `true`，对应原型弹窗默认勾选）。用户名唯一性由数据库唯一键兜底
+（见 §6），不在应用层重复查重。
+
+### 4.4 停用 / 启用
+
+`state` 在 `ACTIVE`/`DISABLED` 间切换，只改这一个字段。**不做的事**：不清理
+`failed_login_count`/`locked_until`——停用/启用和登录失败计数是两件独立的事，账号重新启用后
+如果之前有残留的失败次数，按现有规则本来就会在下次登录成功或锁定过期后清零，本切片不额外
+处理。
+
+### 4.5 角色切换（设为管理员 / 取消管理员）
+
+`is_admin` 直接置反，只改这一个字段。
+
+### 4.6 重置密码
+
+点击后端弹出确认弹窗 → 确认后服务端生成一个随机密码（`crypto/rand`，62 进制字符集
+`[A-Za-z0-9]`，16 位），bcrypt 哈希后写入 `password_hash`，同时把 `must_change_password`
+强制置为 `true`（不管重置前是什么值——这是一次性密码，必须逼着换成本人自己设的密码）。
+生成的明文密码只在这一次 HTTP 响应体里出现，不落库、不写日志，前端弹窗展示一次后不再能
+找回，和创建用户时的初始密码属于同一类"一次性凭据"处理方式。
+
+### 4.7 防自锁保护如何生效
+
+只守住两个入口，不需要额外的"系统里还剩几个管理员"计数逻辑，因为可以推出充分性：任何时刻
+要让系统降到 0 个管理员，必然要有某一次操作"取消最后一个管理员的 `is_admin`"，而这次操作
+的执行者要么是这个最后的管理员本人（会被"不能取消自己的管理员身份"挡住），要么是另一个还
+在职的管理员（说明当时系统还有 ≥2 个管理员，取消后仍 ≥1 个）。所以只要"不能停用/取消自己"
+这条规则在——不管是前端隐藏按钮还是后端拒绝请求——系统就始终保有至少一个启用中的管理员账号。
+
+**前端**：`opsCell` 渲染时若这一行的 `username` 等于当前登录用户名，"停用"和"取消管理员"
+按钮渲染为禁用态并带 `title` 提示（已在原型里体现，见 `admin-console.html`）。
+**后端必须重复这条校验**（不能只靠前端隐藏按钮，见 §1 决策 3 的连带影响 2）：请求的目标
+`id` 等于当前会话 `user_id` 时，停用接口和"设为管理员=false"的角色接口直接拒绝。
 
 ## 5. 接口
 
-待定——本轮只做到原型确认，接口设计留给下一步。
+新增一组后台管理接口，前缀 `/api/v1/admin/`，复用 [HTTP_API.md §1](../HTTP_API.md) 已确认
+的通用约定（JSON、统一错误信封、`zv_session` Cookie 鉴权）。**这组接口在通过既有会话校验
+之外，额外要求 `users.is_admin = TRUE`**——见 §1 决策 3 的连带影响 1：现有三个接口都不校验
+`is_admin`，这组新接口是第一批要做这件事的。
+
+鉴权失败的统一响应（所有 `/api/v1/admin/*` 接口共用）：
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 401 | `NOT_AUTHENTICATED` | 未带 `zv_session` Cookie，或会话不存在/已过期（判断逻辑复用 [03-session-restore.md §5](03-session-restore.md) 已有的会话查询） |
+| 403 | `FORBIDDEN` | 会话有效但 `users.is_admin = FALSE` |
+
+用户资源用 `users.id`（`BIGINT`）定位，不用 `username`——`username` 允许任意 Unicode
+（[SCHEMA.md §3.2](../SCHEMA.md)），塞进 URL 路径要处理编码和特殊字符（例如包含 `/` 的
+用户名），`id` 本来就是"所有关联/更新都以此为键"的既定约定。
+
+### `GET /api/v1/admin/users`
+
+查询参数：`q`（用户名子串，可省略）、`status`（`all`/`active`/`disabled`/`locked`，默认
+`all`）、`page`（默认 1）、`pageSize`（默认 20，上限 100）。
+
+成功响应 `200`：
+
+```json
+{
+  "items": [
+    { "id": 1, "username": "admin", "isAdmin": true, "state": "ACTIVE",
+      "locked": false, "lockedUntil": null,
+      "lastLoginAt": "2026-08-28T01:12:00Z", "createdAt": "2026-08-20T00:00:00Z" }
+  ],
+  "total": 5
+}
+```
+
+### `POST /api/v1/admin/users`（新建用户）
+
+请求：`{ "username": "lucy", "password": "at-least-8-chars", "isAdmin": false, "mustChangePassword": true }`
+
+成功响应：`201`，响应体是新建用户的行（形状同列表项，不含密码）。
+
+失败响应：
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | 用户名去空白后为空，或密码短于 8 位，或请求体不是合法 JSON |
+| 409 | `USERNAME_TAKEN` | 用户名已存在（`uq_users_username` 唯一键冲突） |
+| 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
+
+### `POST /api/v1/admin/users/{id}/disable`、`POST /api/v1/admin/users/{id}/enable`
+
+无请求体。成功 `200 {}`。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `CANNOT_MODIFY_SELF` | 仅 `disable`：`{id}` 等于当前会话所属用户 |
+| 404 | `USER_NOT_FOUND` | `{id}` 不存在 |
+| 500 | `INTERNAL_ERROR` | — |
+
+### `POST /api/v1/admin/users/{id}/role`（设为管理员 / 取消管理员）
+
+请求：`{ "isAdmin": false }`。成功 `200 {}`。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `CANNOT_MODIFY_SELF` | `isAdmin=false` 且 `{id}` 等于当前会话所属用户 |
+| 404 | `USER_NOT_FOUND` | `{id}` 不存在 |
+| 500 | `INTERNAL_ERROR` | — |
+
+### `POST /api/v1/admin/users/{id}/reset-password`
+
+无请求体。成功响应：`200 { "password": "k7Qm2xF9pR4t..." }`——生成的明文密码只在这一次响应里
+出现（见 §4.6）。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 404 | `USER_NOT_FOUND` | `{id}` 不存在 |
+| 500 | `INTERNAL_ERROR` | — |
 
 ## 6. 数据
 
-待定。预计零 schema 改动：`users` 表现有列（`username`/`is_admin`/`state`/`locked_until`/
-`last_login_at`/`created_at`/`must_change_password`）已覆盖用户管理页所需的全部字段
-（见 [SCHEMA.md §3.2](../SCHEMA.md)），具体待接口设计阶段确认。
+零 schema 改动。全部读写 [SCHEMA.md §3.2](../SCHEMA.md) 已确认的 `users` 表现有列
+（`id`/`username`/`password_hash`/`state`/`must_change_password`/`is_admin`/
+`failed_login_count`/`locked_until`/`last_login_at`/`created_at`/`updated_at`），不新增列、
+不新增表、不写 migration 文件。
+
+**列表查询**（`GET /api/v1/admin/users`）：
+
+```sql
+SELECT id, username, is_admin, state, locked_until, last_login_at, created_at
+FROM users
+WHERE (? = '' OR username LIKE CONCAT('%', ?, '%'))
+  AND (
+    ? = 'all'
+    OR (? = 'active'   AND state = 'ACTIVE'  AND (locked_until IS NULL OR locked_until <= ?))
+    OR (? = 'disabled' AND state = 'DISABLED')
+    OR (? = 'locked'   AND state = 'ACTIVE'  AND locked_until IS NOT NULL AND locked_until > ?)
+  )
+ORDER BY created_at ASC, id ASC
+LIMIT ? OFFSET ?
+```
+
+`locked` 派生字段由应用层拿同一个"当前时间"（复用 [03-session-restore.md](03-session-restore.md)
+已有的 `auth.Service.Now` 时钟抽象）和 `locked_until` 比较得出，不新写一条 SQL。配一条
+`SELECT COUNT(*) ... WHERE <同一组条件>` 取 `total`。
+
+**新建**：
+
+```sql
+INSERT INTO users
+  (username, password_hash, state, must_change_password, is_admin,
+   failed_login_count, created_at, updated_at)
+VALUES (?, ?, 'ACTIVE', ?, ?, 0, ?, ?)
+```
+
+`password_hash` 复用 [01-login.md](01-login.md) 已确认的 bcrypt 方式生成。唯一键冲突
+（`uq_users_username`）映射为 `409 USERNAME_TAKEN`。
+
+**停用/启用**：`UPDATE users SET state = ?, updated_at = ? WHERE id = ?`。
+
+**角色切换**：`UPDATE users SET is_admin = ?, updated_at = ? WHERE id = ?`。
+
+**重置密码**：`UPDATE users SET password_hash = ?, must_change_password = TRUE, updated_at = ? WHERE id = ?`，
+新密码明文只存在于内存和这一次的 HTTP 响应体里，函数返回后不再持有。
 
 ## 7. 验收标准
 
-待定——本轮只做到原型确认，验收标准留给实现步骤前最终确定。
+以下是实现阶段的验收标准草案，实现完成后如有偏差以实际提交为准：
+
+1. 未带 `zv_session` Cookie 或会话失效时访问任意 `/api/v1/admin/*` 接口 → `401 NOT_AUTHENTICATED`。
+2. 带有效会话但 `is_admin = FALSE` 时访问任意 `/api/v1/admin/*` 接口 → `403 FORBIDDEN`。
+3. `GET /api/v1/admin/users`：`q`/`status`/`page`/`pageSize` 四个查询参数分别验证过滤和分页
+   正确；`locked` 字段和 `locked_until` 是否过期的实际情况一致。
+4. `POST /api/v1/admin/users`：正常创建成功；用户名重复 → `409 USERNAME_TAKEN`；用户名为空
+   或密码短于 8 位 → `400 INVALID_REQUEST`。
+5. `POST .../disable`、`.../enable`：正常切换 `state` 成功；`{id}` 不存在 → `404
+   USER_NOT_FOUND`；`disable` 目标是当前登录账号自己 → `400 CANNOT_MODIFY_SELF`（Go 测试和
+   黑盒各覆盖一次，黑盒验证前端按钮确实是禁用态、无法触发这条路径，Go 测试直接打接口验证
+   服务端独立拒绝）。
+6. `POST .../role`：正常切换 `is_admin` 成功；`isAdmin=false` 且目标是自己 →
+   `400 CANNOT_MODIFY_SELF`。
+7. `POST .../reset-password`：响应体带一个新生成的明文密码；用这个密码能成功登录该账号，
+   且登录响应/后续访问都要求先改密（`must_change_password` 已被置 `true`）。
+8. Go 测试覆盖 1–7 全部分支，`internal/webui/webui.go` 加了 SPA fallback 后，直接访问
+   `/admin/users` 深链能正确渲染而不是 404（见 §1 决策 3 连带影响 1）。
+9. `npm --prefix web-ui run build` 通过；构建产物截图确认列表/新建/停用/重置密码/角色切换
+   在真实 React 实现里的渲染和交互和已确认原型一致。
+10. 黑盒验收：管理员账号登录后台，走一遍"新建用户 → 用新用户登录（普通用户身份，看不到
+    后台管理入口）→ 回后台重置该用户密码 → 用新密码登录 → 停用该用户 → 该用户登录被拒绝"
+    完整链路；用内置 `admin` 账号验证"停用/取消管理员"按钮对自己那一行确实禁用。
