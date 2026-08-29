@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -152,6 +153,62 @@ func TestListDevicesComputesRealTimeStatus(t *testing.T) {
 	}
 	if items2[0].DevicePath != "/dev/sda" {
 		t.Errorf("DevicePath after going missing = %q, want unchanged /dev/sda", items2[0].DevicePath)
+	}
+}
+
+// TestListDevicesShowsCurrentPathWhenDeviceRelocated 覆盖 3.2 节"设备找不到
+// 时用作兜底展示"这句话的反面:设备换了盘符但仍然找得到时,展示的应该是
+// 实时解析出的当前路径,不是登记时冻结的旧路径——这正是用 deviceId 而不是
+// devicePath 做身份锚点要解决的场景(例如插拔顺序变化,同一块盘从 /dev/sda
+// 变成了 /dev/sdc)。
+func TestListDevicesShowsCurrentPathWhenDeviceRelocated(t *testing.T) {
+	db, prefix := newFixture(t)
+	sc, deviceID := newRegisterableSDA(t)
+	s := newTestService(db, prefix, sc)
+	if _, devErr := s.RegisterDevice(testCtx(t), RegisterParams{DevicePath: "/dev/sda", DeviceID: deviceID}); devErr != nil {
+		t.Fatalf("RegisterDevice: %v", devErr)
+	}
+
+	// 同一个 deviceId(wwid 不变),但这次合成的 sysfs 树里它挂在 "sdc" 名下,
+	// 挂载点也换了目录——模拟一次真实的插拔顺序变化。
+	root := t.TempDir()
+	writeFakeDevice(t, root, fakeDevice{
+		name: "sdc", zoned: "host-managed", size: "27344764928",
+		model: "HSH721414ALN6M0", vendor: "ATA", serial: "VFG45YYC",
+		deviceWWID: deviceID,
+		nrZones:    "52156", chunkSectors: "524288", maxOpenZones: "128", logicalBlock: "4096",
+	})
+	mountDir := t.TempDir()
+	seqDir := filepath.Join(mountDir, "seq")
+	if err := os.MkdirAll(seqDir, 0o755); err != nil {
+		t.Fatalf("mkdir seq: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(seqDir, "0"), nil, 0o644); err != nil {
+		t.Fatalf("write seq/0: %v", err)
+	}
+	relocatedScanner := &storage.Scanner{
+		SysBlockRoot:   root,
+		ProcMountsPath: writeMounts(t, "/dev/sdc "+mountDir+" zonefs rw 0 0\n"),
+	}
+	s2 := newTestService(db, prefix, relocatedScanner)
+
+	items, devErr := s2.ListDevices(testCtx(t))
+	if devErr != nil {
+		t.Fatalf("ListDevices (relocated): %v", devErr)
+	}
+	if len(items) != 1 || items[0].Status != storage.StatusOK {
+		t.Fatalf("items = %+v, want 1 item with status ok", items)
+	}
+	if items[0].DevicePath != "/dev/sdc" {
+		t.Errorf("DevicePath = %q, want the relocated /dev/sdc, not the stale registration-time path", items[0].DevicePath)
+	}
+
+	detail, devErr := s2.GetDevice(testCtx(t), items[0].ID)
+	if devErr != nil {
+		t.Fatalf("GetDevice (relocated): %v", devErr)
+	}
+	if detail.DevicePath != "/dev/sdc" {
+		t.Errorf("GetDevice DevicePath = %q, want the relocated /dev/sdc", detail.DevicePath)
 	}
 }
 

@@ -12,9 +12,11 @@ import (
 )
 
 // RegisteredDevice 是已登记设备的一行,对应 3.2 节写入的身份字段加上实时
-// 计算出的 Status(3.3 节)。DevicePath 固定是登记时存进数据库的值——3.2
-// 节:"仅供人读,不作身份判定,登记后不再变化",不用重新探测得到的当前路径
-// 覆盖它;真正用于探测的当前路径只在包内部计算 Status/Checks 时使用。
+// 计算出的 Status(3.3 节)。DevicePath 展示的是重新探测出的当前路径——3.2
+// 节"设备找不到时用作兜底展示"这句话反过来读就是:找得到时不是兜底,展示
+// 实时值;只有 Status == missing 时(storage.CheckDeviceStatus 已经处理了
+// 这个分支)才落回登记时存进数据库的值。数据库列 device_path 本身仍然只在
+// missing 时才会被用到,平时存在的意义只是"设备失联时还能显示点什么"。
 type RegisteredDevice struct {
 	ID               uint64
 	DeviceID         string
@@ -76,7 +78,9 @@ func (s *Service) ListDevices(ctx context.Context) ([]RegisteredDevice, *Error) 
 		if err != nil {
 			return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("scan device row: %w", err)}
 		}
-		d.Status = cfg.storage.CheckDeviceStatus(d.DeviceID, d.DevicePath).Status
+		result := cfg.storage.CheckDeviceStatus(d.DeviceID, d.DevicePath)
+		d.Status = result.Status
+		d.DevicePath = result.DevicePath
 		items = append(items, d)
 	}
 	if err := rows.Err(); err != nil {
@@ -118,6 +122,7 @@ func (s *Service) GetDevice(ctx context.Context, id uint64) (*DeviceDetail, *Err
 	}
 	result := cfg.storage.CheckDeviceStatus(d.DeviceID, d.DevicePath)
 	d.Status = result.Status
+	d.DevicePath = result.DevicePath
 	return &DeviceDetail{RegisteredDevice: d, MountPoint: result.MountPoint, Checks: result.Checks}, nil
 }
 

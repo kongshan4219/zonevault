@@ -156,7 +156,7 @@ Zone」导航项去掉了切片 04 原型里的「即将开放」徽章——历
 | :--- | :--- |
 | `id` | 登记记录的主键，登记时分配 |
 | `deviceId` | 稳定锚点，见 3.1 |
-| `devicePath` | 登记时刻探测到的路径（如 `/dev/sda`），仅供人读，不作身份判定；设备找不到时用作兜底展示（见 3.3） |
+| `devicePath` | 登记时刻探测到的路径（如 `/dev/sda`），**只是这一列在数据库里存的初始值**，不作身份判定 |
 | `serial` | 序列号 |
 | `model` / `vendor` | 型号 / 厂商 |
 | `capacityBytes` | 容量（`size` × 512） |
@@ -165,6 +165,13 @@ Zone」导航项去掉了切片 04 原型里的「即将开放」徽章——历
 | `maxOpenZones` | 最大同时打开 Zone 数 |
 | `logicalBlockSize` | 逻辑块大小 |
 | `registeredAt` | 登记时间 |
+
+**API/UI 展示的 `devicePath` 不等于数据库这一列的值，是它和 3.3 节实时探测结果的合成**：
+设备当前还能定位到（`status != missing`）时，展示实时解析出的当前路径（可能和登记时不同——
+插拔顺序变化，同一块盘换了盘符，`deviceId` 不变但 `/dev/sdX` 变了）；只有 `status ==
+missing`（设备彻底找不到了）时才展示数据库里存的这个登记时旧值，作为"至少还能告诉你它曾经
+叫什么"的兜底。这条规则的落脚点是"这一列什么时候该被当真"，不是"这一列存什么"——数据库
+永远只存登记时的值，变的是接口返回哪一个。
 
 ### 3.3 派生状态：设备整体状态（每次请求实时计算，不是存储字段）
 
@@ -493,13 +500,15 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
    `device/serial` 兜底）、VPD page 0x80 解析的正常/异常输入、六值状态机的每一级
    短路（`missing`/`unmounted`/`not-zonefs`/`bad-layout`/`not-writable`/`ok`）、
    `cnv/` 缺失时不算异常、`seq/` 下子目录不计入可写文件判断。
-2. `internal/devices`：16 个用例，针对 `config.json` 配置的真实 MySQL、
+2. `internal/devices`：18 个用例，针对 `config.json` 配置的真实 MySQL、
    `zvtest_<pid>_<n>_` 前缀的 `devices` 表运行，`Storage` 注入指向
    `t.TempDir()` 合成树（同样零真实设备）——覆盖登记成功、四种拒绝分支
    （非 host-managed、`deviceId` 两者皆取不到、身份不一致、路径找不到）、
    数据库唯一键冲突映射、扫描/探测的 `registered` 派生、列表状态实时计算
-   （含"设备被拔出后状态变 `missing`，但 `devicePath` 仍展示登记时的值"这条
-   3.2/3.3 节的关键行为）、详情校验清单、取消登记后可重新登记同一
+   （含"设备被拔出后状态变 `missing`，但 `devicePath` 仍展示登记时的值"和
+   "设备换了盘符但仍找得到时，展示的是实时解析出的当前路径，不是登记时的
+   旧值"这两条 3.2/3.3 节的关键行为——后一条是实现完成后复核时补的用例，
+   见下方"实现后复核"）、详情校验清单、取消登记后可重新登记同一
    `deviceId`。
 3. `internal/httpapi`：新增 16 个用例（`device_handlers_test.go`），同样对
    `zvtest_` 前缀表运行，覆盖鉴权（未登录 401、非管理员 403）、六个接口的
@@ -515,6 +524,23 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 7. `go mod tidy` 后 `golang.org/x/sys` 从间接依赖变为直接依赖（顶部
    `require` 块新增一行），符合本节实现前置说明"这属于预先批准的依赖，
    构建/测试过程中更新 `go.mod`/`go.sum` 是预期行为"。
+
+**实现后复核，修了一处偏离设计的行为。** 实现完成后复核代码时发现
+`internal/devices.ListDevices`/`GetDevice` 把 `RegisteredDevice.DevicePath`
+固定成了数据库存的登记时旧值，任何状态下都不用 `storage.CheckDeviceStatus`
+已经算出的实时路径——这和 3.2 节"设备找不到时用作兜底展示"的字面意思矛盾
+（"兜底"只应该在找不到时生效，找得到时应该展示真实当前路径），也和这个切片
+反复强调的"状态是实时探测，不是数据库字段"这条原则不一致：一块盘换了盘符后
+依然能被正确追踪（这正是用 `deviceId` 当身份锚点要解决的场景），但列表和
+详情页会一直显示它登记时的旧路径，管理员拿这个路径去核对 `lsblk` 时会看到
+错误信息。实现该注意到这处矛盾但没有解决，在自己的报告里作为"设计文档未
+明确讨论的边缘情况"提了出来——已按 3.2 节字面意思修正：设备能定位到时展示
+`CheckDeviceStatus` 返回的当前路径，只有 `missing` 时才落回数据库里的旧值
+（`CheckDeviceStatus` 本身在 `missing` 分支返回的就是这个旧值，两个分支
+其实是同一段代码，改动只是"调用方不再丢弃这个返回值"）。已把 3.2 节的表述
+改得更明确，并在 `internal/devices/registry_test.go` 补了
+`TestListDevicesShowsCurrentPathWhenDeviceRelocated` 覆盖这个具体场景，修复
+后全量 `go test ./...`、`go vet ./...` 重新跑过，无回归。
 
 **真实环境黑盒走查（2026-08-29）。** 没有用未连接任何服务的静态截图代替，
 而是像切片 04 一样起了一个真实绑定 `internal/httpapi` + `internal/webui`

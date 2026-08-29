@@ -48,11 +48,11 @@ type Checks struct {
 }
 
 // DeviceStatusResult 是 CheckDeviceStatus 的完整结果。DevicePath 在
-// Status == StatusMissing 时就是调用方传入的 lastKnownPath 原样返回;其它
-// 状态下是重新定位到的当前路径,只用于内部计算(挂载表要按这个路径查),
-// 调用方(internal/devices)展示给用户的 devicePath 字段固定用登记时存在
-// 数据库里的值,不用这里的重新定位结果——3.2 节明确"仅供人读,登记后不再
-// 变化"。
+// Status == StatusMissing 时就是调用方传入的 lastKnownPath 原样返回(设备
+// 找不到,只能展示登记时的旧值);其它状态下是重新定位到的当前路径——调用方
+// (internal/devices)直接把这个值当作要展示给用户的 devicePath,不再退回
+// 数据库里存的登记时路径(3.2 节"设备找不到时用作兜底展示":找得到时就不是
+// 兜底,应该展示真实当前路径,比如设备因为插拔顺序变化换了盘符)。
 type DeviceStatusResult struct {
 	Status     Status
 	DevicePath string
