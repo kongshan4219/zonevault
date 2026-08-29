@@ -1539,6 +1539,24 @@ form {
   outline: none;
 }
 
+.form-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.command-preview {
+  display: block;
+  margin: 4px 0 14px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--bg-well);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
 .checkbox-row {
   display: flex;
   align-items: flex-start;

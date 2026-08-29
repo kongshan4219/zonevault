@@ -168,6 +168,10 @@ type registerDeviceRequest struct {
 	DeviceID   string `json:"deviceId"`
 }
 
+type formatDeviceRequest struct {
+	Label string `json:"label"`
+}
+
 // handleRegisterDevice 实现 §4 POST .../devices(登记)。
 func (s *Server) handleRegisterDevice(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdmin(w, r); !ok {
@@ -207,6 +211,8 @@ type deviceDetailResponse struct {
 	deviceResponse
 	MountPoint *string              `json:"mountPoint"`
 	Checks     deviceChecksResponse `json:"checks"`
+	ServiceUID int                  `json:"serviceUid"`
+	ServiceGID int                  `json:"serviceGid"`
 }
 
 // handleGetDevice 实现 §4 GET .../devices/{id}。
@@ -233,6 +239,8 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 			Layout:   checkItemResponse{OK: detail.Checks.Layout.OK, Detail: detail.Checks.Layout.Detail},
 			Writable: checkItemResponse{OK: detail.Checks.Writable.OK, Detail: detail.Checks.Writable.Detail},
 		},
+		ServiceUID: detail.ServiceUID,
+		ServiceGID: detail.ServiceGID,
 	})
 }
 
@@ -246,6 +254,31 @@ func (s *Server) handleUnregisterDevice(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if devErr := s.Devices.UnregisterDevice(r.Context(), id); devErr != nil {
+		status, message := mapDeviceError(devErr)
+		writeError(w, status, devErr.Code, message, time.Time{})
+		return
+	}
+	writeOK(w)
+}
+
+// handleFormatDevice 实现切片 07 POST .../devices/{id}/format。鉴权通过后
+// 只解析 id 和 label,其余实时定位、状态复核及命令参数都由 devices/storage
+// 层按已确认顺序处理。
+func (s *Server) handleFormatDevice(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireSuperAdmin(w, r); !ok {
+		return
+	}
+	id, ok := parseDevicePathID(w, r)
+	if !ok {
+		return
+	}
+	var req formatDeviceRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, devices.CodeInvalidRequest, "请求格式不正确", time.Time{})
+		return
+	}
+	if devErr := s.Devices.FormatDevice(r.Context(), devices.FormatDeviceParams{ID: id, Label: req.Label}); devErr != nil {
 		status, message := mapDeviceError(devErr)
 		writeError(w, status, devErr.Code, message, time.Time{})
 		return
@@ -267,6 +300,12 @@ func mapDeviceError(e *devices.Error) (status int, message string) {
 		return http.StatusConflict, "该盘符对应的物理设备已发生变化，请重新扫描"
 	case devices.CodeDeviceAlreadyRegistered:
 		return http.StatusConflict, "该设备已登记过"
+	case devices.CodeDeviceNotEligibleForFormat:
+		return http.StatusConflict, e.Message
+	case devices.CodeMkzonefsNotFound:
+		return http.StatusInternalServerError, "宿主机未安装 mkzonefs（zonefs-tools），请联系运维安装后重试"
+	case devices.CodeFormatFailed:
+		return http.StatusInternalServerError, e.Message
 	default:
 		return http.StatusInternalServerError, "服务器内部错误，请稍后重试"
 	}

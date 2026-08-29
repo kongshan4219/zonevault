@@ -20,13 +20,16 @@ import (
 // 下面这些是返回给 HTTP 层的错误码,对应 docs/slices/06-device-discovery.md
 // §4 里定义的稳定 ASCII 值。
 const (
-	CodeInvalidRequest          = "INVALID_REQUEST"
-	CodeDeviceNotFound          = "DEVICE_NOT_FOUND"
-	CodeNotHostManaged          = "NOT_HOST_MANAGED"
-	CodeDeviceIDUnavailable     = "DEVICE_ID_UNAVAILABLE"
-	CodeDeviceIdentityMismatch  = "DEVICE_IDENTITY_MISMATCH"
-	CodeDeviceAlreadyRegistered = "DEVICE_ALREADY_REGISTERED"
-	CodeInternal                = "INTERNAL_ERROR"
+	CodeInvalidRequest             = "INVALID_REQUEST"
+	CodeDeviceNotFound             = "DEVICE_NOT_FOUND"
+	CodeNotHostManaged             = "NOT_HOST_MANAGED"
+	CodeDeviceIDUnavailable        = "DEVICE_ID_UNAVAILABLE"
+	CodeDeviceIdentityMismatch     = "DEVICE_IDENTITY_MISMATCH"
+	CodeDeviceAlreadyRegistered    = "DEVICE_ALREADY_REGISTERED"
+	CodeDeviceNotEligibleForFormat = "DEVICE_NOT_ELIGIBLE_FOR_FORMAT"
+	CodeMkzonefsNotFound           = "MKZONEFS_NOT_FOUND"
+	CodeFormatFailed               = "FORMAT_FAILED"
+	CodeInternal                   = "INTERNAL_ERROR"
 )
 
 const (
@@ -43,8 +46,9 @@ var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 // Error 是本包所有方法在非成功情况下返回的错误,形状对齐 auth.AdminError。
 type Error struct {
-	Code string
-	Err  error // 只有 Code == CodeInternal 时才有意义
+	Code    string
+	Message string // 格式化前置校验或 mkzonefs 失败时需要原样交给 HTTP 层的消息
+	Err     error  // 内部故障或命令执行错误的底层原因,不直接暴露给客户端
 }
 
 func (e *Error) Error() string {

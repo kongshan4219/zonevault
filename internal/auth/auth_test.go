@@ -266,6 +266,9 @@ func TestLoginSucceeds(t *testing.T) {
 	if result.IsAdmin {
 		t.Error("IsAdmin = true, want false for a non-admin seed user")
 	}
+	if !result.IsSuperAdmin {
+		t.Error("IsSuperAdmin = false, want true for username admin")
+	}
 	wantExpiry := epoch.Add(defaultSessionTTL)
 	if !result.ExpiresAt.Equal(wantExpiry) {
 		t.Errorf("ExpiresAt = %v, want %v", result.ExpiresAt, wantExpiry)
@@ -296,6 +299,9 @@ func TestLoginReturnsIsAdminTrueForAdminUser(t *testing.T) {
 	}
 	if !result.IsAdmin {
 		t.Error("IsAdmin = false, want true for an is_admin=TRUE user")
+	}
+	if !result.IsSuperAdmin {
+		t.Error("IsSuperAdmin = false, want true for username admin")
 	}
 }
 
@@ -535,6 +541,9 @@ func TestCheckSessionSucceedsAndReportsUsernameAndIsAdmin(t *testing.T) {
 	if !result.IsAdmin {
 		t.Error("IsAdmin = false, want true")
 	}
+	if !result.IsSuperAdmin {
+		t.Error("IsSuperAdmin = false, want true for username admin")
+	}
 }
 
 func TestCheckSessionReportsIsAdminFalseForNonAdmin(t *testing.T) {
@@ -549,6 +558,9 @@ func TestCheckSessionReportsIsAdminFalseForNonAdmin(t *testing.T) {
 	}
 	if result.IsAdmin {
 		t.Error("IsAdmin = true, want false")
+	}
+	if result.IsSuperAdmin {
+		t.Error("IsSuperAdmin = true, want false for a non-admin username")
 	}
 }
 

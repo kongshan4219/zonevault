@@ -17,6 +17,7 @@ import { ApiError, checkSession, type LoginResult } from "./api";
 export interface Session {
   username: string;
   isAdmin: boolean;
+  isSuperAdmin: boolean;
 }
 
 // AuthOutletContext 是登录后受保护路由树共享的会话信息,通过 <Outlet
@@ -25,6 +26,7 @@ export interface Session {
 export interface AuthOutletContext {
   username: string;
   isAdmin: boolean;
+  isSuperAdmin: boolean;
   onLoggedOut: () => void;
 }
 
@@ -38,7 +40,11 @@ export default function App() {
     checkSession()
       .then((result) => {
         if (cancelled) return;
-        setSession({ username: result.username, isAdmin: result.isAdmin });
+        setSession({
+          username: result.username,
+          isAdmin: result.isAdmin,
+          isSuperAdmin: result.isSuperAdmin,
+        });
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -59,7 +65,7 @@ export default function App() {
   }, []);
 
   function handleLoggedIn(username: string, result: LoginResult) {
-    setSession({ username, isAdmin: result.isAdmin });
+    setSession({ username, isAdmin: result.isAdmin, isSuperAdmin: result.isSuperAdmin });
   }
 
   function handleLoggedOut() {
@@ -71,7 +77,12 @@ export default function App() {
   }
 
   const authContext: AuthOutletContext | null = session
-    ? { username: session.username, isAdmin: session.isAdmin, onLoggedOut: handleLoggedOut }
+    ? {
+        username: session.username,
+        isAdmin: session.isAdmin,
+        isSuperAdmin: session.isSuperAdmin,
+        onLoggedOut: handleLoggedOut,
+      }
     : null;
 
   return (

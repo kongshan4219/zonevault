@@ -50,6 +50,7 @@ func NewMux(authService *auth.Service, devicesService *devices.Service) http.Han
 	mux.HandleFunc("POST /api/v1/admin/devices", s.handleRegisterDevice)
 	mux.HandleFunc("GET /api/v1/admin/devices/{id}", s.handleGetDevice)
 	mux.HandleFunc("DELETE /api/v1/admin/devices/{id}", s.handleUnregisterDevice)
+	mux.HandleFunc("POST /api/v1/admin/devices/{id}/format", s.handleFormatDevice)
 	return mux
 }
 

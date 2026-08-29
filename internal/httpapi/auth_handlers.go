@@ -20,9 +20,10 @@ type loginRequest struct {
 }
 
 // loginResponse 是登录成功时的响应体;isAdmin 决定 Web 端是否展示"后台管理"
-// 入口(docs/slices/02-home-shell.md)。
+// 入口,isSuperAdmin 决定切片 07 的破坏性格式化操作是否可用。
 type loginResponse struct {
-	IsAdmin bool `json:"isAdmin"`
+	IsAdmin      bool `json:"isAdmin"`
+	IsSuperAdmin bool `json:"isSuperAdmin"`
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -49,15 +50,16 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
 	})
-	writeJSON(w, http.StatusOK, loginResponse{IsAdmin: result.IsAdmin})
+	writeJSON(w, http.StatusOK, loginResponse{IsAdmin: result.IsAdmin, IsSuperAdmin: result.IsSuperAdmin})
 }
 
 // sessionResponse 是会话校验成功时的响应体;比 loginResponse 多一个
 // username——登录时前端已经有表单里刚输入的用户名,这个接口是刷新场景下
 // 前端唯一能拿到用户名的地方(docs/slices/03-session-restore.md §4)。
 type sessionResponse struct {
-	Username string `json:"username"`
-	IsAdmin  bool   `json:"isAdmin"`
+	Username     string `json:"username"`
+	IsAdmin      bool   `json:"isAdmin"`
+	IsSuperAdmin bool   `json:"isSuperAdmin"`
 }
 
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +74,11 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, sessionErr.Code, message, time.Time{})
 		return
 	}
-	writeJSON(w, http.StatusOK, sessionResponse{Username: result.Username, IsAdmin: result.IsAdmin})
+	writeJSON(w, http.StatusOK, sessionResponse{
+		Username:     result.Username,
+		IsAdmin:      result.IsAdmin,
+		IsSuperAdmin: result.IsSuperAdmin,
+	})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {

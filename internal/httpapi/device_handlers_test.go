@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -192,6 +194,85 @@ func adminCookie(t *testing.T, s *Server, prefix string) *http.Cookie {
 	db := testDBHandle
 	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
 	return loginAndGetCookie(t, s, "admin", "correct horse")
+}
+
+func installFakeMkzonefsForHTTPTest(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "mkzonefs"), nil, 0o755); err != nil {
+		t.Fatalf("write fake mkzonefs: %v", err)
+	}
+	t.Setenv("PATH", dir)
+}
+
+// TestHandleFormatDeviceCoversConfirmedResponseTable 覆盖切片 07 §4.2 的
+// 每一种错误码和成功响应。Scanner 的 RunCommand 始终是假的;即使成功分支
+// 也不会启动 mkzonefs 或接触任何真实块设备。
+func TestHandleFormatDeviceCoversConfirmedResponseTable(t *testing.T) {
+	prefix := newDeviceFixture(t)
+	db := testDBHandle
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "operator", "correct horse", withAdmin())
+
+	sc, deviceID := newRegisterableSDAScanner(t)
+	s := newDeviceTestServer(prefix, sc)
+	admin := loginAndGetCookie(t, s, "admin", "correct horse")
+	operator := loginAndGetCookie(t, s, "operator", "correct horse")
+	d, devErr := s.Devices.RegisterDevice(testCtx(t), devices.RegisterParams{DevicePath: "/dev/sda", DeviceID: deviceID})
+	if devErr != nil {
+		t.Fatalf("RegisterDevice: %v", devErr)
+	}
+	id := strconv.FormatUint(d.ID, 10)
+
+	assertError := func(rec *httptest.ResponseRecorder, wantStatus int, wantCode string) errorEnvelope {
+		t.Helper()
+		if rec.Code != wantStatus {
+			t.Fatalf("status = %d, want %d, body = %s", rec.Code, wantStatus, rec.Body.String())
+		}
+		env := decodeError(t, rec)
+		if env.Error.Code != wantCode {
+			t.Fatalf("code = %s, want %s", env.Error.Code, wantCode)
+		}
+		return env
+	}
+
+	assertError(doDeviceRequest(t, s, s.handleFormatDevice, "POST", "/api/v1/admin/devices/{id}/format", nil, `{"label":"archive"}`, id), http.StatusUnauthorized, auth.CodeNotAuthenticated)
+	forbidden := assertError(doDeviceRequest(t, s, s.handleFormatDevice, "POST", "/api/v1/admin/devices/{id}/format", operator, `{"label":"archive"}`, id), http.StatusForbidden, auth.CodeForbidden)
+	if forbidden.Error.Message != "只有超级管理员能执行此操作" {
+		t.Errorf("forbidden message = %q", forbidden.Error.Message)
+	}
+	assertError(doDeviceRequest(t, s, s.handleFormatDevice, "POST", "/api/v1/admin/devices/{id}/format", admin, `{not json`, id), http.StatusBadRequest, devices.CodeInvalidRequest)
+	assertError(doDeviceRequest(t, s, s.handleFormatDevice, "POST", "/api/v1/admin/devices/{id}/format", admin, `{"label":"archive"}`, "999999"), http.StatusNotFound, devices.CodeDeviceNotFound)
+	assertError(doDeviceRequest(t, s, s.handleFormatDevice, "POST", "/api/v1/admin/devices/{id}/format", admin, `{"label":"archive"}`, id), http.StatusConflict, devices.CodeDeviceNotEligibleForFormat)
+
+	// 从这里开始模拟设备处于未挂载状态;PATH 里的文件只是让 LookPath 通过,
+	// 真正执行仍只会进入下方注入的假函数。
+	sc.ProcMountsPath = writeMountsFile(t, "")
+	t.Setenv("PATH", t.TempDir())
+	assertError(doDeviceRequest(t, s, s.handleFormatDevice, "POST", "/api/v1/admin/devices/{id}/format", admin, `{"label":"archive"}`, id), http.StatusInternalServerError, devices.CodeMkzonefsNotFound)
+
+	installFakeMkzonefsForHTTPTest(t)
+	sc.RunCommand = func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("mkzonefs: synthetic failure"), errors.New("synthetic exit status")
+	}
+	failed := assertError(doDeviceRequest(t, s, s.handleFormatDevice, "POST", "/api/v1/admin/devices/{id}/format", admin, `{"label":"archive"}`, id), http.StatusInternalServerError, devices.CodeFormatFailed)
+	if failed.Error.Message != "mkzonefs: synthetic failure" {
+		t.Errorf("format failure message = %q", failed.Error.Message)
+	}
+
+	sc.RunCommand = func(context.Context, string, ...string) ([]byte, error) { return nil, nil }
+	success := doDeviceRequest(t, s, s.handleFormatDevice, "POST", "/api/v1/admin/devices/{id}/format", admin, `{"label":"archive"}`, id)
+	if success.Code != http.StatusOK || strings.TrimSpace(success.Body.String()) != `{}` {
+		t.Fatalf("success = status %d body %q, want 200 {}", success.Code, success.Body.String())
+	}
+
+	broken := &Server{
+		Auth: s.Auth,
+		Devices: &devices.Service{
+			Storage: sc,
+		},
+	}
+	assertError(doDeviceRequest(t, broken, broken.handleFormatDevice, "POST", "/api/v1/admin/devices/{id}/format", admin, `{"label":"archive"}`, id), http.StatusInternalServerError, devices.CodeInternal)
 }
 
 func TestHandleScanDevicesReturnsItemsAndNeverErrors(t *testing.T) {
@@ -401,6 +482,9 @@ func TestHandleGetDeviceReturnsChecksAndUnregisterDeletesIt(t *testing.T) {
 	if detail.MountPoint == nil {
 		t.Error("MountPoint should not be nil")
 	}
+	if detail.ServiceUID != os.Getuid() || detail.ServiceGID != os.Getgid() {
+		t.Errorf("ServiceUID/GID = %d/%d, want %d/%d", detail.ServiceUID, detail.ServiceGID, os.Getuid(), os.Getgid())
+	}
 
 	unregRec := doDeviceRequest(t, s, s.handleUnregisterDevice, "DELETE", "/api/v1/admin/devices/{id}", cookie, "", id)
 	if unregRec.Code != 200 {
@@ -503,6 +587,17 @@ func TestDeviceRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testin
 	mux.ServeHTTP(getRec, getReq)
 	if getRec.Code != 200 {
 		t.Fatalf("get by id via real mux: status = %d, body = %s", getRec.Code, getRec.Body.String())
+	}
+
+	formatReq := httptest.NewRequest("POST", "/api/v1/admin/devices/"+strconv.FormatUint(created.ID, 10)+"/format", strings.NewReader(`{"label":"archive"}`))
+	formatReq.AddCookie(cookie)
+	formatRec := httptest.NewRecorder()
+	mux.ServeHTTP(formatRec, formatReq)
+	if formatRec.Code != http.StatusConflict {
+		t.Fatalf("format via real mux: status = %d, body = %s", formatRec.Code, formatRec.Body.String())
+	}
+	if env := decodeError(t, formatRec); env.Error.Code != devices.CodeDeviceNotEligibleForFormat {
+		t.Fatalf("format via real mux code = %s, want %s", env.Error.Code, devices.CodeDeviceNotEligibleForFormat)
 	}
 
 	deleteReq := httptest.NewRequest("DELETE", "/api/v1/admin/devices/"+strconv.FormatUint(created.ID, 10), nil)

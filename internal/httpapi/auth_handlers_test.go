@@ -242,8 +242,8 @@ func TestHandleLoginSuccessSetsSessionCookie(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"isAdmin":false}` {
-		t.Errorf("body = %q, want {\"isAdmin\":false}", got)
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"isAdmin":false,"isSuperAdmin":true}` {
+		t.Errorf("body = %q, want isAdmin=false and isSuperAdmin=true", got)
 	}
 	cookies := rec.Result().Cookies()
 	if len(cookies) != 1 {
@@ -276,8 +276,8 @@ func TestHandleLoginSuccessReportsIsAdmin(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"isAdmin":true}` {
-		t.Errorf("body = %q, want {\"isAdmin\":true}", got)
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"isAdmin":true,"isSuperAdmin":true}` {
+		t.Errorf("body = %q, want both admin flags true", got)
 	}
 }
 
@@ -421,8 +421,8 @@ func TestHandleSessionWithValidCookieReportsUsernameAndIsAdmin(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"username":"admin","isAdmin":true}` {
-		t.Errorf("body = %q, want {\"username\":\"admin\",\"isAdmin\":true}", got)
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"username":"admin","isAdmin":true,"isSuperAdmin":true}` {
+		t.Errorf("body = %q, want username admin and both admin flags true", got)
 	}
 }
 

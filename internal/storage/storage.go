@@ -1,10 +1,6 @@
-// storage 包是这个仓库里第一段直接读操作系统的代码
-// (docs/slices/06-device-discovery.md §1/§3):不执行任何外部命令(没有
-// os/exec),只解析 /sys/class/block 和 /proc/mounts 这两个全局可读的伪文件
-// 系统,以及用 access(2) 语义(而不是 open)检查 zonefs sequential zone
-// 文件的写权限——用 os.OpenFile 做这件事会触发一次隐式 Open Zone,消耗设备
-// 有限的 max_open_zones 预算,所以这里固定用
-// golang.org/x/sys/unix.Faccessat。
+// storage 包封装直接接触操作系统存储资源的代码。切片 06 的扫描和状态探测只
+// 解析 /sys/class/block、/proc/mounts,并用 access(2) 语义检查写权限;切片 07
+// 新增的格式化是本包唯一执行外部命令的路径,通过可注入执行器调用 mkzonefs。
 //
 // 这个包分两层:Scan(宽松扫描,任一项读失败就让那一行的字段降级,不中断整体
 // 扫描)和 Probe(严格探测单个设备)。哪些字段来自哪个 sysfs 路径、总线差异
@@ -35,6 +31,10 @@ var skipNamePrefixes = []string{"loop", "ram", "zram", "dm-", "md"}
 type Scanner struct {
 	SysBlockRoot   string
 	ProcMountsPath string
+
+	// RunCommand 默认用 exec.CommandContext 执行命令。测试必须注入假执行器,
+	// 只检查参数和错误处理,绝不调用真实 mkzonefs 或触碰真实块设备。
+	RunCommand CommandRunner
 }
 
 func (s *Scanner) sysBlockRoot() string {

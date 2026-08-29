@@ -90,11 +90,15 @@ func (s *Service) ListDevices(ctx context.Context) ([]RegisteredDevice, *Error) 
 }
 
 // DeviceDetail 是 GetDevice(GET .../devices/{id})的结果,在 RegisteredDevice
-// 基础上追加实时探测得到的挂载点和四项校验清单(§4/3.3 节)。
+// 基础上追加实时探测得到的挂载点、四项校验清单(§4/3.3 节)和 zonevaultd 自身的
+// 运行身份(ServiceUID/ServiceGID,格式化切片新增,取自 storage.ServiceIdentity,
+// 是真实值,不是示意值——管理员据此核对或手动复现格式化命令)。
 type DeviceDetail struct {
 	RegisteredDevice
 	MountPoint *string
 	Checks     storage.Checks
+	ServiceUID int
+	ServiceGID int
 }
 
 func (cfg *resolved) lookupDevice(ctx context.Context, id uint64) (RegisteredDevice, *Error) {
@@ -123,7 +127,8 @@ func (s *Service) GetDevice(ctx context.Context, id uint64) (*DeviceDetail, *Err
 	result := cfg.storage.CheckDeviceStatus(d.DeviceID, d.DevicePath)
 	d.Status = result.Status
 	d.DevicePath = result.DevicePath
-	return &DeviceDetail{RegisteredDevice: d, MountPoint: result.MountPoint, Checks: result.Checks}, nil
+	uid, gid := storage.ServiceIdentity()
+	return &DeviceDetail{RegisteredDevice: d, MountPoint: result.MountPoint, Checks: result.Checks, ServiceUID: uid, ServiceGID: gid}, nil
 }
 
 // RegisterParams 是 RegisterDevice 的请求参数(§4 POST .../devices)。
@@ -220,4 +225,53 @@ func (s *Service) UnregisterDevice(ctx context.Context, id uint64) *Error {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete device: %w", err)}
 	}
 	return checkRowsAffected(res)
+}
+
+// FormatDeviceParams 是切片 07 格式化接口的业务参数。客户端只提供卷标;
+// devicePath、uid、gid 和权限全部由服务端实时确定。
+type FormatDeviceParams struct {
+	ID    uint64
+	Label string
+}
+
+// FormatDevice 实现 docs/slices/07-device-format.md §4.2 的固定顺序:先查登记
+// 记录,再校验卷标,随后按 deviceId 重新定位并判定当前状态,确认 mkzonefs 在
+// PATH 上,最后才执行格式化。任何前置步骤失败都不会调用命令执行器。
+func (s *Service) FormatDevice(ctx context.Context, p FormatDeviceParams) *Error {
+	cfg, err := s.resolve()
+	if err != nil {
+		return &Error{Code: CodeInternal, Err: err}
+	}
+	d, devErr := cfg.lookupDevice(ctx, p.ID)
+	if devErr != nil {
+		return devErr
+	}
+
+	label := strings.TrimSpace(p.Label)
+	if label == "" || len([]rune(label)) > 32 {
+		return &Error{Code: CodeInvalidRequest}
+	}
+
+	status := cfg.storage.CheckDeviceStatus(d.DeviceID, d.DevicePath)
+	if status.Status == storage.StatusMissing {
+		return &Error{
+			Code:    CodeDeviceNotEligibleForFormat,
+			Message: "设备当前无法定位，可能已被拔出",
+		}
+	}
+	if status.Status != storage.StatusUnmounted {
+		return &Error{
+			Code:    CodeDeviceNotEligibleForFormat,
+			Message: "设备当前已挂载，无法格式化",
+		}
+	}
+
+	if err := cfg.storage.CheckMkzonefs(); err != nil {
+		return &Error{Code: CodeMkzonefsNotFound, Err: err}
+	}
+	stderr, err := cfg.storage.FormatDevice(ctx, status.DevicePath, label)
+	if err != nil {
+		return &Error{Code: CodeFormatFailed, Message: stderr, Err: err}
+	}
+	return nil
 }
