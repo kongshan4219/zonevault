@@ -11,7 +11,13 @@
          结果（分组侧栏 + 定高顶栏 + 内容区 + 面板卡/表格/标签/弹窗），不重新发明。
          本页新增的只有：设备身份两行展示（路径 + WWN）、详情页的信息网格
          （.desc-grid）、实时校验清单（.check-list）、扫描弹窗的"列表→详情"
-         主从切换（.scan-master/.scan-detail）和加宽弹窗（.dialog-panel.dialog-wide）。 */
+         主从切换（.scan-master/.scan-detail）和加宽弹窗（.dialog-panel.dialog-wide）。
+
+         切片 07（docs/slices/07-device-format.md）在本页详情视图基础上原地追加了
+         格式化功能，没有另开新页——同一个设备详情页的下一个状态，不是新的功能区，
+         拆成两个文件只会制造两份需要保持同步的外壳/校验清单副本。新增的只有格式化
+         表单（.form-field，从 admin-console.html 抄回）、命令行预览
+         （.command-preview）和详情页新增的"格式化"按钮。 */
       .page-wrap {
         display: flex;
         min-height: 100vh;
@@ -740,6 +746,59 @@
         font-family: var(--font-mono);
       }
 
+      /* ---- 切片 07：格式化表单，复用 admin-console.html 已确认的 .form-field ---- */
+      .form-field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 14px;
+      }
+
+      .form-field:last-child {
+        margin-bottom: 0;
+      }
+
+      .form-field label {
+        color: var(--text-secondary);
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+
+      .form-field input {
+        width: 100%;
+        padding: 10px 12px;
+        border: 1px solid var(--border-strong);
+        border-radius: 9px;
+        background: var(--bg-well);
+        color: var(--text);
+        font-size: 13.5px;
+        transition: border-color 120ms ease, background 120ms ease;
+      }
+
+      .form-field input:focus {
+        background: var(--surface);
+        border-color: var(--accent);
+        outline: none;
+      }
+
+      .form-hint {
+        margin: 0;
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+
+      .command-preview {
+        display: block;
+        margin: 4px 0 14px;
+        padding: 10px 12px;
+        border-radius: 9px;
+        background: var(--bg-well);
+        font-size: 12.5px;
+        line-height: 1.6;
+        white-space: pre-wrap;
+        word-break: break-all;
+      }
+
       /* ---- 弹窗 ---- */
       .dialog-mask {
         position: fixed;
@@ -1062,7 +1121,7 @@
 
               <p class="footnote">
                 「扫描设备」为只读操作，不读取或修改设备上的数据；设备的挂载与卸载由运维在操作系统层面管理（见
-                docs/DEPLOYMENT.md），格式化功能将在后续切片提供。「状态」列每次都是实时探测结果，不是数据库里存的字段——挂载点变了、被意外卸载了，这里会如实反映。
+                docs/DEPLOYMENT.md）；未挂载的设备可以在详情页由超级管理员直接格式化。「状态」列每次都是实时探测结果，不是数据库里存的字段——挂载点变了、被意外卸载了，这里会如实反映。
               </p>
             </div>
 
@@ -1088,6 +1147,7 @@
                     </svg>
                     重新探测
                   </button>
+                  <button type="button" class="btn btn-danger" id="openFormatBtn" style="display: none">格式化</button>
                   <button type="button" class="btn btn-danger" id="openUnregisterBtn">取消登记</button>
                 </div>
               </div>
@@ -1230,6 +1290,44 @@
       </div>
     </div>
 
+    <!-- 切片 07：格式化设备。仅超级管理员 admin 能触发（入口本身对普通管理员禁用），
+         仅在设备状态为"未挂载"时出现。表单只有卷标一个可填字段，属主/权限锁定为
+         zonevaultd 自身运行身份，不给管理员填错的机会（见 07-device-format.md §1 决策 3/4）。 -->
+    <div class="dialog-mask" id="formatDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">格式化设备</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <div class="alert danger">
+            <span class="dot"></span>
+            <div><span class="target-path" id="formatConfirmPath">/dev/sdc</span> 上的全部数据将被清空，<strong>此操作不可撤销</strong>。执行前请确认这块盘上没有需要保留的数据。</div>
+          </div>
+
+          <div class="form-field">
+            <label for="formatLabelInput">卷标</label>
+            <input type="text" id="formatLabelInput" maxlength="32" placeholder="例如 zonevault-sdc" autocomplete="off" />
+            <p class="form-hint">最多 32 个字符，供人识别用，不影响功能。</p>
+          </div>
+
+          <dl class="scan-detail-grid">
+            <dt>文件属主</dt><dd class="mono">zonevaultd 运行身份（示意值 uid=1001 / gid=1001，实际取运行时账号）</dd>
+            <dt>权限</dt><dd class="mono">640</dd>
+          </dl>
+
+          <p class="form-hint" style="margin: 10px 0 4px">即将对该设备执行：</p>
+          <code class="command-preview mono" id="formatCommandPreview">mkzonefs -L &lt;卷标&gt; -o uid=1001,gid=1001,perm=640 /dev/sdc</code>
+
+          <div id="formatErrorSlot"></div>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-danger" id="confirmFormatBtn" disabled>确认格式化</button>
+        </div>
+      </div>
+    </div>
+
     <script src="../js/prototype-kit.js"></script>
     <script>
       (function () {
@@ -1265,6 +1363,23 @@
         var detailAlertSlot = document.getElementById("detailAlertSlot");
         var detailInfoGrid = document.getElementById("detailInfoGrid");
         var detailCheckList = document.getElementById("detailCheckList");
+        var openFormatBtn = document.getElementById("openFormatBtn");
+
+        var formatDialog = document.getElementById("formatDialog");
+        var formatConfirmPath = document.getElementById("formatConfirmPath");
+        var formatLabelInput = document.getElementById("formatLabelInput");
+        var formatCommandPreview = document.getElementById("formatCommandPreview");
+        var formatErrorSlot = document.getElementById("formatErrorSlot");
+        var confirmFormatBtn = document.getElementById("confirmFormatBtn");
+
+        // ---- 切片 07：格式化。示意值——真实 uid/gid 取运行 zonevaultd 的系统账号
+        // （07-device-format.md §1 决策 3），这里只是让命令行预览看起来真实。
+        // currentUserIsSuperAdmin 模拟"当前登录者是不是唯一超级管理员 admin"
+        // （决策 8），场景切换时显式设置，不依赖前一个场景遗留的值。 ----
+        var serviceUid = 1001;
+        var serviceGid = 1001;
+        var currentUserIsSuperAdmin = true;
+        var currentDetailDevice = null;
 
         // ---- 静态示例数据：sda 是本机真实探测得到的设备；sdc/sdd 是虚构示例，
         // 用来展示"未挂载""布局异常"这两种真实会发生但本机现在没有的状态。 ----
@@ -1420,6 +1535,7 @@
         }
 
         function renderDeviceDetail(d) {
+          currentDetailDevice = d;
           detailSubtitle.textContent = d.path;
 
           detailInfoGrid.innerHTML = [
@@ -1449,7 +1565,11 @@
             checks += checkOk("zonefs 布局", "seq/ 目录正常，cnv/ 目录正常");
             checks += checkOk("写入权限", "服务运行身份对 sequential zone 文件可写");
           } else if (d.status === "unmounted") {
-            renderAlertInto(detailAlertSlot, "warning", "该设备当前未挂载，请联系运维按 docs/DEPLOYMENT.md 完成挂载后重试。");
+            renderAlertInto(
+              detailAlertSlot,
+              "warning",
+              "该设备当前未挂载。如果这块盘还没有格式化过，可以在下方直接格式化后再交给运维挂载；如果已经格式化过，请联系运维按 docs/DEPLOYMENT.md 完成挂载。"
+            );
             checks += checkFail("挂载状态", "当前未挂载（/proc/mounts 中找不到这个设备）");
             checks += checkNa("挂载来源匹配");
             checks += checkNa("文件系统");
@@ -1464,10 +1584,40 @@
             checks += checkNa("写入权限");
           }
           detailCheckList.innerHTML = checks;
+
+          if (d.status === "unmounted") {
+            openFormatBtn.style.display = "";
+            openFormatBtn.disabled = !currentUserIsSuperAdmin;
+            openFormatBtn.title = currentUserIsSuperAdmin ? "" : "只有超级管理员 admin 能执行格式化";
+          } else {
+            openFormatBtn.style.display = "none";
+          }
         }
 
         function renderAlertInto(el, kind, html) {
           el.innerHTML = '<div class="alert ' + kind + '"><span class="dot"></span><div>' + html + "</div></div>";
+        }
+
+        // ---- 切片 07：格式化弹窗 ----
+        function updateFormatCommandPreview() {
+          var label = formatLabelInput.value.trim();
+          var display = label.length > 0 ? label : "<卷标>";
+          var path = currentDetailDevice ? currentDetailDevice.path : formatConfirmPath.textContent;
+          formatCommandPreview.textContent = "mkzonefs -L " + display + " -o uid=" + serviceUid + ",gid=" + serviceGid + ",perm=640 " + path;
+          confirmFormatBtn.disabled = label.length === 0;
+        }
+
+        function openFormatDialogFor(path) {
+          var device = registeredDevices.filter(function (d) {
+            return d.path === path;
+          })[0];
+          if (!device) return;
+          currentDetailDevice = device;
+          formatConfirmPath.textContent = device.path;
+          formatLabelInput.value = "";
+          formatErrorSlot.innerHTML = "";
+          updateFormatCommandPreview();
+          openDialog("formatDialog");
         }
 
         function showListView() {
@@ -1644,6 +1794,27 @@
         document.getElementById("openUnregisterBtn").addEventListener("click", function () {
           document.getElementById("unregisterConfirmPath").textContent = detailSubtitle.textContent;
           openDialog("unregisterConfirmDialog");
+        });
+
+        openFormatBtn.addEventListener("click", function () {
+          if (openFormatBtn.disabled || !currentDetailDevice) return;
+          openFormatDialogFor(currentDetailDevice.path);
+        });
+
+        formatLabelInput.addEventListener("input", updateFormatCommandPreview);
+
+        confirmFormatBtn.addEventListener("click", function () {
+          if (confirmFormatBtn.disabled) return;
+          var btn = this;
+          var original = btn.textContent;
+          btn.disabled = true;
+          btn.innerHTML = '<span class="spinner" aria-hidden="true"></span> 格式化中…';
+          window.setTimeout(function () {
+            closeAllDialogs();
+            renderAlertInto(detailAlertSlot, "success", "格式化成功，请联系运维完成挂载后重新查看该设备。");
+            btn.disabled = false;
+            btn.textContent = original;
+          }, 700);
         });
 
         registerFromScanBtn.addEventListener("click", function () {
@@ -1826,6 +1997,7 @@
             apply: function () {
               closeMenu();
               closeAllDialogs();
+              currentUserIsSuperAdmin = true;
               showDetailView("/dev/sdc");
             },
           },
@@ -1836,6 +2008,65 @@
               closeMenu();
               closeAllDialogs();
               showDetailView("/dev/sdd");
+            },
+          },
+          {
+            key: "detail-format-blocked",
+            label: "详情·未挂载·非超级管理员",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              currentUserIsSuperAdmin = false;
+              showDetailView("/dev/sdc");
+            },
+          },
+          {
+            key: "format-dialog-empty",
+            label: "弹窗·格式化表单·未填卷标",
+            apply: function () {
+              closeMenu();
+              currentUserIsSuperAdmin = true;
+              showDetailView("/dev/sdc");
+              closeAllDialogs();
+              openFormatDialogFor("/dev/sdc");
+            },
+          },
+          {
+            key: "format-dialog-filled",
+            label: "弹窗·格式化表单·已填写",
+            apply: function () {
+              closeMenu();
+              currentUserIsSuperAdmin = true;
+              showDetailView("/dev/sdc");
+              closeAllDialogs();
+              openFormatDialogFor("/dev/sdc");
+              formatLabelInput.value = "zonevault-sdc";
+              updateFormatCommandPreview();
+            },
+          },
+          {
+            key: "format-dialog-error",
+            label: "弹窗·格式化失败",
+            apply: function () {
+              closeMenu();
+              currentUserIsSuperAdmin = true;
+              showDetailView("/dev/sdc");
+              closeAllDialogs();
+              openFormatDialogFor("/dev/sdc");
+              formatLabelInput.value = "zonevault-sdc";
+              updateFormatCommandPreview();
+              renderAlertInto(formatErrorSlot, "danger", "格式化失败：mkzonefs: open(/dev/sdc): Device or resource busy —— 设备可能仍处于挂载状态或被其它进程占用。");
+            },
+          },
+          {
+            key: "format-success",
+            label: "详情·格式化成功提示",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              currentUserIsSuperAdmin = true;
+              showDetailView("/dev/sdc");
+              renderAlertInto(detailAlertSlot, "success", "格式化成功，请联系运维完成挂载后重新查看该设备。");
             },
           },
         ];
