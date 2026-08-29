@@ -879,7 +879,7 @@ export default function DeviceManagementPage() {
 
               <dl className="scan-detail-grid">
                 <dt>文件属主</dt>
-                <dd className="mono">zonevaultd 运行身份（示意值 uid=1001 / gid=1001，实际取运行时账号）</dd>
+                <dd className="mono">zonevaultd 运行身份（uid={detail.serviceUid} / gid={detail.serviceGid}）</dd>
                 <dt>权限</dt>
                 <dd className="mono">640</dd>
               </dl>
@@ -888,7 +888,7 @@ export default function DeviceManagementPage() {
                 即将对该设备执行：
               </p>
               <code className="command-preview mono">
-                mkzonefs -L {formatPreviewLabel} -o uid=1001,gid=1001,perm=640 {detail.devicePath}
+                mkzonefs -L {formatPreviewLabel} -o uid={detail.serviceUid},gid={detail.serviceGid},perm=640 {detail.devicePath}
               </code>
 
               {formatError && (

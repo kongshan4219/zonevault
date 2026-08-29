@@ -211,6 +211,8 @@ type deviceDetailResponse struct {
 	deviceResponse
 	MountPoint *string              `json:"mountPoint"`
 	Checks     deviceChecksResponse `json:"checks"`
+	ServiceUID int                  `json:"serviceUid"`
+	ServiceGID int                  `json:"serviceGid"`
 }
 
 // handleGetDevice 实现 §4 GET .../devices/{id}。
@@ -237,6 +239,8 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 			Layout:   checkItemResponse{OK: detail.Checks.Layout.OK, Detail: detail.Checks.Layout.Detail},
 			Writable: checkItemResponse{OK: detail.Checks.Writable.OK, Detail: detail.Checks.Writable.Detail},
 		},
+		ServiceUID: detail.ServiceUID,
+		ServiceGID: detail.ServiceGID,
 	})
 }
 

@@ -1312,7 +1312,7 @@
           </div>
 
           <dl class="scan-detail-grid">
-            <dt>文件属主</dt><dd class="mono">zonevaultd 运行身份（示意值 uid=1001 / gid=1001，实际取运行时账号）</dd>
+            <dt>文件属主</dt><dd class="mono">zonevaultd 运行身份（uid=1001 / gid=1001）</dd>
             <dt>权限</dt><dd class="mono">640</dd>
           </dl>
 
@@ -1372,8 +1372,11 @@
         var formatErrorSlot = document.getElementById("formatErrorSlot");
         var confirmFormatBtn = document.getElementById("confirmFormatBtn");
 
-        // ---- 切片 07：格式化。示意值——真实 uid/gid 取运行 zonevaultd 的系统账号
-        // （07-device-format.md §1 决策 3），这里只是让命令行预览看起来真实。
+        // ---- 切片 07：格式化。真实产品里 uid/gid 取自 GET .../devices/{id} 响应的
+        // serviceUid/serviceGid 字段（运行 zonevaultd 的系统账号真实值,07-device-format.md
+        // §1 决策 3 的修正——最初设计为管理员"看不到"的示意值,真实设备黑盒验收时发现
+        // 管理员会把预览命令复制到终端手动执行,示意值导致属主设错,改为如实展示）。
+        // 这里是静态原型,没有后端可取,用固定数字模拟接口返回的样子。
         // currentUserIsSuperAdmin 模拟"当前登录者是不是唯一超级管理员 admin"
         // （决策 8），场景切换时显式设置，不依赖前一个场景遗留的值。 ----
         var serviceUid = 1001;

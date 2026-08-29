@@ -29,6 +29,12 @@ func (s *Scanner) commandRunner() CommandRunner {
 	return defaultCommandRunner
 }
 
+// ServiceIdentity 返回运行 zonevaultd 的系统账号 uid/gid。格式化时用它固定 zone
+// 文件属主,设备详情接口也用它向管理员如实展示这个身份,两处共用同一个数据源。
+func ServiceIdentity() (uid, gid int) {
+	return os.Getuid(), os.Getgid()
+}
+
 // CheckMkzonefs 按当前进程的 PATH 查找 mkzonefs。这里只确认运行时依赖存在,
 // 不执行命令。
 func (s *Scanner) CheckMkzonefs() error {
@@ -40,7 +46,8 @@ func (s *Scanner) CheckMkzonefs() error {
 // 固定取当前 zonevaultd 进程身份,perm 固定为 640,并且刻意不传 -f。
 // 命令失败时返回截断到 2000 字节的 stderr 原文。
 func (s *Scanner) FormatDevice(ctx context.Context, devicePath, label string) (string, error) {
-	options := "uid=" + strconv.Itoa(os.Getuid()) + ",gid=" + strconv.Itoa(os.Getgid()) + ",perm=640"
+	uid, gid := ServiceIdentity()
+	options := "uid=" + strconv.Itoa(uid) + ",gid=" + strconv.Itoa(gid) + ",perm=640"
 	stderr, err := s.commandRunner()(ctx, "mkzonefs", "-L", label, "-o", options, devicePath)
 	if err == nil {
 		return "", nil

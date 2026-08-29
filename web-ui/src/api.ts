@@ -306,6 +306,8 @@ export interface DeviceChecks {
 export interface DeviceDetail extends Device {
   mountPoint: string | null;
   checks: DeviceChecks;
+  serviceUid: number;
+  serviceGid: number;
 }
 
 export async function getDeviceDetail(id: number): Promise<DeviceDetail> {

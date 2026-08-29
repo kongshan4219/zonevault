@@ -482,6 +482,9 @@ func TestHandleGetDeviceReturnsChecksAndUnregisterDeletesIt(t *testing.T) {
 	if detail.MountPoint == nil {
 		t.Error("MountPoint should not be nil")
 	}
+	if detail.ServiceUID != os.Getuid() || detail.ServiceGID != os.Getgid() {
+		t.Errorf("ServiceUID/GID = %d/%d, want %d/%d", detail.ServiceUID, detail.ServiceGID, os.Getuid(), os.Getgid())
+	}
 
 	unregRec := doDeviceRequest(t, s, s.handleUnregisterDevice, "DELETE", "/api/v1/admin/devices/{id}", cookie, "", id)
 	if unregRec.Code != 200 {

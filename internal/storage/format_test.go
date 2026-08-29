@@ -27,6 +27,13 @@ func TestCheckMkzonefsUsesCurrentPATHWithoutExecutingIt(t *testing.T) {
 	}
 }
 
+func TestServiceIdentityMatchesCurrentProcess(t *testing.T) {
+	uid, gid := ServiceIdentity()
+	if uid != os.Getuid() || gid != os.Getgid() {
+		t.Fatalf("ServiceIdentity() = (%d, %d), want (%d, %d)", uid, gid, os.Getuid(), os.Getgid())
+	}
+}
+
 func TestFormatDeviceUsesInjectedRunnerAndConfirmedArguments(t *testing.T) {
 	called := false
 	s := &Scanner{RunCommand: func(ctx context.Context, name string, args ...string) ([]byte, error) {

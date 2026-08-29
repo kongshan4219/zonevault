@@ -237,6 +237,9 @@ func TestGetDeviceReturnsDetailWithChecks(t *testing.T) {
 	if detail.Checks.Writable.OK == nil || !*detail.Checks.Writable.OK {
 		t.Errorf("Checks.Writable = %+v, want OK=true", detail.Checks.Writable)
 	}
+	if detail.ServiceUID != os.Getuid() || detail.ServiceGID != os.Getgid() {
+		t.Errorf("ServiceUID/GID = %d/%d, want %d/%d", detail.ServiceUID, detail.ServiceGID, os.Getuid(), os.Getgid())
+	}
 }
 
 func TestGetDeviceNotFoundForUnknownID(t *testing.T) {

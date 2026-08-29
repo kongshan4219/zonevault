@@ -90,11 +90,15 @@ func (s *Service) ListDevices(ctx context.Context) ([]RegisteredDevice, *Error) 
 }
 
 // DeviceDetail 是 GetDevice(GET .../devices/{id})的结果,在 RegisteredDevice
-// 基础上追加实时探测得到的挂载点和四项校验清单(§4/3.3 节)。
+// 基础上追加实时探测得到的挂载点、四项校验清单(§4/3.3 节)和 zonevaultd 自身的
+// 运行身份(ServiceUID/ServiceGID,格式化切片新增,取自 storage.ServiceIdentity,
+// 是真实值,不是示意值——管理员据此核对或手动复现格式化命令)。
 type DeviceDetail struct {
 	RegisteredDevice
 	MountPoint *string
 	Checks     storage.Checks
+	ServiceUID int
+	ServiceGID int
 }
 
 func (cfg *resolved) lookupDevice(ctx context.Context, id uint64) (RegisteredDevice, *Error) {
@@ -123,7 +127,8 @@ func (s *Service) GetDevice(ctx context.Context, id uint64) (*DeviceDetail, *Err
 	result := cfg.storage.CheckDeviceStatus(d.DeviceID, d.DevicePath)
 	d.Status = result.Status
 	d.DevicePath = result.DevicePath
-	return &DeviceDetail{RegisteredDevice: d, MountPoint: result.MountPoint, Checks: result.Checks}, nil
+	uid, gid := storage.ServiceIdentity()
+	return &DeviceDetail{RegisteredDevice: d, MountPoint: result.MountPoint, Checks: result.Checks, ServiceUID: uid, ServiceGID: gid}, nil
 }
 
 // RegisterParams 是 RegisterDevice 的请求参数(§4 POST .../devices)。
