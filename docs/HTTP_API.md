@@ -29,8 +29,11 @@
 { "username": "admin", "password": "••••••••" }
 ```
 
-成功响应:`200 { "isAdmin": true }`(`isAdmin` 对应 `users.is_admin`,决定 Web 端是否展示
-"后台管理"入口,见 [02-home-shell.md](slices/02-home-shell.md)),同时下发:
+成功响应:`200 { "isAdmin": true, "isSuperAdmin": false }`(`isAdmin` 对应
+`users.is_admin`,决定 Web 端是否展示"后台管理"入口,见
+[02-home-shell.md](slices/02-home-shell.md);`isSuperAdmin` 是
+`username == "admin"`,唯一超级管理员专属能力的判断依据,见
+[07-device-format.md §1](slices/07-device-format.md)),同时下发:
 
 | Cookie | 属性 |
 | :--- | :--- |
@@ -60,8 +63,9 @@
 `users.state`/`must_change_password`(见 [03-session-restore.md §5](slices/03-session-restore.md)
 "不做的事")。
 
-成功响应:`200 { "username": "admin", "isAdmin": true }`——比登录成功响应多一个 `username`
-字段(登录时前端已经有表单输入的用户名,这个接口是刷新场景下前端唯一能拿到用户名的地方)。
+成功响应:`200 { "username": "admin", "isAdmin": true, "isSuperAdmin": true }`——比登录
+成功响应多一个 `username` 字段(登录时前端已经有表单输入的用户名,这个接口是刷新场景下
+前端唯一能拿到用户名的地方)。`isSuperAdmin` 含义同 §2。
 
 失败响应:
 
@@ -290,9 +294,15 @@
     "zonefs":   { "ok": true, "detail": "文件系统为 zonefs" },
     "layout":   { "ok": true, "detail": "seq/ 目录正常，cnv/ 目录正常" },
     "writable": { "ok": true, "detail": "seq/ 下至少一个 zone 文件对当前服务身份可写" }
-  }
+  },
+  "serviceUid": 1000,
+  "serviceGid": 1000
 }
 ```
+
+`serviceUid`/`serviceGid`(切片 [07-device-format](slices/07-device-format.md))是运行
+`zonevaultd` 的系统账号真实 uid/gid,格式化时固定用它们做 zone 文件属主(见 §6.7),这里
+一并展示方便核对;不受 §6.7 的 `requireSuperAdmin` 限制,任何管理员都能看到。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
@@ -306,4 +316,38 @@
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 404 | `DEVICE_NOT_FOUND` | `{id}` 不存在 |
+| 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
+
+### 6.7 `POST /api/v1/admin/devices/{id}/format`(格式化)
+
+切片 [07-device-format](slices/07-device-format.md)。**鉴权比本节其它接口更严**:除了
+§6 开头的会话校验和 `is_admin = TRUE`,还要求 `isSuperAdmin = true`(即
+`username == "admin"`,唯一超级管理员),否则返回:
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 403 | `FORBIDDEN` | 已登录且是管理员,但不是唯一超级管理员(消息"只有超级管理员能执行此操作") |
+
+请求:
+
+```json
+{ "label": "zonevault-sdc" }
+```
+
+`label` 是 `mkzonefs -L` 的卷标,trim 后长度需在 `[1, 32]`。`uid`/`gid`/`perm`/是否覆盖
+已有文件系统均不接受客户端传入,服务端固定为运行 `zonevaultd` 的系统账号 uid/gid、
+`perm=640`,且从不传 `-f`(检测到设备上已有文件系统时,由 `mkzonefs` 自身拒绝执行,
+ZoneVault 不重复实现这层探测)。
+
+执行前会按这台设备的 `deviceId` 重新定位当前物理路径和挂载状态,而不是相信请求发起前
+详情页缓存的旧状态。成功响应:`200 {}`,不携带任何设备字段——格式化不写 `devices`
+表任何一行,也不会自动挂载,详情页的 `status` 仍会是 `unmounted`。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `label` 为空/超过 32 字符,或请求体不是合法 JSON |
+| 404 | `DEVICE_NOT_FOUND` | `{id}` 不存在 |
+| 409 | `DEVICE_NOT_ELIGIBLE_FOR_FORMAT` | 重新探测后设备当前不是 `unmounted`(`error.message` 区分"已挂载"和"定位不到设备"两种原因) |
+| 500 | `MKZONEFS_NOT_FOUND` | 宿主机 `PATH` 上找不到 `mkzonefs`(需要安装 `zonefs-tools`) |
+| 500 | `FORMAT_FAILED` | `mkzonefs` 执行退出码非 0,`error.message` 是截断到 2000 字节的 `stderr` 原文 |
 | 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |

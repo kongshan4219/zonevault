@@ -119,8 +119,11 @@
 服务运行身份能否写入,全部由 `zonevaultd` 在每次请求时对 `/sys/class/block`、
 `/proc/mounts` 和已挂载的 zonefs 目录实时探测得出,不落库,这张表也没有 `updated_at`——
 这些字段登记后永远不会被 `UPDATE`,要变更只能取消登记(物理删除该行,不做软删除)后重新
-登记。设备的挂载与卸载由运维在操作系统层面完成,`zonevaultd` 不执行 `mount`/`umount`/
-`mkzonefs`,见 [DEPLOYMENT.md](DEPLOYMENT.md)。
+登记。设备的挂载与卸载由运维在操作系统层面完成,`zonevaultd` 不执行 `mount`/`umount`,
+见 [DEPLOYMENT.md](DEPLOYMENT.md)。格式化是例外:切片
+[07-device-format](slices/07-device-format.md)起,唯一超级管理员可以在 Web 端对一台
+已登记、当前 `unmounted` 的设备触发 `zonevaultd` 执行 `mkzonefs`,但格式化本身不写这张
+表的任何一行(不产生新事实,只是让设备的实时探测结果发生变化)。
 
 ## 4. 启动时的校验
 
