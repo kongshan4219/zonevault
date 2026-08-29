@@ -34,6 +34,19 @@ const (
 	CodeUsernameTaken    = "USERNAME_TAKEN"     // 新建用户时用户名已存在
 	CodeUserNotFound     = "USER_NOT_FOUND"     // 目标用户 id 不存在
 	CodeCannotModifySelf = "CANNOT_MODIFY_SELF" // 停用/取消自己的管理员身份(防自锁,见 §4.7)
+	// 下面三个是切片 05(docs/slices/05-super-admin-protection.md §4)新增的
+	// 错误码,统称"管理员权限保护"。
+	// CodeCannotModifySuperAdmin:目标账号是唯一超级管理员 admin,且发起者不是
+	// admin 本人。
+	CodeCannotModifySuperAdmin = "CANNOT_MODIFY_SUPER_ADMIN"
+	// CodeCannotModifyAdmin:目标账号 is_admin=TRUE 但不是 admin,且发起者既不
+	// 是目标本人、也不是 admin 本人——管理员之间不能互相操作,只有 admin 能管
+	// 其它管理员。
+	CodeCannotModifyAdmin = "CANNOT_MODIFY_ADMIN"
+	// CodeCannotGrantAdmin:请求要把目标设为管理员(新建用户 isAdmin=true,或
+	// 角色接口把一个当前不是管理员的账号设为管理员),且发起者不是 admin 本人
+	// ——授予管理员权限收紧为只有 admin 能做。
+	CodeCannotGrantAdmin = "CANNOT_GRANT_ADMIN"
 	// CodeInternal 不属于本切片设计好的状态机;它用来描述上面这些有限的登录
 	// 结果都无法覆盖的、意料之外的数据库/传输层故障。
 	CodeInternal = "INTERNAL_ERROR"

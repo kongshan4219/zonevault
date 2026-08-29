@@ -202,6 +202,25 @@ func TestHandleCreateUserInvalidBody(t *testing.T) {
 	}
 }
 
+func TestHandleCreateUserGrantingAdminRequiresSuperAdmin(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §4 决策 4:新建用户时勾选管理员
+	// 只有唯一超级管理员 admin 能做。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleCreateUser, "POST", "/api/v1/admin/users", cookie,
+		`{"username":"new-admin","password":"at-least-8-chars","isAdmin":true}`, "")
+	if rec.Code != 400 {
+		t.Fatalf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeCannotGrantAdmin {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeCannotGrantAdmin)
+	}
+}
+
 func TestHandleDisableAndEnableUser(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
@@ -261,6 +280,67 @@ func TestHandleDisableUserUnknownID(t *testing.T) {
 	}
 }
 
+func TestHandleDisableUserCannotTargetSuperAdmin(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §4:其它管理员不能停用唯一
+	// 超级管理员 admin。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
+	adminTargetID := strconv.FormatUint(idOf(t, db, prefix, "admin"), 10)
+
+	rec := doAdminRequest(t, s, s.handleDisableUser, "POST", "/api/v1/admin/users/{id}/disable", cookie, "", adminTargetID)
+	if rec.Code != 400 {
+		t.Fatalf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeCannotModifySuperAdmin {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeCannotModifySuperAdmin)
+	}
+	_, state, _, _ := readUserFields(t, db, prefix, "admin")
+	if state != auth.StateActive {
+		t.Errorf("state = %s, want unchanged %s", state, auth.StateActive)
+	}
+}
+
+func TestHandleDisableUserAdminsCannotOperateEachOther(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §1"决策 2 的修订":管理员之间
+	// 互相不能停用/启用对方;admin 本人保留这个权限(决策 3)。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "first-admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	firstAdminTargetID := strconv.FormatUint(idOf(t, db, prefix, "first-admin"), 10)
+
+	peerCookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
+	rec := doAdminRequest(t, s, s.handleDisableUser, "POST", "/api/v1/admin/users/{id}/disable", peerCookie, "", firstAdminTargetID)
+	if rec.Code != 400 {
+		t.Fatalf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeCannotModifyAdmin {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeCannotModifyAdmin)
+	}
+
+	superCookie := loginAndGetCookie(t, s, "admin", "correct horse")
+	rec = doAdminRequest(t, s, s.handleDisableUser, "POST", "/api/v1/admin/users/{id}/disable", superCookie, "", firstAdminTargetID)
+	if rec.Code != 200 {
+		t.Fatalf("admin disables peer admin: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	_, state, _, _ := readUserFields(t, db, prefix, "first-admin")
+	if state != auth.StateDisabled {
+		t.Fatalf("state = %s, want %s", state, auth.StateDisabled)
+	}
+
+	rec = doAdminRequest(t, s, s.handleEnableUser, "POST", "/api/v1/admin/users/{id}/enable", peerCookie, "", firstAdminTargetID)
+	if rec.Code != 400 {
+		t.Fatalf("peer admin re-enables: status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeCannotModifyAdmin {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeCannotModifyAdmin)
+	}
+}
+
 func TestHandleSetUserRole(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
@@ -295,6 +375,89 @@ func TestHandleSetUserRoleCannotRevokeSelf(t *testing.T) {
 	}
 }
 
+func TestHandleSetUserRoleCannotTargetSuperAdmin(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §4:其它管理员不能取消唯一
+	// 超级管理员 admin 的管理员身份。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
+	adminTargetID := strconv.FormatUint(idOf(t, db, prefix, "admin"), 10)
+
+	rec := doAdminRequest(t, s, s.handleSetUserRole, "POST", "/api/v1/admin/users/{id}/role", cookie, `{"isAdmin":false}`, adminTargetID)
+	if rec.Code != 400 {
+		t.Fatalf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeCannotModifySuperAdmin {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeCannotModifySuperAdmin)
+	}
+	isAdmin, _, _, _ := readUserFields(t, db, prefix, "admin")
+	if !isAdmin {
+		t.Error("isAdmin = false, want unchanged true")
+	}
+}
+
+func TestHandleSetUserRoleAdminsCannotRevokeEachOther(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §1"决策 2 的修订":管理员之间
+	// 不能互相取消管理员身份;admin 本人保留这个权限(决策 3)。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "first-admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	firstAdminTargetID := strconv.FormatUint(idOf(t, db, prefix, "first-admin"), 10)
+
+	peerCookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
+	rec := doAdminRequest(t, s, s.handleSetUserRole, "POST", "/api/v1/admin/users/{id}/role", peerCookie, `{"isAdmin":false}`, firstAdminTargetID)
+	if rec.Code != 400 {
+		t.Fatalf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeCannotModifyAdmin {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeCannotModifyAdmin)
+	}
+
+	superCookie := loginAndGetCookie(t, s, "admin", "correct horse")
+	rec = doAdminRequest(t, s, s.handleSetUserRole, "POST", "/api/v1/admin/users/{id}/role", superCookie, `{"isAdmin":false}`, firstAdminTargetID)
+	if rec.Code != 200 {
+		t.Fatalf("admin revokes peer admin: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	isAdmin, _, _, _ := readUserFields(t, db, prefix, "first-admin")
+	if isAdmin {
+		t.Error("isAdmin = true, want false after admin revokes it")
+	}
+}
+
+func TestHandleSetUserRoleGrantingRequiresSuperAdmin(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §4 决策 4:把一个普通用户设为
+	// 管理员只有唯一超级管理员 admin 能做。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newTestServer(db, prefix, epoch)
+	memberTargetID := strconv.FormatUint(idOf(t, db, prefix, "member"), 10)
+
+	peerCookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
+	rec := doAdminRequest(t, s, s.handleSetUserRole, "POST", "/api/v1/admin/users/{id}/role", peerCookie, `{"isAdmin":true}`, memberTargetID)
+	if rec.Code != 400 {
+		t.Fatalf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeCannotGrantAdmin {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeCannotGrantAdmin)
+	}
+
+	superCookie := loginAndGetCookie(t, s, "admin", "correct horse")
+	rec = doAdminRequest(t, s, s.handleSetUserRole, "POST", "/api/v1/admin/users/{id}/role", superCookie, `{"isAdmin":true}`, memberTargetID)
+	if rec.Code != 200 {
+		t.Fatalf("admin grants: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	isAdmin, _, _, _ := readUserFields(t, db, prefix, "member")
+	if !isAdmin {
+		t.Error("isAdmin = false, want true after admin grants it")
+	}
+}
+
 func TestHandleResetPasswordReturnsAWorkingPassword(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
@@ -326,6 +489,67 @@ func TestHandleResetPasswordReturnsAWorkingPassword(t *testing.T) {
 	oldLoginRec := doLogin(t, s, `{"username":"target","password":"old-password"}`)
 	if oldLoginRec.Code != 401 {
 		t.Fatalf("login with old password: status = %d, want 401", oldLoginRec.Code)
+	}
+}
+
+func TestHandleResetPasswordCannotTargetSuperAdmin(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §4:其它管理员不能给唯一超级
+	// 管理员 admin 重置密码;admin 给自己重置密码不受影响。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	_, _, _, originalHash := readUserFields(t, db, prefix, "admin")
+	adminTargetID := strconv.FormatUint(idOf(t, db, prefix, "admin"), 10)
+
+	cookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
+	rec := doAdminRequest(t, s, s.handleResetPassword, "POST", "/api/v1/admin/users/{id}/reset-password", cookie, "", adminTargetID)
+	if rec.Code != 400 {
+		t.Fatalf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeCannotModifySuperAdmin {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeCannotModifySuperAdmin)
+	}
+	_, _, _, hash := readUserFields(t, db, prefix, "admin")
+	if hash != originalHash {
+		t.Error("password_hash changed, want unchanged")
+	}
+
+	selfCookie := loginAndGetCookie(t, s, "admin", "correct horse")
+	selfRec := doAdminRequest(t, s, s.handleResetPassword, "POST", "/api/v1/admin/users/{id}/reset-password", selfCookie, "", adminTargetID)
+	if selfRec.Code != 200 {
+		t.Fatalf("admin resets own password: status = %d, body = %s", selfRec.Code, selfRec.Body.String())
+	}
+}
+
+func TestHandleResetPasswordAdminsCannotResetEachOther(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §1"决策 2 的修订":管理员之间
+	// 不能互相重置密码;admin 本人保留这个权限(决策 3)。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "first-admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	_, _, _, originalHash := readUserFields(t, db, prefix, "first-admin")
+	firstAdminTargetID := strconv.FormatUint(idOf(t, db, prefix, "first-admin"), 10)
+
+	peerCookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
+	rec := doAdminRequest(t, s, s.handleResetPassword, "POST", "/api/v1/admin/users/{id}/reset-password", peerCookie, "", firstAdminTargetID)
+	if rec.Code != 400 {
+		t.Fatalf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeCannotModifyAdmin {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeCannotModifyAdmin)
+	}
+	_, _, _, hash := readUserFields(t, db, prefix, "first-admin")
+	if hash != originalHash {
+		t.Error("password_hash changed, want unchanged")
+	}
+
+	superCookie := loginAndGetCookie(t, s, "admin", "correct horse")
+	rec = doAdminRequest(t, s, s.handleResetPassword, "POST", "/api/v1/admin/users/{id}/reset-password", superCookie, "", firstAdminTargetID)
+	if rec.Code != 200 {
+		t.Fatalf("admin resets peer admin: status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 }
 

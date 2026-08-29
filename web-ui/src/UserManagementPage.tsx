@@ -30,6 +30,10 @@ function errorMessage(err: unknown): string {
   return err instanceof ApiError && err.message ? err.message : "操作失败，请稍后重试";
 }
 
+// 管理员权限保护的两条按钮提示文案（docs/slices/05-super-admin-protection.md §2）。
+const ADMIN_TARGET_HINT = "不能操作其它管理员账号，只有唯一超级管理员能管理管理员账号";
+const GRANT_ADMIN_HINT = "只有唯一超级管理员能授予管理员权限";
+
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
@@ -61,6 +65,10 @@ function roleTag(u: AdminUser) {
 
 export default function UserManagementPage() {
   const { username: currentUsername } = useOutletContext<AuthOutletContext>();
+  // viewerIsSuperAdmin：查看者是不是唯一超级管理员 admin，只算一次（不逐行
+  // 重复判断）。硬编码 username 识别，见 docs/slices/05-super-admin-protection.md
+  // §1 决策 1。
+  const viewerIsSuperAdmin = currentUsername === "admin";
 
   const [query, setQuery] = useState<QueryState>({ q: "", status: "all", page: 1 });
   const [searchInput, setSearchInput] = useState("");
@@ -292,6 +300,13 @@ export default function UserManagementPage() {
               <tbody>
                 {rows.map((u) => {
                   const isSelf = u.username === currentUsername;
+                  // disabledForAdminTarget：目标是管理员账号（admin 本人，或
+                  // 任何 isAdmin=true 的其它管理员），且查看者既不是本人也不是
+                  // 唯一超级管理员 admin 时，一律不能操作（docs/slices/05-super-
+                  // admin-protection.md §3）。这一个表达式同时覆盖“目标是 admin”
+                  // 和“目标是别的管理员”两种情况：admin 只有它自己登录时 isSelf
+                  // 才为真，viewerIsSuperAdmin 为真时（查看者是 admin）恒为假。
+                  const disabledForAdminTarget = u.isAdmin && !isSelf && !viewerIsSuperAdmin;
                   return (
                     <tr key={u.id}>
                       <td className="mono">{u.username}</td>
@@ -304,11 +319,21 @@ export default function UserManagementPage() {
                       <td className="align-right">
                         <div className="row-ops">
                           {u.state === "DISABLED" ? (
-                            <button type="button" className="op-btn" onClick={() => handleEnable(u)}>
-                              启用
-                            </button>
+                            disabledForAdminTarget ? (
+                              <button type="button" className="op-btn" disabled title={ADMIN_TARGET_HINT}>
+                                启用
+                              </button>
+                            ) : (
+                              <button type="button" className="op-btn" onClick={() => handleEnable(u)}>
+                                启用
+                              </button>
+                            )
                           ) : isSelf ? (
                             <button type="button" className="op-btn" disabled title="不能停用当前登录账号">
+                              停用
+                            </button>
+                          ) : disabledForAdminTarget ? (
+                            <button type="button" className="op-btn" disabled title={ADMIN_TARGET_HINT}>
                               停用
                             </button>
                           ) : (
@@ -316,12 +341,22 @@ export default function UserManagementPage() {
                               停用
                             </button>
                           )}
-                          <button type="button" className="op-btn" onClick={() => setResetConfirmTarget(u)}>
-                            重置密码
-                          </button>
+                          {disabledForAdminTarget ? (
+                            <button type="button" className="op-btn" disabled title={ADMIN_TARGET_HINT}>
+                              重置密码
+                            </button>
+                          ) : (
+                            <button type="button" className="op-btn" onClick={() => setResetConfirmTarget(u)}>
+                              重置密码
+                            </button>
+                          )}
                           {u.isAdmin ? (
                             isSelf ? (
                               <button type="button" className="op-btn" disabled title="不能取消当前登录账号的管理员身份">
+                                取消管理员
+                              </button>
+                            ) : disabledForAdminTarget ? (
+                              <button type="button" className="op-btn" disabled title={ADMIN_TARGET_HINT}>
                                 取消管理员
                               </button>
                             ) : (
@@ -329,8 +364,12 @@ export default function UserManagementPage() {
                                 取消管理员
                               </button>
                             )
-                          ) : (
+                          ) : viewerIsSuperAdmin ? (
                             <button type="button" className="op-btn" onClick={() => handleToggleRole(u)}>
+                              设为管理员
+                            </button>
+                          ) : (
+                            <button type="button" className="op-btn" disabled title={GRANT_ADMIN_HINT}>
                               设为管理员
                             </button>
                           )}
@@ -408,7 +447,7 @@ export default function UserManagementPage() {
       </div>
 
       <p className="footnote">
-        连续登录失败 5 次自动锁定 15 分钟，到期自动解除，本轮不提供人工解锁；停用账号会立即拒绝其后续登录请求，不影响其已建立的会话在自然过期前继续有效；不能停用或取消当前登录账号的管理员身份，避免误操作把自己锁在后台外面。
+        连续登录失败 5 次自动锁定 15 分钟，到期自动解除，本轮不提供人工解锁；停用账号会立即拒绝其后续登录请求，不影响其已建立的会话在自然过期前继续有效；不能停用或取消当前登录账号的管理员身份，避免误操作把自己锁在后台外面；除唯一超级管理员 admin 外，管理员之间不能互相停用、启用、取消角色或重置密码，授予管理员权限也只有 admin 能做。
       </p>
 
       {createOpen && (
@@ -461,14 +500,16 @@ export default function UserManagementPage() {
                     type="checkbox"
                     id="newIsAdmin"
                     checked={newIsAdmin}
-                    disabled={createSubmitting}
+                    disabled={createSubmitting || !viewerIsSuperAdmin}
                     onChange={(e) => setNewIsAdmin(e.target.checked)}
                   />
                   <div className="checkbox-text">
                     <label className="checkbox-label" htmlFor="newIsAdmin">
                       设为管理员
                     </label>
-                    <span className="checkbox-hint">管理员可以访问这个后台控制台</span>
+                    <span className="checkbox-hint">
+                      {viewerIsSuperAdmin ? "管理员可以访问这个后台控制台" : GRANT_ADMIN_HINT}
+                    </span>
                   </div>
                 </div>
                 <div className="checkbox-row">
