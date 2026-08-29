@@ -4,7 +4,7 @@ import LoginPage from "./LoginPage";
 import HomeShell from "./HomeShell";
 import AdminLayout from "./AdminLayout";
 import UserManagementPage from "./UserManagementPage";
-import DevicesComingSoon from "./DevicesComingSoon";
+import DeviceManagementPage from "./DeviceManagementPage";
 import SessionCheck from "./SessionCheck";
 import { ApiError, checkSession, type LoginResult } from "./api";
 
@@ -92,7 +92,7 @@ export default function App() {
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<Navigate to="users" replace />} />
             <Route path="users" element={<UserManagementPage />} />
-            <Route path="devices" element={<DevicesComingSoon />} />
+            <Route path="devices" element={<DeviceManagementPage />} />
           </Route>
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />

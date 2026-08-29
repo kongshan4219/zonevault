@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"zonevault/internal/auth"
+	"zonevault/internal/devices"
 )
 
 // cookieName 是这个切片之后所有切片都会用来做身份认证的会话 Cookie。
@@ -20,13 +21,14 @@ const maxBodyBytes = 4096
 
 // Server 持有 HTTP handler 需要用到的依赖。
 type Server struct {
-	Auth *auth.Service
+	Auth    *auth.Service
+	Devices *devices.Service
 }
 
 // NewMux 构建这套版本化 API 的 HTTP handler。方法+路径的路由用标准库
 // ServeMux 自带的模式匹配语法(Go 1.22+),不需要额外引入路由库。
-func NewMux(authService *auth.Service) http.Handler {
-	s := &Server{Auth: authService}
+func NewMux(authService *auth.Service, devicesService *devices.Service) http.Handler {
+	s := &Server{Auth: authService, Devices: devicesService}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("GET /api/v1/auth/session", s.handleSession)
@@ -38,6 +40,16 @@ func NewMux(authService *auth.Service) http.Handler {
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/enable", s.handleEnableUser)
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/role", s.handleSetUserRole)
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/reset-password", s.handleResetPassword)
+	// docs/slices/06-device-discovery.md §4:设备发现与登记,同样要求
+	// requireAdmin。"scan"/"probe" 是字面量路径,和 "{id}" 通配符按 Go 1.22+
+	// ServeMux 的规则共存不冲突——同一位置字面量段的优先级高于通配符段,见
+	// device_handlers_test.go 里对真实 mux 的验证。
+	mux.HandleFunc("GET /api/v1/admin/devices/scan", s.handleScanDevices)
+	mux.HandleFunc("GET /api/v1/admin/devices/probe", s.handleProbeDevice)
+	mux.HandleFunc("GET /api/v1/admin/devices", s.handleListDevices)
+	mux.HandleFunc("POST /api/v1/admin/devices", s.handleRegisterDevice)
+	mux.HandleFunc("GET /api/v1/admin/devices/{id}", s.handleGetDevice)
+	mux.HandleFunc("DELETE /api/v1/admin/devices/{id}", s.handleUnregisterDevice)
 	return mux
 }
 
