@@ -118,7 +118,8 @@ type createUserRequest struct {
 }
 
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	actingID, ok := s.requireAdmin(w, r)
+	if !ok {
 		return
 	}
 	var req createUserRequest
@@ -127,7 +128,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, auth.CodeInvalidRequest, "请求格式不正确", time.Time{})
 		return
 	}
-	user, adminErr := s.Auth.CreateUser(r.Context(), auth.CreateUserParams{
+	user, adminErr := s.Auth.CreateUser(r.Context(), actingID, auth.CreateUserParams{
 		Username:           req.Username,
 		Password:           req.Password,
 		IsAdmin:            req.IsAdmin,
@@ -198,14 +199,15 @@ type resetPasswordResponse struct {
 }
 
 func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	actingID, ok := s.requireAdmin(w, r)
+	if !ok {
 		return
 	}
 	targetID, ok := parsePathID(w, r)
 	if !ok {
 		return
 	}
-	password, adminErr := s.Auth.ResetUserPassword(r.Context(), targetID)
+	password, adminErr := s.Auth.ResetUserPassword(r.Context(), actingID, targetID)
 	if adminErr != nil {
 		status, message := mapAdminError(adminErr)
 		writeError(w, status, adminErr.Code, message, time.Time{})
@@ -224,6 +226,12 @@ func mapAdminError(e *auth.AdminError) (status int, message string) {
 		return http.StatusNotFound, "找不到指定的用户"
 	case auth.CodeCannotModifySelf:
 		return http.StatusBadRequest, "不能对当前登录账号执行此操作"
+	case auth.CodeCannotModifySuperAdmin:
+		return http.StatusBadRequest, "不能对唯一超级管理员账号执行此操作"
+	case auth.CodeCannotModifyAdmin:
+		return http.StatusBadRequest, "不能对其它管理员账号执行此操作，只有唯一超级管理员能管理管理员账号"
+	case auth.CodeCannotGrantAdmin:
+		return http.StatusBadRequest, "只有唯一超级管理员能授予管理员权限"
 	default:
 		return http.StatusInternalServerError, "服务器内部错误，请稍后重试"
 	}

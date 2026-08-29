@@ -175,7 +175,7 @@ func TestCreateUserSucceeds(t *testing.T) {
 	db, prefix := newFixture(t)
 	svc := newService(db, prefix, epoch)
 
-	user, adminErr := svc.CreateUser(testCtx(t), CreateUserParams{
+	user, adminErr := svc.CreateUser(testCtx(t), 999, CreateUserParams{
 		Username: "lucy", Password: "at-least-8-chars", IsAdmin: false, MustChangePassword: true,
 	})
 	if adminErr != nil {
@@ -198,9 +198,37 @@ func TestCreateUserRejectsDuplicateUsername(t *testing.T) {
 	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x"})
 	svc := newService(db, prefix, epoch)
 
-	_, adminErr := svc.CreateUser(testCtx(t), CreateUserParams{Username: "admin", Password: "at-least-8-chars"})
+	_, adminErr := svc.CreateUser(testCtx(t), 999, CreateUserParams{Username: "admin", Password: "at-least-8-chars"})
 	if adminErr == nil || adminErr.Code != CodeUsernameTaken {
 		t.Fatalf("CreateUser(duplicate) = %v, want %s", adminErr, CodeUsernameTaken)
+	}
+}
+
+func TestCreateUserGrantingAdminRequiresSuperAdminActor(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §4 决策 4:新建用户时勾选管理员
+	// 也是"授予",只有唯一超级管理员 admin 能做。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x", IsAdmin: true})
+	insertUser(t, db, prefix, seedUser{Username: "second-admin", Password: "x", IsAdmin: true})
+	adminID := idOf(t, db, prefix, "admin")
+	secondAdminID := idOf(t, db, prefix, "second-admin")
+	svc := newService(db, prefix, epoch)
+
+	_, adminErr := svc.CreateUser(testCtx(t), secondAdminID, CreateUserParams{
+		Username: "new-admin", Password: "at-least-8-chars", IsAdmin: true,
+	})
+	if adminErr == nil || adminErr.Code != CodeCannotGrantAdmin {
+		t.Fatalf("CreateUser(non-super-admin grants) = %v, want %s", adminErr, CodeCannotGrantAdmin)
+	}
+
+	user, adminErr := svc.CreateUser(testCtx(t), adminID, CreateUserParams{
+		Username: "new-admin", Password: "at-least-8-chars", IsAdmin: true,
+	})
+	if adminErr != nil {
+		t.Fatalf("CreateUser(super admin grants): %v", adminErr)
+	}
+	if !user.IsAdmin {
+		t.Error("isAdmin = false, want true")
 	}
 }
 
@@ -213,7 +241,7 @@ func TestCreateUserRejectsEmptyUsernameOrShortPassword(t *testing.T) {
 		{Username: "shortpw", Password: "short"},
 	}
 	for _, tc := range cases {
-		_, adminErr := svc.CreateUser(testCtx(t), tc)
+		_, adminErr := svc.CreateUser(testCtx(t), 999, tc)
 		if adminErr == nil || adminErr.Code != CodeInvalidRequest {
 			t.Errorf("CreateUser(%+v) = %v, want %s", tc, adminErr, CodeInvalidRequest)
 		}
@@ -269,13 +297,79 @@ func TestSetUserEnabledUnknownIDIsNotFound(t *testing.T) {
 	}
 }
 
-func TestSetUserRoleGrantsAndRevokes(t *testing.T) {
+func TestSetUserEnabledCannotDisableSuperAdminByOtherAdmin(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §4:其它管理员不能停用唯一
+	// 超级管理员 admin。
 	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x", IsAdmin: true})
+	insertUser(t, db, prefix, seedUser{Username: "second-admin", Password: "x", IsAdmin: true})
+	adminID := idOf(t, db, prefix, "admin")
+	secondAdminID := idOf(t, db, prefix, "second-admin")
+	svc := newService(db, prefix, epoch)
+
+	adminErr := svc.SetUserEnabled(testCtx(t), secondAdminID, adminID, false)
+	if adminErr == nil || adminErr.Code != CodeCannotModifySuperAdmin {
+		t.Fatalf("SetUserEnabled(other admin disables admin) = %v, want %s", adminErr, CodeCannotModifySuperAdmin)
+	}
+	_, state, _, _ := readUserFields(t, db, prefix, "admin")
+	if state != StateActive {
+		t.Errorf("state = %s, want unchanged %s", state, StateActive)
+	}
+}
+
+func TestSetUserEnabledAdminsCannotOperateEachOther(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §1"决策 2 的修订":管理员之间
+	// (都不是 admin)互相不能停用/启用对方;admin 本人保留对普通管理员的管辖权
+	// (决策 3)。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x", IsAdmin: true})
+	insertUser(t, db, prefix, seedUser{Username: "first-admin", Password: "x", IsAdmin: true})
+	insertUser(t, db, prefix, seedUser{Username: "second-admin", Password: "x", IsAdmin: true})
+	adminID := idOf(t, db, prefix, "admin")
+	firstAdminID := idOf(t, db, prefix, "first-admin")
+	secondAdminID := idOf(t, db, prefix, "second-admin")
+	svc := newService(db, prefix, epoch)
+
+	if adminErr := svc.SetUserEnabled(testCtx(t), secondAdminID, firstAdminID, false); adminErr == nil || adminErr.Code != CodeCannotModifyAdmin {
+		t.Fatalf("SetUserEnabled(peer admin disables peer admin) = %v, want %s", adminErr, CodeCannotModifyAdmin)
+	}
+
+	// admin 本人可以停用普通管理员(决策 3)。
+	if adminErr := svc.SetUserEnabled(testCtx(t), adminID, firstAdminID, false); adminErr != nil {
+		t.Fatalf("SetUserEnabled(admin disables peer admin): %v", adminErr)
+	}
+	_, state, _, _ := readUserFields(t, db, prefix, "first-admin")
+	if state != StateDisabled {
+		t.Fatalf("state = %s, want %s", state, StateDisabled)
+	}
+
+	// 另一个不相干的管理员不能把 admin 刚停用的账号重新启用(决策 2 的修订)。
+	if adminErr := svc.SetUserEnabled(testCtx(t), secondAdminID, firstAdminID, true); adminErr == nil || adminErr.Code != CodeCannotModifyAdmin {
+		t.Fatalf("SetUserEnabled(peer admin re-enables) = %v, want %s", adminErr, CodeCannotModifyAdmin)
+	}
+	_, state, _, _ = readUserFields(t, db, prefix, "first-admin")
+	if state != StateDisabled {
+		t.Errorf("state = %s, want unchanged %s", state, StateDisabled)
+	}
+
+	// admin 本人可以重新启用。
+	if adminErr := svc.SetUserEnabled(testCtx(t), adminID, firstAdminID, true); adminErr != nil {
+		t.Fatalf("SetUserEnabled(admin re-enables peer admin): %v", adminErr)
+	}
+}
+
+func TestSetUserRoleGrantsAndRevokes(t *testing.T) {
+	// 授予需要发起者是唯一超级管理员 admin(§4 决策 4),所以这里用 admin 的 id
+	// 做发起者,而不是像其它不涉及授予/管理员目标的用例那样用一个不存在的占位
+	// id——999 在这里会在授予这一步被 requireSuperAdminActor 拒绝。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x", IsAdmin: true})
 	insertUser(t, db, prefix, seedUser{Username: "target", Password: "x"})
+	adminID := idOf(t, db, prefix, "admin")
 	targetID := idOf(t, db, prefix, "target")
 	svc := newService(db, prefix, epoch)
 
-	if adminErr := svc.SetUserRole(testCtx(t), 999, targetID, true); adminErr != nil {
+	if adminErr := svc.SetUserRole(testCtx(t), adminID, targetID, true); adminErr != nil {
 		t.Fatalf("SetUserRole(grant): %v", adminErr)
 	}
 	isAdmin, _, _, _ := readUserFields(t, db, prefix, "target")
@@ -283,7 +377,7 @@ func TestSetUserRoleGrantsAndRevokes(t *testing.T) {
 		t.Fatal("isAdmin = false after granting, want true")
 	}
 
-	if adminErr := svc.SetUserRole(testCtx(t), 999, targetID, false); adminErr != nil {
+	if adminErr := svc.SetUserRole(testCtx(t), adminID, targetID, false); adminErr != nil {
 		t.Fatalf("SetUserRole(revoke): %v", adminErr)
 	}
 	isAdmin, _, _, _ = readUserFields(t, db, prefix, "target")
@@ -322,13 +416,89 @@ func TestSetUserRoleGrantingSelfAdminIsAllowed(t *testing.T) {
 	}
 }
 
+func TestSetUserRoleCannotRevokeSuperAdminByOtherAdmin(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §4:其它管理员不能取消唯一
+	// 超级管理员 admin 的管理员身份,即便请求体是幂等的 isAdmin=true 也一并挡住。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x", IsAdmin: true})
+	insertUser(t, db, prefix, seedUser{Username: "second-admin", Password: "x", IsAdmin: true})
+	adminID := idOf(t, db, prefix, "admin")
+	secondAdminID := idOf(t, db, prefix, "second-admin")
+	svc := newService(db, prefix, epoch)
+
+	for _, isAdmin := range []bool{false, true} {
+		adminErr := svc.SetUserRole(testCtx(t), secondAdminID, adminID, isAdmin)
+		if adminErr == nil || adminErr.Code != CodeCannotModifySuperAdmin {
+			t.Fatalf("SetUserRole(other admin sets admin isAdmin=%v) = %v, want %s", isAdmin, adminErr, CodeCannotModifySuperAdmin)
+		}
+	}
+	isAdmin, _, _, _ := readUserFields(t, db, prefix, "admin")
+	if !isAdmin {
+		t.Error("isAdmin = false, want unchanged true")
+	}
+}
+
+func TestSetUserRoleAdminsCannotRevokeEachOther(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §1"决策 2 的修订":管理员之间
+	// 不能互相取消管理员身份;admin 本人保留这个权限(决策 3)。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x", IsAdmin: true})
+	insertUser(t, db, prefix, seedUser{Username: "first-admin", Password: "x", IsAdmin: true})
+	insertUser(t, db, prefix, seedUser{Username: "second-admin", Password: "x", IsAdmin: true})
+	adminID := idOf(t, db, prefix, "admin")
+	firstAdminID := idOf(t, db, prefix, "first-admin")
+	secondAdminID := idOf(t, db, prefix, "second-admin")
+	svc := newService(db, prefix, epoch)
+
+	if adminErr := svc.SetUserRole(testCtx(t), secondAdminID, firstAdminID, false); adminErr == nil || adminErr.Code != CodeCannotModifyAdmin {
+		t.Fatalf("SetUserRole(peer admin revokes peer admin) = %v, want %s", adminErr, CodeCannotModifyAdmin)
+	}
+
+	if adminErr := svc.SetUserRole(testCtx(t), adminID, firstAdminID, false); adminErr != nil {
+		t.Fatalf("SetUserRole(admin revokes peer admin): %v", adminErr)
+	}
+	isAdmin, _, _, _ := readUserFields(t, db, prefix, "first-admin")
+	if isAdmin {
+		t.Error("isAdmin = true, want false after admin revokes it")
+	}
+}
+
+func TestSetUserRoleGrantingRequiresSuperAdminActor(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §4 决策 4:把一个当前不是管理员
+	// 的账号设为管理员,只有唯一超级管理员 admin 能做。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x", IsAdmin: true})
+	insertUser(t, db, prefix, seedUser{Username: "second-admin", Password: "x", IsAdmin: true})
+	insertUser(t, db, prefix, seedUser{Username: "member", Password: "x"})
+	adminID := idOf(t, db, prefix, "admin")
+	secondAdminID := idOf(t, db, prefix, "second-admin")
+	memberID := idOf(t, db, prefix, "member")
+	svc := newService(db, prefix, epoch)
+
+	if adminErr := svc.SetUserRole(testCtx(t), secondAdminID, memberID, true); adminErr == nil || adminErr.Code != CodeCannotGrantAdmin {
+		t.Fatalf("SetUserRole(non-super-admin grants) = %v, want %s", adminErr, CodeCannotGrantAdmin)
+	}
+	isAdmin, _, _, _ := readUserFields(t, db, prefix, "member")
+	if isAdmin {
+		t.Error("isAdmin = true, want unchanged false")
+	}
+
+	if adminErr := svc.SetUserRole(testCtx(t), adminID, memberID, true); adminErr != nil {
+		t.Fatalf("SetUserRole(super admin grants): %v", adminErr)
+	}
+	isAdmin, _, _, _ = readUserFields(t, db, prefix, "member")
+	if !isAdmin {
+		t.Error("isAdmin = false, want true after admin grants it")
+	}
+}
+
 func TestResetUserPasswordGeneratesAWorkingPasswordAndForcesChange(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, seedUser{Username: "target", Password: "old-password"})
 	targetID := idOf(t, db, prefix, "target")
 	svc := newService(db, prefix, epoch)
 
-	password, adminErr := svc.ResetUserPassword(testCtx(t), targetID)
+	password, adminErr := svc.ResetUserPassword(testCtx(t), 999, targetID)
 	if adminErr != nil {
 		t.Fatalf("ResetUserPassword: %v", adminErr)
 	}
@@ -352,9 +522,76 @@ func TestResetUserPasswordUnknownIDIsNotFound(t *testing.T) {
 	db, prefix := newFixture(t)
 	svc := newService(db, prefix, epoch)
 
-	_, adminErr := svc.ResetUserPassword(testCtx(t), 999999)
+	_, adminErr := svc.ResetUserPassword(testCtx(t), 999, 999999)
 	if adminErr == nil || adminErr.Code != CodeUserNotFound {
 		t.Fatalf("ResetUserPassword(unknown id) = %v, want %s", adminErr, CodeUserNotFound)
+	}
+}
+
+func TestResetUserPasswordCannotTargetSuperAdminByOtherAdmin(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §4:其它管理员不能给唯一超级
+	// 管理员 admin 重置密码。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "original", IsAdmin: true})
+	insertUser(t, db, prefix, seedUser{Username: "second-admin", Password: "x", IsAdmin: true})
+	adminID := idOf(t, db, prefix, "admin")
+	secondAdminID := idOf(t, db, prefix, "second-admin")
+	svc := newService(db, prefix, epoch)
+	_, _, _, originalHash := readUserFields(t, db, prefix, "admin")
+
+	_, adminErr := svc.ResetUserPassword(testCtx(t), secondAdminID, adminID)
+	if adminErr == nil || adminErr.Code != CodeCannotModifySuperAdmin {
+		t.Fatalf("ResetUserPassword(other admin resets admin) = %v, want %s", adminErr, CodeCannotModifySuperAdmin)
+	}
+	_, _, mustChange, hash := readUserFields(t, db, prefix, "admin")
+	if hash != originalHash {
+		t.Error("password_hash changed, want unchanged")
+	}
+	if mustChange {
+		t.Error("must_change_password = true, want unchanged false")
+	}
+}
+
+func TestResetUserPasswordSuperAdminCanResetOwnPassword(t *testing.T) {
+	// admin 给自己重置密码不受本切片影响,切片 04 起就允许(§4.7 只挡停用/角色,
+	// 重置密码从来没有自锁风险)。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "original", IsAdmin: true})
+	adminID := idOf(t, db, prefix, "admin")
+	svc := newService(db, prefix, epoch)
+
+	password, adminErr := svc.ResetUserPassword(testCtx(t), adminID, adminID)
+	if adminErr != nil {
+		t.Fatalf("ResetUserPassword(admin resets own password): %v", adminErr)
+	}
+	if password == "" {
+		t.Fatal("returned password is empty")
+	}
+}
+
+func TestResetUserPasswordAdminsCannotResetEachOther(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §1"决策 2 的修订":管理员之间
+	// 不能互相重置密码;admin 本人保留这个权限(决策 3)。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x", IsAdmin: true})
+	insertUser(t, db, prefix, seedUser{Username: "first-admin", Password: "original", IsAdmin: true})
+	insertUser(t, db, prefix, seedUser{Username: "second-admin", Password: "x", IsAdmin: true})
+	adminID := idOf(t, db, prefix, "admin")
+	firstAdminID := idOf(t, db, prefix, "first-admin")
+	secondAdminID := idOf(t, db, prefix, "second-admin")
+	svc := newService(db, prefix, epoch)
+	_, _, _, originalHash := readUserFields(t, db, prefix, "first-admin")
+
+	if _, adminErr := svc.ResetUserPassword(testCtx(t), secondAdminID, firstAdminID); adminErr == nil || adminErr.Code != CodeCannotModifyAdmin {
+		t.Fatalf("ResetUserPassword(peer admin resets peer admin) = %v, want %s", adminErr, CodeCannotModifyAdmin)
+	}
+	_, _, _, hash := readUserFields(t, db, prefix, "first-admin")
+	if hash != originalHash {
+		t.Error("password_hash changed, want unchanged")
+	}
+
+	if _, adminErr := svc.ResetUserPassword(testCtx(t), adminID, firstAdminID); adminErr != nil {
+		t.Fatalf("ResetUserPassword(admin resets peer admin): %v", adminErr)
 	}
 }
 
