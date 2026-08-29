@@ -128,16 +128,23 @@
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 400 | `INVALID_REQUEST` | 用户名去空白后为空,或密码短于 8 位,或请求体不是合法 JSON |
+| 400 | `CANNOT_GRANT_ADMIN` | `isAdmin=true`,且发起者不是唯一超级管理员 `admin`(切片 [05-super-admin-protection](slices/05-super-admin-protection.md);授予管理员权限只有 `admin` 能做) |
 | 409 | `USERNAME_TAKEN` | 用户名已存在 |
 | 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
 
 ### 5.3 `POST /api/v1/admin/users/{id}/disable`、`POST /api/v1/admin/users/{id}/enable`
 
-无请求体。成功 `200 {}`。
+无请求体。成功 `200 {}`。`{id}` 不等于当前会话所属用户时,`disable`/`enable` 都要走下面
+`CANNOT_MODIFY_SUPER_ADMIN`/`CANNOT_MODIFY_ADMIN` 的管理员权限保护(切片
+[05-super-admin-protection](slices/05-super-admin-protection.md);`enable` 也纳入,是因为
+唯一超级管理员 `admin` 可以停用其它管理员,如果 `enable` 不受限,一个不相干的管理员就能把
+`admin` 刚停用的账号重新启用)。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 400 | `CANNOT_MODIFY_SELF` | 仅 `disable`:`{id}` 等于当前会话所属用户(防自锁,见切片文档 §4.7) |
+| 400 | `CANNOT_MODIFY_SUPER_ADMIN` | 目标用户是唯一超级管理员 `admin`,且发起者不是 `admin` 本人 |
+| 400 | `CANNOT_MODIFY_ADMIN` | 目标用户 `isAdmin=true` 但不是 `admin`,且发起者既不是目标本人、也不是 `admin` 本人——管理员之间不能互相操作,只有 `admin` 能管其它管理员 |
 | 404 | `USER_NOT_FOUND` | `{id}` 不存在 |
 | 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
 
@@ -148,6 +155,9 @@
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 400 | `CANNOT_MODIFY_SELF` | `isAdmin=false` 且 `{id}` 等于当前会话所属用户 |
+| 400 | `CANNOT_MODIFY_SUPER_ADMIN` | 目标用户是唯一超级管理员 `admin`,且发起者不是 `admin` 本人;不论请求体 `isAdmin` 是什么值 |
+| 400 | `CANNOT_MODIFY_ADMIN` | 目标用户 `isAdmin=true` 但不是 `admin`,且发起者既不是目标本人、也不是 `admin` 本人;不论请求体 `isAdmin` 是什么值 |
+| 400 | `CANNOT_GRANT_ADMIN` | 请求体 `isAdmin=true` 且目标当前 `isAdmin=false`(真正的"授予"),且发起者不是 `admin` 本人 |
 | 404 | `USER_NOT_FOUND` | `{id}` 不存在 |
 | 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
 
@@ -159,5 +169,13 @@
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
+| 400 | `CANNOT_MODIFY_SUPER_ADMIN` | 目标用户是唯一超级管理员 `admin`,且发起者不是 `admin` 本人;`admin` 给自己重置密码不受影响 |
+| 400 | `CANNOT_MODIFY_ADMIN` | 目标用户 `isAdmin=true` 但不是 `admin`,且发起者既不是目标本人、也不是 `admin` 本人 |
 | 404 | `USER_NOT_FOUND` | `{id}` 不存在 |
 | 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
+
+`CANNOT_MODIFY_SUPER_ADMIN`/`CANNOT_MODIFY_ADMIN`/`CANNOT_GRANT_ADMIN` 三个错误码是切片
+[05-super-admin-protection](slices/05-super-admin-protection.md)新增的"管理员权限保护":
+唯一超级管理员 `admin` 不能被除自己之外的任何人操作;管理员之间(都不是 `admin`)不能互相
+停用、启用、取消角色或重置密码;授予管理员权限(新建时勾选,或把已有账号设为管理员)只有
+`admin` 能做。`admin` 本人不受这三条限制,保留对其它所有账号(含其它管理员)的管辖权。
