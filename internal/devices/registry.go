@@ -1,0 +1,223 @@
+package devices
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"zonevault/internal/storage"
+)
+
+// RegisteredDevice 是已登记设备的一行,对应 3.2 节写入的身份字段加上实时
+// 计算出的 Status(3.3 节)。DevicePath 展示的是重新探测出的当前路径——3.2
+// 节"设备找不到时用作兜底展示"这句话反过来读就是:找得到时不是兜底,展示
+// 实时值;只有 Status == missing 时(storage.CheckDeviceStatus 已经处理了
+// 这个分支)才落回登记时存进数据库的值。数据库列 device_path 本身仍然只在
+// missing 时才会被用到,平时存在的意义只是"设备失联时还能显示点什么"。
+type RegisteredDevice struct {
+	ID               uint64
+	DeviceID         string
+	DevicePath       string
+	Serial           *string
+	Model            *string
+	Vendor           *string
+	CapacityBytes    uint64
+	ZoneSizeBytes    uint64
+	NrZones          uint32
+	MaxOpenZones     uint32
+	LogicalBlockSize uint32
+	RegisteredAt     time.Time
+	Status           storage.Status
+}
+
+const deviceColumns = "id, device_id, device_path, serial, model, vendor," +
+	" capacity_bytes, zone_size_bytes, nr_zones, max_open_zones, logical_block_size, registered_at"
+
+func scanDeviceRow(scan func(dest ...any) error) (RegisteredDevice, error) {
+	var (
+		d                                       RegisteredDevice
+		serial, model, vendor                   sql.NullString
+		capacity, zoneSize                      uint64
+		nrZones, maxOpenZones, logicalBlockSize uint32
+	)
+	if err := scan(&d.ID, &d.DeviceID, &d.DevicePath, &serial, &model, &vendor,
+		&capacity, &zoneSize, &nrZones, &maxOpenZones, &logicalBlockSize, &d.RegisteredAt); err != nil {
+		return RegisteredDevice{}, err
+	}
+	d.Serial = nullStringPtr(serial)
+	d.Model = nullStringPtr(model)
+	d.Vendor = nullStringPtr(vendor)
+	d.CapacityBytes = capacity
+	d.ZoneSizeBytes = zoneSize
+	d.NrZones = nrZones
+	d.MaxOpenZones = maxOpenZones
+	d.LogicalBlockSize = logicalBlockSize
+	return d, nil
+}
+
+// ListDevices 实现 §4 GET .../devices:登记列表,每一行的 Status 都是本次
+// 请求实时判定的结果(3.3 节六值),不来自数据库。
+func (s *Service) ListDevices(ctx context.Context) ([]RegisteredDevice, *Error) {
+	cfg, err := s.resolve()
+	if err != nil {
+		return nil, &Error{Code: CodeInternal, Err: err}
+	}
+	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
+		"SELECT %s FROM `%s` ORDER BY registered_at ASC, id ASC", deviceColumns, cfg.devicesTable))
+	if err != nil {
+		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("list devices: %w", err)}
+	}
+	defer rows.Close()
+
+	items := []RegisteredDevice{}
+	for rows.Next() {
+		d, err := scanDeviceRow(rows.Scan)
+		if err != nil {
+			return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("scan device row: %w", err)}
+		}
+		result := cfg.storage.CheckDeviceStatus(d.DeviceID, d.DevicePath)
+		d.Status = result.Status
+		d.DevicePath = result.DevicePath
+		items = append(items, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("iterate device rows: %w", err)}
+	}
+	return items, nil
+}
+
+// DeviceDetail 是 GetDevice(GET .../devices/{id})的结果,在 RegisteredDevice
+// 基础上追加实时探测得到的挂载点和四项校验清单(§4/3.3 节)。
+type DeviceDetail struct {
+	RegisteredDevice
+	MountPoint *string
+	Checks     storage.Checks
+}
+
+func (cfg *resolved) lookupDevice(ctx context.Context, id uint64) (RegisteredDevice, *Error) {
+	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT %s FROM `%s` WHERE id = ?", deviceColumns, cfg.devicesTable), id)
+	d, err := scanDeviceRow(row.Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RegisteredDevice{}, &Error{Code: CodeDeviceNotFound}
+	}
+	if err != nil {
+		return RegisteredDevice{}, &Error{Code: CodeInternal, Err: fmt.Errorf("lookup device %d: %w", id, err)}
+	}
+	return d, nil
+}
+
+// GetDevice 实现 §4 GET .../devices/{id}。
+func (s *Service) GetDevice(ctx context.Context, id uint64) (*DeviceDetail, *Error) {
+	cfg, err := s.resolve()
+	if err != nil {
+		return nil, &Error{Code: CodeInternal, Err: err}
+	}
+	d, aerr := cfg.lookupDevice(ctx, id)
+	if aerr != nil {
+		return nil, aerr
+	}
+	result := cfg.storage.CheckDeviceStatus(d.DeviceID, d.DevicePath)
+	d.Status = result.Status
+	d.DevicePath = result.DevicePath
+	return &DeviceDetail{RegisteredDevice: d, MountPoint: result.MountPoint, Checks: result.Checks}, nil
+}
+
+// RegisterParams 是 RegisterDevice 的请求参数(§4 POST .../devices)。
+type RegisterParams struct {
+	DevicePath string
+	DeviceID   string
+}
+
+// RegisterDevice 实现 §4 POST .../devices 和 3.6 节的登记流程:按
+// devicePath 重新探测 → 校验 host-managed → 校验能取到 deviceId → 核对
+// 这次探测到的 deviceId 是否等于请求携带的值(防止扫描/探测之后设备被换过)
+// → 按 deviceId 查重(交给数据库唯一键做最终裁决)→ 写入。
+func (s *Service) RegisterDevice(ctx context.Context, p RegisterParams) (*RegisteredDevice, *Error) {
+	devicePath := strings.TrimSpace(p.DevicePath)
+	requestedDeviceID := strings.TrimSpace(p.DeviceID)
+	if devicePath == "" || requestedDeviceID == "" {
+		return nil, &Error{Code: CodeInvalidRequest}
+	}
+
+	cfg, err := s.resolve()
+	if err != nil {
+		return nil, &Error{Code: CodeInternal, Err: err}
+	}
+
+	probe, serr := cfg.storage.Probe(devicePath)
+	if serr != nil {
+		if errors.Is(serr, storage.ErrDeviceNotFound) {
+			return nil, &Error{Code: CodeDeviceNotFound}
+		}
+		return nil, &Error{Code: CodeInternal, Err: serr}
+	}
+	if probe.Type != storage.TypeHMSMR {
+		return nil, &Error{Code: CodeNotHostManaged}
+	}
+	if probe.DeviceID == "" {
+		return nil, &Error{Code: CodeDeviceIDUnavailable}
+	}
+	if probe.DeviceID != requestedDeviceID {
+		return nil, &Error{Code: CodeDeviceIdentityMismatch}
+	}
+
+	now := cfg.now()
+	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
+		"INSERT INTO `%s` (device_id, device_path, serial, model, vendor,"+
+			" capacity_bytes, zone_size_bytes, nr_zones, max_open_zones, logical_block_size, registered_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", cfg.devicesTable),
+		probe.DeviceID, devicePath, nullString(probe.Serial), nullString(probe.Model), nullString(probe.Vendor),
+		probe.CapacityBytes, probe.ZoneSizeBytes, probe.NrZones, probe.MaxOpenZones, probe.LogicalBlockSize, now)
+	if err != nil {
+		if isDuplicateKeyErr(err) {
+			return nil, &Error{Code: CodeDeviceAlreadyRegistered}
+		}
+		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("insert device: %w", err)}
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("last insert id: %w", err)}
+	}
+
+	status := cfg.storage.CheckDeviceStatus(probe.DeviceID, devicePath).Status
+	return &RegisteredDevice{
+		ID:               uint64(id),
+		DeviceID:         probe.DeviceID,
+		DevicePath:       devicePath,
+		Serial:           nonEmptyPtr(probe.Serial),
+		Model:            nonEmptyPtr(probe.Model),
+		Vendor:           nonEmptyPtr(probe.Vendor),
+		CapacityBytes:    probe.CapacityBytes,
+		ZoneSizeBytes:    probe.ZoneSizeBytes,
+		NrZones:          probe.NrZones,
+		MaxOpenZones:     probe.MaxOpenZones,
+		LogicalBlockSize: probe.LogicalBlockSize,
+		RegisteredAt:     now,
+		Status:           status,
+	}, nil
+}
+
+func nonEmptyPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// UnregisterDevice 实现 §4 DELETE .../devices/{id} 和 3.7 节:物理删除,
+// 不做软删除。
+func (s *Service) UnregisterDevice(ctx context.Context, id uint64) *Error {
+	cfg, err := s.resolve()
+	if err != nil {
+		return &Error{Code: CodeInternal, Err: err}
+	}
+	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.devicesTable), id)
+	if err != nil {
+		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete device: %w", err)}
+	}
+	return checkRowsAffected(res)
+}

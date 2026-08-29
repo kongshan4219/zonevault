@@ -1291,6 +1291,14 @@ form {
   color: var(--danger);
 }
 
+.alert.success {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.alert.success .dot {
+  background: var(--success);
+}
+
 .row-ops {
   display: flex;
   align-items: center;
@@ -1416,48 +1424,6 @@ form {
   margin: 14px 2px 0;
   color: var(--text-muted);
   font-size: 12px;
-  line-height: 1.6;
-}
-
-.coming-soon {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  min-height: 360px;
-  padding: 48px 24px;
-  border: 2px dashed var(--border-strong);
-  border-radius: 20px;
-  text-align: center;
-}
-
-.coming-soon-badge {
-  display: grid;
-  place-items: center;
-  width: 80px;
-  height: 80px;
-  border-radius: 50%;
-  background: var(--accent-soft);
-}
-
-.coming-soon-badge svg {
-  width: 38px;
-  height: 38px;
-  color: var(--accent);
-}
-
-.coming-soon h3 {
-  margin: 0;
-  font-size: 15.5px;
-  font-weight: 600;
-}
-
-.coming-soon p {
-  margin: 0;
-  max-width: 340px;
-  color: var(--text-secondary);
-  font-size: 13px;
   line-height: 1.6;
 }
 
@@ -1629,6 +1595,173 @@ form {
   user-select: all;
 }
 
+/* 设备与 Zone 控制台(docs/slices/06-device-discovery.md),对应
+   designs/zonevault/pages/device-console.html 确认过的布局:外壳和绝大部分
+   组件类直接复用上面已有的用户管理页/后台外壳定义,这里只新增本页特有的
+   三类组件——设备身份两行展示、详情页信息网格、实时校验清单——以及扫描
+   弹窗的主从切换和加宽弹窗。 */
+.id-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.id-primary {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.id-secondary {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.desc-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px 20px;
+}
+
+.desc-item dt {
+  margin: 0 0 4px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.desc-item dd {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.desc-item dd.mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 11px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.check-item:last-child {
+  border-bottom: 0;
+}
+
+.check-icon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 50%;
+}
+
+.check-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.check-icon.ok {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.check-icon.fail {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.check-icon.na {
+  background: var(--bg-well);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.check-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.check-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.check-detail {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.check-detail.mono {
+  font-family: var(--font-mono);
+}
+
+.dialog-panel.dialog-wide {
+  max-width: 720px;
+}
+
+.scan-detail-back {
+  margin-bottom: 12px;
+}
+
+.scan-detail-grid {
+  display: grid;
+  grid-template-columns: 128px 1fr;
+  row-gap: 10px;
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+
+.scan-detail-grid dt {
+  color: var(--text-muted);
+}
+
+.scan-detail-grid dd {
+  margin: 0;
+  color: var(--text);
+}
+
+.scan-detail-grid dd.mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.scan-detail-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.type-hm-smr {
+  color: var(--success);
+  font-weight: 600;
+}
+
+.type-other {
+  color: var(--text-muted);
+}
+
+.target-path {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--text);
+}
+
 @media (max-width: 760px) {
   .admin-shell {
     flex-direction: column;
@@ -1662,5 +1795,9 @@ form {
 
   .filter-ops {
     margin-left: 0;
+  }
+
+  .desc-grid {
+    grid-template-columns: 1fr 1fr;
   }
 }

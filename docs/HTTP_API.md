@@ -179,3 +179,131 @@
 唯一超级管理员 `admin` 不能被除自己之外的任何人操作;管理员之间(都不是 `admin`)不能互相
 停用、启用、取消角色或重置密码;授予管理员权限(新建时勾选,或把已有账号设为管理员)只有
 `admin` 能做。`admin` 本人不受这三条限制,保留对其它所有账号(含其它管理员)的管辖权。
+
+## 6. 设备发现与登记接口(`/api/v1/admin/devices/*`)
+
+切片 [06-device-discovery](slices/06-device-discovery.md)。前缀 `/api/v1/admin/devices`,
+和 §5 一样在 §1 的会话校验之外,额外要求 `users.is_admin = TRUE`。设备资源用 `id`
+(`BIGINT`)定位。
+
+每个接口都可能返回下面两种鉴权失败,以下各节不再重复列出:
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 401 | `NOT_AUTHENTICATED` | 未带 `zv_session` Cookie,或会话不存在/已过期(判断逻辑同 §3) |
+| 403 | `FORBIDDEN` | 会话有效但 `users.is_admin = FALSE` |
+
+### 6.1 `GET /api/v1/admin/devices/scan`
+
+宽松扫描本机全部非分区整盘,不落库,无查询参数。永远返回 `200`,无其它失败响应:
+
+```json
+{
+  "items": [
+    { "devicePath": "/dev/sda", "type": "hm-smr", "model": "HSH721414ALN6M0",
+      "capacityBytes": 14000519643136, "registered": true }
+  ]
+}
+```
+
+`type` 为 `hm-smr`/`nvme`/`sata`/`other`/`unknown` 之一。
+
+### 6.2 `GET /api/v1/admin/devices/probe`
+
+严格探测单个路径,查询参数 `devicePath`(必填),不落库:
+
+```json
+{
+  "devicePath": "/dev/sde", "type": "hm-smr", "deviceId": "naa.5000cca274c1e7e2",
+  "serial": "VFG45YYD", "model": "HSH721414ALN6M0", "vendor": "ATA",
+  "capacityBytes": 14000000000000, "zoneSizeBytes": 268435456,
+  "nrZones": 52156, "maxOpenZones": 128, "logicalBlockSize": 4096,
+  "mountPoint": null, "registered": false
+}
+```
+
+`type != "hm-smr"`,或 `deviceId`/`serial` 均取不到,不算错误,照常返回探测到的字段(此时
+`hm-smr` 相关字段可能为 `0`/空字符串)。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `devicePath` 为空 |
+| 404 | `DEVICE_NOT_FOUND` | `devicePath` 找不到对应设备 |
+| 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
+
+### 6.3 `GET /api/v1/admin/devices`
+
+已登记列表,无查询参数(物理设备数量受硬件约束,不做筛选/分页)。每一行的 `status` 和
+`devicePath` 都是本次请求实时判定的结果,不是数据库里存的原样值:
+
+```json
+{
+  "items": [
+    { "id": 1, "deviceId": "naa.5000cca274c1e7e1", "devicePath": "/dev/sda",
+      "serial": "VFG45YYC", "model": "HSH721414ALN6M0", "vendor": "ATA",
+      "capacityBytes": 14000519643136, "zoneSizeBytes": 268435456,
+      "nrZones": 52156, "maxOpenZones": 128, "logicalBlockSize": 4096,
+      "registeredAt": "2026-08-29T10:11:02.929Z", "status": "ok" }
+  ]
+}
+```
+
+`status` 是六值之一:`ok`/`unmounted`/`not-zonefs`/`bad-layout`/`not-writable`/
+`missing`。`status = "missing"` 时 `devicePath` 回退展示登记时的路径,其它状态下展示
+实时解析出的当前路径。失败响应仅 `500 INTERNAL_ERROR`。
+
+### 6.4 `POST /api/v1/admin/devices`(登记)
+
+请求:`{ "devicePath": "/dev/sde", "deviceId": "naa.5000cca274c1e7e2" }`——`deviceId`
+取自 `GET .../devices/probe` 的响应,原样带回。服务端按 `devicePath` 重新探测,核对探测
+到的 `deviceId` 是否等于请求携带的值(防止扫描/探测和点击登记之间设备被换过),按
+`deviceId` 查重后写入。
+
+成功响应:`201`,响应体形状同 §6.3 的 `items[]` 元素。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `devicePath` 或 `deviceId` 为空,或请求体不是合法 JSON |
+| 404 | `DEVICE_NOT_FOUND` | 重新探测时 `devicePath` 找不到对应设备 |
+| 400 | `NOT_HOST_MANAGED` | 重新探测得到 `queue/zoned != host-managed` |
+| 400 | `DEVICE_ID_UNAVAILABLE` | 重新探测的 `deviceId` 和 `serial` 均取不到 |
+| 409 | `DEVICE_IDENTITY_MISMATCH` | 重新探测得到的 `deviceId` 与请求携带的不一致 |
+| 409 | `DEVICE_ALREADY_REGISTERED` | 该 `deviceId` 已登记过 |
+| 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
+
+### 6.5 `GET /api/v1/admin/devices/{id}`
+
+详情,在 §6.3 行形状基础上追加 `mountPoint` 和 `checks`(挂载状态/文件系统/zonefs 布局/
+写入权限四项,每项 `{ "ok": true|false|null, "detail": "..." }`;`ok = null` 表示上一项
+未通过、这一项不适用):
+
+```json
+{
+  "id": 1, "deviceId": "naa.5000cca274c1e7e1", "devicePath": "/dev/sda",
+  "serial": "VFG45YYC", "model": "HSH721414ALN6M0", "vendor": "ATA",
+  "capacityBytes": 14000519643136, "zoneSizeBytes": 268435456,
+  "nrZones": 52156, "maxOpenZones": 128, "logicalBlockSize": 4096,
+  "registeredAt": "2026-08-29T10:11:02.929Z", "status": "ok",
+  "mountPoint": "/mnt/smr/sda",
+  "checks": {
+    "mounted":  { "ok": true, "detail": "已挂载于 /mnt/smr/sda" },
+    "zonefs":   { "ok": true, "detail": "文件系统为 zonefs" },
+    "layout":   { "ok": true, "detail": "seq/ 目录正常，cnv/ 目录正常" },
+    "writable": { "ok": true, "detail": "seq/ 下至少一个 zone 文件对当前服务身份可写" }
+  }
+}
+```
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 404 | `DEVICE_NOT_FOUND` | `{id}` 不存在 |
+| 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
+
+### 6.6 `DELETE /api/v1/admin/devices/{id}`(取消登记)
+
+无请求体。成功 `200 {}`。物理删除该行,不做软删除。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 404 | `DEVICE_NOT_FOUND` | `{id}` 不存在 |
+| 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |

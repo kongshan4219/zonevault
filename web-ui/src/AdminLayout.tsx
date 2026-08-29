@@ -100,7 +100,6 @@ export default function AdminLayout() {
                 <path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"></path>
               </svg>
               设备与 Zone
-              <span className="badge">即将开放</span>
             </NavLink>
           </div>
         </nav>

@@ -22,6 +22,7 @@ import (
 
 	"zonevault/internal/auth"
 	"zonevault/internal/config"
+	"zonevault/internal/devices"
 	"zonevault/internal/httpapi"
 	"zonevault/internal/migrate"
 	"zonevault/internal/webui"
@@ -125,7 +126,7 @@ func serve(cfg *config.Config, out io.Writer) error {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}))
+	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}, &devices.Service{DB: db}))
 	mux.Handle("/", ui)
 
 	fmt.Fprintf(out, "listening on %s\n", cfg.ListenAddr)

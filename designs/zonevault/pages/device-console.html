@@ -1,0 +1,1847 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>后台管理 · 设备与 Zone · ZoneVault 原型</title>
+    <link rel="stylesheet" href="../styles.css" />
+    <style>
+      /* 本页专属样式：外壳骨架与大部分组件类直接复用 admin-console.html 已确认的
+         结果（分组侧栏 + 定高顶栏 + 内容区 + 面板卡/表格/标签/弹窗），不重新发明。
+         本页新增的只有：设备身份两行展示（路径 + WWN）、详情页的信息网格
+         （.desc-grid）、实时校验清单（.check-list）、扫描弹窗的"列表→详情"
+         主从切换（.scan-master/.scan-detail）和加宽弹窗（.dialog-panel.dialog-wide）。 */
+      .page-wrap {
+        display: flex;
+        min-height: 100vh;
+        flex-direction: column;
+      }
+
+      .admin-shell {
+        display: flex;
+        flex: 1 1 auto;
+        align-items: stretch;
+      }
+
+      /* ---- 侧栏 ---- */
+      .admin-sidebar {
+        display: flex;
+        flex: 0 0 232px;
+        flex-direction: column;
+        padding: 20px 16px;
+        background: var(--surface);
+        border-right: 1px solid var(--border);
+      }
+
+      .admin-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 2px 4px 20px;
+      }
+
+      .admin-brand .mark {
+        display: grid;
+        flex: 0 0 auto;
+        place-items: center;
+        width: 30px;
+        height: 30px;
+        border-radius: 9px;
+        background: var(--accent);
+        color: var(--accent-ink);
+        font-family: var(--font-mono);
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .admin-brand .names {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .admin-brand .name {
+        font-family: var(--font-mono);
+        font-size: 14.5px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+      }
+
+      .admin-brand .sub {
+        font-size: 11.5px;
+        color: var(--text-muted);
+      }
+
+      .nav-group {
+        margin-bottom: 16px;
+      }
+
+      .nav-group:last-child {
+        margin-bottom: 0;
+      }
+
+      .nav-label {
+        padding: 4px 10px 6px;
+        color: var(--text-muted);
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      .nav-item {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        height: 34px;
+        padding: 0 10px 0 14px;
+        margin-top: 2px;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 13px;
+        font-weight: 500;
+        text-align: left;
+        text-decoration: none;
+        cursor: pointer;
+        transition: background 120ms ease, color 120ms ease;
+      }
+
+      .nav-item svg {
+        width: 17px;
+        height: 17px;
+        flex: 0 0 auto;
+      }
+
+      .nav-item:hover {
+        background: var(--bg-well);
+        color: var(--text);
+      }
+
+      .nav-item.is-active {
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 600;
+      }
+
+      .nav-accent {
+        position: absolute;
+        left: 0;
+        top: 8px;
+        bottom: 8px;
+        width: 3px;
+        border-radius: 2px;
+        background: transparent;
+      }
+
+      .nav-item.is-active .nav-accent {
+        background: var(--accent);
+      }
+
+      .sidebar-foot {
+        margin-top: auto;
+        padding-top: 14px;
+        border-top: 1px solid var(--border);
+      }
+
+      .back-link {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        width: 100%;
+        padding: 9px 10px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 13px;
+        font-weight: 500;
+        text-align: left;
+        text-decoration: none;
+        cursor: pointer;
+        transition: background 120ms ease, color 120ms ease;
+      }
+
+      .back-link svg {
+        width: 16px;
+        height: 16px;
+        flex: 0 0 auto;
+      }
+
+      .back-link:hover {
+        background: var(--bg-well);
+        color: var(--text);
+      }
+
+      /* ---- 主列 ---- */
+      .admin-main {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        min-width: 0;
+      }
+
+      .admin-topbar {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: center;
+        gap: 10px;
+        height: 56px;
+        padding: 0 24px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+      }
+
+      .admin-topbar .title {
+        font-size: 14.5px;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      .admin-topbar-spacer {
+        flex: 1 1 auto;
+      }
+
+      /* ---- 用户下拉：复用 admin-console.html 已确认的结构与取值 ---- */
+      .avatar {
+        display: grid;
+        flex: 0 0 auto;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .username {
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .user-menu {
+        position: relative;
+      }
+
+      .user-trigger {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 10px 5px 5px;
+        border: 1px solid transparent;
+        border-radius: 999px;
+        background: transparent;
+        cursor: pointer;
+        transition: background 120ms ease, border-color 120ms ease;
+      }
+
+      .user-trigger:hover {
+        background: var(--bg-well);
+      }
+
+      .user-trigger.is-open {
+        background: var(--bg-well);
+        border-color: var(--border);
+      }
+
+      .user-trigger .chevron {
+        width: 14px;
+        height: 14px;
+        color: var(--text-muted);
+        transition: transform 150ms ease;
+      }
+
+      .user-trigger.is-open .chevron {
+        transform: rotate(180deg);
+      }
+
+      .user-dropdown {
+        position: absolute;
+        top: calc(100% + 8px);
+        right: 0;
+        z-index: 20;
+        display: none;
+        flex-direction: column;
+        width: 232px;
+        padding: 6px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+
+      .user-dropdown.is-open {
+        display: flex;
+      }
+
+      .dropdown-header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 8px 10px;
+      }
+
+      .dropdown-username {
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .dropdown-role {
+        margin-top: 1px;
+        color: var(--text-muted);
+        font-size: 11.5px;
+      }
+
+      .menu-divider {
+        height: 1px;
+        margin: 4px 6px;
+        background: var(--border);
+      }
+
+      .menu-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 10px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 500;
+        text-align: left;
+        text-decoration: none;
+        cursor: pointer;
+        transition: background 120ms ease, opacity 120ms ease;
+      }
+
+      .menu-item:hover:not(:disabled) {
+        background: var(--bg-well);
+      }
+
+      .menu-item svg {
+        width: 16px;
+        height: 16px;
+        flex: 0 0 auto;
+        color: var(--text-secondary);
+      }
+
+      /* ---- 通用按钮 ---- */
+      .btn {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 14px;
+        border-radius: 8px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: border-color 120ms ease, background 120ms ease, color 120ms ease, opacity 120ms ease;
+      }
+
+      .btn svg {
+        width: 15px;
+        height: 15px;
+        flex: 0 0 auto;
+      }
+
+      .btn-secondary {
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text-secondary);
+      }
+
+      .btn-secondary:hover:not(:disabled) {
+        border-color: var(--accent);
+        color: var(--text);
+      }
+
+      .btn-primary {
+        border: 0;
+        background: var(--accent);
+        color: var(--accent-ink);
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        background: var(--accent-strong);
+      }
+
+      .btn-danger {
+        border: 1px solid var(--danger);
+        background: transparent;
+        color: var(--danger);
+      }
+
+      .btn-danger:hover:not(:disabled) {
+        background: var(--danger-soft);
+      }
+
+      .btn:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
+
+      /* ---- 内容区 ---- */
+      .admin-content {
+        flex: 1 1 auto;
+        padding: 24px;
+        overflow-y: auto;
+      }
+
+      #adminAlertSlot {
+        padding: 0 24px;
+      }
+
+      #adminAlertSlot .alert,
+      .dialog-body .alert {
+        margin: 0 0 16px;
+      }
+
+      .page-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 18px;
+      }
+
+      .page-title {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
+      }
+
+      .page-subtitle {
+        margin: 4px 0 0;
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+
+      .page-header .actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 0 0 auto;
+      }
+
+      .panel-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 20px;
+      }
+
+      .panel-card + .panel-card {
+        margin-top: 16px;
+      }
+
+      .panel-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+
+      .panel-title {
+        margin: 0;
+        font-size: 14.5px;
+        font-weight: 600;
+      }
+
+      /* ---- 表格 ---- */
+      .data-table-wrap {
+        width: 100%;
+        overflow-x: auto;
+      }
+
+      .data-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+
+      .data-table th {
+        padding: 8px 12px;
+        text-align: left;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-muted);
+        border-bottom: 1px solid var(--border);
+        white-space: nowrap;
+      }
+
+      .data-table th.align-right,
+      .data-table td.align-right {
+        text-align: right;
+      }
+
+      .data-table td {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border);
+        color: var(--text);
+        vertical-align: middle;
+      }
+
+      .data-table tbody tr {
+        transition: background 120ms ease;
+      }
+
+      .data-table tbody tr:hover {
+        background: var(--bg-well);
+      }
+
+      .data-table td.mono {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+
+      .muted-cell {
+        color: var(--text-muted);
+      }
+
+      /* 设备身份两行展示：路径（主）+ WWN（辅，稳定标识，见切片 06 §1 决策）*/
+      .id-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .id-primary {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        color: var(--text);
+      }
+
+      .id-secondary {
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        color: var(--text-muted);
+      }
+
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+
+      .tag-accent {
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      .tag-neutral {
+        background: var(--bg-well);
+        color: var(--text-secondary);
+      }
+
+      .tag-success {
+        background: var(--success-soft);
+        color: var(--success);
+      }
+
+      .tag-warning {
+        background: var(--warning-soft);
+        color: var(--warning);
+      }
+
+      .tag-danger {
+        background: var(--danger-soft);
+        color: var(--danger);
+      }
+
+      .row-ops {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 2px;
+      }
+
+      .op-btn {
+        padding: 5px 8px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 120ms ease, color 120ms ease;
+      }
+
+      .op-btn:hover {
+        background: var(--bg-well);
+        color: var(--text);
+      }
+
+      .op-btn.danger {
+        color: var(--danger);
+      }
+
+      .op-btn.danger:hover {
+        background: var(--danger-soft);
+      }
+
+      /* ---- 表格的空/加载/错误态 ---- */
+      .table-empty,
+      .table-loading,
+      .table-error {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 52px 12px;
+        text-align: center;
+      }
+
+      .table-empty svg {
+        width: 38px;
+        height: 38px;
+        color: var(--text-muted);
+        opacity: 0.55;
+      }
+
+      .table-empty p,
+      .table-loading p {
+        margin: 0;
+        color: var(--text-muted);
+        font-size: 13px;
+      }
+
+      .table-loading .spinner {
+        width: 22px;
+        height: 22px;
+        border-width: 2.5px;
+        border-color: var(--border-strong);
+        border-top-color: var(--accent);
+      }
+
+      .table-error .alert {
+        max-width: 380px;
+        margin: 0;
+      }
+
+      .footnote {
+        margin: 14px 2px 0;
+        color: var(--text-muted);
+        font-size: 12px;
+        line-height: 1.6;
+      }
+
+      /* ---- 详情页：信息网格 ---- */
+      .desc-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px 20px;
+      }
+
+      .desc-item dt {
+        margin: 0 0 4px;
+        color: var(--text-muted);
+        font-size: 11.5px;
+      }
+
+      .desc-item dd {
+        margin: 0;
+        font-size: 13.5px;
+        color: var(--text);
+      }
+
+      .desc-item dd.mono {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+      }
+
+      /* ---- 详情页：实时校验清单（不是存储字段，每次探测得出）---- */
+      .check-list {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .check-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 11px 4px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .check-item:last-child {
+        border-bottom: 0;
+      }
+
+      .check-icon {
+        display: grid;
+        flex: 0 0 auto;
+        place-items: center;
+        width: 22px;
+        height: 22px;
+        margin-top: 1px;
+        border-radius: 50%;
+      }
+
+      .check-icon svg {
+        width: 13px;
+        height: 13px;
+      }
+
+      .check-icon.ok {
+        background: var(--success-soft);
+        color: var(--success);
+      }
+
+      .check-icon.fail {
+        background: var(--danger-soft);
+        color: var(--danger);
+      }
+
+      .check-icon.na {
+        background: var(--bg-well);
+        color: var(--text-muted);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .check-body {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+
+      .check-label {
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--text);
+      }
+
+      .check-detail {
+        margin-top: 2px;
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+
+      .check-detail.mono {
+        font-family: var(--font-mono);
+      }
+
+      /* ---- 弹窗 ---- */
+      .dialog-mask {
+        position: fixed;
+        inset: 0;
+        z-index: 900;
+        display: none;
+        align-items: flex-start;
+        justify-content: center;
+        padding: 8vh 16px 16px;
+        background: rgba(15, 18, 24, 0.5);
+        overflow-y: auto;
+      }
+
+      .dialog-mask.is-open {
+        display: flex;
+      }
+
+      .dialog-panel {
+        width: 100%;
+        max-width: 440px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: var(--shadow);
+      }
+
+      .dialog-panel.dialog-wide {
+        max-width: 720px;
+      }
+
+      .dialog-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 18px 20px 0;
+      }
+
+      .dialog-title {
+        margin: 0;
+        font-size: 15.5px;
+        font-weight: 600;
+      }
+
+      .dialog-close {
+        border: 0;
+        background: transparent;
+        color: var(--text-muted);
+        font-size: 19px;
+        line-height: 1;
+        padding: 3px 7px;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+
+      .dialog-close:hover {
+        background: var(--bg-well);
+        color: var(--text);
+      }
+
+      .dialog-body {
+        padding: 16px 20px;
+      }
+
+      .dialog-body p {
+        margin: 0 0 14px;
+        color: var(--text-secondary);
+        font-size: 13.5px;
+        line-height: 1.6;
+      }
+
+      .dialog-body p:last-child {
+        margin-bottom: 0;
+      }
+
+      .dialog-foot {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 4px 20px 20px;
+      }
+
+      .target-path {
+        font-family: var(--font-mono);
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      /* ---- 扫描弹窗：列表 → 选中设备详情 的模内主从视图 ---- */
+      .scan-detail-back {
+        margin-bottom: 12px;
+      }
+
+      .scan-detail-grid {
+        display: grid;
+        grid-template-columns: 128px 1fr;
+        row-gap: 10px;
+        font-size: 13px;
+        margin-bottom: 16px;
+      }
+
+      .scan-detail-grid dt {
+        color: var(--text-muted);
+      }
+
+      .scan-detail-grid dd {
+        margin: 0;
+        color: var(--text);
+      }
+
+      .scan-detail-grid dd.mono {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+      }
+
+      .scan-detail-foot {
+        display: flex;
+        justify-content: flex-end;
+      }
+
+      .type-hm-smr {
+        color: var(--success);
+        font-weight: 600;
+      }
+
+      .type-other {
+        color: var(--text-muted);
+      }
+
+      @media (max-width: 760px) {
+        .admin-shell {
+          flex-direction: column;
+        }
+
+        .admin-sidebar {
+          flex: 0 0 auto;
+        }
+
+        .admin-topbar {
+          padding: 0 18px;
+        }
+
+        #adminAlertSlot {
+          padding: 0 18px;
+        }
+
+        .admin-content {
+          padding: 18px;
+        }
+
+        .desc-grid {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page-wrap">
+      <div class="proto-bar">
+        <span class="proto-label">原型场景 · 仅预览用</span>
+        <div class="proto-scenarios" id="scenarios"></div>
+      </div>
+
+      <div class="admin-shell">
+        <aside class="admin-sidebar">
+          <div class="admin-brand">
+            <div class="mark">Z</div>
+            <div class="names">
+              <div class="name">ZoneVault</div>
+              <div class="sub">管理控制台</div>
+            </div>
+          </div>
+
+          <nav aria-label="后台导航">
+            <div class="nav-group">
+              <div class="nav-label">身份</div>
+              <a class="nav-item" href="admin-console.html">
+                <span class="nav-accent"></span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="8" r="3.2"></circle>
+                  <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"></path>
+                </svg>
+                用户管理
+              </a>
+            </div>
+            <div class="nav-group">
+              <div class="nav-label">存储</div>
+              <button type="button" class="nav-item is-active" id="navDevices">
+                <span class="nav-accent"></span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <ellipse cx="12" cy="6" rx="8" ry="3"></ellipse>
+                  <path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6"></path>
+                  <path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"></path>
+                </svg>
+                设备与 Zone
+              </button>
+            </div>
+          </nav>
+
+          <div class="sidebar-foot">
+            <a class="back-link" href="home-shell.html">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="19" y1="12" x2="5" y2="12"></line>
+                <polyline points="12 19 5 12 12 5"></polyline>
+              </svg>
+              返回我的文件
+            </a>
+          </div>
+        </aside>
+
+        <div class="admin-main">
+          <header class="admin-topbar">
+            <div class="title" id="topbarTitle">设备与 Zone</div>
+            <div class="admin-topbar-spacer"></div>
+
+            <div class="user-menu" id="userMenu">
+              <button class="user-trigger" id="userTrigger" type="button" aria-haspopup="true" aria-expanded="false">
+                <span class="avatar">A</span>
+                <span class="username">admin</span>
+                <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+
+              <div class="user-dropdown" id="userDropdown" role="menu">
+                <div class="dropdown-header">
+                  <span class="avatar" aria-hidden="true">A</span>
+                  <div>
+                    <div class="dropdown-username">admin</div>
+                    <div class="dropdown-role">管理员</div>
+                  </div>
+                </div>
+                <div class="menu-divider"></div>
+                <a class="menu-item" href="home-shell.html" role="menuitem">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="19" y1="12" x2="5" y2="12"></line>
+                    <polyline points="12 19 5 12 12 5"></polyline>
+                  </svg>
+                  返回我的文件
+                </a>
+                <div class="menu-divider"></div>
+                <button class="menu-item" type="button" role="menuitem">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                    <polyline points="16 17 21 12 16 7"></polyline>
+                    <line x1="21" y1="12" x2="9" y2="12"></line>
+                  </svg>
+                  登出
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <div id="adminAlertSlot"></div>
+
+          <main class="admin-content">
+            <!-- ============ 列表视图 ============ -->
+            <div id="deviceListView">
+              <div class="page-header">
+                <div>
+                  <h1 class="page-title">设备与 Zone</h1>
+                  <p class="page-subtitle">Host-Managed SMR/ZBD 设备发现与登记</p>
+                </div>
+                <div class="actions">
+                  <button type="button" class="btn btn-primary" id="scanDevicesBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="11" cy="11" r="7"></circle>
+                      <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                    </svg>
+                    扫描设备
+                  </button>
+                </div>
+              </div>
+
+              <div class="panel-card">
+                <div class="data-table-wrap">
+                  <table class="data-table" id="devicesTable">
+                    <thead>
+                      <tr>
+                        <th>设备</th>
+                        <th>型号 / 厂商</th>
+                        <th>容量</th>
+                        <th>Zone 布局</th>
+                        <th>状态</th>
+                        <th>登记时间</th>
+                        <th class="align-right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody id="devicesTableBody"></tbody>
+                  </table>
+
+                  <div class="table-loading" id="devicesLoading" style="display: none">
+                    <span class="spinner" aria-hidden="true"></span>
+                    <p>正在加载已登记设备…</p>
+                  </div>
+
+                  <div class="table-empty" id="devicesEmpty" style="display: none">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <ellipse cx="12" cy="6" rx="8" ry="3"></ellipse>
+                      <path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6"></path>
+                      <path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"></path>
+                    </svg>
+                    <p>还没有登记任何设备，点击右上「扫描设备」开始</p>
+                  </div>
+
+                  <div class="table-error" id="devicesError" style="display: none">
+                    <div class="alert danger">
+                      <span class="dot"></span>
+                      <div>加载设备列表失败，请检查网络后重试。</div>
+                    </div>
+                    <button type="button" class="btn btn-secondary" id="retryDevicesBtn">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 12a9 9 0 1 1-3-6.7"></path>
+                        <polyline points="21 3 21 9 15 9"></polyline>
+                      </svg>
+                      重试
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <p class="footnote">
+                「扫描设备」为只读操作，不读取或修改设备上的数据；设备的挂载与卸载由运维在操作系统层面管理（见
+                docs/DEPLOYMENT.md），格式化功能将在后续切片提供。「状态」列每次都是实时探测结果，不是数据库里存的字段——挂载点变了、被意外卸载了，这里会如实反映。
+              </p>
+            </div>
+
+            <!-- ============ 详情视图 ============ -->
+            <div id="deviceDetailView" style="display: none">
+              <div class="page-header">
+                <div>
+                  <h1 class="page-title">设备详情</h1>
+                  <p class="page-subtitle mono" id="detailSubtitle">/dev/sda</p>
+                </div>
+                <div class="actions">
+                  <button type="button" class="btn btn-secondary" id="backToListBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="19" y1="12" x2="5" y2="12"></line>
+                      <polyline points="12 19 5 12 12 5"></polyline>
+                    </svg>
+                    返回列表
+                  </button>
+                  <button type="button" class="btn btn-secondary" id="reprobeBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M21 12a9 9 0 1 1-3-6.7"></path>
+                      <polyline points="21 3 21 9 15 9"></polyline>
+                    </svg>
+                    重新探测
+                  </button>
+                  <button type="button" class="btn btn-danger" id="openUnregisterBtn">取消登记</button>
+                </div>
+              </div>
+
+              <div id="detailAlertSlot"></div>
+
+              <div class="panel-card">
+                <div class="panel-head">
+                  <h2 class="panel-title">设备信息</h2>
+                </div>
+                <dl class="desc-grid" id="detailInfoGrid"></dl>
+              </div>
+
+              <div class="panel-card">
+                <div class="panel-head">
+                  <h2 class="panel-title">运行状态校验</h2>
+                </div>
+                <div class="check-list" id="detailCheckList"></div>
+              </div>
+            </div>
+          </main>
+        </div>
+      </div>
+    </div>
+
+    <!-- 扫描设备：列表 → 选中设备详情（只读探测，模内主从视图） -->
+    <div class="dialog-mask" id="scanDialog">
+      <div class="dialog-panel dialog-wide">
+        <div class="dialog-head">
+          <h2 class="dialog-title">扫描设备</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <div class="alert" style="background: var(--accent-soft); color: var(--accent)">
+            <span class="dot" style="background: var(--accent)"></span>
+            <div>点击列表项查看设备详细信息；此处发现的设备身份可用于登记。扫描全程只读，不挂载、不写入任何设备。</div>
+          </div>
+
+          <!-- 扫描中 -->
+          <div id="scanLoadingState" style="display: none; padding: 32px 12px; text-align: center">
+            <span class="spinner" aria-hidden="true" style="width: 22px; height: 22px; border-width: 2.5px; border-color: var(--border-strong); border-top-color: var(--accent)"></span>
+            <p style="margin: 12px 0 0; color: var(--text-muted); font-size: 13px">正在扫描本机块设备…</p>
+          </div>
+
+          <!-- 扫描结果：主列表 -->
+          <div id="scanListState" style="display: none">
+            <div class="data-table-wrap">
+              <table class="data-table" id="scanTable">
+                <thead>
+                  <tr>
+                    <th>设备路径</th>
+                    <th>类型</th>
+                    <th>容量</th>
+                    <th>型号</th>
+                    <th>登记状态</th>
+                    <th class="align-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="scanTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 扫描结果：空（未发现任何块设备） -->
+          <div class="table-empty" id="scanEmptyState" style="display: none; padding: 40px 12px">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="7" width="18" height="10" rx="2"></rect>
+              <line x1="7" y1="12" x2="7.01" y2="12"></line>
+            </svg>
+            <p>未发现块设备</p>
+          </div>
+
+          <!-- 扫描结果：选中设备详情 -->
+          <div id="scanDetailState" style="display: none">
+            <button type="button" class="back-link scan-detail-back" id="scanBackToListBtn" style="width: auto; display: inline-flex">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="19" y1="12" x2="5" y2="12"></line>
+                <polyline points="12 19 5 12 12 5"></polyline>
+              </svg>
+              返回列表
+            </button>
+
+            <dl class="scan-detail-grid" id="scanDetailGrid"></dl>
+
+            <div id="scanDetailAlert"></div>
+
+            <div class="scan-detail-foot">
+              <button type="button" class="btn btn-primary" id="registerFromScanBtn">登记此设备</button>
+            </div>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 登记确认 -->
+    <div class="dialog-mask" id="registerConfirmDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">登记设备</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <p>确定要登记 <span class="target-path" id="registerConfirmPath">/dev/sde</span> 吗？登记只把设备身份信息写入 ZoneVault 数据库，<strong>不会格式化、不会挂载</strong>这块盘。</p>
+          <dl class="scan-detail-grid">
+            <dt>设备标识</dt>
+            <dd class="mono" id="registerConfirmDeviceId">wwn-0x5000cca274c1e7e2</dd>
+            <dt>型号</dt>
+            <dd id="registerConfirmModel">HSH721414ALN6M0</dd>
+            <dt>容量</dt>
+            <dd id="registerConfirmCapacity">12.7 TiB</dd>
+            <dt>Zone 数量</dt>
+            <dd id="registerConfirmZones">52156 × 256 MiB</dd>
+          </dl>
+          <p style="margin-top: 12px; font-size: 12px; color: var(--text-muted)">登记时会连同这个设备标识一起提交；如果提交时这个盘符对应的物理设备已经变了（比如刚才这段时间被换盘），登记会被拒绝，需要重新扫描。</p>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-primary" id="confirmRegisterBtn">确认登记</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 取消登记确认 -->
+    <div class="dialog-mask" id="unregisterConfirmDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">取消登记</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <p>确定要取消登记 <span class="target-path" id="unregisterConfirmPath">/dev/sda</span> 吗？这只会删除 ZoneVault 数据库里的这条记录，<strong>不影响设备本身已有的数据</strong>，之后可以重新扫描登记。</p>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-danger" id="confirmUnregisterBtn">确认取消登记</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="../js/prototype-kit.js"></script>
+    <script>
+      (function () {
+        var userMenuEl = document.getElementById("userMenu");
+        var userTrigger = document.getElementById("userTrigger");
+        var userDropdown = document.getElementById("userDropdown");
+        var topbarTitle = document.getElementById("topbarTitle");
+        var adminAlertSlot = document.getElementById("adminAlertSlot");
+
+        var deviceListView = document.getElementById("deviceListView");
+        var deviceDetailView = document.getElementById("deviceDetailView");
+
+        var devicesTable = document.getElementById("devicesTable");
+        var devicesTableBody = document.getElementById("devicesTableBody");
+        var devicesLoading = document.getElementById("devicesLoading");
+        var devicesEmpty = document.getElementById("devicesEmpty");
+        var devicesError = document.getElementById("devicesError");
+
+        var scanDialog = document.getElementById("scanDialog");
+        var scanLoadingState = document.getElementById("scanLoadingState");
+        var scanListState = document.getElementById("scanListState");
+        var scanEmptyState = document.getElementById("scanEmptyState");
+        var scanDetailState = document.getElementById("scanDetailState");
+        var scanTableBody = document.getElementById("scanTableBody");
+        var scanDetailGrid = document.getElementById("scanDetailGrid");
+        var scanDetailAlert = document.getElementById("scanDetailAlert");
+        var registerFromScanBtn = document.getElementById("registerFromScanBtn");
+
+        var registerConfirmDialog = document.getElementById("registerConfirmDialog");
+        var unregisterConfirmDialog = document.getElementById("unregisterConfirmDialog");
+
+        var detailSubtitle = document.getElementById("detailSubtitle");
+        var detailAlertSlot = document.getElementById("detailAlertSlot");
+        var detailInfoGrid = document.getElementById("detailInfoGrid");
+        var detailCheckList = document.getElementById("detailCheckList");
+
+        // ---- 静态示例数据：sda 是本机真实探测得到的设备；sdc/sdd 是虚构示例，
+        // 用来展示"未挂载""布局异常"这两种真实会发生但本机现在没有的状态。 ----
+        var registeredDevices = [
+          {
+            path: "/dev/sda",
+            wwn: "wwn-0x5000cca274c1e7e1",
+            serial: "VFG45YYC",
+            model: "HSH721414ALN6M0",
+            vendor: "ATA",
+            capacity: "12.7 TiB",
+            zoneSize: "256 MiB",
+            nrZones: 52156,
+            maxOpenZones: 128,
+            logicalBlock: "4096 字节",
+            registeredAt: "2026-08-29 10:52",
+            status: "ok",
+            mount: "/mnt/smr/sda",
+          },
+          {
+            path: "/dev/sdc",
+            wwn: "wwn-0x5000cca274c1e7e3",
+            serial: "MOCK00002",
+            model: "HSH721414ALN6M0",
+            vendor: "ATA",
+            capacity: "12.7 TiB",
+            zoneSize: "256 MiB",
+            nrZones: 52156,
+            maxOpenZones: 128,
+            logicalBlock: "4096 字节",
+            registeredAt: "2026-08-27 15:20",
+            status: "unmounted",
+            mount: null,
+          },
+          {
+            path: "/dev/sdd",
+            wwn: "wwn-0x5000cca274c1e7e4",
+            serial: "MOCK00003",
+            model: "HSH721414ALN6M0",
+            vendor: "ATA",
+            capacity: "12.7 TiB",
+            zoneSize: "256 MiB",
+            nrZones: 52156,
+            maxOpenZones: 128,
+            logicalBlock: "4096 字节",
+            registeredAt: "2026-08-26 09:05",
+            status: "bad-layout",
+            mount: "/mnt/smr/sdd",
+          },
+        ];
+
+        var scanResults = [
+          { path: "/dev/sda", type: "hm-smr", model: "HSH721414ALN6M0", capacity: "12.7 TiB", registered: true },
+          { path: "/dev/sde", type: "hm-smr", model: "HSH721414ALN6M0", capacity: "12.7 TiB", registered: false },
+          { path: "/dev/sdb", type: "sata", model: "SSD", capacity: "59.6 GiB", registered: false },
+          { path: "/dev/nvme0n1", type: "nvme", model: "INTEL MEMPEK1J016GAL", capacity: "13.4 GiB", registered: false },
+          { path: "/dev/nvme1n1", type: "nvme", model: "Netac NVMe SSD 500GB", capacity: "465.8 GiB", registered: false },
+        ];
+
+        var scanDetailData = {
+          path: "/dev/sde",
+          type: "hm-smr",
+          model: "HSH721414ALN6M0",
+          vendor: "ATA",
+          wwn: "wwn-0x5000cca274c1e7e2",
+          serial: "VFG45YYD",
+          capacity: "12.7 TiB",
+          zoneSize: "256 MiB",
+          nrZones: 52156,
+          maxOpenZones: 128,
+          detectedMount: "（未挂载）",
+        };
+
+        var blockedDetailData = {
+          path: "/dev/sdb",
+          type: "sata",
+          model: "SSD",
+          vendor: "ATA",
+        };
+
+        function typeLabel(type) {
+          if (type === "hm-smr") return '<span class="type-hm-smr">host-managed</span>';
+          if (type === "nvme") return '<span class="type-other">nvme（非 zoned）</span>';
+          if (type === "sata") return '<span class="type-other">sata（非 zoned）</span>';
+          return '<span class="type-other">unknown</span>';
+        }
+
+        function statusTag(status) {
+          if (status === "ok") return '<span class="tag tag-success">正常</span>';
+          if (status === "unmounted") return '<span class="tag tag-warning">未挂载</span>';
+          if (status === "bad-layout") return '<span class="tag tag-danger">布局异常</span>';
+          if (status === "not-writable") return '<span class="tag tag-danger">不可写</span>';
+          return '<span class="tag tag-neutral">未知</span>';
+        }
+
+        function renderDeviceRows() {
+          devicesTableBody.innerHTML = registeredDevices
+            .map(function (d) {
+              return (
+                "<tr>" +
+                '<td><div class="id-stack"><span class="id-primary">' + d.path + '</span><span class="id-secondary">' + d.wwn + "</span></div></td>" +
+                "<td>" + d.model + '<br><span class="muted-cell" style="font-size:11.5px">' + d.vendor + "</span></td>" +
+                '<td class="mono">' + d.capacity + "</td>" +
+                '<td class="mono">' + d.nrZones.toLocaleString() + " × " + d.zoneSize + "</td>" +
+                "<td>" + statusTag(d.status) + "</td>" +
+                '<td class="mono">' + d.registeredAt + "</td>" +
+                '<td class="align-right"><div class="row-ops">' +
+                '<button type="button" class="op-btn" data-open-detail="' + d.path + '">详情</button>' +
+                '<button type="button" class="op-btn danger" data-open-unregister="' + d.path + '">取消登记</button>' +
+                "</div></td>" +
+                "</tr>"
+              );
+            })
+            .join("");
+        }
+
+        function setDevicesState(mode) {
+          devicesTable.style.display = mode === "rows" ? "" : "none";
+          devicesLoading.style.display = mode === "loading" ? "flex" : "none";
+          devicesEmpty.style.display = mode === "empty" ? "flex" : "none";
+          devicesError.style.display = mode === "error" ? "flex" : "none";
+          if (mode === "rows") renderDeviceRows();
+        }
+
+        function renderAdminAlert(kind, html) {
+          if (!kind) {
+            adminAlertSlot.innerHTML = "";
+            return;
+          }
+          adminAlertSlot.innerHTML = '<div class="alert ' + kind + '"><span class="dot"></span><div>' + html + "</div></div>";
+        }
+
+        // ---- 详情视图 ----
+        function checkOk(label, detail) {
+          return (
+            '<div class="check-item"><div class="check-icon ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></div>' +
+            '<div class="check-body"><div class="check-label">' + label + '</div><div class="check-detail mono">' + detail + "</div></div></div>"
+          );
+        }
+
+        function checkFail(label, detail) {
+          return (
+            '<div class="check-item"><div class="check-icon fail"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></div>' +
+            '<div class="check-body"><div class="check-label">' + label + '</div><div class="check-detail">' + detail + "</div></div></div>"
+          );
+        }
+
+        function checkNa(label) {
+          return (
+            '<div class="check-item"><div class="check-icon na">—</div>' +
+            '<div class="check-body"><div class="check-label" style="color:var(--text-muted)">' + label + '</div><div class="check-detail">上一项未通过，暂无法判断</div></div></div>'
+          );
+        }
+
+        function renderDeviceDetail(d) {
+          detailSubtitle.textContent = d.path;
+
+          detailInfoGrid.innerHTML = [
+            ["设备路径", d.path, true],
+            ["WWN（登记身份，不随插拔顺序变化）", d.wwn, true],
+            ["序列号", d.serial, true],
+            ["型号", d.model, false],
+            ["厂商", d.vendor, false],
+            ["容量", d.capacity, false],
+            ["Zone 大小", d.zoneSize, false],
+            ["Zone 数量", d.nrZones.toLocaleString(), false],
+            ["Max Open Zones", d.maxOpenZones, false],
+            ["逻辑块大小", d.logicalBlock, false],
+            ["登记时间", d.registeredAt, false],
+          ]
+            .map(function (row) {
+              return '<div class="desc-item"><dt>' + row[0] + '</dt><dd' + (row[2] ? ' class="mono"' : "") + ">" + row[1] + "</dd></div>";
+            })
+            .join("");
+
+          var checks = "";
+          if (d.status === "ok") {
+            renderAlertInto(detailAlertSlot, "success", "该设备工作正常，ZoneVault 可以安全读写其 sequential zone。");
+            checks += checkOk("挂载状态", "已挂载于 " + d.mount);
+            checks += checkOk("挂载来源匹配", "挂载源确为 " + d.path + "，不是其它设备");
+            checks += checkOk("文件系统", "zonefs");
+            checks += checkOk("zonefs 布局", "seq/ 目录正常，cnv/ 目录正常");
+            checks += checkOk("写入权限", "服务运行身份对 sequential zone 文件可写");
+          } else if (d.status === "unmounted") {
+            renderAlertInto(detailAlertSlot, "warning", "该设备当前未挂载，请联系运维按 docs/DEPLOYMENT.md 完成挂载后重试。");
+            checks += checkFail("挂载状态", "当前未挂载（/proc/mounts 中找不到这个设备）");
+            checks += checkNa("挂载来源匹配");
+            checks += checkNa("文件系统");
+            checks += checkNa("zonefs 布局");
+            checks += checkNa("写入权限");
+          } else if (d.status === "bad-layout") {
+            renderAlertInto(detailAlertSlot, "danger", "该设备当前不可用于 ZoneVault，请检查下方标红的校验项。");
+            checks += checkOk("挂载状态", "已挂载于 " + d.mount);
+            checks += checkOk("挂载来源匹配", "挂载源确为 " + d.path);
+            checks += checkFail("文件系统", "检测到 ext4，不是 zonefs——这块盘可能在登记后被外部重新格式化过");
+            checks += checkNa("zonefs 布局");
+            checks += checkNa("写入权限");
+          }
+          detailCheckList.innerHTML = checks;
+        }
+
+        function renderAlertInto(el, kind, html) {
+          el.innerHTML = '<div class="alert ' + kind + '"><span class="dot"></span><div>' + html + "</div></div>";
+        }
+
+        function showListView() {
+          topbarTitle.textContent = "设备与 Zone";
+          deviceListView.style.display = "";
+          deviceDetailView.style.display = "none";
+        }
+
+        function showDetailView(path) {
+          var device = registeredDevices.filter(function (d) {
+            return d.path === path;
+          })[0];
+          if (!device) return;
+          topbarTitle.textContent = "设备详情";
+          deviceListView.style.display = "none";
+          deviceDetailView.style.display = "";
+          renderDeviceDetail(device);
+        }
+
+        // ---- 扫描弹窗 ----
+        function renderScanRows() {
+          scanTableBody.innerHTML = scanResults
+            .map(function (r) {
+              return (
+                "<tr>" +
+                '<td class="mono">' + r.path + "</td>" +
+                "<td>" + typeLabel(r.type) + "</td>" +
+                '<td class="mono">' + r.capacity + "</td>" +
+                "<td>" + r.model + "</td>" +
+                "<td>" + (r.registered ? '<span class="tag tag-neutral">已登记</span>' : '<span class="tag tag-accent">未登记</span>') + "</td>" +
+                '<td class="align-right"><button type="button" class="op-btn" data-scan-view="' + r.path + '">查看</button></td>' +
+                "</tr>"
+              );
+            })
+            .join("");
+        }
+
+        function setScanState(mode) {
+          scanLoadingState.style.display = mode === "loading" ? "block" : "none";
+          scanListState.style.display = mode === "list" ? "block" : "none";
+          scanEmptyState.style.display = mode === "empty" ? "flex" : "none";
+          scanDetailState.style.display = mode === "detail" || mode === "detail-blocked" ? "block" : "none";
+          if (mode === "list") renderScanRows();
+        }
+
+        function showScanDetail(path) {
+          var isBlocked = path === "/dev/sdb";
+          var data = isBlocked ? blockedDetailData : scanDetailData;
+
+          if (isBlocked) {
+            scanDetailGrid.innerHTML =
+              "<dt>设备路径</dt><dd class=\"mono\">" + data.path + "</dd>" +
+              "<dt>设备类型</dt><dd>" + typeLabel(data.type) + "</dd>" +
+              "<dt>型号</dt><dd>" + data.model + "</dd>" +
+              "<dt>厂商</dt><dd>" + data.vendor + "</dd>";
+            scanDetailAlert.innerHTML = '<div class="alert warning" style="margin-top:4px"><span class="dot"></span><div>此设备不是 Host-Managed SMR（<span class="mono">queue/zoned</span> 不是 <span class="mono">host-managed</span>），ZoneVault 暂不支持登记。</div></div>';
+            registerFromScanBtn.style.display = "none";
+          } else {
+            scanDetailGrid.innerHTML =
+              "<dt>设备路径</dt><dd class=\"mono\">" + data.path + "</dd>" +
+              "<dt>WWN</dt><dd class=\"mono\">" + data.wwn + "</dd>" +
+              "<dt>设备类型</dt><dd>" + typeLabel(data.type) + "</dd>" +
+              "<dt>型号 / 厂商</dt><dd>" + data.model + " / " + data.vendor + "</dd>" +
+              "<dt>序列号</dt><dd class=\"mono\">" + data.serial + "</dd>" +
+              "<dt>物理容量</dt><dd class=\"mono\">" + data.capacity + "</dd>" +
+              "<dt>Zone 大小 / 数量</dt><dd class=\"mono\">" + data.zoneSize + " × " + data.nrZones.toLocaleString() + "</dd>" +
+              "<dt>Max Open Zones</dt><dd class=\"mono\">" + data.maxOpenZones + "</dd>" +
+              "<dt>当前挂载点</dt><dd>" + data.detectedMount + "</dd>";
+            scanDetailAlert.innerHTML = "";
+            registerFromScanBtn.style.display = "";
+            registerFromScanBtn.dataset.path = data.path;
+            registerFromScanBtn.dataset.deviceId = data.wwn;
+            registerFromScanBtn.dataset.model = data.model;
+            registerFromScanBtn.dataset.capacity = data.capacity;
+            registerFromScanBtn.dataset.zones = data.nrZones.toLocaleString() + " × " + data.zoneSize;
+          }
+          setScanState(isBlocked ? "detail-blocked" : "detail");
+        }
+
+        // ---- 弹窗开关 ----
+        function openDialog(id) {
+          document.getElementById(id).classList.add("is-open");
+        }
+
+        function closeAllDialogs() {
+          scanDialog.classList.remove("is-open");
+          registerConfirmDialog.classList.remove("is-open");
+          unregisterConfirmDialog.classList.remove("is-open");
+        }
+
+        function openMenu() {
+          userDropdown.classList.add("is-open");
+          userTrigger.classList.add("is-open");
+          userTrigger.setAttribute("aria-expanded", "true");
+        }
+
+        function closeMenu() {
+          userDropdown.classList.remove("is-open");
+          userTrigger.classList.remove("is-open");
+          userTrigger.setAttribute("aria-expanded", "false");
+        }
+
+        userTrigger.addEventListener("click", function (e) {
+          e.stopPropagation();
+          if (userDropdown.classList.contains("is-open")) {
+            closeMenu();
+          } else {
+            openMenu();
+          }
+        });
+
+        document.addEventListener("click", function (e) {
+          // 事件委托：行内按钮由 renderXxxRows 动态渲染，绑在 document 上避免"渲染晚于
+          // 一次性 querySelectorAll"导致真实点击没反应（admin-console.html 已踩过这个坑）。
+          var detailTrigger = e.target.closest && e.target.closest("[data-open-detail]");
+          if (detailTrigger) {
+            showDetailView(detailTrigger.getAttribute("data-open-detail"));
+            return;
+          }
+
+          var unregTrigger = e.target.closest && e.target.closest("[data-open-unregister]");
+          if (unregTrigger) {
+            document.getElementById("unregisterConfirmPath").textContent = unregTrigger.getAttribute("data-open-unregister");
+            openDialog("unregisterConfirmDialog");
+            return;
+          }
+
+          var scanViewTrigger = e.target.closest && e.target.closest("[data-scan-view]");
+          if (scanViewTrigger) {
+            showScanDetail(scanViewTrigger.getAttribute("data-scan-view"));
+            return;
+          }
+
+          if (!userMenuEl.contains(e.target)) closeMenu();
+          if (e.target.classList && e.target.classList.contains("dialog-mask")) closeAllDialogs();
+        });
+
+        document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape") {
+            closeMenu();
+            closeAllDialogs();
+          }
+        });
+
+        Array.prototype.forEach.call(document.querySelectorAll("[data-close-dialog]"), function (btn) {
+          btn.addEventListener("click", closeAllDialogs);
+        });
+
+        document.getElementById("scanDevicesBtn").addEventListener("click", function () {
+          openDialog("scanDialog");
+          setScanState("loading");
+          window.setTimeout(function () {
+            setScanState("list");
+          }, 700);
+        });
+
+        document.getElementById("scanBackToListBtn").addEventListener("click", function () {
+          setScanState("list");
+        });
+
+        document.getElementById("backToListBtn").addEventListener("click", showListView);
+
+        document.getElementById("reprobeBtn").addEventListener("click", function () {
+          var btn = this;
+          var original = btn.innerHTML;
+          btn.disabled = true;
+          btn.innerHTML = '<span class="spinner" aria-hidden="true"></span> 探测中…';
+          window.setTimeout(function () {
+            btn.disabled = false;
+            btn.innerHTML = original;
+          }, 600);
+        });
+
+        document.getElementById("openUnregisterBtn").addEventListener("click", function () {
+          document.getElementById("unregisterConfirmPath").textContent = detailSubtitle.textContent;
+          openDialog("unregisterConfirmDialog");
+        });
+
+        registerFromScanBtn.addEventListener("click", function () {
+          document.getElementById("registerConfirmPath").textContent = this.dataset.path;
+          document.getElementById("registerConfirmDeviceId").textContent = this.dataset.deviceId;
+          document.getElementById("registerConfirmModel").textContent = this.dataset.model;
+          document.getElementById("registerConfirmCapacity").textContent = this.dataset.capacity;
+          document.getElementById("registerConfirmZones").textContent = this.dataset.zones;
+          closeAllDialogs();
+          openDialog("registerConfirmDialog");
+        });
+
+        document.getElementById("confirmRegisterBtn").addEventListener("click", function () {
+          closeAllDialogs();
+          showListView();
+          renderAdminAlert("success", "<b>" + document.getElementById("registerConfirmPath").textContent + "</b> 登记成功。");
+          setDevicesState("rows");
+        });
+
+        document.getElementById("confirmUnregisterBtn").addEventListener("click", function () {
+          closeAllDialogs();
+          showListView();
+          renderAdminAlert("success", "已取消登记 <b>" + document.getElementById("unregisterConfirmPath").textContent + "</b>，设备本身的数据未受影响。");
+          setDevicesState("rows");
+        });
+
+        document.getElementById("retryDevicesBtn").addEventListener("click", function () {
+          setDevicesState("loading");
+          window.setTimeout(function () {
+            setDevicesState("rows");
+          }, 700);
+        });
+
+        var scenarios = [
+          {
+            key: "list",
+            label: "正常态·设备列表",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              showListView();
+              renderAdminAlert(null, "");
+              setDevicesState("rows");
+            },
+          },
+          {
+            key: "empty",
+            label: "空态·未登记设备",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              showListView();
+              renderAdminAlert(null, "");
+              setDevicesState("empty");
+            },
+          },
+          {
+            key: "loading",
+            label: "加载中",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              showListView();
+              renderAdminAlert(null, "");
+              setDevicesState("loading");
+            },
+          },
+          {
+            key: "error",
+            label: "错误·加载失败",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              showListView();
+              renderAdminAlert(null, "");
+              setDevicesState("error");
+            },
+          },
+          {
+            key: "scan-list",
+            label: "弹窗·扫描结果",
+            apply: function () {
+              closeMenu();
+              showListView();
+              renderAdminAlert(null, "");
+              setDevicesState("rows");
+              closeAllDialogs();
+              openDialog("scanDialog");
+              setScanState("list");
+            },
+          },
+          {
+            key: "scan-loading",
+            label: "弹窗·扫描中",
+            apply: function () {
+              closeMenu();
+              showListView();
+              setDevicesState("rows");
+              closeAllDialogs();
+              openDialog("scanDialog");
+              setScanState("loading");
+            },
+          },
+          {
+            key: "scan-empty",
+            label: "弹窗·未发现块设备",
+            apply: function () {
+              closeMenu();
+              showListView();
+              setDevicesState("rows");
+              closeAllDialogs();
+              openDialog("scanDialog");
+              setScanState("empty");
+            },
+          },
+          {
+            key: "scan-detail-ok",
+            label: "弹窗·详情可登记",
+            apply: function () {
+              closeMenu();
+              showListView();
+              setDevicesState("rows");
+              closeAllDialogs();
+              openDialog("scanDialog");
+              showScanDetail("/dev/sde");
+            },
+          },
+          {
+            key: "scan-detail-blocked",
+            label: "弹窗·详情不可登记",
+            apply: function () {
+              closeMenu();
+              showListView();
+              setDevicesState("rows");
+              closeAllDialogs();
+              openDialog("scanDialog");
+              showScanDetail("/dev/sdb");
+            },
+          },
+          {
+            key: "register-confirm",
+            label: "弹窗·登记确认",
+            apply: function () {
+              closeMenu();
+              showListView();
+              setDevicesState("rows");
+              closeAllDialogs();
+              document.getElementById("registerConfirmPath").textContent = "/dev/sde";
+              document.getElementById("registerConfirmDeviceId").textContent = "wwn-0x5000cca274c1e7e2";
+              document.getElementById("registerConfirmModel").textContent = "HSH721414ALN6M0";
+              document.getElementById("registerConfirmCapacity").textContent = "12.7 TiB";
+              document.getElementById("registerConfirmZones").textContent = "52,156 × 256 MiB";
+              openDialog("registerConfirmDialog");
+            },
+          },
+          {
+            key: "unregister-confirm",
+            label: "弹窗·取消登记确认",
+            apply: function () {
+              closeMenu();
+              showListView();
+              setDevicesState("rows");
+              closeAllDialogs();
+              document.getElementById("unregisterConfirmPath").textContent = "/dev/sda";
+              openDialog("unregisterConfirmDialog");
+            },
+          },
+          {
+            key: "detail-ok",
+            label: "详情·校验通过",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              showDetailView("/dev/sda");
+            },
+          },
+          {
+            key: "detail-warn",
+            label: "详情·未挂载",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              showDetailView("/dev/sdc");
+            },
+          },
+          {
+            key: "detail-fail",
+            label: "详情·布局异常",
+            apply: function () {
+              closeMenu();
+              closeAllDialogs();
+              showDetailView("/dev/sdd");
+            },
+          },
+        ];
+
+        initScenarioBar(document.getElementById("scenarios"), scenarios, "list");
+      })();
+    </script>
+  </body>
+</html>
