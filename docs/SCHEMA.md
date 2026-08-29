@@ -92,6 +92,36 @@
 主键 `(token_hash)`,索引 `idx_sessions_user_id (user_id)`、`idx_sessions_expires_at
 (expires_at)`。登出删除对应行;没有后台清理过期行的任务(留给后续切片按需处理)。
 
+### 3.4 `devices`
+
+已登记的存储设备身份记录。由 `0005_devices.up.sql` 创建(切片
+[06-device-discovery](slices/06-device-discovery.md))。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 主键 |
+| `device_id` | `VARCHAR(255) NOT NULL` | 稳定身份锚点:优先取 sysfs `wwid` 原始值(SCSI/ATA 在 `device/wwid`,NVMe 在顶层 `wwid`,格式因总线而异,不做归一化),取不到时回退设备序列号;登记后不再变化 |
+| `device_path` | `VARCHAR(255) NOT NULL` | 登记时刻探测到的路径(如 `/dev/sda`)。这一列只是登记时的初始值:Web 端展示时,设备还能定位到就展示实时探测出的当前路径(可能因插拔顺序变化而和这一列不同),只有设备彻底找不到时才回退展示这一列 |
+| `serial` | `VARCHAR(255) NULL` | 序列号,探测不到时为 `NULL` |
+| `model` | `VARCHAR(255) NULL` | 型号,探测不到时为 `NULL` |
+| `vendor` | `VARCHAR(255) NULL` | 厂商,探测不到时为 `NULL` |
+| `capacity_bytes` | `BIGINT UNSIGNED NOT NULL` | 容量(字节),来自 `size` × 512 |
+| `zone_size_bytes` | `BIGINT UNSIGNED NOT NULL` | Zone 大小(字节),来自 `chunk_sectors` × 512 |
+| `nr_zones` | `INT UNSIGNED NOT NULL` | Zone 数量 |
+| `max_open_zones` | `INT UNSIGNED NOT NULL` | 最大同时打开 Zone 数 |
+| `logical_block_size` | `INT UNSIGNED NOT NULL` | 逻辑块大小(字节) |
+| `registered_at` | `DATETIME(3) NOT NULL` | 登记时间(UTC) |
+
+主键 `(id)`,唯一键 `uq_devices_device_id (device_id)`(判重按 `device_id`,不按路径——
+同一块盘换了盘符不应该能重复登记)。
+
+**这张表只记录设备身份,不记录挂载状态。** 挂载点、是否 zonefs、zonefs 布局是否正常、
+服务运行身份能否写入,全部由 `zonevaultd` 在每次请求时对 `/sys/class/block`、
+`/proc/mounts` 和已挂载的 zonefs 目录实时探测得出,不落库,这张表也没有 `updated_at`——
+这些字段登记后永远不会被 `UPDATE`,要变更只能取消登记(物理删除该行,不做软删除)后重新
+登记。设备的挂载与卸载由运维在操作系统层面完成,`zonevaultd` 不执行 `mount`/`umount`/
+`mkzonefs`,见 [DEPLOYMENT.md](DEPLOYMENT.md)。
+
 ## 4. 启动时的校验
 
 `zonevaultd` 在做任何别的事之前,先把 `schema_migrations` 的记录和二进制里实际存在的 `.sql`
