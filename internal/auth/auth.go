@@ -96,6 +96,7 @@ type LoginResult struct {
 	SessionToken string // 原始 token;服务端只存它的 SHA-256
 	ExpiresAt    time.Time
 	IsAdmin      bool // 对应 users.is_admin,决定 Web 端是否展示后台管理入口
+	IsSuperAdmin bool // 用户名是唯一超级管理员 admin;不新增角色字段
 }
 
 // Service 实现 docs/slices/01-login.md 里描述的登录/登出业务逻辑。
@@ -302,14 +303,20 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 		return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("commit: %w", err)}
 	}
 	committed = true
-	return &LoginResult{SessionToken: token, ExpiresAt: expiresAt, IsAdmin: isAdmin}, nil
+	return &LoginResult{
+		SessionToken: token,
+		ExpiresAt:    expiresAt,
+		IsAdmin:      isAdmin,
+		IsSuperAdmin: username == superAdminUsername,
+	}, nil
 }
 
 // SessionResult 是 CheckSession 成功时返回的结果。
 type SessionResult struct {
-	UserID   uint64 // 对应 users.id;切片 04(docs/slices/04-admin-console.md §5)的后台管理接口用它做鉴权和防自锁判断,HTTP 响应体不下发这个字段
-	Username string // 对应 users.username,登录响应本身不带,只有刷新场景需要
-	IsAdmin  bool
+	UserID       uint64 // 对应 users.id;切片 04(docs/slices/04-admin-console.md §5)的后台管理接口用它做鉴权和防自锁判断,HTTP 响应体不下发这个字段
+	Username     string // 对应 users.username,登录响应本身不带,只有刷新场景需要
+	IsAdmin      bool
+	IsSuperAdmin bool // 由同一次查询得到的 username 与唯一超级管理员用户名比较得出
 }
 
 // CheckSession 实现 docs/slices/03-session-restore.md §5 的
@@ -345,7 +352,12 @@ func (s *Service) CheckSession(ctx context.Context, token string) (*SessionResul
 	if !expiresAt.After(cfg.now()) {
 		return nil, &LoginError{Code: CodeNotAuthenticated}
 	}
-	return &SessionResult{UserID: userID, Username: username, IsAdmin: isAdmin}, nil
+	return &SessionResult{
+		UserID:       userID,
+		Username:     username,
+		IsAdmin:      isAdmin,
+		IsSuperAdmin: username == superAdminUsername,
+	}, nil
 }
 
 // Logout 实现 docs/slices/01-login.md §5 的 POST /api/v1/auth/logout:如果

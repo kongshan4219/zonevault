@@ -317,3 +317,67 @@ AGENTS.md §6 把确切命令列出来最后确认一次，不会因为这里已
 **数据确认结论（2026-08-29，用户确认）：** 用户回复「没问题」，确认本切片不需要动
 数据库，五个设计步骤（可行性/原型/字段与状态/接口/数据）全部确认完毕，进入实现与
 验收；本轮实现委托给 Codex，见下方交接说明。
+
+## 6. 实现与自验证记录
+
+**实现范围。** 按第 4/5 节原样完成设备格式化垂直链路，没有新增表、字段或迁移文件，
+`internal/migrate/sql/` 仍停在 `0005_devices.up.sql`：
+
+- `internal/auth` 在既有登录和会话查询结果中增加 `IsSuperAdmin`，只用同一次查询已取得的
+  `username` 与私有常量 `superAdminUsername` 比较；没有新增角色字段，也没有改动
+  `users` 表。
+- `internal/httpapi` 的登录/会话响应透传 `isSuperAdmin`，新增只做一次
+  `CheckSession` 的 `requireSuperAdmin`，以及
+  `POST /api/v1/admin/devices/{id}/format`。接口严格按“鉴权 → 查设备 → 校验卷标 →
+  实时定位和状态复核 → 检查 `mkzonefs` → 执行”的顺序处理，并按第 4.2 节错误表返回。
+- `internal/devices` 新增格式化编排和三个稳定错误码，将设备缺失/已挂载、运行时依赖缺失
+  和命令失败分别翻译成第 4.2 节定义的业务错误；格式化不写数据库。
+- `internal/storage` 复用 `CheckDeviceStatus`（内部继续复用 `locateByDeviceID`）取得本次
+  实时设备路径，使用 `exec.LookPath("mkzonefs")` 检查依赖；默认执行器用
+  `exec.CommandContext`，参数固定为 `-L <label>`、
+  `-o uid=<os.Getuid()>,gid=<os.Getgid()>,perm=640` 和 `<实时路径>`，不传 `-f`。
+  执行器可注入，测试只使用假实现；失败 stderr 按 2000 字节截断。
+- 前端登录/会话状态透传 `isSuperAdmin`，设备详情仅在 `unmounted` 状态显示“格式化”按钮；
+  普通管理员看到禁用按钮和确认过的 `title`。格式化弹窗、卷标输入、只读属主/权限、实时
+  命令预览、弹窗内失败提示和成功后仍停留详情页的提示均按已确认原型实现。
+
+**新增测试覆盖。** 自动化测试覆盖了登录/会话的 `isSuperAdmin` 派生和 HTTP 透传、
+`requireSuperAdmin` 对已登录普通管理员的专门 403 分支、命令参数（含运行时 uid/gid、
+`perm=640`、没有 `-f`）、stderr 2000 字节截断，以及第 4.2 节完整响应表：
+`401 NOT_AUTHENTICATED`、`403 FORBIDDEN`、`400 INVALID_REQUEST`、
+`404 DEVICE_NOT_FOUND`、`409 DEVICE_NOT_ELIGIBLE_FOR_FORMAT`、
+`500 MKZONEFS_NOT_FOUND`、`500 FORMAT_FAILED`、`500 INTERNAL_ERROR` 和 `200 {}`。
+缺失设备与已挂载设备两种 409 消息都在业务层测试中单独覆盖。所有命令成功/失败用例均注入
+假执行器，没有启动真实 `mkzonefs`。
+
+**验证命令（均通过）：**
+
+1. `env GOCACHE=/tmp/zonevault-go-build-cache go test ./internal/storage/... ./internal/devices/... ./internal/httpapi/... ./internal/auth/...`
+2. `env GOCACHE=/tmp/zonevault-go-build-cache go test ./...`
+3. `npm --prefix web-ui run build && npm --prefix web-ui run lint`
+4. `go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd`
+5. `git diff --check`
+
+第 4 条首次在受限沙箱内执行时，因为默认 Go 缓存目录不可写而失败；允许该原命令使用默认
+Go 缓存后重新执行通过，构建产物只写入已忽略的 `build/zonevaultd`，没有运行
+`go install`。
+
+**UI 渲染复核。** 使用只提供合成会话、合成 `/dev/sdc` 设备和合成格式化响应的临时本地
+HTTP 服务加载真实嵌入前端产物，浏览器逐项确认：超级管理员入口可用；空卷标时确认按钮禁用
+且预览显示 `<卷标>`；输入后预览实时更新；`FORMAT_FAILED` 原文留在弹窗内且可修改卷标
+重试；成功后弹窗关闭、详情页显示成功提示且状态仍为 `unmounted`；普通管理员的格式化按钮
+保持可见但禁用，`title` 为“只有超级管理员 admin 能执行格式化”。截图保存在已忽略的
+`build/slice07-format-{empty,error,success,blocked}.png`，临时服务已停止并删除。
+
+**实现时遇到但设计未进一步规定的边缘情况。** 服务端按 Unicode code point（Go rune）
+解释“最多 32 个字符”；浏览器原型指定的原生 `maxlength=32` 按 UTF-16 code unit 计数，
+因此包含非 BMP 字符（例如 emoji）的卷标可能在前端比服务端更早达到上限。实现没有为这个
+极端输入另造字符集规则，保留原型行为。另一个边缘是：`mkzonefs` 在通过 `LookPath` 后若因
+竞态、权限或请求取消而启动失败且没有写 stderr，按已确认的“原样返回 stderr”规则，
+`FORMAT_FAILED` 的消息可能为空；实现没有擅自用 Go 错误文本替代。
+
+**真实环境边界。** 本轮仅有现有数据库测试连接 `config.json` 指向的 MySQL，且只创建、
+读写、删除各 fixture 专属的 `zvtest_<pid>_<n>_` 前缀表；没有读写任何不带前缀的业务表。
+没有读取或写入真实块设备，没有执行真实 `mkzonefs`、`mount`、`umount`，没有修改
+`/etc/fstab`、生产配置或活动服务。真实 `/dev/sda` 格式化仍完全留给用户黑盒验收阶段，
+本轮没有代为执行或模拟该破坏性步骤。

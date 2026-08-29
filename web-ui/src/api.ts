@@ -34,6 +34,7 @@ async function toApiError(res: Response): Promise<ApiError> {
 
 export interface LoginResult {
   isAdmin: boolean;
+  isSuperAdmin: boolean;
 }
 
 // SessionResult 比 LoginResult 多一个 username:登录时前端已经有表单里刚
@@ -42,6 +43,7 @@ export interface LoginResult {
 export interface SessionResult {
   username: string;
   isAdmin: boolean;
+  isSuperAdmin: boolean;
 }
 
 export async function login(username: string, password: string): Promise<LoginResult> {
@@ -60,7 +62,7 @@ export async function login(username: string, password: string): Promise<LoginRe
     throw await toApiError(res);
   }
   const body = (await res.json()) as Partial<LoginResult>;
-  return { isAdmin: body.isAdmin === true };
+  return { isAdmin: body.isAdmin === true, isSuperAdmin: body.isSuperAdmin === true };
 }
 
 // checkSession 用浏览器自动带上的现有 zv_session Cookie 做无感校验
@@ -81,7 +83,11 @@ export async function checkSession(): Promise<SessionResult> {
     throw await toApiError(res);
   }
   const body = (await res.json()) as Partial<SessionResult>;
-  return { username: body.username ?? "", isAdmin: body.isAdmin === true };
+  return {
+    username: body.username ?? "",
+    isAdmin: body.isAdmin === true,
+    isSuperAdmin: body.isSuperAdmin === true,
+  };
 }
 
 export async function logout(): Promise<void> {
@@ -310,5 +316,16 @@ export async function getDeviceDetail(id: number): Promise<DeviceDetail> {
 
 export async function unregisterDevice(id: number): Promise<void> {
   const res = await adminFetch(`/api/v1/admin/devices/${id}`, { method: "DELETE" });
+  if (!res.ok) throw await toApiError(res);
+}
+
+// formatDevice 是切片 07 唯一的新设备接口。客户端只提交卷标;设备路径、
+// uid/gid、权限及执行前实时状态全部由服务端确定。
+export async function formatDevice(id: number, label: string): Promise<void> {
+  const res = await adminFetch(`/api/v1/admin/devices/${id}/format`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ label }),
+  });
   if (!res.ok) throw await toApiError(res);
 }

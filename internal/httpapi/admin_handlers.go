@@ -35,6 +35,31 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (userID ui
 	return result.UserID, true
 }
 
+// requireSuperAdmin 在 requireAdmin 的会话和管理员校验基础上,进一步要求
+// 登录者是唯一超级管理员 admin。用户名判断只在 auth 包内完成,HTTP 层只消费
+// 同一次 CheckSession 查询返回的 IsSuperAdmin,不重复硬编码用户名。
+func (s *Server) requireSuperAdmin(w http.ResponseWriter, r *http.Request) (userID uint64, ok bool) {
+	var token string
+	if c, err := r.Cookie(cookieName); err == nil {
+		token = c.Value
+	}
+	result, sessErr := s.Auth.CheckSession(r.Context(), token)
+	if sessErr != nil {
+		status, message := mapSessionError(sessErr)
+		writeError(w, status, sessErr.Code, message, time.Time{})
+		return 0, false
+	}
+	if !result.IsAdmin {
+		writeError(w, http.StatusForbidden, auth.CodeForbidden, "没有权限执行此操作", time.Time{})
+		return 0, false
+	}
+	if !result.IsSuperAdmin {
+		writeError(w, http.StatusForbidden, auth.CodeForbidden, "只有超级管理员能执行此操作", time.Time{})
+		return 0, false
+	}
+	return result.UserID, true
+}
+
 // parsePathID 解析路径里的 {id},格式不对时直接当作"找不到这个用户"处理——
 // 一个不是合法数字的 id 必然查不到任何行,没必要单独区分成 400。
 func parsePathID(w http.ResponseWriter, r *http.Request) (uint64, bool) {

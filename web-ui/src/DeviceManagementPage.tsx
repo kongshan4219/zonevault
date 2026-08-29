@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import {
   ApiError,
+  formatDevice,
   getDeviceDetail,
   listDevices,
   probeDevice,
@@ -14,6 +16,7 @@ import {
   type ProbeResult,
   type ScanItem,
 } from "./api";
+import type { AuthOutletContext } from "./App";
 
 // 设备与 Zone 控制台(docs/slices/06-device-discovery.md §2/§3/§4),对应
 // designs/zonevault/pages/device-console.html 确认过的原型:列表/详情两个
@@ -100,7 +103,7 @@ function statusAlertText(status: DeviceStatus): string {
     case "ok":
       return "该设备工作正常，ZoneVault 可以安全读写其 sequential zone。";
     case "unmounted":
-      return "该设备当前未挂载，请联系运维按 docs/DEPLOYMENT.md 完成挂载后重试。";
+      return "该设备当前未挂载。如果这块盘还没有格式化过，可以在下方直接格式化后再交给运维挂载；如果已经格式化过，请联系运维按 docs/DEPLOYMENT.md 完成挂载。";
     case "missing":
       return "该设备当前无法定位，可能已被拔出，或硬件本身被更换。";
     default:
@@ -150,6 +153,7 @@ function CheckRow({ label, item, mono }: { label: string; item: { ok: boolean | 
 }
 
 export default function DeviceManagementPage() {
+  const { isSuperAdmin } = useOutletContext<AuthOutletContext>();
   const [view, setView] = useState<"list" | "detail">("list");
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
@@ -160,6 +164,12 @@ export default function DeviceManagementPage() {
   const [detail, setDetail] = useState<DeviceDetail | null>(null);
   const [detailLoadState, setDetailLoadState] = useState<DetailLoadState>("loading");
   const [reprobing, setReprobing] = useState(false);
+  const [detailSuccess, setDetailSuccess] = useState<string | null>(null);
+
+  const [formatOpen, setFormatOpen] = useState(false);
+  const [formatLabel, setFormatLabel] = useState("");
+  const [formatError, setFormatError] = useState<string | null>(null);
+  const [formatSubmitting, setFormatSubmitting] = useState(false);
 
   const [scanOpen, setScanOpen] = useState(false);
   const [scanState, setScanState] = useState<ScanState>("loading");
@@ -201,6 +211,7 @@ export default function DeviceManagementPage() {
 
   function openDetail(id: number) {
     setSelectedId(id);
+    setDetailSuccess(null);
     setView("detail");
     loadDetail(id);
   }
@@ -208,11 +219,13 @@ export default function DeviceManagementPage() {
   function backToList() {
     setView("list");
     setDetail(null);
+    setDetailSuccess(null);
   }
 
   function handleReprobe() {
     if (selectedId === null) return;
     setReprobing(true);
+    setDetailSuccess(null);
     getDeviceDetail(selectedId)
       .then((d) => {
         setDetail(d);
@@ -304,6 +317,35 @@ export default function DeviceManagementPage() {
       setUnregisterSubmitting(false);
     }
   }
+
+  function openFormatDialog() {
+    if (!detail || detail.status !== "unmounted" || !isSuperAdmin) return;
+    setFormatLabel("");
+    setFormatError(null);
+    setFormatOpen(true);
+  }
+
+  function closeFormatDialog() {
+    if (formatSubmitting) return;
+    setFormatOpen(false);
+  }
+
+  async function handleConfirmFormat() {
+    if (!detail || formatLabel.trim() === "") return;
+    setFormatSubmitting(true);
+    setFormatError(null);
+    try {
+      await formatDevice(detail.id, formatLabel);
+      setFormatOpen(false);
+      setDetailSuccess(`${detail.devicePath} 格式化成功。设备仍处于未挂载状态，请联系运维完成挂载。`);
+    } catch (err) {
+      setFormatError(errorMessage(err));
+    } finally {
+      setFormatSubmitting(false);
+    }
+  }
+
+  const formatPreviewLabel = formatLabel.trim() || "<卷标>";
 
   return (
     <div>
@@ -429,7 +471,7 @@ export default function DeviceManagementPage() {
 
           <p className="footnote">
             「扫描设备」为只读操作，不读取或修改设备上的数据；设备的挂载与卸载由运维在操作系统层面管理（见
-            docs/DEPLOYMENT.md），格式化功能将在后续切片提供。「状态」列每次都是实时探测结果，不是数据库里存的字段——挂载点变了、被意外卸载了，这里会如实反映。
+            docs/DEPLOYMENT.md）。「状态」列每次都是实时探测结果，不是数据库里存的字段——挂载点变了、被意外卸载了，这里会如实反映。
           </p>
         </div>
       )}
@@ -460,6 +502,17 @@ export default function DeviceManagementPage() {
                 )}
                 {reprobing ? "探测中…" : "重新探测"}
               </button>
+              {detail?.status === "unmounted" && (
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={!isSuperAdmin}
+                  title={isSuperAdmin ? undefined : "只有超级管理员 admin 能执行格式化"}
+                  onClick={openFormatDialog}
+                >
+                  格式化
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-danger"
@@ -473,9 +526,9 @@ export default function DeviceManagementPage() {
 
           {detailLoadState === "loaded" && detail && (
             <div id="detailAlertSlot">
-              <div className={"alert " + statusAlertKind(detail.status)}>
+              <div className={"alert " + (detailSuccess ? "success" : statusAlertKind(detail.status))}>
                 <span className="dot" />
-                <div>{statusAlertText(detail.status)}</div>
+                <div>{detailSuccess ?? statusAlertText(detail.status)}</div>
               </div>
             </div>
           )}
@@ -780,6 +833,88 @@ export default function DeviceManagementPage() {
                   </>
                 ) : (
                   "确认登记"
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {formatOpen && detail && (
+        <div
+          className="dialog-mask is-open"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeFormatDialog();
+          }}
+        >
+          <div className="dialog-panel">
+            <div className="dialog-head">
+              <h2 className="dialog-title">格式化设备</h2>
+              <button type="button" className="dialog-close" aria-label="关闭" disabled={formatSubmitting} onClick={closeFormatDialog}>
+                ×
+              </button>
+            </div>
+            <div className="dialog-body">
+              <div className="alert danger">
+                <span className="dot" />
+                <div>
+                  <span className="target-path">{detail.devicePath}</span> 上的全部数据将被清空，<strong>此操作不可撤销</strong>。执行前请确认这块盘上没有需要保留的数据。
+                </div>
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="formatLabelInput">卷标</label>
+                <input
+                  type="text"
+                  id="formatLabelInput"
+                  maxLength={32}
+                  placeholder="例如 zonevault-sdc"
+                  autoComplete="off"
+                  disabled={formatSubmitting}
+                  value={formatLabel}
+                  onChange={(e) => setFormatLabel(e.target.value)}
+                />
+                <p className="form-hint">最多 32 个字符，供人识别用，不影响功能。</p>
+              </div>
+
+              <dl className="scan-detail-grid">
+                <dt>文件属主</dt>
+                <dd className="mono">zonevaultd 运行身份（示意值 uid=1001 / gid=1001，实际取运行时账号）</dd>
+                <dt>权限</dt>
+                <dd className="mono">640</dd>
+              </dl>
+
+              <p className="form-hint" style={{ margin: "10px 0 4px" }}>
+                即将对该设备执行：
+              </p>
+              <code className="command-preview mono">
+                mkzonefs -L {formatPreviewLabel} -o uid=1001,gid=1001,perm=640 {detail.devicePath}
+              </code>
+
+              {formatError && (
+                <div className="alert danger">
+                  <span className="dot" />
+                  <div>{formatError}</div>
+                </div>
+              )}
+            </div>
+            <div className="dialog-foot">
+              <button type="button" className="btn btn-secondary" disabled={formatSubmitting} onClick={closeFormatDialog}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={formatSubmitting || formatLabel.trim() === ""}
+                onClick={handleConfirmFormat}
+              >
+                {formatSubmitting ? (
+                  <>
+                    <span className="spinner" aria-hidden="true" />
+                    格式化中…
+                  </>
+                ) : (
+                  "确认格式化"
                 )}
               </button>
             </div>
