@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -27,8 +28,73 @@ type Config struct {
 // UploadCacheConfig 描述切片 09 上传缓存目录:上传的字节先落在这里,由后续
 // 切片消费进真实 zone 存储。Dir 不存在时由 zonevaultd 启动时创建。
 type UploadCacheConfig struct {
-	Dir      string `json:"dir"`
-	MaxBytes uint64 `json:"max_bytes"`
+	Dir      string   `json:"dir"`
+	MaxBytes ByteSize `json:"max_bytes"`
+}
+
+// ByteSize 是 max_bytes 这类配置字段的取值类型:兼容纯字节数(JSON 数字,
+// 旧配置写法继续有效)和带单位后缀的字符串(如 "1g"/"1G"/"512m"/"512M",
+// 大小写不敏感,K/M/G/T 按 1024 进制换算),运维手写配置时不用心算字节数。
+type ByteSize uint64
+
+// byteSizeUnits 的 key 已经是小写,匹配前先把后缀字符归一化成小写。
+var byteSizeUnits = map[byte]uint64{
+	'k': 1 << 10,
+	'm': 1 << 20,
+	'g': 1 << 30,
+	't': 1 << 40,
+}
+
+// UnmarshalJSON 优先按字符串解析(可带单位后缀),输入本身是 JSON 数字时按
+// 纯字节数解析,两种写法在 config.json 里都合法。
+func (b *ByteSize) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		v, err := parseByteSize(s)
+		if err != nil {
+			return fmt.Errorf("invalid byte size %q: %w", s, err)
+		}
+		*b = ByteSize(v)
+		return nil
+	}
+	var n uint64
+	if err := json.Unmarshal(data, &n); err != nil {
+		return fmt.Errorf("invalid byte size: %s", data)
+	}
+	*b = ByteSize(n)
+	return nil
+}
+
+// parseByteSize 解析形如 "1073741824"、"1g"、"512M" 的字符串:单位后缀是
+// 最后一个字符,不区分大小写;没有后缀(纯数字)时按字节数解析。
+func parseByteSize(s string) (uint64, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, fmt.Errorf("empty value")
+	}
+	last := s[len(s)-1]
+	if last >= 'A' && last <= 'Z' {
+		last += 'a' - 'A'
+	}
+	unit, hasUnit := byteSizeUnits[last]
+	numPart := s
+	if hasUnit {
+		numPart = strings.TrimSpace(s[:len(s)-1])
+	}
+	if numPart == "" {
+		return 0, fmt.Errorf("missing number before unit %q", string(s[len(s)-1]))
+	}
+	n, err := strconv.ParseUint(numPart, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse number %q: %w", numPart, err)
+	}
+	if !hasUnit {
+		return n, nil
+	}
+	if n != 0 && n > (^uint64(0))/unit {
+		return 0, fmt.Errorf("value overflows uint64")
+	}
+	return n * unit, nil
 }
 
 // MySQLConfig 描述连接运行时元数据库所需的信息。

@@ -54,6 +54,48 @@ func TestLoadReadsMySQLSectionAndIgnoresUnknownKeys(t *testing.T) {
 	}
 }
 
+func TestLoadUploadCacheMaxBytesAcceptsUnitSuffixes(t *testing.T) {
+	base := `"listen_addr":":28282","mysql":{"host":"h","port":3306,"user":"u","database":"d"}`
+	cases := map[string]struct {
+		raw  string
+		want ByteSize
+	}{
+		"lowercase g": {`"1g"`, 1 << 30},
+		"uppercase G": {`"1G"`, 1 << 30},
+		"uppercase M": {`"512M"`, 512 << 20},
+		"lowercase m": {`"512m"`, 512 << 20},
+		"lowercase k": {`"2k"`, 2 << 10},
+		"uppercase T": {`"1T"`, 1 << 40},
+		"plain number string": {`"1073741824"`, 1073741824},
+		"json number":         {`1073741824`, 1073741824},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			body := `{` + base + `,"upload_cache":{"dir":"/tmp/x","max_bytes":` + tc.raw + `}}`
+			cfg, err := Load(writeConfig(t, body))
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.UploadCache.MaxBytes != tc.want {
+				t.Errorf("MaxBytes = %d, want %d", cfg.UploadCache.MaxBytes, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadUploadCacheMaxBytesRejectsGarbage(t *testing.T) {
+	base := `"listen_addr":":28282","mysql":{"host":"h","port":3306,"user":"u","database":"d"}`
+	cases := []string{`"1x"`, `"g"`, `""`, `"-1g"`, `"1.5g"`}
+	for _, raw := range cases {
+		t.Run(raw, func(t *testing.T) {
+			body := `{` + base + `,"upload_cache":{"dir":"/tmp/x","max_bytes":` + raw + `}}`
+			if _, err := Load(writeConfig(t, body)); err == nil {
+				t.Fatalf("Load(max_bytes=%s) succeeded, want an error", raw)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsBadConfigs(t *testing.T) {
 	validBase := `"listen_addr":":28282","mysql":{"host":"h","port":3306,"user":"u","database":"d"}`
 	cases := map[string]string{
