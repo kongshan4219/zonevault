@@ -120,3 +120,177 @@
 
 **原型确认结论（2026-08-30，用户确认）：** 用户回复「确认」，pending/committed 视觉区分、
 下载提示、重命名/移动/删除不拦截均按本节设计确定，进入下一步（字段与状态）。
+
+## 3. 字段与状态
+
+### 3.1 持久化架构（2026-08-30 修订）：`files` 改为节点表，内存树是它的运行时镜像
+
+**这一版推翻了本节最初的"只有带内容的文件落库、路径存整串字符串"方案**（用户
+2026-08-30 明确要求"files 表需要使用 node 节点形式"）。改用节点表还顺带修好一个原方案
+没考虑到的 bug：整串路径方案下，移动一个非空文件夹要级联改写它全部子孙的 `path` 字符
+串；节点表用 `parent_id` 自引用，移动一个文件夹只需要改这一行自己的 `parent_id`，子孙
+一个字节都不用动。
+
+`files` 表现在直接对齐 `internal/files.Node` 的形状（`id`/`owner_id`/`parent_id`/
+`name`/`type`），**文件夹节点也持久化**（不再是"只有文件落库"）——这是节点表设计的
+自然结果：一旦用 `parent_id` 邻接表，多存一个文件夹行的边际成本几乎是零，专门为"只存
+文件、文件夹靠路径反推"省一张表反而要多写一段路径重建逻辑，得不偿失。这也意味着
+`id` 现在是**跨重启稳定**的持久化主键，不再是切片 08 说的"进程内自增、重启即变"——
+`internal/files.Service` 启动时直接按 `SELECT * FROM files WHERE owner_id=? ORDER BY
+id` 重建内存 map，行的 `id`/`parent_id` 原样带回内存，不用另外分配。
+
+`internal/files.Service` 的内存树本身不推翻——它仍然是每次请求实际读取的权威数据，
+保留全部现有的名称查重/移动环检测/递归删除逻辑；本轮给它加一个 `DB *sql.DB` 字段
+（和 `devices.Service`/`uploadcache.Service` 同一个注入风格），**每一次节点增删改
+（文件夹和文件都算）都写穿透到 `files` 表**，不再区分"文件夹不落库"。
+
+### 3.2 `files`：节点表
+
+| 字段 | 说明 |
+| :--- | :--- |
+| `id` | 主键，跨重启稳定，就是 `internal/files.Node.ID` |
+| `owner_id` | 对应 `users.id`，应用层维护 |
+| `parent_id` | 自引用 `files.id`；**根目录用哨兵值 `0`，不用 `NULL`**（技术原因见下） |
+| `name` | 文件/文件夹名，对齐 `Node.Name`（≤255 字符） |
+| `type` | `folder` 或 `file`（`CHECK` 约束，风格同 `users.state`） |
+| `size_bytes` | 文件夹恒为 `0`；文件在上传时已知（缓存已经落盘，`pending` 期间也有值） |
+| `status` | 仅 `type='file'` 有意义：`pending`（默认）或 `committed`；文件夹这一列是 `NULL` |
+| `content_id` | 仅 `type='file'` 且 `status='committed'` 有值，指向 `zone_contents.id` |
+| `created_at` / `modified_at` | 创建 / 最近一次改名或移动的时间 |
+
+**唯一索引 `uq_files_owner_parent_name (owner_id, parent_id, name)`**：`name` 只有
+255 字符，`utf8mb4` 下最多 1020 字节，同 `owner_id`/`parent_id` 一起远低于 InnoDB
+3072 字节的索引前缀上限——不再需要上一版"整串路径超长、只能靠 `path_hash` 曲线救国"
+那个技术变通，节点表把这个问题连根拔掉了。
+
+**`parent_id` 用哨兵值 `0` 表示根目录，不用 `NULL`**：MySQL 的唯一索引里 `NULL`
+和 `NULL` 永远不相等，如果根目录下两个文件都填 `NULL`，唯一索引完全拦不住这个重名
+（`nameTaken` 检查只能靠应用层，DB 层没有兜底，和 `users.uq_users_username` 这类
+"DB 兜底防重"的既有风格不一致）。`id` 从 `1` 开始自增，`0` 永远不是一个真实节点的
+`id`，用作哨兵不会和任何真实数据冲突。
+
+### 3.3 `zone_contents` + `zone_content_segments`：内容账本（合并了原来的意图表）
+
+**这一版把原方案里独立的 `zone_write_intents`/`zone_write_intent_segments` 合并进
+`zone_contents`/`zone_content_segments`**（用户 2026-08-30 明确要求），用一个
+`status` 字段区分"正在写、还没确认成功"和"已确认"，不再单独维护两组几乎同形状的表。
+能这样合并的前提是决策 7 的全局写锁：任意时刻最多一个真实 zone 写入在进行，"一份内容
+从开始写到成功或失败"这段时间里，`zone_contents` 顶多只有一行处于 `pending`，不会有
+两个写入者互相踩这同一行。
+
+`zone_contents`（一份内容对应一行，跨用户共享）：
+
+| 字段 | 说明 |
+| :--- | :--- |
+| `id` | 主键 |
+| `sha256` / `size_bytes` | 联合唯一，决策 5 去重查找的键 |
+| `device_id` | 对应 `devices.id`——决策 2 限定任意时刻只有一个 `ok` 设备可写，但历史内容仍需要知道当初写在哪块盘上才能定位挂载点 |
+| `status` | `pending`（写入前插入）或 `committed`（写入成功后原地 `UPDATE`） |
+| `created_at` | 行创建（即开始写入）时间 |
+
+`zone_content_segments`（一份内容可能跨多个 zone，决策 3 的顺序分配 + 多文件共享
+zone 剩余空间意味着段数不固定，必须是子表；写入前和写入后用的是同一张表、同一批行，
+成功时不搬迁数据）：
+
+| 字段 | 说明 |
+| :--- | :--- |
+| `id` | 主键 |
+| `content_id` | 对应 `zone_contents.id` |
+| `segment_order` | 从 0 开始，重建字节流时的拼接顺序 |
+| `zone` | 目标设备 `seq/` 下的 zone 编号 |
+| `offset` | 这个 zone 文件内的起始字节偏移（写入前是"计划从哪开始"，也是失败/崩溃时回滚 truncate 的目标值） |
+| `length` | 这一段的字节长度 |
+
+**不存挂载点**：读取时按 `device_id` 现场调用 `internal/storage` 定位当前挂载点（和
+切片 06/07 的"不存挂载状态，全部实时探测"一致），拼出 `<mount>/seq/<zone>` 再按
+`offset`/`length` 读取。
+
+**失败与崩溃恢复复用同一套回滚逻辑**：写入前 `INSERT zone_contents(status='pending')
++ segments`；成功后原地 `UPDATE status='committed'`，不删不改段；真实写入失败（用户
+2026-08-30 确认：静默丢弃）或服务器崩溃后启动发现遗留 `pending` 行，两条路径最终都是
+"把这份内容涉及的每个 zone 文件 truncate 回该段记录的 `offset`，再 `DELETE` 这一行
+（连同它的 `zone_content_segments`）"——一个是捕获到的错误触发，一个是启动时的发现
+触发，回滚代码只写一份。不 truncate 直接删行的话，失败留下的半截字节会被下一次分配
+算法当成"已使用空间"，是真实的磁盘泄漏。
+
+### 3.4 `upload_tasks` 新增列：`target_file_id`
+
+切片 09 的 `upload_tasks.path` 是写入时的快照值，本轮消费时不再够用——用户可能在
+worker 处理到这一行之前就把文件改了名/挪了目录，`path` 快照会和这时 `files` 里的
+真实 `parent_id`/`name` 不一致。本轮改成按 `id` 精确关联：`ALTER TABLE upload_tasks
+ADD COLUMN target_file_id BIGINT UNSIGNED NULL`（新迁移文件
+`0007_upload_tasks_add_target_file_id.up.sql`，不改动已执行的 `0006`）。上传请求
+同一次处理里先插 `files`（`type='file'`, `status='pending'`）拿到新 `id`，再插这一行
+`upload_tasks` 把 `id` 填进 `target_file_id`。
+
+**为什么允许 `NULL`（而不是 `NOT NULL`）**：如果你已经用切片 09 的代码真实跑过
+`zonevaultd`（不是 `zvtest_` 测试库），正式 `upload_tasks` 表里可能已经有历史行——
+它们是在 `files` 表存在之前插入的，没有对应的 `files.id` 可以回填。`target_file_id
+IS NULL` 就是这批历史行的标记，启动 `Reconcile`（3.6 节）会把它们连同缓存文件一起
+清理掉，不会尝试处理——这些文件本来就已经在切片 09/10 之间的某次重启中从用户的浏览
+树里消失过一次，清理它们不是新的数据丢失。`path` 列继续保留（不删除、不再读取），
+纯粹是历史遗留的展示性字段。
+
+### 3.5 消费流程与状态机
+
+上传请求（仍是同步，决策 8）：`uploadcache` 落缓存 → `files` 重名校验（现在是 DB
+唯一索引兜底的同一条校验，见 3.2 节）→ 插入 `files` 行（`status=pending`）→ 插入
+`upload_tasks` 行（带 `target_file_id`）→ 返回响应。**接口响应里的文件条目本轮新增
+`status` 字段**（第 4 节正式定义）——原型已经确认前端要用它渲染"处理中"标签。
+
+后台 worker（单一全局锁串行，决策 7；本轮不引入定时轮询之外的触发机制，`zonevaultd`
+起一个循环 goroutine，处理完一行立刻处理下一行，队列空了短暂休眠再检查）：
+
+```
+取 upload_tasks 里最老的一行(按 id 升序)
+  按 (sha256, size_bytes) 查 zone_contents 里 status='committed' 的行
+    命中 → UPDATE files SET status='committed', content_id=<已有 id>
+           DELETE upload_tasks 这一行；释放缓存准入额度；删缓存文件
+    未命中 → 按决策 3 顺序分配算法(现场扫描真实 zonefs 状态，见 3.6 节)得到段列表
+             INSERT zone_contents(status='pending') + segments
+             把缓存文件字节流式复制进对应 zone 段，边写边校验 sha256
+             成功 → UPDATE zone_contents SET status='committed'(原地，不搬数据)
+                    UPDATE files SET status='committed', content_id=<该 id>
+                    DELETE upload_tasks 这一行；释放缓存准入额度；删缓存文件
+             失败 → truncate 对应 zone 文件回 segments 记录的 offset(3.3 节回滚逻辑)
+                    DELETE zone_contents 这一行(+segments)
+                    DELETE files 这一行；DELETE upload_tasks 这一行(用户 2026-08-30
+                    确认：静默丢弃，服务端记日志，不引入 failed 状态和重试机制)
+```
+
+`files`/`upload_tasks` 的更新和内存树的对应节点更新在同一次调用里完成（新增
+`internal/files.Service.MarkCommitted`/内部丢弃方法，持锁修改内存 map 的同时写库），
+不存在"DB 已提交但内存还没变"的窗口。
+
+启动时的 `Reconcile` 顺序：`uploadcache.Reconcile()`（切片 09 已有，先跑，清理缓存
+目录和 `upload_tasks` 的孤儿）→ 本轮新增 `zonewrite.Reconcile()`：清理遗留的
+`zone_contents(status='pending')`（truncate 回滚，见 3.3 节）→ 清理
+`target_file_id IS NULL` 的历史行（3.4 节）→ 清理 `target_file_id` 指向的 `files`
+行已经不存在的行（用户在 worker 处理前就删除了这个 pending 文件——直接删
+`upload_tasks` 这一行，没有 zone 内容需要回滚，因为还没开始写）。
+
+### 3.6 Zone 分配：不持久化游标，每次现场扫描真实状态
+
+决策 3 的顺序分配算法**不额外存一个"当前写到哪个 zone"的游标**，而是每次都现场
+`os.ReadDir` 设备的 `seq/` 目录、按 zone 编号排序、找到第一个还有剩余空间的 zone 开始
+分配（直接移植参考项目 `zone_alloc.go` 的 `AllocateZonesFromDir` 逻辑，不改算法本身）。
+
+**取舍**：本机真实设备有 52156 个 zone，最坏情况下这次扫描要 `stat` 数万个文件，比维护
+一个持久化游标慢。选择不持久化是因为 zonefs 的 zone 文件大小本身就是唯一可信的"写到
+哪了"的真相——游标是一份可能和真相脱节的缓存，脱节的后果是写坏数据或漏用空间，而
+"扫描慢一点"只是后台 worker（不阻塞用户请求）多花几百毫秒到一两秒。3.3 节的崩溃回滚
+（truncate 回段记录的偏移）依赖的正是"zone 文件大小 = 真实写入进度"这条不变式，如果
+另外维护一个游标，回滚时还要同步游标，多一个出错的地方。
+
+### 3.7 单一可写设备：不新增字段，请求时实时判定
+
+决策 2"系统里必须只有一个 `status=ok` 的已登记设备"不落库、不加配置项——worker 每次
+要真正写 zone 之前，查 `devices` 表全部行 + 复用 `internal/storage.CheckDeviceStatus`
+实时判定每一行的状态，数出当前 `status=ok` 的设备数：不等于 1 就把这一轮消费跳过（这一
+行 `upload_tasks` 留在队列里，等下一轮重新判定），记服务端日志说明原因（0 个/多个）。
+这和设备状态本身"实时探测、不落库"（切片 06 决策）是同一个原则的延伸。
+
+**本节待确认要点**：`files` 改节点表（文件夹随之持久化、`id` 变成跨重启稳定、
+`parent_id=0` 作根目录哨兵）、`zone_write_intents` 合并进 `zone_contents`（一张表
+两态）——这两处是这一轮刚谈妥的调整；其余（`target_file_id` 关联、zone 分配不持久化
+游标、单设备判定不落库、失败静默丢弃）延续此前已确认的方向。
