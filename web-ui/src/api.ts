@@ -509,3 +509,19 @@ export async function deleteFile(id: number): Promise<void> {
   const res = await adminFetch(`/api/v1/files/${id}`, { method: "DELETE" });
   if (!res.ok) throw await toApiError(res);
 }
+
+// ---- docs/slices/11-admin-dashboard.md §4 的后台看板聚合接口 ----
+
+export interface OverviewResponse {
+  devices: { total: number; ok: number; abnormal: number };
+  users: { total: number; active: number; disabled: number; locked: number };
+  files: { total: number; committed: number; pending: number };
+  storage: { logicalBytes: number; physicalBytes: number };
+  uploadQueue: { taskCount: number; pendingBytes: number };
+}
+
+export async function getOverview(): Promise<OverviewResponse> {
+  const res = await adminFetch("/api/v1/admin/overview");
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as OverviewResponse;
+}

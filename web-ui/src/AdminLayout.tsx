@@ -14,6 +14,7 @@ function avatarInitial(username: string): string {
 }
 
 const SECTION_TITLES: Record<string, string> = {
+  overview: "看板",
   users: "用户管理",
   devices: "设备与 Zone",
 };
@@ -60,7 +61,11 @@ export default function AdminLayout() {
     return <Navigate to="/" replace />;
   }
 
-  const section = location.pathname.startsWith("/admin/devices") ? "devices" : "users";
+  const section = location.pathname.startsWith("/admin/devices")
+    ? "devices"
+    : location.pathname.startsWith("/admin/users")
+      ? "users"
+      : "overview";
   const initial = avatarInitial(auth.username);
 
   function navItemClass({ isActive }: { isActive: boolean }) {
@@ -79,6 +84,19 @@ export default function AdminLayout() {
         </div>
 
         <nav aria-label="后台导航">
+          <div className="nav-group">
+            <div className="nav-label">总览</div>
+            <NavLink to="/admin" end className={navItemClass}>
+              <span className="nav-accent"></span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3.5" y="3.5" width="7" height="9" rx="1.6"></rect>
+                <rect x="13.5" y="3.5" width="7" height="5" rx="1.6"></rect>
+                <rect x="13.5" y="11.5" width="7" height="9" rx="1.6"></rect>
+                <rect x="3.5" y="15.5" width="7" height="5" rx="1.6"></rect>
+              </svg>
+              看板
+            </NavLink>
+          </div>
           <div className="nav-group">
             <div className="nav-label">身份</div>
             <NavLink to="/admin/users" className={navItemClass}>

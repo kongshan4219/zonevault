@@ -1,0 +1,1066 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>后台管理 · 看板 · ZoneVault 原型</title>
+    <link rel="stylesheet" href="../styles.css" />
+    <style>
+      /* 本页专属样式：外壳骨架完全复用 admin-console.html 已确认的
+         .admin-shell/.admin-sidebar/.admin-topbar/.admin-content（见
+         docs/slices/04-admin-console.md §2），这里只新增看板内容区的样式
+         （KPI 网格、上传队列卡、骨架屏），不重新定义外壳。 */
+      .page-wrap {
+        display: flex;
+        min-height: 100vh;
+        flex-direction: column;
+      }
+
+      .admin-shell {
+        display: flex;
+        flex: 1 1 auto;
+        align-items: stretch;
+      }
+
+      /* ---- 侧栏 ---- */
+      .admin-sidebar {
+        display: flex;
+        flex: 0 0 232px;
+        flex-direction: column;
+        padding: 20px 16px;
+        background: var(--surface);
+        border-right: 1px solid var(--border);
+      }
+
+      .admin-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 2px 4px 20px;
+      }
+
+      .admin-brand .mark {
+        display: grid;
+        flex: 0 0 auto;
+        place-items: center;
+        width: 30px;
+        height: 30px;
+        border-radius: 9px;
+        background: var(--accent);
+        color: var(--accent-ink);
+        font-family: var(--font-mono);
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .admin-brand .names {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .admin-brand .name {
+        font-family: var(--font-mono);
+        font-size: 14.5px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+      }
+
+      .admin-brand .sub {
+        font-size: 11.5px;
+        color: var(--text-muted);
+      }
+
+      .nav-group {
+        margin-bottom: 16px;
+      }
+
+      .nav-group:last-child {
+        margin-bottom: 0;
+      }
+
+      .nav-label {
+        padding: 4px 10px 6px;
+        color: var(--text-muted);
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      .nav-item {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        height: 34px;
+        padding: 0 10px 0 14px;
+        margin-top: 2px;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 13px;
+        font-weight: 500;
+        text-align: left;
+        text-decoration: none;
+        cursor: pointer;
+        transition: background 120ms ease, color 120ms ease;
+      }
+
+      .nav-item svg {
+        width: 17px;
+        height: 17px;
+        flex: 0 0 auto;
+      }
+
+      .nav-item:hover {
+        background: var(--bg-well);
+        color: var(--text);
+      }
+
+      .nav-item.is-active {
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 600;
+      }
+
+      .nav-accent {
+        position: absolute;
+        left: 0;
+        top: 8px;
+        bottom: 8px;
+        width: 3px;
+        border-radius: 2px;
+        background: transparent;
+      }
+
+      .nav-item.is-active .nav-accent {
+        background: var(--accent);
+      }
+
+      .sidebar-foot {
+        margin-top: auto;
+        padding-top: 14px;
+        border-top: 1px solid var(--border);
+      }
+
+      .back-link {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        width: 100%;
+        padding: 9px 10px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 13px;
+        font-weight: 500;
+        text-align: left;
+        cursor: pointer;
+        transition: background 120ms ease, color 120ms ease;
+      }
+
+      .back-link svg {
+        width: 16px;
+        height: 16px;
+        flex: 0 0 auto;
+      }
+
+      .back-link:hover {
+        background: var(--bg-well);
+        color: var(--text);
+      }
+
+      /* ---- 主列 ---- */
+      .admin-main {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        min-width: 0;
+      }
+
+      .admin-topbar {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: center;
+        gap: 10px;
+        height: 56px;
+        padding: 0 24px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+      }
+
+      .admin-topbar .title {
+        font-size: 14.5px;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      .admin-topbar-spacer {
+        flex: 1 1 auto;
+      }
+
+      /* ---- 用户下拉：复用 admin-console.html 已确认的结构与取值 ---- */
+      .avatar {
+        display: grid;
+        flex: 0 0 auto;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .username {
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .user-menu {
+        position: relative;
+      }
+
+      .user-trigger {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 10px 5px 5px;
+        border: 1px solid transparent;
+        border-radius: 999px;
+        background: transparent;
+        cursor: pointer;
+        transition: background 120ms ease, border-color 120ms ease;
+      }
+
+      .user-trigger:hover {
+        background: var(--bg-well);
+      }
+
+      .user-trigger.is-open {
+        background: var(--bg-well);
+        border-color: var(--border);
+      }
+
+      .user-trigger .chevron {
+        width: 14px;
+        height: 14px;
+        color: var(--text-muted);
+        transition: transform 150ms ease;
+      }
+
+      .user-trigger.is-open .chevron {
+        transform: rotate(180deg);
+      }
+
+      .user-dropdown {
+        position: absolute;
+        top: calc(100% + 8px);
+        right: 0;
+        z-index: 20;
+        display: none;
+        flex-direction: column;
+        width: 232px;
+        padding: 6px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+
+      .user-dropdown.is-open {
+        display: flex;
+      }
+
+      .dropdown-header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 8px 10px;
+      }
+
+      .dropdown-username {
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .dropdown-role {
+        margin-top: 1px;
+        color: var(--text-muted);
+        font-size: 11.5px;
+      }
+
+      .menu-divider {
+        height: 1px;
+        margin: 4px 6px;
+        background: var(--border);
+      }
+
+      .menu-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 10px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 500;
+        text-align: left;
+        cursor: pointer;
+        transition: background 120ms ease, opacity 120ms ease;
+      }
+
+      .menu-item:hover:not(:disabled) {
+        background: var(--bg-well);
+      }
+
+      .menu-item svg {
+        width: 16px;
+        height: 16px;
+        flex: 0 0 auto;
+        color: var(--text-secondary);
+      }
+
+      /* ---- 通用按钮 ---- */
+      .btn {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 14px;
+        border-radius: 8px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: border-color 120ms ease, background 120ms ease, color 120ms ease, opacity 120ms ease;
+      }
+
+      .btn svg {
+        width: 15px;
+        height: 15px;
+        flex: 0 0 auto;
+      }
+
+      .btn-secondary {
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text-secondary);
+      }
+
+      .btn-secondary:hover:not(:disabled) {
+        border-color: var(--accent);
+        color: var(--text);
+      }
+
+      .btn:disabled {
+        cursor: not-allowed;
+        opacity: 0.6;
+      }
+
+      .btn .spinner {
+        border-color: var(--border-strong);
+        border-top-color: var(--text-secondary);
+      }
+
+      /* ---- 内容区 ---- */
+      .admin-content {
+        flex: 1 1 auto;
+        padding: 24px;
+        overflow-y: auto;
+      }
+
+      #dashboardAlertSlot {
+        padding: 0 24px;
+      }
+
+      #dashboardAlertSlot .alert {
+        margin: 0 0 16px;
+      }
+
+      .page-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 18px;
+      }
+
+      .page-title {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
+      }
+
+      .page-subtitle {
+        margin: 4px 0 0;
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+
+      .page-header .actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 0 0 auto;
+      }
+
+      .panel-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 20px;
+      }
+
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+
+      .tag + .tag {
+        margin-left: 5px;
+      }
+
+      .tag-success {
+        background: var(--success-soft);
+        color: var(--success);
+      }
+
+      .tag-warning {
+        background: var(--warning-soft);
+        color: var(--warning);
+      }
+
+      .tag-danger {
+        background: var(--danger-soft);
+        color: var(--danger);
+      }
+
+      /* ---- KPI 网格 ---- */
+      .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 16px;
+        margin-bottom: 16px;
+      }
+
+      .kpi-card {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .kpi-label {
+        color: var(--text-muted);
+        font-size: 12px;
+        font-weight: 500;
+      }
+
+      .kpi-value {
+        font-family: var(--font-mono);
+        font-size: 28px;
+        font-weight: 700;
+        line-height: 1.1;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .kpi-value.accent {
+        color: var(--accent);
+      }
+
+      .kpi-sub {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 2px;
+        min-height: 22px;
+        font-size: 12.5px;
+        color: var(--text-secondary);
+      }
+
+      .kpi-sub.muted {
+        color: var(--text-muted);
+      }
+
+      /* ---- 上传队列卡片 ---- */
+      .queue-card {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        margin-bottom: 16px;
+      }
+
+      .queue-icon {
+        display: grid;
+        flex: 0 0 auto;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      .queue-icon svg {
+        width: 22px;
+        height: 22px;
+      }
+
+      .queue-body {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+
+      .queue-title {
+        margin: 0 0 2px;
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .queue-hint {
+        margin: 0;
+        color: var(--text-muted);
+        font-size: 12.5px;
+        line-height: 1.5;
+      }
+
+      .queue-value {
+        flex: 0 0 auto;
+        text-align: right;
+        font-family: var(--font-mono);
+        font-size: 15px;
+        font-weight: 600;
+      }
+
+      .queue-value .n {
+        font-size: 20px;
+      }
+
+      .queue-value .bytes {
+        margin-top: 2px;
+        color: var(--text-muted);
+        font-size: 12px;
+        font-weight: 500;
+      }
+
+      .queue-value.empty {
+        color: var(--text-muted);
+        font-size: 13px;
+        font-weight: 500;
+      }
+
+      /* ---- 骨架屏 ---- */
+      .skel {
+        border-radius: 6px;
+        background: var(--bg-well);
+        overflow: hidden;
+        position: relative;
+      }
+
+      .skel::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+        transform: translateX(-100%);
+        animation: skel-shimmer 1.4s ease-in-out infinite;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) .skel::after {
+          background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+        }
+      }
+      :root[data-theme="dark"] .skel::after {
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+      }
+
+      @keyframes skel-shimmer {
+        100% { transform: translateX(100%); }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .skel::after { animation: none; }
+      }
+
+      .skel-label {
+        width: 64px;
+        height: 12px;
+      }
+
+      .skel-value {
+        width: 92px;
+        height: 28px;
+      }
+
+      .skel-sub {
+        width: 128px;
+        height: 14px;
+      }
+
+      @media (max-width: 960px) {
+        .kpi-grid {
+          grid-template-columns: repeat(2, 1fr);
+        }
+      }
+
+      @media (max-width: 760px) {
+        .admin-shell {
+          flex-direction: column;
+        }
+
+        .admin-sidebar {
+          flex: 0 0 auto;
+        }
+
+        .admin-topbar {
+          padding: 0 18px;
+        }
+
+        #dashboardAlertSlot {
+          padding: 0 18px;
+        }
+
+        .admin-content {
+          padding: 18px;
+        }
+
+        .kpi-grid {
+          grid-template-columns: 1fr;
+        }
+
+        .queue-card {
+          flex-wrap: wrap;
+        }
+
+        .queue-value {
+          text-align: left;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page-wrap">
+      <div class="proto-bar">
+        <span class="proto-label">原型场景 · 仅预览用</span>
+        <div class="proto-scenarios" id="scenarios"></div>
+      </div>
+
+      <div class="admin-shell">
+        <aside class="admin-sidebar">
+          <div class="admin-brand">
+            <div class="mark">Z</div>
+            <div class="names">
+              <div class="name">ZoneVault</div>
+              <div class="sub">管理控制台</div>
+            </div>
+          </div>
+
+          <nav aria-label="后台导航">
+            <div class="nav-group">
+              <div class="nav-label">总览</div>
+              <span class="nav-item is-active">
+                <span class="nav-accent"></span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3.5" y="3.5" width="7" height="9" rx="1.6"></rect>
+                  <rect x="13.5" y="3.5" width="7" height="5" rx="1.6"></rect>
+                  <rect x="13.5" y="11.5" width="7" height="9" rx="1.6"></rect>
+                  <rect x="3.5" y="15.5" width="7" height="5" rx="1.6"></rect>
+                </svg>
+                看板
+              </span>
+            </div>
+            <div class="nav-group">
+              <div class="nav-label">身份</div>
+              <a class="nav-item" href="admin-console.html">
+                <span class="nav-accent"></span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="8" r="3.2"></circle>
+                  <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"></path>
+                </svg>
+                用户管理
+              </a>
+            </div>
+            <div class="nav-group">
+              <div class="nav-label">存储</div>
+              <a class="nav-item" href="device-console.html">
+                <span class="nav-accent"></span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <ellipse cx="12" cy="6" rx="8" ry="3"></ellipse>
+                  <path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6"></path>
+                  <path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"></path>
+                </svg>
+                设备与 Zone
+              </a>
+            </div>
+          </nav>
+
+          <div class="sidebar-foot">
+            <button type="button" class="back-link" id="backToFilesBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="19" y1="12" x2="5" y2="12"></line>
+                <polyline points="12 19 5 12 12 5"></polyline>
+              </svg>
+              返回我的文件
+            </button>
+          </div>
+        </aside>
+
+        <div class="admin-main">
+          <header class="admin-topbar">
+            <div class="title">看板</div>
+            <div class="admin-topbar-spacer"></div>
+
+            <button type="button" class="btn btn-secondary" id="refreshBtn">
+              <svg id="refreshIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-3-6.7"></path>
+                <polyline points="21 3 21 9 15 9"></polyline>
+              </svg>
+              <span id="refreshLabel">刷新</span>
+            </button>
+
+            <div class="user-menu" id="userMenu">
+              <button class="user-trigger" id="userTrigger" type="button" aria-haspopup="true" aria-expanded="false">
+                <span class="avatar">A</span>
+                <span class="username">admin</span>
+                <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+
+              <div class="user-dropdown" id="userDropdown" role="menu">
+                <div class="dropdown-header">
+                  <span class="avatar" aria-hidden="true">A</span>
+                  <div>
+                    <div class="dropdown-username">admin</div>
+                    <div class="dropdown-role">管理员</div>
+                  </div>
+                </div>
+                <div class="menu-divider"></div>
+                <button class="menu-item" type="button" role="menuitem">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="19" y1="12" x2="5" y2="12"></line>
+                    <polyline points="12 19 5 12 12 5"></polyline>
+                  </svg>
+                  返回我的文件
+                </button>
+                <div class="menu-divider"></div>
+                <button class="menu-item" type="button" role="menuitem">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                    <polyline points="16 17 21 12 16 7"></polyline>
+                    <line x1="21" y1="12" x2="9" y2="12"></line>
+                  </svg>
+                  登出
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <div id="dashboardAlertSlot"></div>
+
+          <main class="admin-content">
+            <div class="page-header">
+              <div>
+                <h1 class="page-title">看板</h1>
+                <p class="page-subtitle">设备、用户、文件与上传队列状态一览</p>
+              </div>
+            </div>
+
+            <div id="kpiLoading" style="display: none">
+              <div class="kpi-grid">
+                <div class="panel-card kpi-card">
+                  <div class="skel skel-label"></div>
+                  <div class="skel skel-value"></div>
+                  <div class="skel skel-sub"></div>
+                </div>
+                <div class="panel-card kpi-card">
+                  <div class="skel skel-label"></div>
+                  <div class="skel skel-value"></div>
+                  <div class="skel skel-sub"></div>
+                </div>
+                <div class="panel-card kpi-card">
+                  <div class="skel skel-label"></div>
+                  <div class="skel skel-value"></div>
+                  <div class="skel skel-sub"></div>
+                </div>
+                <div class="panel-card kpi-card">
+                  <div class="skel skel-label"></div>
+                  <div class="skel skel-value"></div>
+                  <div class="skel skel-sub"></div>
+                </div>
+              </div>
+              <div class="panel-card queue-card">
+                <div class="skel" style="width: 44px; height: 44px; border-radius: 12px"></div>
+                <div class="queue-body">
+                  <div class="skel" style="width: 96px; height: 14px; margin-bottom: 8px"></div>
+                  <div class="skel" style="width: 260px; height: 12px"></div>
+                </div>
+                <div class="skel" style="width: 72px; height: 20px"></div>
+              </div>
+            </div>
+
+            <div id="kpiError" style="display: none">
+              <div class="alert danger">
+                <span class="dot"></span>
+                <div>看板数据加载失败，请检查网络后重试。</div>
+              </div>
+              <button type="button" class="btn btn-secondary" id="retryBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-3-6.7"></path>
+                  <polyline points="21 3 21 9 15 9"></polyline>
+                </svg>
+                重试
+              </button>
+            </div>
+
+            <div id="kpiContent">
+              <div class="kpi-grid">
+                <div class="panel-card kpi-card">
+                  <div class="kpi-label">已登记设备</div>
+                  <div class="kpi-value mono" id="deviceTotal">2</div>
+                  <div class="kpi-sub" id="deviceSub">
+                    <span class="tag tag-success">正常 1</span><span class="tag tag-danger">异常 1</span>
+                  </div>
+                </div>
+                <div class="panel-card kpi-card">
+                  <div class="kpi-label">用户账号</div>
+                  <div class="kpi-value mono" id="userTotal">5</div>
+                  <div class="kpi-sub" id="userSub">
+                    <span class="tag tag-success">正常 3</span><span class="tag tag-danger">已停用 1</span><span class="tag tag-warning">锁定中 1</span>
+                  </div>
+                </div>
+                <div class="panel-card kpi-card">
+                  <div class="kpi-label">文件对象</div>
+                  <div class="kpi-value mono" id="fileTotal">120</div>
+                  <div class="kpi-sub" id="fileSub">
+                    <span class="tag tag-success">已写入 114</span><span class="tag tag-warning">待写入 6</span>
+                  </div>
+                </div>
+                <div class="panel-card kpi-card">
+                  <div class="kpi-label">存储去重</div>
+                  <div class="kpi-value mono accent" id="dedupRatio">1.42×</div>
+                  <div class="kpi-sub muted" id="dedupSub">逻辑 128.4 GB · 物理 90.3 GB</div>
+                </div>
+              </div>
+
+              <div class="panel-card queue-card">
+                <div class="queue-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3v13"></path>
+                    <path d="M7 11l5 5 5-5"></path>
+                    <path d="M4 20h16"></path>
+                  </svg>
+                </div>
+                <div class="queue-body">
+                  <p class="queue-title">上传队列</p>
+                  <p class="queue-hint">已落地本地缓存目录、等待后台 worker 异步写入真实 zone 存储的任务</p>
+                </div>
+                <div class="queue-value" id="queueValue">
+                  <div><span class="n">3</span> 个任务待处理</div>
+                  <div class="bytes">共 128.4 MB</div>
+                </div>
+              </div>
+            </div>
+          </main>
+        </div>
+      </div>
+    </div>
+
+    <script src="../js/prototype-kit.js"></script>
+    <script>
+      (function () {
+        var userMenuEl = document.getElementById("userMenu");
+        var userTrigger = document.getElementById("userTrigger");
+        var userDropdown = document.getElementById("userDropdown");
+        var dashboardAlertSlot = document.getElementById("dashboardAlertSlot");
+        var kpiLoading = document.getElementById("kpiLoading");
+        var kpiError = document.getElementById("kpiError");
+        var kpiContent = document.getElementById("kpiContent");
+        var refreshBtn = document.getElementById("refreshBtn");
+        var refreshIcon = document.getElementById("refreshIcon");
+        var refreshLabel = document.getElementById("refreshLabel");
+
+        var deviceTotal = document.getElementById("deviceTotal");
+        var deviceSub = document.getElementById("deviceSub");
+        var userTotal = document.getElementById("userTotal");
+        var userSub = document.getElementById("userSub");
+        var fileTotal = document.getElementById("fileTotal");
+        var fileSub = document.getElementById("fileSub");
+        var dedupRatio = document.getElementById("dedupRatio");
+        var dedupSub = document.getElementById("dedupSub");
+        var queueValue = document.getElementById("queueValue");
+
+        function setMode(mode) {
+          kpiLoading.style.display = mode === "loading" ? "block" : "none";
+          kpiError.style.display = mode === "error" ? "block" : "none";
+          kpiContent.style.display = mode === "content" ? "block" : "none";
+        }
+
+        function setRefreshing(on) {
+          refreshBtn.disabled = on;
+          refreshIcon.outerHTML = on
+            ? '<span class="spinner" aria-hidden="true" id="refreshIcon"></span>'
+            : '<svg id="refreshIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"></path><polyline points="21 3 21 9 15 9"></polyline></svg>';
+          refreshIcon = document.getElementById("refreshIcon");
+          refreshLabel.textContent = on ? "刷新中…" : "刷新";
+        }
+
+        function renderData() {
+          deviceTotal.textContent = "2";
+          deviceSub.classList.remove("muted");
+          deviceSub.innerHTML = '<span class="tag tag-success">正常 1</span><span class="tag tag-danger">异常 1</span>';
+          userTotal.textContent = "5";
+          userSub.innerHTML =
+            '<span class="tag tag-success">正常 3</span><span class="tag tag-danger">已停用 1</span><span class="tag tag-warning">锁定中 1</span>';
+          fileTotal.textContent = "120";
+          fileSub.classList.remove("muted");
+          fileSub.innerHTML = '<span class="tag tag-success">已写入 114</span><span class="tag tag-warning">待写入 6</span>';
+          dedupRatio.textContent = "1.42×";
+          dedupSub.textContent = "逻辑 128.4 GB · 物理 90.3 GB";
+          queueValue.innerHTML = '<div><span class="n">3</span> 个任务待处理</div><div class="bytes">共 128.4 MB</div>';
+        }
+
+        function renderEmpty() {
+          deviceTotal.textContent = "0";
+          deviceSub.classList.add("muted");
+          deviceSub.textContent = "暂无已登记设备";
+          userTotal.textContent = "1";
+          userSub.innerHTML = '<span class="tag tag-success">正常 1</span>';
+          fileTotal.textContent = "0";
+          fileSub.classList.add("muted");
+          fileSub.textContent = "暂无文件对象";
+          dedupRatio.textContent = "-";
+          dedupSub.textContent = "暂无已写入内容";
+          queueValue.innerHTML = '<div class="queue-value empty">当前没有待处理的上传任务</div>';
+        }
+
+        function openMenu() {
+          userDropdown.classList.add("is-open");
+          userTrigger.classList.add("is-open");
+          userTrigger.setAttribute("aria-expanded", "true");
+        }
+
+        function closeMenu() {
+          userDropdown.classList.remove("is-open");
+          userTrigger.classList.remove("is-open");
+          userTrigger.setAttribute("aria-expanded", "false");
+        }
+
+        function renderAlert(kind, html) {
+          if (!kind) {
+            dashboardAlertSlot.innerHTML = "";
+            return;
+          }
+          dashboardAlertSlot.innerHTML = '<div class="alert ' + kind + '"><span class="dot"></span><div>' + html + "</div></div>";
+        }
+
+        userTrigger.addEventListener("click", function (e) {
+          e.stopPropagation();
+          if (userDropdown.classList.contains("is-open")) {
+            closeMenu();
+          } else {
+            openMenu();
+          }
+        });
+
+        document.addEventListener("click", function (e) {
+          if (!userMenuEl.contains(e.target)) closeMenu();
+        });
+
+        document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape") closeMenu();
+        });
+
+        document.getElementById("retryBtn").addEventListener("click", function () {
+          setMode("loading");
+          window.setTimeout(function () {
+            renderData();
+            setMode("content");
+          }, 700);
+        });
+
+        refreshBtn.addEventListener("click", function () {
+          if (refreshBtn.disabled) return;
+          setRefreshing(true);
+          window.setTimeout(function () {
+            renderData();
+            setRefreshing(false);
+          }, 700);
+        });
+
+        var scenarios = [
+          {
+            key: "content",
+            label: "正常态·有数据",
+            apply: function () {
+              closeMenu();
+              renderAlert(null, "");
+              setRefreshing(false);
+              renderData();
+              setMode("content");
+            },
+          },
+          {
+            key: "empty",
+            label: "空态·全新系统",
+            apply: function () {
+              closeMenu();
+              renderAlert(null, "");
+              setRefreshing(false);
+              renderEmpty();
+              setMode("content");
+            },
+          },
+          {
+            key: "loading",
+            label: "加载中",
+            apply: function () {
+              closeMenu();
+              renderAlert(null, "");
+              setRefreshing(false);
+              setMode("loading");
+            },
+          },
+          {
+            key: "error",
+            label: "错误·加载失败",
+            apply: function () {
+              closeMenu();
+              renderAlert(null, "");
+              setRefreshing(false);
+              setMode("error");
+            },
+          },
+          {
+            key: "refreshing",
+            label: "有数据·刷新中",
+            apply: function () {
+              closeMenu();
+              renderAlert(null, "");
+              renderData();
+              setMode("content");
+              setRefreshing(true);
+            },
+          },
+        ];
+
+        initScenarioBar(document.getElementById("scenarios"), scenarios, "content");
+      })();
+    </script>
+  </body>
+</html>
