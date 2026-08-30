@@ -1,0 +1,347 @@
+// 这套 DB fixture 工具是特意从 internal/uploadcache/uploadcache_test.go 复制
+// 过来的(AGENTS.md §6:各包 fixture 刻意不共用):只连一次 config.json 里的
+// MySQL,每个 fixture 用自己专属的 zvtest_<pid>_<n>_ 表名前缀隔离,用前用后
+// 都删掉。本文件的测试聚焦 httpapi 集成测试没有覆盖到的部分:Reconcile 的
+// 崩溃回滚/孤儿清理,以及"唯一可写设备"的 0 个/多个边界。dedup、pending 状态
+// 写穿透这些端到端行为已经在 internal/httpapi/file_handlers_test.go 里通过
+// 真实 HTTP 请求 + drainQueue 验证过,这里不重复。
+package zonewrite
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	_ "github.com/go-sql-driver/mysql"
+
+	"zonevault/internal/config"
+	"zonevault/internal/files"
+	"zonevault/internal/migrate"
+	"zonevault/internal/storage"
+	"zonevault/internal/uploadcache"
+)
+
+var (
+	testDBOnce   sync.Once
+	testDBHandle *sql.DB
+	testDBSkip   string
+	testDBErr    error
+	prefixSeq    atomic.Uint64
+)
+
+func testDB(t *testing.T) *sql.DB {
+	t.Helper()
+	testDBOnce.Do(func() {
+		path := os.Getenv("ZONEVAULT_TEST_CONFIG")
+		if path == "" {
+			path = filepath.Join("..", "..", "config.json")
+		}
+		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			testDBSkip = fmt.Sprintf("%s not found; set ZONEVAULT_TEST_CONFIG to run the zonewrite tests", path)
+			return
+		}
+		cfg, err := config.Load(path)
+		if err != nil {
+			testDBErr = err
+			return
+		}
+		db, err := sql.Open("mysql", cfg.MySQL.DSN(true))
+		if err != nil {
+			testDBErr = fmt.Errorf("open mysql: %w", err)
+			return
+		}
+		db.SetMaxOpenConns(8)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := db.PingContext(ctx); err != nil {
+			db.Close()
+			testDBErr = fmt.Errorf("connect to %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
+			return
+		}
+		testDBHandle = db
+	})
+	switch {
+	case testDBSkip != "":
+		t.Skip(testDBSkip)
+	case testDBErr != nil:
+		t.Fatal(testDBErr)
+	}
+	return testDBHandle
+}
+
+func testCtx(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
+	t.Helper()
+	ctx := testCtx(t)
+	rows, err := db.QueryContext(ctx,
+		"SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
+	if err != nil {
+		t.Fatalf("list tables: %v", err)
+	}
+	var doomed []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			t.Fatalf("list tables: %v", err)
+		}
+		if strings.HasPrefix(name, prefix) {
+			doomed = append(doomed, name)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatalf("list tables: %v", err)
+	}
+	for _, name := range doomed {
+		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS `"+name+"`"); err != nil {
+			t.Fatalf("drop %s: %v", name, err)
+		}
+	}
+}
+
+func applyMigration(t *testing.T, db *sql.DB, prefix, migrationName, tableName string) {
+	t.Helper()
+	source, err := migrate.EmbeddedSource()
+	if err != nil {
+		t.Fatalf("load embedded migrations: %v", err)
+	}
+	var m migrate.Migration
+	var found bool
+	for _, cand := range source {
+		if cand.Name == migrationName {
+			m, found = cand, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("embedded migration %q not found", migrationName)
+	}
+	ddl := strings.ReplaceAll(m.SQL, "`"+tableName+"`", "`"+prefix+tableName+"`")
+	if !strings.Contains(ddl, "`"+prefix+tableName+"`") {
+		t.Fatalf("could not point the %s migration at %s%s", migrationName, prefix, tableName)
+	}
+	// CHECK 约束的名字是整个 schema 级别唯一的,不是表级别的(和
+	// internal/httpapi/auth_handlers_test.go 对 chk_users_state 的处理是
+	// 同一个原因),用正则统一处理这个表定义里出现的全部 chk_* 约束名。
+	ddl = checkConstraintNamePattern.ReplaceAllString(ddl, "CONSTRAINT `"+prefix+"$1`")
+	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
+		t.Fatalf("apply %s migration against %s%s: %v", migrationName, prefix, tableName, err)
+	}
+}
+
+var checkConstraintNamePattern = regexp.MustCompile("CONSTRAINT `(chk_[a-zA-Z0-9_]+)`")
+
+// fixture 建好这个包测试要用的全部表(devices/files/upload_tasks(+
+// target_file_id)/zone_contents/zone_content_segments),返回一个已经接好
+// 依赖、指向合成设备的 Service,以及可以直接操作各表的 DB 句柄+前缀。
+type fixture struct {
+	db     *sql.DB
+	prefix string
+	svc    *Service
+	files  *files.Service
+	uc     *uploadcache.Service
+	now    time.Time
+
+	// deviceRowID 是预先登记好的合成设备在 devices 表里的主键;
+	// deviceScanner 指向它的合成 sysfs/mounts 树。
+	deviceRowID   uint64
+	deviceScanner *storage.Scanner
+	mountPoint    string
+}
+
+var epoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	db := testDB(t)
+	prefix := fmt.Sprintf("zvtest_%d_%d_", os.Getpid(), prefixSeq.Add(1))
+	dropPrefixed(t, db, prefix)
+	t.Cleanup(func() { dropPrefixed(t, db, prefix) })
+
+	applyMigration(t, db, prefix, "devices", "devices")
+	applyMigration(t, db, prefix, "files", "files")
+	applyMigration(t, db, prefix, "upload_tasks", "upload_tasks")
+	applyMigration(t, db, prefix, "upload_tasks_add_target_file_id", "upload_tasks")
+	applyMigration(t, db, prefix, "zone_contents", "zone_contents")
+	applyMigration(t, db, prefix, "zone_content_segments", "zone_content_segments")
+
+	nowFn := func() time.Time { return epoch }
+
+	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", Now: nowFn}
+	ucSvc := &uploadcache.Service{Dir: t.TempDir(), MaxBytes: 1 << 30, DB: db, TasksTable: prefix + "upload_tasks", Now: nowFn}
+
+	scanner, deviceID, devicePath, mountPoint := newRegisterableDevice(t, 4)
+	deviceRowID := insertDevice(t, db, prefix, deviceID, devicePath, nowFn())
+
+	svc := &Service{
+		DB: db,
+		DevicesTable:             prefix + "devices",
+		FilesTable:               prefix + "files",
+		UploadTasksTable:         prefix + "upload_tasks",
+		ZoneContentsTable:        prefix + "zone_contents",
+		ZoneContentSegmentsTable: prefix + "zone_content_segments",
+		Storage:                  scanner,
+		UploadCache:              ucSvc,
+		Files:                    filesSvc,
+		Now:                      nowFn,
+	}
+	return &fixture{
+		db: db, prefix: prefix, svc: svc, files: filesSvc, uc: ucSvc, now: epoch,
+		deviceRowID: deviceRowID, deviceScanner: scanner, mountPoint: mountPoint,
+	}
+}
+
+// fakeDevice/writeFakeDevice/writeMountsFile/newRegisterableDevice 和
+// internal/devices/devices_test.go 的 newRegisterableSDA 是同一个思路。
+type fakeDevice struct {
+	name, zoned, size, model, vendor, serial, deviceWWID string
+	nrZones, chunkSectors, maxOpenZones, logicalBlock     string
+}
+
+func writeFakeDevice(t *testing.T, root string, d fakeDevice) {
+	t.Helper()
+	dir := filepath.Join(root, d.name)
+	deviceDir := filepath.Join(dir, "device")
+	queueDir := filepath.Join(dir, "queue")
+	for _, p := range []string{deviceDir, queueDir} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", p, err)
+		}
+	}
+	write := func(path, content string) {
+		if content == "" {
+			return
+		}
+		if err := os.WriteFile(path, []byte(content+"\n"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	write(filepath.Join(queueDir, "zoned"), d.zoned)
+	write(filepath.Join(dir, "size"), d.size)
+	write(filepath.Join(deviceDir, "model"), d.model)
+	write(filepath.Join(deviceDir, "vendor"), d.vendor)
+	write(filepath.Join(deviceDir, "serial"), d.serial)
+	write(filepath.Join(deviceDir, "wwid"), d.deviceWWID)
+	write(filepath.Join(queueDir, "nr_zones"), d.nrZones)
+	write(filepath.Join(queueDir, "chunk_sectors"), d.chunkSectors)
+	write(filepath.Join(queueDir, "max_open_zones"), d.maxOpenZones)
+	write(filepath.Join(queueDir, "logical_block_size"), d.logicalBlock)
+}
+
+func writeMountsFile(t *testing.T, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mounts")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write mounts: %v", err)
+	}
+	return path
+}
+
+const testDeviceZoneSizeBytes = 524288 * 512
+
+var deviceSeq atomic.Uint64
+
+// diskTempDir 建一个真实磁盘上的临时目录,不用默认的 t.TempDir()——这个包
+// 的写入路径用 O_DIRECT(见 alloc.go writeOneSegment 的注释),而 t.TempDir()
+// 默认落在系统 TMPDIR(通常是 /tmp,很多环境下挂载成 tmpfs),tmpfs 不支持
+// O_DIRECT。用当前包目录("."就是 go test 运行时的工作目录)保证落在仓库
+// 所在的真实文件系统上。
+func diskTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(".", "zvtest-mount-*")
+	if err != nil {
+		t.Fatalf("mkdir disk-backed temp dir: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func newRegisterableDevice(t *testing.T, nrSeqZones int) (scanner *storage.Scanner, deviceID, devicePath, mountPoint string) {
+	t.Helper()
+	n := deviceSeq.Add(1)
+	deviceID = fmt.Sprintf("naa.testdevice%04d", n)
+	root := t.TempDir()
+	writeFakeDevice(t, root, fakeDevice{
+		name: "sda", zoned: "host-managed", size: "27344764928",
+		model: "TEST-HMSMR", vendor: "ATA", serial: "TESTSERIAL",
+		deviceWWID:   deviceID,
+		nrZones:      strconv.Itoa(nrSeqZones),
+		chunkSectors: "524288", maxOpenZones: "128", logicalBlock: "4096",
+	})
+	mountPoint = diskTempDir(t)
+	seqDir := filepath.Join(mountPoint, "seq")
+	if err := os.MkdirAll(seqDir, 0o755); err != nil {
+		t.Fatalf("mkdir seq: %v", err)
+	}
+	for i := 0; i < nrSeqZones; i++ {
+		if err := os.WriteFile(filepath.Join(seqDir, strconv.Itoa(i)), nil, 0o644); err != nil {
+			t.Fatalf("write seq/%d: %v", i, err)
+		}
+	}
+	mountsPath := writeMountsFile(t, "/dev/sda "+mountPoint+" zonefs rw 0 0\n")
+	return &storage.Scanner{SysBlockRoot: root, ProcMountsPath: mountsPath}, deviceID, "/dev/sda", mountPoint
+}
+
+func insertDevice(t *testing.T, db *sql.DB, prefix, deviceID, devicePath string, now time.Time) uint64 {
+	t.Helper()
+	res, err := db.ExecContext(testCtx(t), fmt.Sprintf(
+		"INSERT INTO `%sdevices` (device_id, device_path, capacity_bytes, zone_size_bytes, nr_zones, max_open_zones, logical_block_size, registered_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?)", prefix),
+		deviceID, devicePath, uint64(27344764928), uint64(testDeviceZoneSizeBytes), uint32(4), uint32(128), uint32(4096), now)
+	if err != nil {
+		t.Fatalf("insert device: %v", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatalf("last insert id: %v", err)
+	}
+	return uint64(id)
+}
+
+// uploadOne 通过 Files/UploadCache 走一遍和真实 HTTP handler 等价的最小流程
+// (建 pending 节点、落缓存文件、插队列行),返回新建的 files 行 id。
+func uploadOne(t *testing.T, fx *fixture, name, content string) uint64 {
+	t.Helper()
+	ctx := testCtx(t)
+	node, ferr := fx.files.CreateFile(ctx, 1, nil, name, int64(len(content)))
+	if ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
+	sum := sha256Sum(content)
+	dest := fx.uc.Path(sum, 1)
+	if err := os.WriteFile(dest, []byte(content), 0o644); err != nil {
+		t.Fatalf("seed cache file: %v", err)
+	}
+	if err := fx.uc.InsertTask(ctx, uploadcache.Task{
+		UserID: 1, SHA256: sum, Path: "/" + name, SizeBytes: uint64(len(content)), TargetFileID: node.ID,
+	}); err != nil {
+		t.Fatalf("InsertTask: %v", err)
+	}
+	return node.ID
+}
+
+func sha256Sum(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}

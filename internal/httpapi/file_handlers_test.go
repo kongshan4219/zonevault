@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,7 +22,9 @@ import (
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
 	"zonevault/internal/migrate"
+	"zonevault/internal/storage"
 	"zonevault/internal/uploadcache"
+	"zonevault/internal/zonewrite"
 )
 
 // setupUploadTasksTable 和 device_handlers_test.go 的 setupDevicesTable 是
@@ -51,22 +55,194 @@ func setupUploadTasksTable(t *testing.T, prefix string) {
 	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
 		t.Fatalf("apply upload_tasks migration against %supload_tasks: %v", prefix, err)
 	}
+
+	// docs/slices/10-zone-write.md §3.4:target_file_id 是紧接着的一条独立
+	// ALTER 迁移,同样按前缀改写表名后原样跑一遍。
+	var alter migrate.Migration
+	var alterFound bool
+	for _, cand := range source {
+		if cand.Name == "upload_tasks_add_target_file_id" {
+			alter, alterFound = cand, true
+			break
+		}
+	}
+	if !alterFound {
+		t.Fatalf("embedded migration %q not found", "upload_tasks_add_target_file_id")
+	}
+	alterDDL := strings.ReplaceAll(alter.SQL, "`upload_tasks`", "`"+prefix+"upload_tasks`")
+	if _, err := db.ExecContext(testCtx(t), alterDDL); err != nil {
+		t.Fatalf("apply target_file_id migration against %supload_tasks: %v", prefix, err)
+	}
+}
+
+// applyPrefixedMigration 是 setupUploadTasksTable/setupDevicesTable 那套
+// "找到嵌入迁移、按前缀改写表名、原样执行"手法的通用版本,供本文件后面几个
+// 只用一次的表(files/zone_contents/zone_content_segments)复用,不用各写
+// 一份一模一样的样板。
+func applyPrefixedMigration(t *testing.T, db *sql.DB, prefix, migrationName, tableName string) {
+	t.Helper()
+	source, err := migrate.EmbeddedSource()
+	if err != nil {
+		t.Fatalf("load embedded migrations: %v", err)
+	}
+	var m migrate.Migration
+	var found bool
+	for _, cand := range source {
+		if cand.Name == migrationName {
+			m, found = cand, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("embedded migration %q not found", migrationName)
+	}
+	ddl := strings.ReplaceAll(m.SQL, "`"+tableName+"`", "`"+prefix+tableName+"`")
+	if !strings.Contains(ddl, "`"+prefix+tableName+"`") {
+		t.Fatalf("could not point the %s migration at %s%s", migrationName, prefix, tableName)
+	}
+	// CHECK 约束的名字是整个 schema 级别唯一的,不是表级别的(和
+	// auth_handlers_test.go 对 chk_users_state 的处理是同一个原因),这里
+	// 用正则统一处理这个表定义里出现的全部 chk_* 约束名,不用每个调用点各
+	// 列一遍具体名字。
+	ddl = checkConstraintNamePattern.ReplaceAllString(ddl, "CONSTRAINT `"+prefix+"$1`")
+	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
+		t.Fatalf("apply %s migration against %s%s: %v", migrationName, prefix, tableName, err)
+	}
+}
+
+var checkConstraintNamePattern = regexp.MustCompile("CONSTRAINT `(chk_[a-zA-Z0-9_]+)`")
+
+func setupFilesTable(t *testing.T, prefix string) {
+	t.Helper()
+	applyPrefixedMigration(t, testDB(t), prefix, "files", "files")
+}
+
+func setupZoneContentsTables(t *testing.T, prefix string) {
+	t.Helper()
+	db := testDB(t)
+	applyPrefixedMigration(t, db, prefix, "zone_contents", "zone_contents")
+	applyPrefixedMigration(t, db, prefix, "zone_content_segments", "zone_content_segments")
+}
+
+const testDeviceZoneSizeBytes = 524288 * 512 // chunk_sectors(524288) × 512,和 chunkSectors 字段保持一致
+
+// newRegisterableDevice 复用 device_handlers_test.go 已经定义的
+// fakeDevice/writeFakeDevice/writeMountsFile(同一个包,不用再抄一份——
+// 只有 newRegisterableSDAScanner 那样"恰好一个 zone"的形状不够本文件的
+// allocator/去重测试用,所以单写这一个变体,可以指定 zone 数量)。搭一个
+// 最小可用的合成 HM-SMR 设备:host-managed、有 wwid、挂载在一个带 seq/
+// 目录(内含若干空 zone 文件)的路径上,CheckDeviceStatus 应当判定为 ok。
+// diskTempDir 建一个真实磁盘上的临时目录,不用默认的 t.TempDir()——zonewrite
+// 包的写入路径用 O_DIRECT(见 internal/zonewrite/alloc.go writeOneSegment 的
+// 注释),而 t.TempDir() 默认落在系统 TMPDIR(通常是 /tmp,很多环境下挂载成
+// tmpfs),tmpfs 不支持 O_DIRECT。用当前包目录保证落在仓库所在的真实文件
+// 系统上。
+func diskTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(".", "zvtest-mount-*")
+	if err != nil {
+		t.Fatalf("mkdir disk-backed temp dir: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func newRegisterableDevice(t *testing.T, nrSeqZones int) (scanner *storage.Scanner, deviceID, devicePath, mountPoint string) {
+	t.Helper()
+	root := t.TempDir()
+	writeFakeDevice(t, root, fakeDevice{
+		name: "sda", zoned: "host-managed", size: "27344764928",
+		model: "TEST-HMSMR", vendor: "ATA", serial: "TESTSERIAL",
+		deviceWWID:   "naa.testdeviceid0001",
+		nrZones:      strconv.Itoa(nrSeqZones),
+		chunkSectors: "524288", maxOpenZones: "128", logicalBlock: "4096",
+	})
+	mountPoint = diskTempDir(t)
+	seqDir := filepath.Join(mountPoint, "seq")
+	if err := os.MkdirAll(seqDir, 0o755); err != nil {
+		t.Fatalf("mkdir seq: %v", err)
+	}
+	for i := 0; i < nrSeqZones; i++ {
+		if err := os.WriteFile(filepath.Join(seqDir, strconv.Itoa(i)), nil, 0o644); err != nil {
+			t.Fatalf("write seq/%d: %v", i, err)
+		}
+	}
+	mountsPath := writeMountsFile(t, "/dev/sda "+mountPoint+" zonefs rw 0 0\n")
+	return &storage.Scanner{SysBlockRoot: root, ProcMountsPath: mountsPath}, "naa.testdeviceid0001", "/dev/sda", mountPoint
+}
+
+func insertRegisteredDevice(t *testing.T, db *sql.DB, prefix, deviceID, devicePath string, now time.Time) uint64 {
+	t.Helper()
+	res, err := db.ExecContext(testCtx(t), fmt.Sprintf(
+		"INSERT INTO `%sdevices` (device_id, device_path, capacity_bytes, zone_size_bytes, nr_zones, max_open_zones, logical_block_size, registered_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?)", prefix),
+		deviceID, devicePath, uint64(27344764928), uint64(testDeviceZoneSizeBytes), uint32(4), uint32(128), uint32(4096), now)
+	if err != nil {
+		t.Fatalf("insert registered device: %v", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatalf("last insert id: %v", err)
+	}
+	return uint64(id)
+}
+
+// drainQueue 反复调用 ConsumeOne 直到队列空了,供测试在断言 committed 状态/
+// 真实下载内容之前把异步消费流程跑完(切片 10 决策 8:消费本来就是异步的,
+// 测试需要显式推进它,不像 HTTP 请求那样能立刻看到最终状态)。
+func drainQueue(t *testing.T, s *Server) {
+	t.Helper()
+	ctx := testCtx(t)
+	for i := 0; i < 100; i++ {
+		processed, err := s.ZoneWrite.ConsumeOne(ctx)
+		if err != nil {
+			t.Fatalf("ConsumeOne: %v", err)
+		}
+		if !processed {
+			return
+		}
+	}
+	t.Fatalf("drainQueue: 队列在 100 轮之后仍未清空,可能死循环")
 }
 
 // newFileTestServer 和 newTestServer 一样起一个只连会话表的 Server,额外挂上
-// 一个全新的内存 files.Service 和一个指向这个 fixture 专属 upload_tasks 表 +
-// 独立临时目录的 uploadcache.Service(docs/slices/09-upload-cache.md)。
+// 一个指向这个 fixture 专属 files 表的 files.Service(docs/slices/
+// 10-zone-write.md §3.1:节点表,不再是纯内存)、一个指向 upload_tasks 表 +
+// 独立临时目录的 uploadcache.Service(docs/slices/09-upload-cache.md),以及
+// 一个绑定合成 HM-SMR 设备的 zonewrite.Service——这个合成设备预先登记好、
+// 判定为 status=ok,满足决策 2"唯一可写设备"的前提,消费流程需要显式调用
+// drainQueue 才会真的跑(异步,决策 8)。
 func newFileTestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *Server {
 	t.Helper()
 	setupUploadTasksTable(t, prefix)
+	setupFilesTable(t, prefix)
+	setupZoneContentsTables(t, prefix)
+	setupDevicesTable(t, prefix)
+
 	s := newTestServer(db, prefix, now)
-	s.Files = &files.Service{Now: func() time.Time { return now }}
+	s.Files = &files.Service{DB: db, FilesTable: prefix + "files", Now: func() time.Time { return now }}
 	s.UploadCache = &uploadcache.Service{
 		Dir:        t.TempDir(),
 		MaxBytes:   1 << 30,
 		DB:         db,
 		TasksTable: prefix + "upload_tasks",
 		Now:        func() time.Time { return now },
+	}
+
+	scanner, deviceID, devicePath, _ := newRegisterableDevice(t, 4)
+	insertRegisteredDevice(t, db, prefix, deviceID, devicePath, now)
+
+	s.ZoneWrite = &zonewrite.Service{
+		DB:                       db,
+		DevicesTable:             prefix + "devices",
+		FilesTable:               prefix + "files",
+		UploadTasksTable:         prefix + "upload_tasks",
+		ZoneContentsTable:        prefix + "zone_contents",
+		ZoneContentSegmentsTable: prefix + "zone_content_segments",
+		Storage:                  scanner,
+		UploadCache:              s.UploadCache,
+		Files:                    s.Files,
+		Now:                      func() time.Time { return now },
 	}
 	return s
 }
@@ -249,6 +425,9 @@ func TestUploadFileRecordsRealByteCount(t *testing.T) {
 	if node.Type != "file" || node.Name != "部署手册.pdf" || node.SizeBytes != int64(len(content)) {
 		t.Fatalf("node = %+v, want sizeBytes = %d", node, len(content))
 	}
+	if node.Status == nil || *node.Status != "pending" {
+		t.Errorf("status = %v, want pending immediately after upload (docs/slices/10-zone-write.md §3.5)", node.Status)
+	}
 	if got := uploadTaskCount(t, s, prefix); got != 1 {
 		t.Errorf("upload_tasks rows = %d, want 1", got)
 	}
@@ -318,6 +497,28 @@ func TestUploadFileRejectsWhenCacheBusy(t *testing.T) {
 	}
 }
 
+// TestDownloadPendingFileReturnsContentNotReady 覆盖 docs/slices/
+// 10-zone-write.md §4.2 的新失败码:队列还没消费到这一行之前,下载应该报
+// 409 CONTENT_NOT_READY,不是把还没写进 zone 的内容当成缺失(404)或内部
+// 错误(500)。
+func TestDownloadPendingFileReturnsContentNotReady(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	uploadRec := doMultipartUpload(t, s, cookie, "", "还没处理完.bin", "任意内容")
+	node := decodeFileNode(t, uploadRec)
+
+	rec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", cookie, "", strconv.FormatUint(node.ID, 10))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != codeContentNotReady {
+		t.Errorf("code = %s, want %s", env.Error.Code, codeContentNotReady)
+	}
+}
+
 func TestDownloadFileReturnsRealContent(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
@@ -327,6 +528,7 @@ func TestDownloadFileReturnsRealContent(t *testing.T) {
 	content := "这是真实的文件内容，不是占位文字。"
 	uploadRec := doMultipartUpload(t, s, cookie, "", "架构图.png", content)
 	node := decodeFileNode(t, uploadRec)
+	drainQueue(t, s)
 
 	rec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", cookie, "", strconv.FormatUint(node.ID, 10))
 	if rec.Code != 200 {
@@ -336,8 +538,17 @@ func TestDownloadFileReturnsRealContent(t *testing.T) {
 	if !strings.Contains(disposition, "filename*=UTF-8''") {
 		t.Errorf("Content-Disposition = %q, want a filename* segment", disposition)
 	}
+	if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(len(content)) {
+		t.Errorf("Content-Length = %q, want %d", got, len(content))
+	}
 	if rec.Body.String() != content {
 		t.Errorf("download body = %q, want the real uploaded content %q", rec.Body.String(), content)
+	}
+
+	listRec := doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", cookie, "", "")
+	list := decodeListFiles(t, listRec)
+	if len(list.Items) != 1 || list.Items[0].Status == nil || *list.Items[0].Status != "committed" {
+		t.Fatalf("items = %+v, want the single file to show status=committed after draining the queue", list.Items)
 	}
 }
 
@@ -443,6 +654,58 @@ func TestUploadFilePhysicallyIsolatesSameContentAcrossUsers(t *testing.T) {
 	}
 }
 
+// TestQueueDedupsSameContentAcrossUsersIntoOneZoneContentRow 覆盖决策 5
+// (2026-08-30 用户明确要求的修订):消费阶段按 (sha256, size) 跨用户去重,
+// 第二个用户的内容不应该再触发一次真实 zone 写入,而是复用第一个用户已经
+// 写好的 zone_contents 行——两个用户各自能看到 committed 状态和各自的
+// (不同)文件名,但底层只有一行内容账本。
+func TestQueueDedupsSameContentAcrossUsersIntoOneZoneContentRow(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "alice", "correct horse")
+	insertUser(t, db, prefix, "bob", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	aliceCookie := loginAndGetCookie(t, s, "alice", "correct horse")
+	bobCookie := loginAndGetCookie(t, s, "bob", "correct horse")
+
+	content := "两个用户都上传了这份完全相同的内容"
+	aliceNode := decodeFileNode(t, doMultipartUpload(t, s, aliceCookie, "", "alice的文件.bin", content))
+	bobNode := decodeFileNode(t, doMultipartUpload(t, s, bobCookie, "", "bob的文件.bin", content))
+	drainQueue(t, s)
+
+	aliceList := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", aliceCookie, "", ""))
+	bobList := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", bobCookie, "", ""))
+	if len(aliceList.Items) != 1 || aliceList.Items[0].Status == nil || *aliceList.Items[0].Status != "committed" {
+		t.Fatalf("alice's items = %+v, want one committed file", aliceList.Items)
+	}
+	if len(bobList.Items) != 1 || bobList.Items[0].Status == nil || *bobList.Items[0].Status != "committed" {
+		t.Fatalf("bob's items = %+v, want one committed file", bobList.Items)
+	}
+	if aliceList.Items[0].ID != aliceNode.ID || bobList.Items[0].ID != bobNode.ID {
+		t.Fatalf("node identities changed across drain: alice %+v -> %+v, bob %+v -> %+v",
+			aliceNode, aliceList.Items[0], bobNode, bobList.Items[0])
+	}
+
+	var contentRows int
+	if err := db.QueryRowContext(testCtx(t), fmt.Sprintf(
+		"SELECT COUNT(*) FROM `%szone_contents` WHERE status = 'committed'", prefix)).Scan(&contentRows); err != nil {
+		t.Fatalf("count zone_contents: %v", err)
+	}
+	if contentRows != 1 {
+		t.Errorf("committed zone_contents rows = %d, want 1 (cross-user dedup should not write the same content twice)", contentRows)
+	}
+
+	// 双方下载各自应该拿到真实、完全一致的内容,即使物理内容只存了一份。
+	for _, tc := range []struct {
+		cookie *http.Cookie
+		id     uint64
+	}{{aliceCookie, aliceNode.ID}, {bobCookie, bobNode.ID}} {
+		rec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", tc.cookie, "", strconv.FormatUint(tc.id, 10))
+		if rec.Code != 200 || rec.Body.String() != content {
+			t.Errorf("download for node %d: status = %d, body = %q, want 200 and %q", tc.id, rec.Code, rec.Body.String(), content)
+		}
+	}
+}
+
 func TestMoveRenamesAndReturnsUpdatedNode(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
@@ -524,9 +787,21 @@ func TestFileRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
 	setupUploadTasksTable(t, prefix)
+	setupFilesTable(t, prefix)
+	setupZoneContentsTables(t, prefix)
+	setupDevicesTable(t, prefix)
 	authSvc := &auth.Service{DB: db, UsersTable: prefix + "users", SessionsTable: prefix + "sessions", Now: func() time.Time { return epoch }}
 	uploadCacheSvc := &uploadcache.Service{Dir: t.TempDir(), MaxBytes: 1 << 30, DB: db, TasksTable: prefix + "upload_tasks", Now: func() time.Time { return epoch }}
-	mux := NewMux(authSvc, &devices.Service{DB: db, DevicesTable: prefix + "devices"}, &files.Service{Now: func() time.Time { return epoch }}, uploadCacheSvc)
+	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", Now: func() time.Time { return epoch }}
+	scanner, deviceID, devicePath, _ := newRegisterableDevice(t, 4)
+	insertRegisteredDevice(t, db, prefix, deviceID, devicePath, epoch)
+	zoneWriteSvc := &zonewrite.Service{
+		DB: db, DevicesTable: prefix + "devices", FilesTable: prefix + "files",
+		UploadTasksTable: prefix + "upload_tasks", ZoneContentsTable: prefix + "zone_contents",
+		ZoneContentSegmentsTable: prefix + "zone_content_segments",
+		Storage:                  scanner, UploadCache: uploadCacheSvc, Files: filesSvc, Now: func() time.Time { return epoch },
+	}
+	mux := NewMux(authSvc, &devices.Service{DB: db, DevicesTable: prefix + "devices"}, filesSvc, uploadCacheSvc, zoneWriteSvc)
 
 	loginReq := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"username":"member","password":"correct horse"}`))
 	loginRec := httptest.NewRecorder()

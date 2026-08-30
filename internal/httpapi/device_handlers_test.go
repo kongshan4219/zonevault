@@ -17,6 +17,7 @@ import (
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
 	"zonevault/internal/uploadcache"
+	"zonevault/internal/zonewrite"
 	"zonevault/internal/migrate"
 	"zonevault/internal/storage"
 )
@@ -537,7 +538,7 @@ func TestDeviceRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testin
 
 	authSvc := &auth.Service{DB: db, UsersTable: prefix + "users", SessionsTable: prefix + "sessions", Now: func() time.Time { return epoch }}
 	devicesSvc := &devices.Service{DB: db, DevicesTable: prefix + "devices", Storage: sc, Now: func() time.Time { return epoch }}
-	mux := NewMux(authSvc, devicesSvc, &files.Service{}, &uploadcache.Service{})
+	mux := NewMux(authSvc, devicesSvc, &files.Service{}, &uploadcache.Service{}, &zonewrite.Service{})
 
 	loginReq := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"username":"admin","password":"correct horse"}`))
 	loginRec := httptest.NewRecorder()

@@ -196,7 +196,7 @@ export default function HomeShell() {
 
   const [items, setItems] = useState<FileNode[]>([]);
   const [loadState, setLoadState] = useState<LoadState>("loading");
-  const [pageAlert, setPageAlert] = useState<{ kind: "success" | "danger"; text: string } | null>(null);
+  const [pageAlert, setPageAlert] = useState<{ kind: "success" | "warning" | "danger"; text: string } | null>(null);
 
   const [dragActive, setDragActive] = useState(false);
   const dragCounter = useRef(0);
@@ -331,6 +331,20 @@ export default function HomeShell() {
     } finally {
       setMoveSubmitting(false);
     }
+  }
+
+  // ---- 下载 ----
+  // docs/slices/10-zone-write.md §2:pending 文件的下载按钮仍然可点,点击后
+  // 走已有的 alert 提示条(warning 语义),不发明新提示样式;这里直接按已经
+  // 拿到的 status 字段本地判断,不用发一次请求再解析 409 CONTENT_NOT_READY——
+  // downloadFile 是 <a> 标签导航触发浏览器保存对话框,没有机会读响应体。
+
+  function handleDownload(node: FileNode) {
+    if (node.status === "pending") {
+      setPageAlert({ kind: "warning", text: `“${node.name}” 的内容还在写入存储中，请稍后重试。` });
+      return;
+    }
+    downloadFile(node.id);
   }
 
   // ---- 删除 ----
@@ -670,6 +684,12 @@ export default function HomeShell() {
                             <span className="entry-name">
                               <FileIcon />
                               <span>{it.name}</span>
+                              {it.status === "pending" && (
+                                <span className="tag tag-warning pulse-tag">
+                                  <span className="pulse-dot" aria-hidden="true" />
+                                  处理中
+                                </span>
+                              )}
                             </span>
                           )}
                         </td>
@@ -685,7 +705,7 @@ export default function HomeShell() {
                         <td className="align-right">
                           <div className="row-ops">
                             {it.type === "file" && (
-                              <button type="button" className="op-btn" onClick={() => downloadFile(it.id)}>
+                              <button type="button" className="op-btn" onClick={() => handleDownload(it)}>
                                 下载
                               </button>
                             )}
@@ -717,10 +737,17 @@ export default function HomeShell() {
                   ) : (
                     <div className="grid-name">{it.name}</div>
                   )}
-                  <div className="grid-meta">{it.type === "folder" ? "文件夹" : formatBytes(it.sizeBytes)}</div>
+                  {it.status === "pending" ? (
+                    <span className="tag tag-warning pulse-tag grid-pending-tag">
+                      <span className="pulse-dot" aria-hidden="true" />
+                      处理中
+                    </span>
+                  ) : (
+                    <div className="grid-meta">{it.type === "folder" ? "文件夹" : formatBytes(it.sizeBytes)}</div>
+                  )}
                   <div className="row-ops">
                     {it.type === "file" && (
-                      <button type="button" className="op-btn" onClick={() => downloadFile(it.id)}>
+                      <button type="button" className="op-btn" onClick={() => handleDownload(it)}>
                         下载
                       </button>
                     )}

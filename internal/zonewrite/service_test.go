@@ -1,0 +1,309 @@
+package zonewrite
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+
+	"zonevault/internal/files"
+	"zonevault/internal/uploadcache"
+)
+
+func TestConsumeOneReturnsFalseOnEmptyQueue(t *testing.T) {
+	fx := newFixture(t)
+	processed, err := fx.svc.ConsumeOne(testCtx(t))
+	if err != nil {
+		t.Fatalf("ConsumeOne: %v", err)
+	}
+	if processed {
+		t.Fatalf("processed = true, want false on an empty queue")
+	}
+}
+
+func TestConsumeOneWritesNewContentAndCommitsFile(t *testing.T) {
+	fx := newFixture(t)
+	content := "第一次真正写进 zone 的内容"
+	fileID := uploadOne(t, fx, "笔记.txt", content)
+
+	processed, err := fx.svc.ConsumeOne(testCtx(t))
+	if err != nil {
+		t.Fatalf("ConsumeOne: %v", err)
+	}
+	if !processed {
+		t.Fatalf("processed = false, want true")
+	}
+
+	node, ferr := fx.files.Get(testCtx(t), 1, fileID)
+	if ferr != nil {
+		t.Fatalf("Get: %v", ferr)
+	}
+	if node.Status != files.StatusCommitted || node.ContentID == nil {
+		t.Fatalf("node = %+v, want status=committed with a ContentID", node)
+	}
+
+	loc, found, ok, err := fx.svc.ResolveContent(testCtx(t), *node.ContentID)
+	if err != nil || !found || !ok {
+		t.Fatalf("ResolveContent: found=%v ok=%v err=%v", found, ok, err)
+	}
+	var buf bytes.Buffer
+	if err := WriteContent(&buf, loc); err != nil {
+		t.Fatalf("WriteContent: %v", err)
+	}
+	if buf.String() != content {
+		t.Fatalf("written content = %q, want %q", buf.String(), content)
+	}
+
+	// upload_tasks 行和缓存文件都应该被消费掉。
+	var taskCount int
+	if err := fx.db.QueryRowContext(testCtx(t), "SELECT COUNT(*) FROM `"+fx.prefix+"upload_tasks`").Scan(&taskCount); err != nil {
+		t.Fatalf("count upload_tasks: %v", err)
+	}
+	if taskCount != 0 {
+		t.Errorf("upload_tasks rows = %d, want 0 after consuming", taskCount)
+	}
+	if _, err := os.Stat(fx.uc.Path(sha256Sum(content), 1)); !os.IsNotExist(err) {
+		t.Errorf("cache file still exists after consuming: err = %v", err)
+	}
+}
+
+func TestConsumeOneDedupsAcrossUsers(t *testing.T) {
+	fx := newFixture(t)
+	content := "两个用户都传了同一份内容"
+
+	firstID, ferr := fx.files.CreateFile(testCtx(t), 1, nil, "a.txt", int64(len(content)))
+	if ferr != nil {
+		t.Fatalf("CreateFile owner 1: %v", ferr)
+	}
+	sum := sha256Sum(content)
+	if err := os.WriteFile(fx.uc.Path(sum, 1), []byte(content), 0o644); err != nil {
+		t.Fatalf("seed cache for owner 1: %v", err)
+	}
+	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: 1, SHA256: sum, Path: "/a.txt", SizeBytes: uint64(len(content)), TargetFileID: firstID.ID}); err != nil {
+		t.Fatalf("InsertTask owner 1: %v", err)
+	}
+
+	secondID, ferr := fx.files.CreateFile(testCtx(t), 2, nil, "b.txt", int64(len(content)))
+	if ferr != nil {
+		t.Fatalf("CreateFile owner 2: %v", ferr)
+	}
+	if err := os.WriteFile(fx.uc.Path(sum, 2), []byte(content), 0o644); err != nil {
+		t.Fatalf("seed cache for owner 2: %v", err)
+	}
+	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: 2, SHA256: sum, Path: "/b.txt", SizeBytes: uint64(len(content)), TargetFileID: secondID.ID}); err != nil {
+		t.Fatalf("InsertTask owner 2: %v", err)
+	}
+
+	for i := 0; i < 2; i++ {
+		processed, err := fx.svc.ConsumeOne(testCtx(t))
+		if err != nil || !processed {
+			t.Fatalf("ConsumeOne #%d: processed=%v err=%v", i, processed, err)
+		}
+	}
+
+	first, ferr := fx.files.Get(testCtx(t), 1, firstID.ID)
+	if ferr != nil {
+		t.Fatalf("Get first: %v", ferr)
+	}
+	second, ferr := fx.files.Get(testCtx(t), 2, secondID.ID)
+	if ferr != nil {
+		t.Fatalf("Get second: %v", ferr)
+	}
+	if first.ContentID == nil || second.ContentID == nil || *first.ContentID != *second.ContentID {
+		t.Fatalf("first.ContentID=%v second.ContentID=%v, want the same content id (cross-user dedup)", first.ContentID, second.ContentID)
+	}
+
+	var contentRows int
+	if err := fx.db.QueryRowContext(testCtx(t), "SELECT COUNT(*) FROM `"+fx.prefix+"zone_contents`").Scan(&contentRows); err != nil {
+		t.Fatalf("count zone_contents: %v", err)
+	}
+	if contentRows != 1 {
+		t.Errorf("zone_contents rows = %d, want 1", contentRows)
+	}
+}
+
+func TestConsumeOneSkipsWhenZeroActiveDevices(t *testing.T) {
+	fx := newFixture(t)
+	// 删掉 newFixture 预先登记的那台设备,模拟"没有任何已登记设备"。
+	if _, err := fx.db.ExecContext(testCtx(t), "DELETE FROM `"+fx.prefix+"devices`"); err != nil {
+		t.Fatalf("delete devices: %v", err)
+	}
+	uploadOne(t, fx, "没有设备可写.txt", "内容")
+
+	processed, err := fx.svc.ConsumeOne(testCtx(t))
+	if err != nil {
+		t.Fatalf("ConsumeOne: %v", err)
+	}
+	if processed {
+		t.Fatalf("processed = true, want false (no eligible device)")
+	}
+	var taskCount int
+	if err := fx.db.QueryRowContext(testCtx(t), "SELECT COUNT(*) FROM `"+fx.prefix+"upload_tasks`").Scan(&taskCount); err != nil {
+		t.Fatalf("count upload_tasks: %v", err)
+	}
+	if taskCount != 1 {
+		t.Errorf("upload_tasks rows = %d, want 1 (task stays queued, not dropped)", taskCount)
+	}
+}
+
+// addSecondOkDevice 在 fx 的合成 sysfs/mounts 树里追加第二台 host-managed
+// 设备(sdb),登记进它的 devices 表,让同一个 Storage 探测能看到两台都是
+// status=ok——用来覆盖"唯一可写设备"判定里"多于 1 个"的分支。
+func addSecondOkDevice(t *testing.T, fx *fixture) {
+	t.Helper()
+	writeFakeDevice(t, fx.deviceScanner.SysBlockRoot, fakeDevice{
+		name: "sdb", zoned: "host-managed", size: "27344764928",
+		model: "TEST-HMSMR-2", vendor: "ATA", serial: "TESTSERIAL2",
+		deviceWWID:   "naa.testdevice-second",
+		nrZones:      "4",
+		chunkSectors: "524288", maxOpenZones: "128", logicalBlock: "4096",
+	})
+	mount2 := diskTempDir(t)
+	seqDir := filepath.Join(mount2, "seq")
+	if err := os.MkdirAll(seqDir, 0o755); err != nil {
+		t.Fatalf("mkdir seq: %v", err)
+	}
+	for i := 0; i < 4; i++ {
+		if err := os.WriteFile(filepath.Join(seqDir, strconv.Itoa(i)), nil, 0o644); err != nil {
+			t.Fatalf("write seq/%d: %v", i, err)
+		}
+	}
+	existing, err := os.ReadFile(fx.deviceScanner.ProcMountsPath)
+	if err != nil {
+		t.Fatalf("read mounts: %v", err)
+	}
+	appended := string(existing) + "/dev/sdb " + mount2 + " zonefs rw 0 0\n"
+	if err := os.WriteFile(fx.deviceScanner.ProcMountsPath, []byte(appended), 0o644); err != nil {
+		t.Fatalf("append mounts: %v", err)
+	}
+	insertDevice(t, fx.db, fx.prefix, "naa.testdevice-second", "/dev/sdb", fx.now)
+}
+
+func TestConsumeOneSkipsWhenMultipleActiveDevices(t *testing.T) {
+	fx := newFixture(t)
+	addSecondOkDevice(t, fx)
+	uploadOne(t, fx, "有两台可写设备.txt", "内容")
+
+	processed, err := fx.svc.ConsumeOne(testCtx(t))
+	if err != nil {
+		t.Fatalf("ConsumeOne: %v", err)
+	}
+	if processed {
+		t.Fatalf("processed = true, want false (ambiguous: two eligible devices)")
+	}
+}
+
+// TestReconcileRollsBackPendingContent 模拟崩溃场景:一行 zone_contents 停在
+// pending(写到一半服务器就没了),对应 zone 文件里已经有超出记录 offset 的
+// 残留字节。Reconcile 应该把这些字节 truncate 掉并删除这一行。
+func TestReconcileRollsBackPendingContent(t *testing.T) {
+	fx := newFixture(t)
+	ctx := testCtx(t)
+
+	res, err := fx.db.ExecContext(ctx, "INSERT INTO `"+fx.prefix+"zone_contents` (sha256, size_bytes, device_id, status, created_at) VALUES (?, ?, ?, 'pending', ?)",
+		sha256Sum("崩溃前正在写的内容"), 100, fx.deviceRowID, fx.now)
+	if err != nil {
+		t.Fatalf("insert pending content: %v", err)
+	}
+	contentID, _ := res.LastInsertId()
+	if _, err := fx.db.ExecContext(ctx, "INSERT INTO `"+fx.prefix+"zone_content_segments` (content_id, segment_order, zone, `offset`, length) VALUES (?, 0, 0, 0, 100)", contentID); err != nil {
+		t.Fatalf("insert segment: %v", err)
+	}
+	// 模拟"写到一半"：zone 0 真实文件已经有 4096 字节(超过记录的 offset=0)。
+	zonePath := filepath.Join(fx.mountPoint, "seq", "0")
+	if err := os.WriteFile(zonePath, make([]byte, 4096), 0o644); err != nil {
+		t.Fatalf("simulate partial write: %v", err)
+	}
+
+	if err := fx.svc.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+
+	info, err := os.Stat(zonePath)
+	if err != nil {
+		t.Fatalf("stat zone 0: %v", err)
+	}
+	if info.Size() != 0 {
+		t.Errorf("zone 0 size after Reconcile = %d, want 0 (truncated back to the recorded offset)", info.Size())
+	}
+	var remaining int
+	if err := fx.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM `"+fx.prefix+"zone_contents` WHERE id = ?", contentID).Scan(&remaining); err != nil {
+		t.Fatalf("count zone_contents: %v", err)
+	}
+	if remaining != 0 {
+		t.Errorf("pending content row still present after Reconcile")
+	}
+}
+
+func TestReconcileDropsLegacyTasksWithNullTargetFileID(t *testing.T) {
+	fx := newFixture(t)
+	ctx := testCtx(t)
+	if _, err := fx.db.ExecContext(ctx,
+		"INSERT INTO `"+fx.prefix+"upload_tasks` (user_id, sha256, path, size_bytes, target_file_id, created_at) VALUES (1, ?, '/legacy.txt', 10, NULL, ?)",
+		sha256Sum("legacy"), fx.now); err != nil {
+		t.Fatalf("insert legacy task: %v", err)
+	}
+
+	if err := fx.svc.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	var n int
+	if err := fx.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM `"+fx.prefix+"upload_tasks`").Scan(&n); err != nil {
+		t.Fatalf("count upload_tasks: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("upload_tasks rows = %d, want 0 (legacy row with NULL target_file_id should be dropped)", n)
+	}
+}
+
+func TestReconcileDropsOrphanedTasksWithMissingFilesRow(t *testing.T) {
+	fx := newFixture(t)
+	ctx := testCtx(t)
+	// target_file_id 指向一个从未存在过的 files 行(用户在 worker 处理前就
+	// 把 pending 文件删了)。
+	if _, err := fx.db.ExecContext(ctx,
+		"INSERT INTO `"+fx.prefix+"upload_tasks` (user_id, sha256, path, size_bytes, target_file_id, created_at) VALUES (1, ?, '/orphan.txt', 10, 999999, ?)",
+		sha256Sum("orphan"), fx.now); err != nil {
+		t.Fatalf("insert orphaned task: %v", err)
+	}
+
+	if err := fx.svc.Reconcile(ctx); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	var n int
+	if err := fx.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM `"+fx.prefix+"upload_tasks`").Scan(&n); err != nil {
+		t.Fatalf("count upload_tasks: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("upload_tasks rows = %d, want 0 (task pointing at a missing files row should be dropped)", n)
+	}
+}
+
+func TestResolveContentReportsUnavailableWhenDeviceMissing(t *testing.T) {
+	fx := newFixture(t)
+	fileID := uploadOne(t, fx, "先写成功.txt", "内容")
+	if processed, err := fx.svc.ConsumeOne(testCtx(t)); err != nil || !processed {
+		t.Fatalf("ConsumeOne: processed=%v err=%v", processed, err)
+	}
+	node, ferr := fx.files.Get(testCtx(t), 1, fileID)
+	if ferr != nil {
+		t.Fatalf("Get: %v", ferr)
+	}
+
+	// 取消登记这台设备,模拟"内容已经提交,但后来设备被取消登记/卸载"。
+	if _, err := fx.db.ExecContext(testCtx(t), "DELETE FROM `"+fx.prefix+"devices` WHERE id = ?", fx.deviceRowID); err != nil {
+		t.Fatalf("delete device: %v", err)
+	}
+
+	_, found, ok, err := fx.svc.ResolveContent(testCtx(t), *node.ContentID)
+	if err != nil {
+		t.Fatalf("ResolveContent: %v", err)
+	}
+	if !found {
+		t.Fatalf("found = false, want true (the content row itself still exists)")
+	}
+	if ok {
+		t.Fatalf("ok = true, want false (device no longer registered)")
+	}
+}

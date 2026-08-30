@@ -338,12 +338,17 @@ export async function formatDevice(id: number, label: string): Promise<void> {
 
 export type FileNodeType = "folder" | "file";
 
+// FileNodeStatus 只有 type === "file" 的条目才带这个字段(docs/slices/
+// 10-zone-write.md §4.1):文件夹条目里这个键完全不出现。
+export type FileNodeStatus = "pending" | "committed";
+
 export interface FileNode {
   id: number;
   name: string;
   type: FileNodeType;
   sizeBytes: number;
   modifiedAt: string;
+  status?: FileNodeStatus;
 }
 
 export interface FolderRef {

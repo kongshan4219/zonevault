@@ -1,0 +1,171 @@
+package zonewrite
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+)
+
+// newSyntheticMount 建一个合成 zonefs 挂载点:seq/ 目录下 nrZones 个空 zone
+// 文件,每个 zoneSize 字节容量(文件本身留空,靠 AllocateSegments/写入逻辑
+// 现场 Stat 真实文件大小)。
+func newSyntheticMount(t *testing.T, nrZones int) string {
+	t.Helper()
+	mount := diskTempDir(t)
+	seqDir := filepath.Join(mount, "seq")
+	if err := os.MkdirAll(seqDir, 0o755); err != nil {
+		t.Fatalf("mkdir seq: %v", err)
+	}
+	for i := 0; i < nrZones; i++ {
+		if err := os.WriteFile(filepath.Join(seqDir, strconv.Itoa(i)), nil, 0o644); err != nil {
+			t.Fatalf("write seq/%d: %v", i, err)
+		}
+	}
+	return mount
+}
+
+func zoneSize(t *testing.T, mount string, zone int) int64 {
+	t.Helper()
+	info, err := os.Stat(filepath.Join(mount, "seq", strconv.Itoa(zone)))
+	if err != nil {
+		t.Fatalf("stat zone %d: %v", zone, err)
+	}
+	return info.Size()
+}
+
+func TestAllocateSegmentsFitsInsideSingleZone(t *testing.T) {
+	mount := newSyntheticMount(t, 3)
+	segs, err := AllocateSegments(mount, 100, 4096)
+	if err != nil {
+		t.Fatalf("AllocateSegments: %v", err)
+	}
+	if len(segs) != 1 || segs[0].Zone != 0 || segs[0].Offset != 0 || segs[0].Length != 100 {
+		t.Fatalf("segs = %+v, want a single 100-byte segment at zone 0 offset 0", segs)
+	}
+}
+
+func TestAllocateSegmentsSpansMultipleZones(t *testing.T) {
+	mount := newSyntheticMount(t, 3)
+	// zoneSize 小到必须跨 zone:每个 zone 只有一个对齐单位(4096)的容量,
+	// 请求 9000 字节需要跨 3 个 zone(4096+4096+808,补齐到对齐边界)。
+	segs, err := AllocateSegments(mount, 9000, 4096)
+	if err != nil {
+		t.Fatalf("AllocateSegments: %v", err)
+	}
+	if len(segs) != 3 {
+		t.Fatalf("segs = %+v, want 3 segments spanning 3 zones", segs)
+	}
+	var total uint64
+	for i, s := range segs {
+		if s.Zone != uint64(i) {
+			t.Errorf("segs[%d].Zone = %d, want %d (sequential zone order)", i, s.Zone, i)
+		}
+		if s.Offset != 0 {
+			t.Errorf("segs[%d].Offset = %d, want 0 (each zone starts empty)", i, s.Offset)
+		}
+		total += s.Length
+	}
+	if total != 9000 {
+		t.Errorf("total logical length = %d, want 9000", total)
+	}
+}
+
+func TestAllocateSegmentsSkipsFullZones(t *testing.T) {
+	mount := newSyntheticMount(t, 2)
+	// zone 0 已经写满(4096 字节,等于 zoneSize),分配应该直接跳到 zone 1。
+	if err := os.WriteFile(filepath.Join(mount, "seq", "0"), make([]byte, 4096), 0o644); err != nil {
+		t.Fatalf("fill zone 0: %v", err)
+	}
+	segs, err := AllocateSegments(mount, 100, 4096)
+	if err != nil {
+		t.Fatalf("AllocateSegments: %v", err)
+	}
+	if len(segs) != 1 || segs[0].Zone != 1 {
+		t.Fatalf("segs = %+v, want zone 1 (zone 0 is full)", segs)
+	}
+}
+
+func TestAllocateSegmentsPacksIntoZoneRemainder(t *testing.T) {
+	mount := newSyntheticMount(t, 2)
+	// zone 0 已经写了 4096 字节(对齐边界),还剩 4096 字节可用(zoneSize 是
+	// 8192)——一份 100 字节的新内容应该继续用 zone 0 剩余空间,不跳到
+	// zone 1(决策 3:多文件共享 zone 剩余空间)。
+	if err := os.WriteFile(filepath.Join(mount, "seq", "0"), make([]byte, 4096), 0o644); err != nil {
+		t.Fatalf("partially fill zone 0: %v", err)
+	}
+	segs, err := AllocateSegments(mount, 100, 8192)
+	if err != nil {
+		t.Fatalf("AllocateSegments: %v", err)
+	}
+	if len(segs) != 1 || segs[0].Zone != 0 || segs[0].Offset != 4096 {
+		t.Fatalf("segs = %+v, want zone 0 offset 4096 (packed into remainder)", segs)
+	}
+}
+
+func TestAllocateSegmentsFailsWhenNoSpace(t *testing.T) {
+	mount := newSyntheticMount(t, 1)
+	if err := os.WriteFile(filepath.Join(mount, "seq", "0"), make([]byte, 4096), 0o644); err != nil {
+		t.Fatalf("fill zone 0: %v", err)
+	}
+	if _, err := AllocateSegments(mount, 100, 4096); err == nil {
+		t.Fatalf("AllocateSegments succeeded, want an error (device has no free zones)")
+	}
+}
+
+func TestAllocateSegmentsZeroByteContentStillReservesOneUnit(t *testing.T) {
+	mount := newSyntheticMount(t, 1)
+	segs, err := AllocateSegments(mount, 0, 4096)
+	if err != nil {
+		t.Fatalf("AllocateSegments: %v", err)
+	}
+	if len(segs) != 1 || segs[0].Length != 1 {
+		t.Fatalf("segs = %+v, want a single 1-byte segment (zero-byte content edge case)", segs)
+	}
+}
+
+func TestWriteSegmentsThenTruncateSegmentsRollsBack(t *testing.T) {
+	mount := newSyntheticMount(t, 2)
+	content := []byte("这是一段测试内容，长度不是对齐单位的整数倍。")
+	segs, err := AllocateSegments(mount, uint64(len(content)), 4096)
+	if err != nil {
+		t.Fatalf("AllocateSegments: %v", err)
+	}
+
+	got, err := writeSegments(mount, segs, 4096, bytes.NewReader(content))
+	if err != nil {
+		t.Fatalf("writeSegments: %v", err)
+	}
+	if got == "" {
+		t.Fatalf("writeSegments returned empty sha256")
+	}
+
+	// 物理写入应该按 4096 对齐补零,zone 文件真实大小 > 逻辑内容长度。
+	physicalSize := zoneSize(t, mount, int(segs[0].Zone))
+	if physicalSize != 4096 {
+		t.Fatalf("physical zone size = %d, want 4096 (aligned up from %d)", physicalSize, len(content))
+	}
+
+	// 读回 [0, len(content)) 应该精确等于原始内容,补零不污染逻辑数据。
+	raw, err := os.ReadFile(filepath.Join(mount, "seq", "0"))
+	if err != nil {
+		t.Fatalf("read zone 0: %v", err)
+	}
+	if !bytes.Equal(raw[:len(content)], content) {
+		t.Fatalf("zone content = %q, want %q", raw[:len(content)], content)
+	}
+	for _, b := range raw[len(content):] {
+		if b != 0 {
+			t.Fatalf("padding byte = %d, want 0", b)
+		}
+	}
+
+	// 回滚:truncate 应该精确切回写入前的 offset(这里是 0,因为 zone 是空的)。
+	if err := truncateSegments(mount, segs); err != nil {
+		t.Fatalf("truncateSegments: %v", err)
+	}
+	if got := zoneSize(t, mount, int(segs[0].Zone)); uint64(got) != segs[0].Offset {
+		t.Fatalf("zone size after rollback = %d, want %d (back to pre-write offset)", got, segs[0].Offset)
+	}
+}
