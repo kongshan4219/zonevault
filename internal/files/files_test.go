@@ -23,7 +23,7 @@ func mustFolder(t *testing.T, s *Service, ownerID uint64, parentID *uint64, name
 
 func mustFile(t *testing.T, s *Service, ownerID uint64, parentID *uint64, name string, size int64) Node {
 	t.Helper()
-	n, err := s.CreateFile(context.Background(), ownerID, parentID, name, size)
+	n, err := s.CreateFile(context.Background(), ownerID, parentID, name, size, "test-sha256")
 	if err != nil {
 		t.Fatalf("CreateFile(%q): %v", name, err)
 	}
@@ -254,5 +254,85 @@ func TestDeleteRejectsMissingOrOtherOwnerNode(t *testing.T) {
 	}
 	if err := s.Delete(context.Background(), 1, 999); err == nil || err.Code != CodeNotFound {
 		t.Fatalf("err = %v, want CodeNotFound for missing id", err)
+	}
+}
+
+func TestCacheRefReturnsWhatWasStoredAtCreateFile(t *testing.T) {
+	s := newTestService(testEpoch)
+	n, err := s.CreateFile(context.Background(), 1, nil, "合同.pdf", 100, "abc123")
+	if err != nil {
+		t.Fatalf("CreateFile: %v", err)
+	}
+	sha, userID, ferr := s.CacheRef(context.Background(), 1, n.ID)
+	if ferr != nil {
+		t.Fatalf("CacheRef: %v", ferr)
+	}
+	if sha != "abc123" || userID != 1 {
+		t.Errorf("CacheRef = (%q, %d), want (%q, %d)", sha, userID, "abc123", uint64(1))
+	}
+}
+
+func TestCacheRefRejectsFolderMissingAndOtherOwner(t *testing.T) {
+	s := newTestService(testEpoch)
+	folder := mustFolder(t, s, 1, nil, "项目文档")
+	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
+
+	if _, _, ferr := s.CacheRef(context.Background(), 1, folder.ID); ferr == nil || ferr.Code != CodeNotFound {
+		t.Errorf("CacheRef(folder) = %v, want CodeNotFound", ferr)
+	}
+	if _, _, ferr := s.CacheRef(context.Background(), 2, f.ID); ferr == nil || ferr.Code != CodeNotFound {
+		t.Errorf("CacheRef(other owner) = %v, want CodeNotFound", ferr)
+	}
+	if _, _, ferr := s.CacheRef(context.Background(), 1, 999); ferr == nil || ferr.Code != CodeNotFound {
+		t.Errorf("CacheRef(missing) = %v, want CodeNotFound", ferr)
+	}
+}
+
+func TestCacheRefForgottenAfterDelete(t *testing.T) {
+	s := newTestService(testEpoch)
+	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
+	if err := s.Delete(context.Background(), 1, f.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, _, ferr := s.CacheRef(context.Background(), 1, f.ID); ferr == nil || ferr.Code != CodeNotFound {
+		t.Errorf("CacheRef after delete = %v, want CodeNotFound", ferr)
+	}
+}
+
+func TestVirtualPathBuildsFromRootToLeaf(t *testing.T) {
+	s := newTestService(testEpoch)
+	docs := mustFolder(t, s, 1, nil, "文档")
+	receipts := mustFolder(t, s, 1, &docs.ID, "收据")
+
+	got, ferr := s.VirtualPath(context.Background(), 1, &receipts.ID, "9月.pdf")
+	if ferr != nil {
+		t.Fatalf("VirtualPath: %v", ferr)
+	}
+	if want := "/文档/收据/9月.pdf"; got != want {
+		t.Errorf("VirtualPath = %q, want %q", got, want)
+	}
+}
+
+func TestVirtualPathAtRoot(t *testing.T) {
+	s := newTestService(testEpoch)
+	got, ferr := s.VirtualPath(context.Background(), 1, nil, "笔记.txt")
+	if ferr != nil {
+		t.Fatalf("VirtualPath: %v", ferr)
+	}
+	if want := "/笔记.txt"; got != want {
+		t.Errorf("VirtualPath = %q, want %q", got, want)
+	}
+}
+
+func TestVirtualPathRejectsMissingOrOtherOwnerParent(t *testing.T) {
+	s := newTestService(testEpoch)
+	other := mustFolder(t, s, 2, nil, "别人的文件夹")
+
+	if _, ferr := s.VirtualPath(context.Background(), 1, &other.ID, "x.txt"); ferr == nil || ferr.Code != CodeParentNotFound {
+		t.Errorf("VirtualPath(other owner's folder) = %v, want CodeParentNotFound", ferr)
+	}
+	missing := other.ID + 999
+	if _, ferr := s.VirtualPath(context.Background(), 1, &missing, "x.txt"); ferr == nil || ferr.Code != CodeParentNotFound {
+		t.Errorf("VirtualPath(missing folder) = %v, want CodeParentNotFound", ferr)
 	}
 }

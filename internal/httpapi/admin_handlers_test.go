@@ -15,6 +15,7 @@ import (
 	"zonevault/internal/auth"
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
+	"zonevault/internal/uploadcache"
 )
 
 // readUserFields/idOf 是这个文件本地的小 helper;internal/auth/admin_test.go
@@ -580,7 +581,7 @@ func TestAdminRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 		SessionsTable: prefix + "sessions",
 		Now:           func() time.Time { return epoch },
 	}
-	mux := NewMux(svc, &devices.Service{DB: db, DevicesTable: prefix + "devices"}, &files.Service{})
+	mux := NewMux(svc, &devices.Service{DB: db, DevicesTable: prefix + "devices"}, &files.Service{}, &uploadcache.Service{})
 
 	loginReq := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"username":"admin","password":"correct horse"}`))
 	loginRec := httptest.NewRecorder()

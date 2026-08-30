@@ -2126,6 +2126,45 @@ button.grid-name:hover {
   background: var(--danger-soft);
 }
 
+/* 切片 09:校验中(前端算 sha256,尚未开始传字节)用不确定进度条,区别于
+   "上传中"的确定进度条——用户看得出这一段和网络传输是两件事。 */
+.upload-row.is-hashing .upload-row-status {
+  color: var(--accent);
+}
+
+.upload-row.is-hashing .upload-progress-bar {
+  width: 40%;
+  background: var(--accent);
+  animation: upload-hash-scan 1.1s ease-in-out infinite;
+}
+
+@keyframes upload-hash-scan {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+/* 秒传完成:命中免传快速路径,复用 is-done 的绿色,状态文案单独区分 */
+.upload-row.is-instant .upload-row-status {
+  color: var(--success);
+}
+
+.upload-row.is-instant .upload-progress-bar {
+  background: var(--success);
+  width: 100%;
+}
+
+.upload-row-status .hint {
+  display: block;
+  margin-top: 1px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
 /* 移动/重命名弹窗里的迷你目录选择器——只用 §4.1 已有的 GET /api/v1/files
    逐级拉取,不需要新增"列出全部目录"接口。 */
 .folder-picker {

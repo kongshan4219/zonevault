@@ -23,12 +23,14 @@ import type { AuthOutletContext } from "./App";
 type LoadState = "loading" | "loaded" | "error";
 type ViewMode = "list" | "grid";
 
+// 状态多了 "hashing"(前端算 sha256,尚未传字节)和 "instant"(命中免传快速
+// 路径,秒传完成)两种,对应 docs/slices/09-upload-cache.md §3.6 的状态机。
 interface UploadItem {
   key: string;
   name: string;
   loaded: number;
   total: number;
-  status: "uploading" | "done" | "error";
+  status: "hashing" | "uploading" | "instant" | "done" | "error";
   errorMessage?: string;
   file: File;
   targetFolderId: number | null;
@@ -356,18 +358,28 @@ export default function HomeShell() {
     const targetFolderId = currentFolderId;
     list.forEach((file) => {
       const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      setUploads((u) => [...u, { key, name: file.name, loaded: 0, total: file.size || 1, status: "uploading", file, targetFolderId }]);
+      setUploads((u) => [...u, { key, name: file.name, loaded: 0, total: file.size || 1, status: "hashing", file, targetFolderId }]);
       runUpload(key, file, targetFolderId);
     });
   }
 
   function runUpload(key: string, file: File, targetFolderId: number | null) {
-    setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "uploading", errorMessage: undefined, loaded: 0 } : it)));
-    uploadFile(targetFolderId, file, (loaded, total) => {
-      setUploads((u) => u.map((it) => (it.key === key ? { ...it, loaded, total } : it)));
+    setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "hashing", errorMessage: undefined, loaded: 0 } : it)));
+    uploadFile(targetFolderId, file, {
+      onHashing: () => {
+        setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "hashing" } : it)));
+      },
+      onInstant: () => {
+        setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "instant", loaded: it.total } : it)));
+      },
+      onProgress: (loaded, total) => {
+        setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "uploading", loaded, total } : it)));
+      },
     })
       .then(() => {
-        setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "done", loaded: it.total } : it)));
+        setUploads((u) =>
+          u.map((it) => (it.key === key && it.status !== "instant" ? { ...it, status: "done", loaded: it.total } : it)),
+        );
         if (currentFolderIdRef.current === targetFolderId) load(targetFolderId);
         window.setTimeout(() => {
           setUploads((u) => u.filter((it) => it.key !== key));
@@ -739,14 +751,31 @@ export default function HomeShell() {
           <div className="upload-panel-body">
             {uploads.map((u) => {
               const pct = Math.min(100, Math.round((u.loaded / u.total) * 100));
+              const statusClass =
+                u.status === "hashing"
+                  ? " is-hashing"
+                  : u.status === "instant"
+                    ? " is-instant"
+                    : u.status === "done"
+                      ? " is-done"
+                      : u.status === "error"
+                        ? " is-error"
+                        : "";
               return (
-                <div key={u.key} className={"upload-row" + (u.status === "done" ? " is-done" : u.status === "error" ? " is-error" : "")}>
+                <div key={u.key} className={"upload-row" + statusClass}>
                   <div className="upload-row-top">
                     <span className="upload-row-name">{u.name}</span>
                     <span className="upload-row-status">
+                      {u.status === "hashing" && "校验中…"}
                       {u.status === "uploading" && `上传中… ${pct}%`}
+                      {u.status === "instant" && (
+                        <>
+                          秒传完成
+                          <span className="hint">内容与你之前传过的一致</span>
+                        </>
+                      )}
                       {u.status === "done" && "已完成"}
-                      {u.status === "error" && "上传失败"}
+                      {u.status === "error" && (u.errorMessage || "上传失败")}
                     </span>
                   </div>
                   <div className="upload-progress-track">

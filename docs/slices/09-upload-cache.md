@@ -1,6 +1,6 @@
 # 切片 09：上传缓存（真实存储引擎接入·一期）
 
-状态：设计中（可行性/原型已确认，待字段与状态/接口/数据设计）
+状态：实现完成，待用户黑盒验收
 分支：`feature/slice-09-upload-cache`
 
 ## 1. 可行性
@@ -87,3 +87,246 @@ MVP」也不是一个垂直切片能吃下的，必须再拆一层。
 先进入"校验中"约 0.65 秒，之后约三分之一概率演示"秒传完成"，其余走原来的确定进度条流程。
 
 **结论：用户回复"可以"确认。** 进入"字段与状态"设计。
+
+## 3. 字段与状态
+
+### 3.1 配置新增
+
+`internal/config/config.go` 的 `Config` 新增一段，`Load` 校验 `dir` 非空、`max_bytes` 大于 0：
+
+```go
+type Config struct {
+    MySQL       MySQLConfig       `json:"mysql"`
+    ListenAddr  string            `json:"listen_addr"`
+    UploadCache UploadCacheConfig `json:"upload_cache"`
+}
+
+type UploadCacheConfig struct {
+    Dir      string `json:"dir"`
+    MaxBytes uint64 `json:"max_bytes"`
+}
+```
+
+`dir` 不存在时由 `zonevaultd` 启动时创建（`os.MkdirAll`），不是运维的前置手工步骤。
+
+### 3.2 新包 `internal/uploadcache`：准入计数器 + 缓存文件存取
+
+零值可用、字段注入，风格对齐 `internal/files.Service`：
+
+```go
+type Service struct {
+    Dir      string
+    MaxBytes uint64
+
+    mu        sync.Mutex
+    usedBytes uint64 // 当前缓存目录里所有物理文件大小之和的近似值
+}
+```
+
+- `Path(sha256 string, userID uint64) string` → `filepath.Join(Dir, fmt.Sprintf("%s_%d", sha256, userID))`（决策 6）。
+- `Reserve(size uint64) (release func(), ok bool)`：加锁比较 `usedBytes+size` 与 `MaxBytes`，超出返回 `ok=false`（决策 3）；否则 `usedBytes += size` 并返回一个幂等的 `release` 闭包，调用方无论成功/失败/中止都必须调用一次（校验失败、内容重复丢弃临时文件等场景按实际落盘大小精确释放，不是简单地"全释放"）。
+- `Reconcile(rows []TaskSize) (initialUsedBytes uint64)`：启动时按 5.3 节的对账结果重建 `usedBytes`，不是从 0 开始（决策 11）。
+
+### 3.3 `upload_tasks` 字段（对应决策 8）
+
+| 字段 | 含义 |
+| :--- | :--- |
+| `id` | 自增主键，纯内部用，不对外暴露 |
+| `user_id` | 上传者，等同 `requireAuthenticated` 返回的 `userID` |
+| `sha256` | 服务端计算并校验通过后的值（十六进制小写）|
+| `path` | 目标虚拟路径，如 `/文档/收据/9月.pdf`——由发起上传时的 `parentId` 沿内存树向上走到根拼出文件夹名，再拼上最终文件名 |
+| `size_bytes` | 实际字节数 |
+| `created_at` | 落地时间（UTC）|
+
+这张表这一轮**只写不读**：本切片没有任何路径会查询或消费它，纯粹是为下一个切片准备好的队列（决策 8 已确认扛过重启）。
+
+### 3.4 `files.Service` 内部关联：不改变 `Node` 的导出字段
+
+`Node` 结构体（切片 08 已确认的字段）不变，避免任何内部簿记字段被后续误当成 API 契约的一部分。
+`Service` 内部另开一个私有映射：
+
+```go
+type Service struct {
+    ...原有字段...
+    cacheKey map[uint64]cacheRef // node ID -> 缓存文件定位信息，仅内部使用
+}
+
+type cacheRef struct {
+    SHA256 string
+    UserID uint64
+}
+```
+
+`CreateFile` 签名追加一个参数：`CreateFile(ctx, ownerID, parentID, name, sizeBytes, cacheSHA256)`，写入 `cacheKey`。新增方法
+`func (s *Service) CacheRef(ctx, ownerID, id uint64) (sha256 string, userID uint64, ferr *Error)` 仅供下载 handler 使用，
+文件夹节点或找不到时返回 `CodeNotFound`（同 `Get` 的现有判断逻辑）。
+
+### 3.5 两条上传路径的字段流转
+
+- **完整上传**（`POST /api/v1/files/upload`）：`Content-Length` 做准入 → 边收边写临时文件、`io.MultiWriter`
+  同步算服务端 sha256 → 与客户端声明的 `sha256` 表单字段比对，不一致释放准入、删临时文件、返回
+  `CHECKSUM_MISMATCH` → 一致则 `uploadcache.Path` 不存在就 rename、已存在（同用户内容重复）就丢弃临时
+  文件 → 插入 `upload_tasks` → `Files.CreateFile(..., cacheSHA256)`。
+- **免传提交**（`POST /api/v1/files/upload/commit`）：不经过 `Reserve`（没有新字节要落盘）→ 按
+  `uploadcache.Path(sha256, userID)` 直接 `os.Stat` 复查物理文件是否存在 → 不存在返回 `CACHE_MISS`（决策 5，
+  前端据此回退完整上传）→ 存在则跳过写文件，直接插入 `upload_tasks`、`Files.CreateFile(..., cacheSHA256)`。
+
+### 3.6 上传悬浮面板状态机（对应原型 §2 的场景）
+
+| 前端状态 | 触发时机 | 对应后端 |
+| :--- | :--- | :--- |
+| 校验中… | 前端 `crypto.subtle.digest` 计算阶段，尚未发出任何请求 | 无 |
+| （先试）→ 秒传完成 | `upload/commit` 返回 `201` | 命中 3.5 节免传路径 |
+| （先试失败）→ 上传中… | `upload/commit` 返回 `404 CACHE_MISS` | 回退到完整上传，走确定进度条 |
+| 已完成 | `upload`（完整路径）返回 `201` | — |
+| 系统繁忙，请稍后重试 | `upload` 返回 `503 CACHE_BUSY` | 决策 3 |
+| 内容校验失败 | `upload` 返回 `422 CHECKSUM_MISMATCH` | 决策 4 |
+| 上传失败（沿用切片 08） | 其它网络/服务端错误 | — |
+
+## 4. 接口
+
+延续 `requireAuthenticated`，鉴权方式不变。
+
+### 4.1 `POST /api/v1/files/upload/commit`（新增）
+
+```json
+{ "sha256": "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d", "size": 245760, "parentId": 12, "name": "员工手册.pdf" }
+```
+
+命中免传快速路径时使用（3.5 节），成功 `201`，返回新建节点（同 3.3 节切片 08 已确认的字段形状）。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `sha256` 不是 64 位十六进制、`size` 不是正整数，或 `name` 为空/超长 |
+| 401 | `NOT_AUTHENTICATED` | 未登录或会话失效 |
+| 404 | `PARENT_NOT_FOUND` | `parentId` 不存在或不属于当前用户 |
+| 404 | `CACHE_MISS` | 这个用户在缓存里没有这份内容（未上传过，或物理文件已不存在）——前端收到后静默回退到完整上传，不向用户展示这个错误码 |
+| 409 | `DUPLICATE_NAME` | 目标目录下已存在同名文件或文件夹 |
+
+### 4.2 `POST /api/v1/files/upload`（修改）
+
+`multipart/form-data` 新增字段 `sha256`，**必须排在 `file` 之前**（3.5 节，流式解析器不能回看）；
+`parentId`、`file` 字段不变。成功 `201`，返回新建节点。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | 请求不是合法 `multipart/form-data`，缺少 `file`/`sha256` 字段，或 `sha256` 格式不对 |
+| 401 | `NOT_AUTHENTICATED` | 未登录或会话失效 |
+| 404 | `PARENT_NOT_FOUND` | `parentId` 不存在或不属于当前用户 |
+| 409 | `DUPLICATE_NAME` | 目标目录下已存在同名文件或文件夹 |
+| 422 | `CHECKSUM_MISMATCH` | 服务端计算的 sha256 与客户端声明值不一致（决策 4）|
+| 503 | `CACHE_BUSY` | 缓存目录剩余容量不足以容纳这次声明的大小（决策 3）|
+
+### 4.3 `GET /api/v1/files/{id}/content`（行为修改，路径/形状不变）
+
+不再返回固定占位文本：按 3.4 节的内部关联找到缓存文件，`Content-Length` 改为文件真实大小，
+其余（`Content-Disposition` 的 RFC 5987 文件名处理）不变。错误情况不变（切片 08 §4.4）。
+缓存文件理论上不应该缺失（本切片没有任何删除缓存文件的路径，决策 10）；万一出现按
+`500 INTERNAL` 处理，不单独定义用户可见错误码。
+
+### 4.4 `POST /api/v1/files/{id}/move`、`DELETE /api/v1/files/{id}`
+
+不变，沿用切片 08 §4.5/§4.6——删除只操作内存树节点，不联动 `upload_tasks`/缓存文件（决策 10）。
+
+## 5. 数据
+
+### 5.1 新表 `upload_tasks`
+
+`internal/migrate/sql/0006_upload_tasks.up.sql`：
+
+```sql
+CREATE TABLE `upload_tasks` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id` BIGINT UNSIGNED NOT NULL,
+  `sha256` CHAR(64) NOT NULL,
+  `path` VARCHAR(1024) NOT NULL,
+  `size_bytes` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_upload_tasks_user_id` (`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+```
+
+`user_id` 应用层维护，不加外键约束（同 `sessions`/`devices` 的既有惯例）。这张表这一轮只写不读
+（3.3 节），没有 `updated_at`——行一旦插入不会被修改，只会被下一个切片消费时删除或保留。
+
+### 5.2 启动时对账（决策 11）
+
+`zonevaultd` 启动、迁移执行完毕之后，`serve()` 在开始监听前执行一次：
+
+1. 查询 `upload_tasks` 全表 `(id, user_id, sha256, size_bytes)`。
+2. 列出 `upload_cache.dir` 下全部文件名，按 `<sha256>_<user_id>` 解析。
+3. 表里有行但对应物理文件不存在 → 删这一行。
+4. 物理文件存在但表里没有匹配行，或文件名不符合 `<sha256>_<user_id>` 格式 → 删文件，记一条警告日志，不中止启动。
+5. 两边都能对上的，把 `size_bytes` 累加作为 `uploadcache.Service.usedBytes` 的初始值。
+
+### 5.3 `docs/SCHEMA.md` / `docs/DEPLOYMENT.md`
+
+验收通过后回写：`docs/SCHEMA.md` 新增 `upload_tasks` 表小节；`docs/DEPLOYMENT.md` 补充
+`upload_cache.dir`/`upload_cache.max_bytes` 配置说明和"这张表和缓存目录会一直增长，直到下一个
+切片开始消费"的运维提示。
+
+**结论：用户回复"可以"确认。** 进入实现。
+
+## 6. 实现与自验证记录
+
+**实现范围。** 严格按 §3~§5 落地：
+
+- `internal/config`：新增 `UploadCacheConfig`（`dir`/`max_bytes`），`Load` 校验非空/非零。
+- 新包 `internal/uploadcache`：准入计数器（`Reserve`/release）、`StageFile`/`CommitStaged`/
+  `DiscardStaged`（临时文件流式写入 + 边写边算 sha256）、`InsertTask`、启动对账 `Reconcile`。
+- `internal/files`：`CreateFile` 追加 `cacheSHA256` 参数，内部私有 `cacheKey` 映射（不进
+  `Node` 导出字段）；新增 `CacheRef`（供下载定位）、`VirtualPath`（拼目标虚拟路径）。
+- `internal/migrate/sql/0006_upload_tasks.up.sql`：建表。
+- `internal/httpapi`：`handleUploadFile` 改为真实准入控制 + 流式落缓存 + 端到端校验；新增
+  `handleUploadCommit`（免传路径）；`handleDownloadFile` 改为读缓存文件真实字节。
+- `cmd/zonevaultd`：启动时构造 `uploadcache.Service` 并执行一次 `Reconcile`,再传入 `NewMux`。
+- 前端 `web-ui/src/api.ts`：`crypto.subtle.digest` 算 sha256 → 先试 `upload/commit` → `CACHE_MISS`
+  静默回退到真实字节的 `XMLHttpRequest` 上传（sha256 字段排在 file 之前）。
+- `web-ui/src/HomeShell.tsx`/`styles.css`：上传面板状态机加入 `hashing`/`instant`，对应原型
+  §2 的"校验中"/"秒传完成"，错误态展示后端返回的具体 `message`（系统繁忙/校验失败），不再是
+  统一的"上传失败"文案。
+
+**测试覆盖。**
+
+- `internal/uploadcache`：12 个测试，覆盖 Path 用户隔离、Stage/Commit/Discard 全流程、超限
+  中止、同用户内容去重、`Reserve`/release 的容量拒绝与幂等性、`InsertTask`+`Reconcile` 的
+  重启后计数器重建、孤儿行/孤儿文件清理。
+- `internal/files`：新增 6 个测试覆盖 `CacheRef`/`VirtualPath`（含跨用户隔离、删除后失效、
+  缺失父目录）。
+- `internal/httpapi`：新增/改写 9 个测试，覆盖真实字节上传、校验失败（422）、准入拒绝
+  （503）、免传命中/未命中（含跨用户防泄漏）、真实下载内容比对、删除不联动缓存/任务表、
+  物理文件按用户隔离、真实 mux 路由注册（含 `upload/commit` 与 `upload` 不冲突）。
+
+**验证命令与结果。**
+
+```
+env GOCACHE=/tmp/zonevault-go-build-cache go vet ./...                     # 通过
+env GOCACHE=/tmp/zonevault-go-build-cache go test ./...                    # 全部 10 个包 ok
+npm --prefix web-ui run build                                              # tsc + vite 通过
+go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd              # 成功
+```
+
+`go test ./...` 里 `internal/uploadcache`/`internal/httpapi` 等包按 AGENTS.md §6 连接
+`config.json` 配置的真实 MySQL，仅操作 `zvtest_<pid>_<n>_` 前缀的 fixture 表，用完即删。
+
+**真实端到端浏览器验证。** 沿用切片 08 验收时的技术:临时程序 `cmd/uiverify`（已删除,未提交）
+用 `zvtest_uiverify09_` 前缀表起一个真实绑定 `httpapi`+`webui` 的服务,直接调用
+`auth.Service.Login` 拿到真实会话 token,配合无头 Chrome + Chrome DevTools Protocol
+（`DOM.setFileInputFiles` 挂载真实本地文件）驱动真实交互:
+
+1. 上传一个真实文件（`upload-test.txt`，55 字节）：面板显示"已完成"，列表出现真实的名称/
+   大小/时间；`GET /api/v1/files/{id}/content` 取回的字节和原始文件逐字节一致。
+2. 用不同文件名、相同内容再传一次：命中免传快速路径，面板显示绿色"秒传完成 · 内容与你之前
+   传过的一致"，全程没有传一个字节；缓存目录核对后确实只有一份物理文件，文件名正是
+   `<sha256>_<user_id>`（如 `eb355d5…f28a68_1`），验证了决策 6 的按用户内容寻址命名。
+3. 用相同文件名再传一次（同目录同名）：正确报"该目录下已存在同名文件或文件夹"并提供重试
+   按钮，确认免传路径命中缓存后仍然要过 `CreateFile` 的重名校验，不会绕过。
+
+验证完成后用 `cmd/uiverifycleanup`（同样临时、已删除）删除了 `zvtest_uiverify09_users`/
+`sessions`/`upload_tasks` 三张表,并确认真实的 `users`/`sessions`/`upload_tasks` 表行数未受
+影响。两个临时 `cmd/` 目录、临时缓存目录、截图和测试文件均已清理,均未提交。
+
+**真实环境边界声明。** 全程未挂载/卸载/格式化任何真实设备，未连接/操作生产配置或活动服务；
+唯一接触的真实资源是 `config.json` 指向的 MySQL，且严格限定在 `zvtest_` 前缀表内，验证前后
+均确认不影响真实业务表。

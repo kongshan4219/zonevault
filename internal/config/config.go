@@ -19,8 +19,16 @@ const Collation = "utf8mb4_bin"
 // Config 只镜像 config.json 中已确认切片需要的那部分字段。未知字段会被忽略,
 // 这样后续切片新增自己的配置段时,不会影响已经在用的字段。
 type Config struct {
-	MySQL      MySQLConfig `json:"mysql"`
-	ListenAddr string      `json:"listen_addr"`
+	MySQL       MySQLConfig       `json:"mysql"`
+	ListenAddr  string            `json:"listen_addr"`
+	UploadCache UploadCacheConfig `json:"upload_cache"`
+}
+
+// UploadCacheConfig 描述切片 09 上传缓存目录:上传的字节先落在这里,由后续
+// 切片消费进真实 zone 存储。Dir 不存在时由 zonevaultd 启动时创建。
+type UploadCacheConfig struct {
+	Dir      string `json:"dir"`
+	MaxBytes uint64 `json:"max_bytes"`
 }
 
 // MySQLConfig 描述连接运行时元数据库所需的信息。
@@ -57,6 +65,12 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.ListenAddr == "" {
 		return nil, fmt.Errorf("%s: listen_addr is empty", path)
+	}
+	if cfg.UploadCache.Dir == "" {
+		return nil, fmt.Errorf("%s: upload_cache.dir is empty", path)
+	}
+	if cfg.UploadCache.MaxBytes == 0 {
+		return nil, fmt.Errorf("%s: upload_cache.max_bytes must be greater than 0", path)
 	}
 	return &cfg, nil
 }

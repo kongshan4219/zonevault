@@ -26,6 +26,7 @@ import (
 	"zonevault/internal/files"
 	"zonevault/internal/httpapi"
 	"zonevault/internal/migrate"
+	"zonevault/internal/uploadcache"
 	"zonevault/internal/webui"
 )
 
@@ -126,8 +127,15 @@ func serve(cfg *config.Config, out io.Writer) error {
 		return fmt.Errorf("load embedded web UI: %w", err)
 	}
 
+	uploadCache := &uploadcache.Service{Dir: cfg.UploadCache.Dir, MaxBytes: cfg.UploadCache.MaxBytes, DB: db}
+	reconcileCtx, cancelReconcile := context.WithTimeout(context.Background(), connectTimeout)
+	defer cancelReconcile()
+	if err := uploadCache.Reconcile(reconcileCtx); err != nil {
+		return fmt.Errorf("reconcile upload cache: %w", err)
+	}
+
 	mux := http.NewServeMux()
-	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}, &devices.Service{DB: db}, &files.Service{}))
+	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}, &devices.Service{DB: db}, &files.Service{}, uploadCache))
 	mux.Handle("/", ui)
 
 	fmt.Fprintf(out, "listening on %s\n", cfg.ListenAddr)

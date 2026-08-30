@@ -11,6 +11,7 @@ import (
 	"zonevault/internal/auth"
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
+	"zonevault/internal/uploadcache"
 )
 
 // cookieName 是这个切片之后所有切片都会用来做身份认证的会话 Cookie。
@@ -22,15 +23,16 @@ const maxBodyBytes = 4096
 
 // Server 持有 HTTP handler 需要用到的依赖。
 type Server struct {
-	Auth    *auth.Service
-	Devices *devices.Service
-	Files   *files.Service
+	Auth        *auth.Service
+	Devices     *devices.Service
+	Files       *files.Service
+	UploadCache *uploadcache.Service
 }
 
 // NewMux 构建这套版本化 API 的 HTTP handler。方法+路径的路由用标准库
 // ServeMux 自带的模式匹配语法(Go 1.22+),不需要额外引入路由库。
-func NewMux(authService *auth.Service, devicesService *devices.Service, filesService *files.Service) http.Handler {
-	s := &Server{Auth: authService, Devices: devicesService, Files: filesService}
+func NewMux(authService *auth.Service, devicesService *devices.Service, filesService *files.Service, uploadCacheService *uploadcache.Service) http.Handler {
+	s := &Server{Auth: authService, Devices: devicesService, Files: filesService, UploadCache: uploadCacheService}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("GET /api/v1/auth/session", s.handleSession)
@@ -59,6 +61,9 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	mux.HandleFunc("GET /api/v1/files", s.handleListFiles)
 	mux.HandleFunc("POST /api/v1/files/folders", s.handleCreateFolder)
 	mux.HandleFunc("POST /api/v1/files/upload", s.handleUploadFile)
+	// docs/slices/09-upload-cache.md §4.1:免传快速路径,"upload/commit" 是
+	// 比 "upload" 更长的字面量路径,和上面 "scan"/"probe" 共存的道理一致。
+	mux.HandleFunc("POST /api/v1/files/upload/commit", s.handleUploadCommit)
 	mux.HandleFunc("GET /api/v1/files/{id}/content", s.handleDownloadFile)
 	mux.HandleFunc("POST /api/v1/files/{id}/move", s.handleMoveFile)
 	mux.HandleFunc("DELETE /api/v1/files/{id}", s.handleDeleteFile)
