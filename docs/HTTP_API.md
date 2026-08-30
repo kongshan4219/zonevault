@@ -351,3 +351,102 @@ ZoneVault 不重复实现这层探测)。
 | 500 | `MKZONEFS_NOT_FOUND` | 宿主机 `PATH` 上找不到 `mkzonefs`(需要安装 `zonefs-tools`) |
 | 500 | `FORMAT_FAILED` | `mkzonefs` 执行退出码非 0,`error.message` 是截断到 2000 字节的 `stderr` 原文 |
 | 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
+
+## 7. 文件管理占位接口(`/api/v1/files/*`)
+
+切片 [08-file-browser](slices/08-file-browser.md)。**这组接口的后端是占位实现**:目录树
+保存在 `zonevaultd` 进程内存里,按登录用户隔离,不落库、不接触真实 zonefs 读写,服务重启
+即清空重建为空根目录——这是刻意的临时状态,真实存储引擎留给后续切片。
+
+鉴权是 `requireAuthenticated`:只要求 `zv_session` 会话有效,不要求 `is_admin`——是
+ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 的"请求体大小上限 4096 字节"
+不适用于 §7.3 的上传接口(它是 `multipart/form-data`,不是 JSON)。每个接口都可能返回
+下面这条鉴权失败,以下各节不再重复列出:
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 401 | `NOT_AUTHENTICATED` | 未带 `zv_session` Cookie,或会话不存在/已过期 |
+
+节点(文件或文件夹)用服务端生成的整数 `id` 定位,`parentId` 为 `null` 表示直属根目录;
+根目录本身不作为一个节点存在或返回。
+
+### 7.1 `GET /api/v1/files`
+
+查询参数 `parentId`(可选,省略表示列出根目录):
+
+```json
+{
+  "folder": { "id": 12, "name": "项目文档", "parentId": null },
+  "items": [
+    { "id": 15, "name": "2026-Q3", "type": "folder", "sizeBytes": 0, "modifiedAt": "2026-08-20T10:00:00Z" },
+    { "id": 16, "name": "会议纪要.docx", "type": "file", "sizeBytes": 90112, "modifiedAt": "2026-08-20T16:10:00Z" }
+  ]
+}
+```
+
+根目录时 `"folder": null`。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `parentId` 不是合法数字 |
+| 404 | `NOT_FOUND` | `parentId` 不存在、不属于当前用户,或指向一个文件而非文件夹 |
+
+### 7.2 `POST /api/v1/files/folders`(新建文件夹)
+
+请求:`{ "parentId": null, "name": "项目文档" }`。成功 `201`,响应体形状同 §7.1
+`items[]` 元素。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `name` 为空或超过 255 字符,或请求体不是合法 JSON |
+| 404 | `PARENT_NOT_FOUND` | `parentId` 不存在或不属于当前用户 |
+| 409 | `DUPLICATE_NAME` | 目标目录下已存在同名文件或文件夹 |
+
+### 7.3 `POST /api/v1/files/upload`(上传)
+
+`multipart/form-data`:字段 `parentId`(可选,省略表示根目录)+ 字段 `file`(文件本体)。
+服务端真实流式读取整个文件、统计字节数后立即丢弃内容,**不写入磁盘任何位置**——这是
+占位实现的核心边界,`sizeBytes` 反映真实收到的字节数,但下载(§7.4)拿不到这些字节。
+不设文件大小上限。成功 `201`,响应体形状同 §7.1 `items[]` 元素,`type` 恒为 `"file"`。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | 请求不是合法的 `multipart/form-data`,缺少 `file` 字段,或 `parentId` 不是合法数字 |
+| 404 | `PARENT_NOT_FOUND` | `parentId` 不存在或不属于当前用户 |
+| 409 | `DUPLICATE_NAME` | 目标目录下已存在同名文件或文件夹 |
+
+### 7.4 `GET /api/v1/files/{id}/content`(下载)
+
+仅当 `{id}` 指向一个属于当前用户的文件节点时可用。成功 `200`,
+`Content-Type: application/octet-stream`,`Content-Disposition: attachment; filename="download";
+filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名)。**响应体是固定的占位文本,
+不是原始上传内容**——本切片从未真正保留过上传字节(§7.3),下载接口如实返回一段说明文字。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 404 | `NOT_FOUND` | `{id}` 不存在、不属于当前用户,或指向一个文件夹 |
+
+### 7.5 `POST /api/v1/files/{id}/move`(移动 / 重命名)
+
+同一个操作同时覆盖改名和换目录:
+
+```json
+{ "name": "架构图.png", "parentId": 12 }
+```
+
+成功 `200`,响应体形状同 §7.1 `items[]` 元素。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `name` 为空或超过 255 字符,或请求体不是合法 JSON |
+| 404 | `NOT_FOUND` | `{id}` 或 `parentId` 不存在,或不属于当前用户 |
+| 409 | `DUPLICATE_NAME` | 目标目录下已存在同名文件或文件夹(排除自身) |
+| 409 | `CANNOT_MOVE_INTO_DESCENDANT` | `{id}` 指向文件夹,且 `parentId` 是它自己或自己的子孙 |
+
+### 7.6 `DELETE /api/v1/files/{id}`(删除)
+
+递归删除:文件夹连同其中全部子孙一并删除。无请求体,成功 `204`。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 404 | `NOT_FOUND` | `{id}` 不存在或不属于当前用户 |
