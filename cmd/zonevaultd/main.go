@@ -128,7 +128,7 @@ func serve(cfg *config.Config, out io.Writer) error {
 		return fmt.Errorf("load embedded web UI: %w", err)
 	}
 
-	uploadCache := &uploadcache.Service{Dir: cfg.UploadCache.Dir, MaxBytes: cfg.UploadCache.MaxBytes, DB: db}
+	uploadCache := &uploadcache.Service{Dir: cfg.UploadCache.Dir, MaxBytes: uint64(cfg.UploadCache.MaxBytes), DB: db}
 	reconcileCtx, cancelReconcile := context.WithTimeout(context.Background(), connectTimeout)
 	defer cancelReconcile()
 	if err := uploadCache.Reconcile(reconcileCtx); err != nil {
