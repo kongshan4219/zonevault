@@ -132,6 +132,21 @@ const testDeviceZoneSizeBytes = 524288 * 512 // chunk_sectors(524288) × 512,和
 // allocator/去重测试用,所以单写这一个变体,可以指定 zone 数量)。搭一个
 // 最小可用的合成 HM-SMR 设备:host-managed、有 wwid、挂载在一个带 seq/
 // 目录(内含若干空 zone 文件)的路径上,CheckDeviceStatus 应当判定为 ok。
+// diskTempDir 建一个真实磁盘上的临时目录,不用默认的 t.TempDir()——zonewrite
+// 包的写入路径用 O_DIRECT(见 internal/zonewrite/alloc.go writeOneSegment 的
+// 注释),而 t.TempDir() 默认落在系统 TMPDIR(通常是 /tmp,很多环境下挂载成
+// tmpfs),tmpfs 不支持 O_DIRECT。用当前包目录保证落在仓库所在的真实文件
+// 系统上。
+func diskTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(".", "zvtest-mount-*")
+	if err != nil {
+		t.Fatalf("mkdir disk-backed temp dir: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
 func newRegisterableDevice(t *testing.T, nrSeqZones int) (scanner *storage.Scanner, deviceID, devicePath, mountPoint string) {
 	t.Helper()
 	root := t.TempDir()
@@ -142,7 +157,7 @@ func newRegisterableDevice(t *testing.T, nrSeqZones int) (scanner *storage.Scann
 		nrZones:      strconv.Itoa(nrSeqZones),
 		chunkSectors: "524288", maxOpenZones: "128", logicalBlock: "4096",
 	})
-	mountPoint = t.TempDir()
+	mountPoint = diskTempDir(t)
 	seqDir := filepath.Join(mountPoint, "seq")
 	if err := os.MkdirAll(seqDir, 0o755); err != nil {
 		t.Fatalf("mkdir seq: %v", err)

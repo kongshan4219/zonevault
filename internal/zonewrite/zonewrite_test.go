@@ -262,6 +262,21 @@ const testDeviceZoneSizeBytes = 524288 * 512
 
 var deviceSeq atomic.Uint64
 
+// diskTempDir 建一个真实磁盘上的临时目录,不用默认的 t.TempDir()——这个包
+// 的写入路径用 O_DIRECT(见 alloc.go writeOneSegment 的注释),而 t.TempDir()
+// 默认落在系统 TMPDIR(通常是 /tmp,很多环境下挂载成 tmpfs),tmpfs 不支持
+// O_DIRECT。用当前包目录("."就是 go test 运行时的工作目录)保证落在仓库
+// 所在的真实文件系统上。
+func diskTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(".", "zvtest-mount-*")
+	if err != nil {
+		t.Fatalf("mkdir disk-backed temp dir: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
 func newRegisterableDevice(t *testing.T, nrSeqZones int) (scanner *storage.Scanner, deviceID, devicePath, mountPoint string) {
 	t.Helper()
 	n := deviceSeq.Add(1)
@@ -274,7 +289,7 @@ func newRegisterableDevice(t *testing.T, nrSeqZones int) (scanner *storage.Scann
 		nrZones:      strconv.Itoa(nrSeqZones),
 		chunkSectors: "524288", maxOpenZones: "128", logicalBlock: "4096",
 	})
-	mountPoint = t.TempDir()
+	mountPoint = diskTempDir(t)
 	seqDir := filepath.Join(mountPoint, "seq")
 	if err := os.MkdirAll(seqDir, 0o755); err != nil {
 		t.Fatalf("mkdir seq: %v", err)

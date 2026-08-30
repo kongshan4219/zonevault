@@ -13,7 +13,7 @@ import (
 // 现场 Stat 真实文件大小)。
 func newSyntheticMount(t *testing.T, nrZones int) string {
 	t.Helper()
-	mount := t.TempDir()
+	mount := diskTempDir(t)
 	seqDir := filepath.Join(mount, "seq")
 	if err := os.MkdirAll(seqDir, 0o755); err != nil {
 		t.Fatalf("mkdir seq: %v", err)

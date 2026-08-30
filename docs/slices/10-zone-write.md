@@ -608,3 +608,77 @@ go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd              # 成
 - 服务器重启后浏览树（含空文件夹）是否正确从 `files` 表恢复——这一点自动化测试
   已经用 `TestLoadAllRebuildsTreeAcrossServiceInstances` 覆盖了逻辑正确性，但没有
   用你真实运行的 `zonevaultd` 实际重启验证过。
+
+## 7. 真机黑盒验收（2026-08-30，用户执行）
+
+**第一次真机验收：写入失败。** 用户自己运行 `zonevaultd` 连正式库和真实 `/dev/sda`
+上传文件，前端显示"处理中"，刷新后文件整个消失；后端日志：
+
+```
+zonewrite: 任务 5 写入失败,静默丢弃: zonewrite: write zone 0: write /mnt/smr/sda/seq/0: input/output error
+```
+
+文件消失本身是决策 8（静默丢弃、不重试）的既定行为——`finishTask` 失败路径调用
+`Files.Discard` 直接删掉 pending 节点，不是新 bug。真正的问题是 zone 0 写入本身失败。
+
+**根因排查（全程只读，未经用户批准不碰真实设备）。** 依次排除：
+
+1. `blkzone report`：目标 zone 干净、空、`wptr=0`，块层层面完全健康。
+2. `max_open_zones=128`，全盘当前 0 个 zone 处于 open 状态，不是开 zone 数超限。
+3. `smartctl`：SMART 总体 PASSED，`Reallocated_Sector_Ct`/`Pending_Sector`/
+   `UDMA_CRC_Error_Count` 等全部为 0，错误日志 "No Errors Logged"——不是介质故障。
+4. `journalctl -k` 全天范围搜索 `sda`/`zonefs`/`i/o error` 零命中，两次报错时间点
+   前后内核环形缓冲区完全没有对应的块层错误行——真实介质故障几乎总会留下
+   `blk_update_request: I/O error...`，这次完全没有。
+5. 用户批准后，写了一个最小复现程序（裸 `os.OpenFile` + `write`，不经过本项目任何
+   代码）直接对确认为空的 zone 写入，同样立即失败、同样零内核日志——排除是本项目
+   写入模式（`O_APPEND` 追加、内容+补零分两次 `write()`）的问题，单次合并写同样失败。
+6. 用户执行 `umount`+`mount` 重新挂载两次，问题原样复现——排除是"某个 zone 被
+   zonefs 打了永久错误锁,需要重新挂载清除"的假设。
+7. 对另一个从未碰过的空 zone（`seq/100`）做同样的最小写入，同样立即失败——排除
+   "zone 0 专属"，确认是整个设备写不进去。
+8. 检查 SELinux（`getenforce` = Enforcing，zone 文件上下文是 `unlabeled_t`）：
+   `audit.log` 里两次报错时间点前后没有任何 AVC 拒绝记录，排除 SELinux。
+9. 检查内核 Lockdown（`cat /sys/kernel/security/lockdown` = `integrity`，Secure
+   Boot 导致）：确认 debugfs 被整体锁死，`dynamic_debug`/`blktrace` 这两条路线因此
+   走不通，但这本身不是根因，只是让这两个诊断工具失效。
+10. `hdparm -I` 的 Security 段：`not enabled`/`not locked`/`not frozen`——排除 ATA
+    安全锁/休眠加密。
+
+**根因确认：用 `strace` 包一层分别测试缓冲写和 `O_DIRECT` 写。** 缓冲写（`dd`
+`oflag=append`）对一个确认为空的 zone 立即返回 `input/output error`；同样大小的
+`O_DIRECT` 写（`oflag=append,direct`）一次成功。结论：**这台机器的内核
+（`7.1.9-200.fc44.x86_64`）+ zonefs + 这块 4Kn HM-SMR 盘（HSH721414ALN6M0）的组合下，
+顺序 zone 文件的缓冲写会在文件系统层被直接拒绝、返回 EIO 且完全不下发到块层（因此
+内核日志空白），必须用 `O_DIRECT`。** 这解释了为什么合成设备的 E2E 验证（普通目录/
+文件，缓冲写天然没问题）全过但真实设备不行——合成设备掩盖了这个真实 zonefs 特有的
+约束，不是这个切片代码逻辑本身的 bug。
+
+**修复。** `internal/zonewrite/alloc.go` `writeOneSegment` 改用
+`os.O_WRONLY|os.O_APPEND|syscall.O_DIRECT`（标准库自带 `syscall.O_DIRECT`，无新增
+依赖）；`O_DIRECT` 要求内存地址/长度/文件偏移都按对齐边界对齐，因此不能再像缓冲写那样
+分两次 `write()`（内容 + 补零），改为用新增的 `newAlignedBuffer`（`unsafe.Pointer`
+地址计算切出对齐缓冲区，Go 生态给 `O_DIRECT` 分配缓冲区的标准手法）拼好整段对齐数据后
+一次性写完；sha256 校验逻辑不变，只是消费方式从 `io.CopyN` 换成 `io.ReadFull`。
+
+**连带的测试基础设施调整：** 现有测试用 `t.TempDir()` 模拟 zone 挂载目录，但这台机器
+（以及很多常见 Linux 环境）的 `/tmp` 是 tmpfs，tmpfs 不支持 `O_DIRECT`。新增
+`diskTempDir` 辅助函数（`internal/zonewrite/zonewrite_test.go`，
+`internal/httpapi/file_handlers_test.go` 各一份），在当前包目录（仓库所在的真实磁盘）
+下建临时目录替代，改了四处调用点（`alloc_test.go`/`zonewrite_test.go` 的
+`newRegisterableDevice`/`service_test.go` 的 `addSecondOkDevice`/`file_handlers_test.go`
+的 `newRegisterableDevice`）。`.gitignore` 新增 `zvtest-mount-*/` 兜底。
+
+**验证（修复后重新跑过，均通过）：**
+
+```
+env GOCACHE=/tmp/zonevault-go-build-cache go build ./...                        # 通过
+env GOCACHE=/tmp/zonevault-go-build-cache go test ./internal/zonewrite/... -v   # 15 个测试全过
+env GOCACHE=/tmp/zonevault-go-build-cache go test ./internal/httpapi/... -run "File|Download|Queue|Upload" -v  # 16 个测试全过
+env GOCACHE=/tmp/zonevault-go-build-cache go test ./...                         # 全部 11 个包 ok
+go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd                   # 成功
+```
+
+**第二次真机验收：通过。** 用户重新用同样的方式（真实 `/dev/sda` + 正式数据库）跑完
+上传 → pending → committed → 下载校验的完整黑盒流程，反馈"验收通过"。这是本切片的
+最终验收结论：真实设备写入路径（含 `O_DIRECT` 修复）确认可用。

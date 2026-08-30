@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"syscall"
+	"unsafe"
 )
 
 // Segment 描述一份内容落在某个 zone 文件里的一段:[Offset, Offset+Length)
@@ -149,29 +151,53 @@ func writeSegments(mountPoint string, segments []Segment, alignment uint64, src 
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// writeOneSegment 用 O_DIRECT 追加写:真实 /mnt/smr/sda 这台驱动上(内核
+// 7.1.9 + 这块 4Kn HM-SMR 盘)对顺序 zone 文件的缓冲写(不带 O_DIRECT)会
+// 在文件系统层就被拒绝,返回 EIO 且完全不留内核日志(2026-08-30 切片 10
+// 真机验收现场排查确认,详见 docs/slices/10-zone-write.md §6);换成
+// O_DIRECT 后写入正常。O_DIRECT 要求内存地址、长度、文件偏移都按对齐边界
+// 对齐,所以不能再像缓冲写那样先写内容、再单独写补零(两次系统调用),必须
+// 拼成一个对齐好的缓冲区一次性写完。
 func writeOneSegment(mountPoint string, seg Segment, alignment uint64, src io.Reader) error {
 	path := filepath.Join(mountPoint, "seq", strconv.FormatUint(seg.Zone, 10))
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|syscall.O_DIRECT, 0)
 	if err != nil {
 		return fmt.Errorf("zonewrite: open zone %d: %w", seg.Zone, err)
 	}
 	defer f.Close()
 
-	n, err := io.CopyN(f, src, int64(seg.Length))
+	physical := alignUp(seg.Length, alignment)
+	buf := newAlignedBuffer(physical, alignment)
+	if _, err := io.ReadFull(src, buf[:seg.Length]); err != nil {
+		return fmt.Errorf("zonewrite: read content for zone %d: %w", seg.Zone, err)
+	}
+	// buf[seg.Length:] 保留 make 时的零值,就是对齐补零,不需要再单独写。
+
+	n, err := f.Write(buf)
 	if err != nil {
 		return fmt.Errorf("zonewrite: write zone %d: %w", seg.Zone, err)
 	}
-	if uint64(n) != seg.Length {
-		return fmt.Errorf("zonewrite: short write to zone %d: wrote %d, want %d", seg.Zone, n, seg.Length)
-	}
-
-	physical := alignUp(seg.Length, alignment)
-	if pad := physical - seg.Length; pad > 0 {
-		if _, err := f.Write(make([]byte, pad)); err != nil {
-			return fmt.Errorf("zonewrite: pad zone %d: %w", seg.Zone, err)
-		}
+	if uint64(n) != physical {
+		return fmt.Errorf("zonewrite: short write to zone %d: wrote %d, want %d", seg.Zone, n, physical)
 	}
 	return nil
+}
+
+// newAlignedBuffer 分配一段起始地址按 alignment 字节对齐、长度正好是
+// alignment 整数倍的缓冲区,O_DIRECT 要求内存地址本身也对齐,标准库
+// make([]byte, n) 不保证这一点,这是 Go 生态里给 O_DIRECT 分配缓冲区的常见
+// 手法:多要 alignment 字节,再在里面切出对齐的那一段。
+func newAlignedBuffer(size, alignment uint64) []byte {
+	if alignment <= 1 {
+		return make([]byte, size)
+	}
+	raw := make([]byte, size+alignment)
+	addr := uintptr(unsafe.Pointer(&raw[0]))
+	offset := uint64(0)
+	if rem := uint64(addr) % alignment; rem != 0 {
+		offset = alignment - rem
+	}
+	return raw[offset : offset+size : offset+size]
 }
 
 // truncateSegments 是决策 4 的崩溃/失败回滚:把每个段涉及的 zone 文件

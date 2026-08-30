@@ -159,7 +159,7 @@ func addSecondOkDevice(t *testing.T, fx *fixture) {
 		nrZones:      "4",
 		chunkSectors: "524288", maxOpenZones: "128", logicalBlock: "4096",
 	})
-	mount2 := t.TempDir()
+	mount2 := diskTempDir(t)
 	seqDir := filepath.Join(mount2, "seq")
 	if err := os.MkdirAll(seqDir, 0o755); err != nil {
 		t.Fatalf("mkdir seq: %v", err)
