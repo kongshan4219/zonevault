@@ -248,6 +248,22 @@ func (s *Service) InsertTask(ctx context.Context, t Task) error {
 	return nil
 }
 
+// QueueStats 统计 upload_tasks 表里还没被 zonewrite.Service 消费掉的任务数
+// 和累计字节数,供后台看板(docs/slices/11-admin-dashboard.md)的"上传队列"
+// 卡片展示——这张表本身就是待处理队列,行数即积压量。
+func (s *Service) QueueStats(ctx context.Context) (count int, bytes uint64, err error) {
+	cfg, err := s.resolveDB()
+	if err != nil {
+		return 0, 0, err
+	}
+	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM `%s`", cfg.tasksTable))
+	if err := row.Scan(&count, &bytes); err != nil {
+		return 0, 0, fmt.Errorf("uploadcache: queue stats: %w", err)
+	}
+	return count, bytes, nil
+}
+
 // Reconcile 是启动时对账(决策 11/§5.2):按 upload_tasks 表和缓存目录做一次
 // 核对,重建准入计数器的初始值。调用方(cmd/zonevaultd)在开始监听前执行
 // 一次,之后不再重复运行。

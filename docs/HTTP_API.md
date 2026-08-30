@@ -490,3 +490,37 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 404 | `NOT_FOUND` | `{id}` 不存在或不属于当前用户 |
+
+## 8. 后台看板接口(`/api/v1/admin/overview`)
+
+切片 [11-admin-dashboard](slices/11-admin-dashboard.md)。前缀延续 §5 的 `/api/v1/admin/`
+分组,鉴权同组内其它接口(`requireAdmin`:401 `NOT_AUTHENTICATED`/403 `FORBIDDEN`),无查询
+参数。
+
+### 8.1 `GET /api/v1/admin/overview`
+
+成功响应 `200`:
+
+```json
+{
+  "devices": { "total": 2, "ok": 1, "abnormal": 1 },
+  "users": { "total": 5, "active": 3, "disabled": 1, "locked": 1 },
+  "files": { "total": 120, "committed": 114, "pending": 6 },
+  "storage": { "logicalBytes": 137904488550, "physicalBytes": 96959283200 },
+  "uploadQueue": { "taskCount": 3, "pendingBytes": 134701056 }
+}
+```
+
+`devices.abnormal` 是除 `ok` 以外五种设备状态(`unmounted`/`not-zonefs`/`bad-layout`/
+`not-writable`/`missing`,见 §6.3)合并的一个桶,不逐一区分。`users` 三态之和恒等于
+`total`。`files` 只统计 `type=file` 的节点,文件夹不计入。`storage.logicalBytes` 是
+`committed` 文件节点 `size_bytes` 求和(同一份内容被多个文件引用会重复计入),
+`storage.physicalBytes` 是 `zone_contents` 表 `status=committed` 行 `size_bytes` 求和
+(去重后的真实占用);去重比由前端用两者相除计算,后端不下发算好的比值。`uploadQueue` 是
+`upload_tasks` 表当前积压的任务数与字节数。
+
+每次请求都重新计算,不缓存,和 §6.3 `GET /admin/devices` 同一个"实时值,不落库"的路数。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 500 | `INTERNAL_ERROR` | 数据库查询失败,或设备实时探测出错 |

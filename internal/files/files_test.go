@@ -562,3 +562,31 @@ func TestVirtualPathRejectsMissingOrOtherOwnerParent(t *testing.T) {
 		t.Errorf("VirtualPath(missing folder) = %v, want CodeParentNotFound", ferr)
 	}
 }
+
+func TestStatsCountsFilesByStatusIgnoringFolders(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFolder(t, s, 1, nil, "文件夹") // 文件夹不计入 Stats
+
+	committed := mustFile(t, s, 1, nil, "已写入.pdf", 100)
+	if err := s.MarkCommitted(context.Background(), committed.ID, 1); err != nil {
+		t.Fatalf("MarkCommitted: %v", err)
+	}
+	mustFile(t, s, 1, nil, "待写入.pdf", 40)       // 保持 pending
+	mustFile(t, s, 2, nil, "另一个用户的待写入.pdf", 10) // 跨用户也要计入,Stats 是全局聚合
+
+	st := s.Stats(context.Background())
+	if st.Total != 3 || st.Committed != 1 || st.Pending != 2 {
+		t.Fatalf("Stats = %+v, want Total=3 Committed=1 Pending=2", st)
+	}
+	if st.LogicalBytes != 100 {
+		t.Fatalf("LogicalBytes = %d, want 100 (only the committed file counts)", st.LogicalBytes)
+	}
+}
+
+func TestStatsOnEmptyService(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	st := s.Stats(context.Background())
+	if st.Total != 0 || st.Committed != 0 || st.Pending != 0 || st.LogicalBytes != 0 {
+		t.Fatalf("Stats on empty service = %+v, want all zero", st)
+	}
+}

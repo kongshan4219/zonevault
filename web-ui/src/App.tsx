@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Outlet, Routes, Route } from "react-router-dom
 import LoginPage from "./LoginPage";
 import HomeShell from "./HomeShell";
 import AdminLayout from "./AdminLayout";
+import AdminDashboardPage from "./AdminDashboardPage";
 import UserManagementPage from "./UserManagementPage";
 import DeviceManagementPage from "./DeviceManagementPage";
 import SessionCheck from "./SessionCheck";
@@ -101,7 +102,7 @@ export default function App() {
         <Route element={authContext ? <Outlet context={authContext} /> : <Navigate to="/login" replace />}>
           <Route path="/" element={<HomeShell />} />
           <Route path="/admin" element={<AdminLayout />}>
-            <Route index element={<Navigate to="users" replace />} />
+            <Route index element={<AdminDashboardPage />} />
             <Route path="users" element={<UserManagementPage />} />
             <Route path="devices" element={<DeviceManagementPage />} />
           </Route>

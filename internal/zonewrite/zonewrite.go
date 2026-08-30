@@ -133,6 +133,24 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	return nil
 }
 
+// ContentStats 统计 zone_contents 表里已确认写入成功(status = 'committed')
+// 的内容账本行数与真实占用字节数,供后台看板(docs/slices/
+// 11-admin-dashboard.md)的"物理字节"聚合展示。只读一份跨用户去重后的账本,
+// 不看 pending 行(那些是写入中途或崩溃残留,见 Reconcile 的注释)。
+func (s *Service) ContentStats(ctx context.Context) (count int, bytes uint64, err error) {
+	cfg, err := s.resolve()
+	if err != nil {
+		return 0, 0, err
+	}
+	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM `%s` WHERE status = 'committed'",
+		cfg.zoneContentsTable))
+	if err := row.Scan(&count, &bytes); err != nil {
+		return 0, 0, fmt.Errorf("zonewrite: content stats: %w", err)
+	}
+	return count, bytes, nil
+}
+
 func (cfg *resolved) rollbackPendingContents(ctx context.Context) error {
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
 		"SELECT id, device_id FROM `%s` WHERE status = 'pending'", cfg.zoneContentsTable))

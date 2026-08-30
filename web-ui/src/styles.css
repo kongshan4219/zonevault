@@ -2254,3 +2254,190 @@ button.grid-name:hover {
     width: auto;
   }
 }
+
+/* 后台看板(docs/slices/11-admin-dashboard.md),对应
+   designs/zonevault/pages/admin-dashboard.html 确认过的原型:KPI 网格 +
+   独立一行的上传队列卡片,外壳沿用上面 §admin-shell 的既有结构。*/
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kpi-label {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.kpi-value {
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-value.accent {
+  color: var(--accent);
+}
+
+.kpi-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-height: 22px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.kpi-sub.muted {
+  color: var(--text-muted);
+}
+
+.queue-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.queue-icon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.queue-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.queue-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.queue-title {
+  margin: 0 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.queue-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.queue-value {
+  flex: 0 0 auto;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.queue-value .n {
+  font-size: 20px;
+}
+
+.queue-value .bytes {
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.queue-value.empty {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.skel {
+  border-radius: 6px;
+  background: var(--bg-well);
+  overflow: hidden;
+  position: relative;
+}
+
+.skel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  transform: translateX(-100%);
+  animation: skel-shimmer 1.4s ease-in-out infinite;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .skel::after {
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+  }
+}
+:root[data-theme="dark"] .skel::after {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+}
+
+@keyframes skel-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skel::after {
+    animation: none;
+  }
+}
+
+.skel-label {
+  width: 64px;
+  height: 12px;
+}
+
+.skel-value {
+  width: 92px;
+  height: 28px;
+}
+
+.skel-sub {
+  width: 128px;
+  height: 14px;
+}
+
+@media (max-width: 960px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .kpi-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .queue-card {
+    flex-wrap: wrap;
+  }
+
+  .queue-value {
+    text-align: left;
+  }
+}

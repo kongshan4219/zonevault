@@ -39,6 +39,9 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("GET /api/v1/auth/session", s.handleSession)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+	// docs/slices/11-admin-dashboard.md §4:后台看板聚合,拼已有五个服务的
+	// 读方法,鉴权同下面几组 requireAdmin 接口。
+	mux.HandleFunc("GET /api/v1/admin/overview", s.handleAdminOverview)
 	// docs/slices/04-admin-console.md §5:后台用户管理,鉴权见 requireAdmin。
 	mux.HandleFunc("GET /api/v1/admin/users", s.handleListUsers)
 	mux.HandleFunc("POST /api/v1/admin/users", s.handleCreateUser)

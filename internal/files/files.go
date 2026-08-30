@@ -329,6 +329,41 @@ func (cfg *resolved) insertNode(ctx context.Context, ownerID uint64, parentID *u
 	return uint64(id), nil
 }
 
+// FileStats 是 Stats() 的聚合结果,只统计 Type == TypeFile 的节点(文件夹恒
+// 是 0 字节,对存储没有意义)。
+type FileStats struct {
+	Total        int
+	Committed    int
+	Pending      int
+	LogicalBytes uint64
+}
+
+// Stats 遍历内存节点树按 Type/Status 计数,供后台看板(docs/slices/
+// 11-admin-dashboard.md)聚合展示。不产生任何 SQL——files 表的内存镜像本就是
+// 唯一真相来源(见 docs/SCHEMA.md §3.6),和 LoadAll 之后所有读操作同一个
+// 数据源。
+func (s *Service) Stats(_ context.Context) FileStats {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	var st FileStats
+	for _, n := range s.nodes {
+		if n.Type != TypeFile {
+			continue
+		}
+		st.Total++
+		switch n.Status {
+		case StatusCommitted:
+			st.Committed++
+			st.LogicalBytes += uint64(n.SizeBytes)
+		case StatusPending:
+			st.Pending++
+		}
+	}
+	return st
+}
+
 // ListChildren 实现 §4.1 GET /api/v1/files。parentID 为 nil 时列出根目录,
 // folder 返回值随之为 nil。
 func (s *Service) ListChildren(_ context.Context, ownerID uint64, parentID *uint64) (folder *Node, items []Node, ferr *Error) {

@@ -387,6 +387,36 @@ func TestReconcileRemovesOrphanedCacheFile(t *testing.T) {
 	}
 }
 
+func TestQueueStatsOnEmptyQueue(t *testing.T) {
+	s := newFixture(t, 1<<20)
+	count, bytes, err := s.QueueStats(testCtx(t))
+	if err != nil {
+		t.Fatalf("QueueStats: %v", err)
+	}
+	if count != 0 || bytes != 0 {
+		t.Fatalf("QueueStats = (%d, %d), want (0, 0) on an empty queue", count, bytes)
+	}
+}
+
+func TestQueueStatsSumsPendingTasks(t *testing.T) {
+	s := newFixture(t, 1<<20)
+	ctx := testCtx(t)
+	if err := s.InsertTask(ctx, Task{UserID: 1, SHA256: strings.Repeat("a", 64), Path: "/a.txt", SizeBytes: 100, TargetFileID: 1}); err != nil {
+		t.Fatalf("InsertTask a: %v", err)
+	}
+	if err := s.InsertTask(ctx, Task{UserID: 1, SHA256: strings.Repeat("b", 64), Path: "/b.txt", SizeBytes: 250, TargetFileID: 2}); err != nil {
+		t.Fatalf("InsertTask b: %v", err)
+	}
+
+	count, bytes, err := s.QueueStats(ctx)
+	if err != nil {
+		t.Fatalf("QueueStats: %v", err)
+	}
+	if count != 2 || bytes != 350 {
+		t.Fatalf("QueueStats = (%d, %d), want (2, 350)", count, bytes)
+	}
+}
+
 func TestValidSHA256(t *testing.T) {
 	if !ValidSHA256(strings.Repeat("a", 64)) {
 		t.Error("64 lowercase hex chars should be valid")
