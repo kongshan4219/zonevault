@@ -354,11 +354,11 @@ ZoneVault 不重复实现这层探测)。
 
 ## 7. 文件管理接口(`/api/v1/files/*`)
 
-切片 [08-file-browser](slices/08-file-browser.md)/[09-upload-cache](slices/09-upload-cache.md)。
-浏览用的目录树(名称/文件夹结构)仍然保存在 `zonevaultd` 进程内存里,按登录用户隔离,
-服务重启即清空重建为空根目录;但上传的字节从切片 09 起是**真实**的——流式落进本地磁盘
-缓存目录(按内容+用户隔离命名),下载读到的就是这些真实字节。真正写进 zonefs zone 的存储
-引擎仍然留给后续切片,详见 [09-upload-cache.md §1](slices/09-upload-cache.md)。
+切片 [08-file-browser](slices/08-file-browser.md)/[09-upload-cache](slices/09-upload-cache.md)/
+[10-zone-write](slices/10-zone-write.md)。目录树从切片 10 起落在 MySQL `files` 表(节点表,
+`id` 跨重启稳定),不再是进程内存重建;上传接口收到字节后先落本地磁盘缓存目录(按内容+用户
+隔离命名),再异步由后台 worker 消费进真实 zonefs zone——文件节点因此有 `pending`/`committed`
+两态(见 §7.1 的 `status` 字段),下载只有 `committed` 才能读到真实字节。
 
 鉴权是 `requireAuthenticated`:只要求 `zv_session` 会话有效,不要求 `is_admin`——是
 ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 的"请求体大小上限 4096 字节"
@@ -381,12 +381,14 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
   "folder": { "id": 12, "name": "项目文档", "parentId": null },
   "items": [
     { "id": 15, "name": "2026-Q3", "type": "folder", "sizeBytes": 0, "modifiedAt": "2026-08-20T10:00:00Z" },
-    { "id": 16, "name": "会议纪要.docx", "type": "file", "sizeBytes": 90112, "modifiedAt": "2026-08-20T16:10:00Z" }
+    { "id": 16, "name": "会议纪要.docx", "type": "file", "sizeBytes": 90112, "modifiedAt": "2026-08-20T16:10:00Z", "status": "committed" }
   ]
 }
 ```
 
-根目录时 `"folder": null`。
+根目录时 `"folder": null`。`status` 只有 `type == "file"` 的条目才带(`"pending"` 或
+`"committed"`),文件夹这个键完全不出现,不是 `null`。`pending` 表示字节还在本地缓存、
+还没被后台 worker 写进真实 zone,下载会被 §7.5 的 `CONTENT_NOT_READY` 拦住。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
@@ -414,10 +416,12 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 `upload_cache.max_bytes` 直接拒绝(`CACHE_BUSY`)。通过准入后真实流式接收 `file` part,
 边写本地缓存目录边计算服务端自己的 sha256,和客户端声明的 `sha256` 字段比对,不一致拒绝
 (`CHECKSUM_MISMATCH`),不会写入任何持久记录。校验通过后按内容+用户隔离落盘(同一用户
-重复上传相同内容物理上只留一份),写入一行 `upload_tasks`(留给后续切片消费,见
-[09-upload-cache.md §5](slices/09-upload-cache.md)),`sizeBytes` 是真实收到的字节数。
-不设单独的文件大小上限,唯一约束是准入控制。成功 `201`,响应体形状同 §7.1 `items[]`
-元素,`type` 恒为 `"file"`。
+重复上传相同内容物理上只留一份),建一行 `status=pending` 的 `files` 节点并写入一行
+`upload_tasks`(`target_file_id` 指向这个节点,由后台 worker 异步消费,见
+[10-zone-write.md §3](slices/10-zone-write.md)),`sizeBytes` 是真实收到的字节数。不设
+单独的文件大小上限,唯一约束是准入控制。成功 `201`,响应体形状同 §7.1 `items[]` 元素,
+`type` 恒为 `"file"`,`status` 恒为 `"pending"`(worker 消费完成前端靠轮询/重新
+`GET /api/v1/files` 才能看到变成 `"committed"`,本轮不推送)。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
@@ -436,7 +440,8 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 客户端已经在本地算出 `sha256`,先用这个接口试探"这个用户"是否已经在缓存里有这份内容——
 命中就直接建节点,全程不需要传一个字节。判定按 `(当前用户, sha256)` 严格隔离,不会因为
 别的用户传过同样内容就让这次命中(防止只靠哈希就"拥有"别人上传过的内容)。成功 `201`,
-响应体形状同 §7.1 `items[]` 元素。
+响应体形状同 §7.1 `items[]` 元素,`status` 恒为 `"pending"`,同样要等后台 worker 异步
+消费(见 §7.3)。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
@@ -450,12 +455,14 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 仅当 `{id}` 指向一个属于当前用户的文件节点时可用。成功 `200`,
 `Content-Type: application/octet-stream`,`Content-Disposition: attachment; filename="download";
 filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Content-Length` 为真实
-字节数。**响应体是上传时真实保存的原始字节**(切片 09 起从本地缓存目录读出,不再是占位
-文本)。
+字节数。**响应体是真实 zone 内容**(切片 10 起:`status=committed` 的文件按 `content_id`
+从 zonefs 读出真实字节,不再是本地缓存目录或占位文本)。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 404 | `NOT_FOUND` | `{id}` 不存在、不属于当前用户,或指向一个文件夹 |
+| 409 | `CONTENT_NOT_READY` | 文件节点 `status=pending`,内容还没被 worker 写进 zone,过一会儿重试 |
+| 503 | `CONTENT_UNAVAILABLE` | 内容已经 `committed`,但它所在的设备当前不可用(未登记/未挂载/状态异常) |
 
 ### 7.6 `POST /api/v1/files/{id}/move`(移动 / 重命名)
 

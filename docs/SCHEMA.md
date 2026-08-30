@@ -127,27 +127,96 @@
 
 ### 3.5 `upload_tasks`
 
-已经落进本地上传缓存目录、等待后续切片写入真实 zone 存储的任务队列。由
-`0006_upload_tasks.up.sql` 创建(切片 [09-upload-cache](slices/09-upload-cache.md))。
+已经落进本地上传缓存目录、等待写入真实 zone 存储的任务队列。由 `0006_upload_tasks.up.sql`
+创建(切片 [09-upload-cache](slices/09-upload-cache.md)),`0010_upload_tasks_add_target_file_id.up.sql`
+追加 `target_file_id` 列(切片 [10-zone-write](slices/10-zone-write.md))。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
 | `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 主键,纯内部用,不对外暴露 |
 | `user_id` | `BIGINT UNSIGNED NOT NULL` | 上传者,对应 `users.id`,应用层维护,无外键约束 |
 | `sha256` | `CHAR(64) NOT NULL` | 内容哈希,小写十六进制,服务端计算并校验通过后的值 |
-| `path` | `VARCHAR(1024) NOT NULL` | 目标虚拟路径,如 `/文档/收据/9月.pdf`;由上传时的目标文件夹链拼接文件名得出,和浏览树的内存节点没有 ID 关联 |
+| `path` | `VARCHAR(1024) NOT NULL` | 目标虚拟路径,如 `/文档/收据/9月.pdf`;由上传时的目标文件夹链拼接文件名得出,不参与消费逻辑(仅留痕) |
+| `target_file_id` | `BIGINT UNSIGNED NULL` | 对应 `files.id`,应用层维护;worker 按这个 id 精确关联要标记的节点,不再靠 `path` 快照(用户可能在处理前改名/挪目录)。`NULL` 只会出现在本列新增前插入的历史行,启动 `Reconcile` 会清理掉 |
 | `size_bytes` | `BIGINT UNSIGNED NOT NULL` | 内容真实字节数 |
 | `created_at` | `DATETIME(3) NOT NULL` | 落地时间(UTC) |
 
 主键 `(id)`,索引 `idx_upload_tasks_user_id (user_id)`。
 
-**这张表只写不入,只读不改。** 本切片没有任何路径会查询或消费它——它是纯粹的写入队列,
-留给"zone 写入"切片按 `user_id`/`sha256`/`path` 消费(写进真实 zone 后再删除对应行)。
-物理缓存文件按 `<sha256>_<user_id>` 命名(见 [DEPLOYMENT.md](DEPLOYMENT.md)),不单独存
-一列路径——同一用户重复上传相同内容只留一份物理文件,但每次上传仍然各插一行,不做去重。
-`zonevaultd` 启动时会按这张表和缓存目录做一次对账(表有行文件没了删行,文件在表没行删
-文件),不存在的情况不会静默保留。删除浏览树里的节点不会删除这张表的对应行(如果存在
-关联的话)——两者之间本来就没有 ID 关联,是两个独立生命周期的系统。
+**从切片 10 起这张表真正被消费**:`internal/zonewrite.Service` 有一个独立 goroutine 持续
+轮询这张表(按 `id` 从小到大,一次处理一行,全局锁串行化,`Run(ctx, idleDelay)`),按
+`sha256`+`size_bytes` 到 `zone_contents` 查跨用户去重,命中就跳过真实写入,未命中才真的把
+字节写进 zonefs 顺序 zone;不管命中与否,处理完都会把 `target_file_id` 指向的 `files`
+行标成 `committed`(失败则整行 `Discard`,见 §3.6)、删掉物理缓存文件(引用计数式释放,
+同一份缓存文件被多行任务共享时只在真正删除物理文件那次核销容量配额)、删除这一行。写入
+失败(真实设备 I/O 错误等)按既定决策静默丢弃、不重试(见
+[10-zone-write.md §1](slices/10-zone-write.md))。`zonevaultd` 启动时的 `Reconcile` 会先
+回滚残留的 `pending` 内容行,再清理这张表里 `target_file_id` 为 `NULL` 或指向的 `files`
+行已不存在的历史/孤儿行。
+
+### 3.6 `files`
+
+按用户隔离的文件/文件夹节点树,`internal/files.Service` 内存树的耐久影子。由
+`0009_files.up.sql` 创建(切片 [10-zone-write](slices/10-zone-write.md))。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 节点主键,跨重启稳定,即 `internal/files.Node.ID`,对外 API 直接暴露 |
+| `owner_id` | `BIGINT UNSIGNED NOT NULL` | 所属用户,对应 `users.id`,应用层维护,无外键约束 |
+| `parent_id` | `BIGINT UNSIGNED NOT NULL DEFAULT 0` | 所属目录的 `files.id`;`0` 是根目录哨兵值(`id` 从 1 自增,`0` 不会是真实节点)。不用 `NULL` 是因为 MySQL 唯一索引里 `NULL` 互不相等,`NULL` 拦不住根目录下的重名 |
+| `name` | `VARCHAR(255) NOT NULL` | 文件/文件夹名,同目录下唯一 |
+| `type` | `VARCHAR(16) NOT NULL` | `folder` 或 `file`(`CHECK` 约束) |
+| `size_bytes` | `BIGINT UNSIGNED NOT NULL DEFAULT 0` | 文件夹恒为 `0`;文件是上传时已知的真实字节数,`pending` 期间也有值 |
+| `status` | `VARCHAR(16) NULL` | 仅 `type=file` 有意义:`pending` 或 `committed`(`CHECK` 约束);文件夹这一列是 `NULL` |
+| `content_id` | `BIGINT UNSIGNED NULL` | 仅 `type=file` 且 `status=committed` 有值,对应 `zone_contents.id`,应用层维护,无外键约束 |
+| `created_at` | `DATETIME(3) NOT NULL` | 创建时间(UTC) |
+| `modified_at` | `DATETIME(3) NOT NULL` | 最近一次改名或移动的时间(UTC) |
+
+主键 `(id)`,唯一键 `uq_files_owner_parent_name (owner_id, parent_id, name)`。
+
+`zonevaultd` 启动时用 `LoadAll` 把这张表整个读进内存重建 `internal/files.Service` 的树
+(id→节点、`(owner_id,parent_id,name)`→id 两张索引),此后读写都走内存、同步写穿透回这张
+表——和 `devices` 表"实时探测不落库"的路数不同,这张表是浏览树的唯一真相来源。删除文件
+夹递归删除全部子孙,只删除这张表的节点,不联动 `zone_contents`/缓存文件(见
+[09-upload-cache.md §1 决策 10](slices/09-upload-cache.md)和 §3.5,已知代价是本轮不做 GC)。
+
+### 3.7 `zone_contents`
+
+跨用户共享的内容账本:一份内容(按 `sha256`+`size_bytes` 去重)对应一行,写在哪些
+zone/偏移见 §3.8。由 `0007_zone_contents.up.sql` 创建(切片
+[10-zone-write](slices/10-zone-write.md))。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 内容账本主键,`files.content_id` 引用它 |
+| `sha256` | `CHAR(64) NOT NULL` | 内容哈希,小写十六进制 |
+| `size_bytes` | `BIGINT UNSIGNED NOT NULL` | 内容真实字节数 |
+| `device_id` | `BIGINT UNSIGNED NOT NULL` | 写在哪块已登记设备上,对应 `devices.id`,应用层维护,无外键约束 |
+| `status` | `VARCHAR(16) NOT NULL DEFAULT 'pending'` | `pending`(写入前占位,可能是崩溃/失败残留)或 `committed`(已确认写入成功)(`CHECK` 约束) |
+| `created_at` | `DATETIME(3) NOT NULL` | 行创建(即开始写入)时间(UTC) |
+
+主键 `(id)`,唯一键 `uq_zone_contents_sha_size (sha256, size_bytes)`。
+
+`pending` 行是写入中途或崩溃/失败残留:`zonevaultd` 启动时的 `Reconcile` 按 §3.8 记录的
+`offset` 把对应 zone 文件 `truncate` 回滚,再删掉这一行(含它的段)。本轮删除文件不会级联
+删除已 `committed` 的行,不做 GC(见 §3.6)。
+
+### 3.8 `zone_content_segments`
+
+`zone_contents` 一行可能跨多个 zone 的分段记录,一份内容对应若干行,按 `segment_order`
+拼接。由 `0008_zone_content_segments.up.sql` 创建(切片
+[10-zone-write](slices/10-zone-write.md))。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 段主键 |
+| `content_id` | `BIGINT UNSIGNED NOT NULL` | 对应 `zone_contents.id`,应用层维护,无外键约束 |
+| `segment_order` | `INT UNSIGNED NOT NULL` | 从 0 开始,重建字节流时的拼接顺序 |
+| `zone` | `BIGINT UNSIGNED NOT NULL` | 目标设备 `seq/` 下的 zone 编号 |
+| `offset` | `BIGINT UNSIGNED NOT NULL` | 这个 zone 文件内的起始字节偏移;写入前是计划起始位置,也是失败/崩溃回滚 `truncate` 的目标值 |
+| `length` | `BIGINT UNSIGNED NOT NULL` | 这一段的逻辑字节长度(不含对齐补零) |
+
+主键 `(id)`,索引 `idx_zone_content_segments_content (content_id, segment_order)`。
 
 ## 4. 启动时的校验
 
