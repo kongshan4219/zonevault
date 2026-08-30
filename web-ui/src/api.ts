@@ -331,3 +331,120 @@ export async function formatDevice(id: number, label: string): Promise<void> {
   });
   if (!res.ok) throw await toApiError(res);
 }
+
+// ---- docs/slices/08-file-browser.md §4 的文件管理占位接口 ----
+// 后端只维护一棵按用户隔离的内存目录树,不接触真实 zonefs 读写(§3.2);真实
+// 存储引擎留给后续切片。这组函数是"我的文件"页面(HomeShell)的数据来源。
+
+export type FileNodeType = "folder" | "file";
+
+export interface FileNode {
+  id: number;
+  name: string;
+  type: FileNodeType;
+  sizeBytes: number;
+  modifiedAt: string;
+}
+
+export interface FolderRef {
+  id: number;
+  name: string;
+  parentId: number | null;
+}
+
+export interface ListFilesResult {
+  folder: FolderRef | null;
+  items: FileNode[];
+}
+
+export async function listFiles(parentId: number | null): Promise<ListFilesResult> {
+  const path = parentId !== null ? `/api/v1/files?parentId=${parentId}` : "/api/v1/files";
+  const res = await adminFetch(path);
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as ListFilesResult;
+}
+
+export async function createFolder(parentId: number | null, name: string): Promise<FileNode> {
+  const res = await adminFetch("/api/v1/files/folders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ parentId, name }),
+  });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as FileNode;
+}
+
+// uploadFile 用 XMLHttpRequest 而不是 fetch,因为需要 upload.onprogress 事件
+// 驱动悬浮上传面板的真实进度条(§3.5:服务端真实读取整个请求体,前端的进度
+// 条也应该反映真实的字节传输过程,不是假动画)。
+export function uploadFile(parentId: number | null, file: File, onProgress?: (loaded: number, total: number) => void): Promise<FileNode> {
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    if (parentId !== null) form.append("parentId", String(parentId));
+    form.append("file", file);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/v1/files/upload");
+    xhr.withCredentials = true;
+    if (onProgress) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) onProgress(e.loaded, e.total);
+      };
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText) as FileNode);
+        } catch {
+          reject(new ApiError("UNKNOWN", "上传响应格式不正确"));
+        }
+        return;
+      }
+      let code = "UNKNOWN";
+      let message = `请求失败 (HTTP ${xhr.status})`;
+      try {
+        const body = JSON.parse(xhr.responseText) as ErrorEnvelope;
+        if (body.error?.code) {
+          code = body.error.code;
+          message = body.error.message ?? message;
+        }
+      } catch {
+        // 响应体不是预期的信封结构,用上面的兜底通用错误。
+      }
+      reject(new ApiError(code, message));
+    };
+    xhr.onerror = () => reject(new ApiError("NETWORK", "无法连接到服务器，请检查网络后重试。"));
+    xhr.send(form);
+  });
+}
+
+// downloadFile 直接导航到接口地址触发浏览器保存对话框;真实文件名来自响应头
+// Content-Disposition(§3.6),这里不需要 fetch+blob 那一套。
+export function downloadFile(id: number): void {
+  const a = document.createElement("a");
+  a.href = `/api/v1/files/${id}/content`;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+export interface MoveFileParams {
+  name: string;
+  parentId: number | null;
+}
+
+export async function moveFile(id: number, params: MoveFileParams): Promise<FileNode> {
+  const res = await adminFetch(`/api/v1/files/${id}/move`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as FileNode;
+}
+
+export async function deleteFile(id: number): Promise<void> {
+  const res = await adminFetch(`/api/v1/files/${id}`, { method: "DELETE" });
+  if (!res.ok) throw await toApiError(res);
+}

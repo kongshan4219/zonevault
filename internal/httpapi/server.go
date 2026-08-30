@@ -10,6 +10,7 @@ import (
 
 	"zonevault/internal/auth"
 	"zonevault/internal/devices"
+	"zonevault/internal/files"
 )
 
 // cookieName 是这个切片之后所有切片都会用来做身份认证的会话 Cookie。
@@ -23,12 +24,13 @@ const maxBodyBytes = 4096
 type Server struct {
 	Auth    *auth.Service
 	Devices *devices.Service
+	Files   *files.Service
 }
 
 // NewMux 构建这套版本化 API 的 HTTP handler。方法+路径的路由用标准库
 // ServeMux 自带的模式匹配语法(Go 1.22+),不需要额外引入路由库。
-func NewMux(authService *auth.Service, devicesService *devices.Service) http.Handler {
-	s := &Server{Auth: authService, Devices: devicesService}
+func NewMux(authService *auth.Service, devicesService *devices.Service, filesService *files.Service) http.Handler {
+	s := &Server{Auth: authService, Devices: devicesService, Files: filesService}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("GET /api/v1/auth/session", s.handleSession)
@@ -51,6 +53,15 @@ func NewMux(authService *auth.Service, devicesService *devices.Service) http.Han
 	mux.HandleFunc("GET /api/v1/admin/devices/{id}", s.handleGetDevice)
 	mux.HandleFunc("DELETE /api/v1/admin/devices/{id}", s.handleUnregisterDevice)
 	mux.HandleFunc("POST /api/v1/admin/devices/{id}/format", s.handleFormatDevice)
+	// docs/slices/08-file-browser.md §4:文件管理占位后端,鉴权是
+	// requireAuthenticated(任意登录用户,不要求 is_admin)。"folders"/"upload"
+	// 和 "{id}" 通配符共存的道理与上面的 "scan"/"probe" 一致。
+	mux.HandleFunc("GET /api/v1/files", s.handleListFiles)
+	mux.HandleFunc("POST /api/v1/files/folders", s.handleCreateFolder)
+	mux.HandleFunc("POST /api/v1/files/upload", s.handleUploadFile)
+	mux.HandleFunc("GET /api/v1/files/{id}/content", s.handleDownloadFile)
+	mux.HandleFunc("POST /api/v1/files/{id}/move", s.handleMoveFile)
+	mux.HandleFunc("DELETE /api/v1/files/{id}", s.handleDeleteFile)
 	return mux
 }
 

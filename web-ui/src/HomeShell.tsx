@@ -1,18 +1,178 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
-import { logout } from "./api";
+import {
+  ApiError,
+  createFolder,
+  deleteFile,
+  downloadFile,
+  listFiles,
+  logout,
+  moveFile,
+  uploadFile,
+  type FileNode,
+  type FolderRef,
+} from "./api";
 import type { AuthOutletContext } from "./App";
 
-// 真实实现,对应 designs/zonevault/pages/home-shell.html 确认过的网盘式布局
-// (docs/slices/02-home-shell.md)。文件浏览本身(空态之外的真实列表/上传/新建
-// 文件夹)还没有存储后端可接,先只做导航壳:侧栏、顶栏、用户菜单里的"登出"和
-// "后台管理"是本切片唯一两个有真实功能逻辑的入口,其余按钮保持"即将开放"的
-// 禁用态,不假装能用。"后台管理"从切片 02 的占位跳转换成切片 04
-// (docs/slices/04-admin-console.md)的真实路由 /admin/users。
+// 真实实现,对应 docs/slices/08-file-browser.md 确认过的设计和
+// designs/zonevault/pages/file-browser.html 原型:目录导航、列表/网格视图、
+// 新建文件夹、上传、下载、重命名/移动、删除。后端是占位实现(内存目录树,
+// 不接触真实 zonefs 读写,见该文档 §3),这里的交互和状态管理已经是真实的
+// HTTP 往返,不是原型里的纯客户端模拟。
+
+type LoadState = "loading" | "loaded" | "error";
+type ViewMode = "list" | "grid";
+
+interface UploadItem {
+  key: string;
+  name: string;
+  loaded: number;
+  total: number;
+  status: "uploading" | "done" | "error";
+  errorMessage?: string;
+  file: File;
+  targetFolderId: number | null;
+}
 
 function avatarInitial(username: string): string {
   const first = Array.from(username.trim())[0] ?? "?";
   return first.toUpperCase();
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof ApiError && err.message ? err.message : "操作失败，请稍后重试";
+}
+
+function formatBytes(n: number): string {
+  const units = ["字节", "KiB", "MiB", "GiB", "TiB"];
+  let v = n;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  if (i === 0) return `${v} ${units[0]}`;
+  const formatted = v.toFixed(1).replace(/\.0$/, "");
+  return `${formatted} ${units[i]}`;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function extLabel(name: string): string {
+  const i = name.lastIndexOf(".");
+  return i < 0 ? "文件" : name.slice(i + 1).toUpperCase();
+}
+
+const FOLDER_ICON_PATH = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z";
+
+function FolderIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={FOLDER_ICON_PATH}></path>
+    </svg>
+  );
+}
+
+function FileIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path>
+      <polyline points="14 3 14 8 19 8"></polyline>
+    </svg>
+  );
+}
+
+// FolderPicker 是移动/重命名弹窗里的迷你目录导航器:只用已确认的
+// GET /api/v1/files 逐级拉取子目录,不需要一个"列出全部目录"的新接口。
+function FolderPicker({
+  initialFolderId,
+  initialBreadcrumb,
+  onChange,
+}: {
+  initialFolderId: number | null;
+  initialBreadcrumb: FolderRef[];
+  onChange: (folderId: number | null) => void;
+}) {
+  const [folderId, setFolderId] = useState<number | null>(initialFolderId);
+  const [crumb, setCrumb] = useState<FolderRef[]>(initialBreadcrumb);
+  const [folders, setFolders] = useState<FileNode[]>([]);
+  const [loadState, setLoadState] = useState<LoadState>("loading");
+
+  useEffect(() => {
+    setLoadState("loading");
+    listFiles(folderId)
+      .then((res) => {
+        setFolders(res.items.filter((it) => it.type === "folder"));
+        setLoadState("loaded");
+      })
+      .catch(() => setLoadState("error"));
+    onChange(folderId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folderId]);
+
+  function enter(node: FileNode) {
+    setCrumb((c) => [...c, { id: node.id, name: node.name, parentId: folderId }]);
+    setFolderId(node.id);
+  }
+
+  function goToRoot() {
+    setCrumb([]);
+    setFolderId(null);
+  }
+
+  function goToIndex(index: number) {
+    const next = crumb.slice(0, index + 1);
+    setCrumb(next);
+    setFolderId(next[next.length - 1].id);
+  }
+
+  return (
+    <div className="folder-picker">
+      <div className="folder-picker-crumb">
+        <button type="button" className={"crumb" + (crumb.length === 0 ? " is-current" : "")} onClick={goToRoot}>
+          全部文件
+        </button>
+        {crumb.map((c, i) => (
+          <span key={c.id}>
+            <span className="crumb-sep">/</span>
+            <button type="button" className={"crumb" + (i === crumb.length - 1 ? " is-current" : "")} onClick={() => goToIndex(i)}>
+              {c.name}
+            </button>
+          </span>
+        ))}
+      </div>
+      <div className="folder-picker-list">
+        {loadState === "loading" && (
+          <div className="table-loading" style={{ padding: "18px 0" }}>
+            <span className="spinner" aria-hidden="true" />
+          </div>
+        )}
+        {loadState === "error" && (
+          <div className="table-error" style={{ padding: "18px 0" }}>
+            <div className="alert danger">
+              <span className="dot" />
+              <div>加载子目录失败。</div>
+            </div>
+          </div>
+        )}
+        {loadState === "loaded" && folders.length === 0 && <p className="folder-picker-empty">没有子文件夹</p>}
+        {loadState === "loaded" &&
+          folders.map((f) => (
+            <button key={f.id} type="button" className="folder-picker-item" onClick={() => enter(f)}>
+              <FolderIcon />
+              {f.name}
+            </button>
+          ))}
+      </div>
+    </div>
+  );
 }
 
 export default function HomeShell() {
@@ -20,8 +180,55 @@ export default function HomeShell() {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
   const menuRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [breadcrumb, setBreadcrumb] = useState<FolderRef[]>([]);
+  const currentFolderId = breadcrumb.length ? breadcrumb[breadcrumb.length - 1].id : null;
+  const currentFolderIdRef = useRef(currentFolderId);
+  useEffect(() => {
+    currentFolderIdRef.current = currentFolderId;
+  }, [currentFolderId]);
+
+  const [items, setItems] = useState<FileNode[]>([]);
+  const [loadState, setLoadState] = useState<LoadState>("loading");
+  const [pageAlert, setPageAlert] = useState<{ kind: "success" | "danger"; text: string } | null>(null);
+
+  const [dragActive, setDragActive] = useState(false);
+  const dragCounter = useRef(0);
+
+  const [uploads, setUploads] = useState<UploadItem[]>([]);
+
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [newFolderError, setNewFolderError] = useState<string | null>(null);
+  const [newFolderSubmitting, setNewFolderSubmitting] = useState(false);
+
+  const [moveTarget, setMoveTarget] = useState<FileNode | null>(null);
+  const [moveName, setMoveName] = useState("");
+  const [moveTargetFolderId, setMoveTargetFolderId] = useState<number | null>(null);
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const [moveSubmitting, setMoveSubmitting] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<FileNode | null>(null);
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+
+  function load(folderId: number | null) {
+    setLoadState("loading");
+    listFiles(folderId)
+      .then((res) => {
+        setItems(res.items);
+        setLoadState("loaded");
+      })
+      .catch(() => setLoadState("error"));
+  }
+
+  useEffect(() => {
+    load(currentFolderId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentFolderId]);
 
   useEffect(() => {
     function onDocClick(e: MouseEvent) {
@@ -42,16 +249,158 @@ export default function HomeShell() {
 
   async function handleLogout() {
     setLoggingOut(true);
+    setLogoutError(null);
     try {
       await logout();
-    } finally {
       onLoggedOut();
+    } catch (err) {
+      setLogoutError(errorMessage(err));
+    } finally {
+      setLoggingOut(false);
     }
   }
 
   function handleOpenAdmin() {
     setMenuOpen(false);
     navigate("/admin/users");
+  }
+
+  function goToRoot() {
+    setBreadcrumb([]);
+  }
+
+  function goToBreadcrumbIndex(index: number) {
+    setBreadcrumb((b) => b.slice(0, index + 1));
+  }
+
+  function openFolder(node: FileNode) {
+    setBreadcrumb((b) => [...b, { id: node.id, name: node.name, parentId: currentFolderId }]);
+  }
+
+  // ---- 新建文件夹 ----
+
+  function openNewFolderDialog() {
+    setNewFolderName("");
+    setNewFolderError(null);
+    setNewFolderOpen(true);
+  }
+
+  async function handleConfirmNewFolder() {
+    if (newFolderName.trim() === "") {
+      setNewFolderError("文件夹名称不能为空");
+      return;
+    }
+    setNewFolderSubmitting(true);
+    setNewFolderError(null);
+    try {
+      await createFolder(currentFolderId, newFolderName);
+      setNewFolderOpen(false);
+      load(currentFolderId);
+    } catch (err) {
+      setNewFolderError(errorMessage(err));
+    } finally {
+      setNewFolderSubmitting(false);
+    }
+  }
+
+  // ---- 移动 / 重命名 ----
+
+  function openMoveDialog(node: FileNode) {
+    setMoveTarget(node);
+    setMoveName(node.name);
+    setMoveTargetFolderId(currentFolderId);
+    setMoveError(null);
+  }
+
+  async function handleConfirmMove() {
+    if (!moveTarget) return;
+    if (moveName.trim() === "") {
+      setMoveError("名称不能为空");
+      return;
+    }
+    setMoveSubmitting(true);
+    setMoveError(null);
+    try {
+      await moveFile(moveTarget.id, { name: moveName, parentId: moveTargetFolderId });
+      setMoveTarget(null);
+      load(currentFolderId);
+    } catch (err) {
+      setMoveError(errorMessage(err));
+    } finally {
+      setMoveSubmitting(false);
+    }
+  }
+
+  // ---- 删除 ----
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setDeleteSubmitting(true);
+    try {
+      await deleteFile(deleteTarget.id);
+      setDeleteTarget(null);
+      load(currentFolderId);
+    } catch (err) {
+      setDeleteTarget(null);
+      setPageAlert({ kind: "danger", text: errorMessage(err) });
+    } finally {
+      setDeleteSubmitting(false);
+    }
+  }
+
+  // ---- 上传 ----
+
+  function startUploads(files: FileList | File[]) {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    const targetFolderId = currentFolderId;
+    list.forEach((file) => {
+      const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      setUploads((u) => [...u, { key, name: file.name, loaded: 0, total: file.size || 1, status: "uploading", file, targetFolderId }]);
+      runUpload(key, file, targetFolderId);
+    });
+  }
+
+  function runUpload(key: string, file: File, targetFolderId: number | null) {
+    setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "uploading", errorMessage: undefined, loaded: 0 } : it)));
+    uploadFile(targetFolderId, file, (loaded, total) => {
+      setUploads((u) => u.map((it) => (it.key === key ? { ...it, loaded, total } : it)));
+    })
+      .then(() => {
+        setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "done", loaded: it.total } : it)));
+        if (currentFolderIdRef.current === targetFolderId) load(targetFolderId);
+        window.setTimeout(() => {
+          setUploads((u) => u.filter((it) => it.key !== key));
+        }, 1800);
+      })
+      .catch((err) => {
+        setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "error", errorMessage: errorMessage(err) } : it)));
+      });
+  }
+
+  function handleFileInputChange(e: React.ChangeEvent<HTMLInputElement>) {
+    if (e.target.files) startUploads(e.target.files);
+    e.target.value = "";
+  }
+
+  function handleDragEnter(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    dragCounter.current += 1;
+    setDragActive(true);
+  }
+  function handleDragOver(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+  }
+  function handleDragLeave(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    dragCounter.current = Math.max(0, dragCounter.current - 1);
+    if (dragCounter.current === 0) setDragActive(false);
+  }
+  function handleDrop(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    dragCounter.current = 0;
+    setDragActive(false);
+    if (e.dataTransfer.files) startUploads(e.dataTransfer.files);
   }
 
   const initial = avatarInitial(username);
@@ -64,7 +413,7 @@ export default function HomeShell() {
           <div className="name">ZoneVault</div>
         </div>
 
-        <button className="upload-cta" type="button" disabled title="存储后端尚未接入，即将开放">
+        <button className="upload-cta" type="button" onClick={() => fileInputRef.current?.click()}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M12 16V4"></path>
             <polyline points="6 10 12 4 18 10"></polyline>
@@ -72,12 +421,11 @@ export default function HomeShell() {
           </svg>
           上传
         </button>
+        <input ref={fileInputRef} type="file" multiple style={{ display: "none" }} onChange={handleFileInputChange} />
 
         <nav className="side-nav" aria-label="文件导航">
-          <button type="button" className="side-nav-item is-active">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
-            </svg>
+          <button type="button" className="side-nav-item is-active" onClick={goToRoot}>
+            <FolderIcon />
             全部文件
           </button>
           <button type="button" className="side-nav-item" disabled title="将在后续切片开放">
@@ -117,17 +465,29 @@ export default function HomeShell() {
       <div className="main">
         <header className="top-row">
           <div className="breadcrumb">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
-            </svg>
-            全部文件
+            <FolderIcon />
+            <button type="button" className={"crumb" + (breadcrumb.length === 0 ? " is-current" : "")} onClick={goToRoot}>
+              全部文件
+            </button>
+            {breadcrumb.map((c, i) => (
+              <span key={c.id}>
+                <span className="crumb-sep">/</span>
+                <button
+                  type="button"
+                  className={"crumb" + (i === breadcrumb.length - 1 ? " is-current" : "")}
+                  onClick={() => goToBreadcrumbIndex(i)}
+                >
+                  {c.name}
+                </button>
+              </span>
+            ))}
           </div>
 
           <div className="top-row-spacer"></div>
 
-          <button className="btn btn-secondary" type="button" disabled title="存储后端尚未接入，即将开放">
+          <button className="btn btn-secondary" type="button" onClick={openNewFolderDialog}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
+              <path d={FOLDER_ICON_PATH}></path>
               <line x1="12" y1="10.5" x2="12" y2="14.5"></line>
               <line x1="10" y1="12.5" x2="14" y2="12.5"></line>
             </svg>
@@ -225,18 +585,339 @@ export default function HomeShell() {
           </div>
         </header>
 
-        <div className="content">
-          <div className="drop-zone">
-            <div className="drop-icon-badge">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M3 8v-1a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8z"></path>
-              </svg>
+        {(pageAlert || logoutError) && (
+          <div id="alertSlot">
+            <div className={"alert " + (logoutError ? "danger" : pageAlert!.kind)}>
+              <span className="dot" />
+              <div>{logoutError ?? pageAlert!.text}</div>
             </div>
-            <h3>这里还没有文件</h3>
-            <p>文件存储功能还在实现中，暂时无法上传或浏览文件。</p>
           </div>
+        )}
+
+        <div className="content" onDragEnter={handleDragEnter} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
+          <div className={"drag-overlay" + (dragActive ? " is-active" : "")}>松开鼠标，上传到当前目录</div>
+
+          {loadState === "loading" && (
+            <div className="table-loading" style={{ flex: "1 1 auto" }}>
+              <span className="spinner" aria-hidden="true" />
+              <p>正在加载文件列表…</p>
+            </div>
+          )}
+
+          {loadState === "error" && (
+            <div className="table-error" style={{ flex: "1 1 auto" }}>
+              <div className="alert danger">
+                <span className="dot" />
+                <div>文件列表加载失败，请检查网络后重试。</div>
+              </div>
+              <button type="button" className="btn btn-secondary" onClick={() => load(currentFolderId)}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-3-6.7"></path>
+                  <polyline points="21 3 21 9 15 9"></polyline>
+                </svg>
+                重试
+              </button>
+            </div>
+          )}
+
+          {loadState === "loaded" && items.length === 0 && (
+            <div className="drop-zone">
+              <div className="drop-icon-badge">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 8v-1a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8z"></path>
+                </svg>
+              </div>
+              <h3>这个文件夹还没有文件</h3>
+              <p>将文件拖拽到此处，或点击左侧“上传”按钮开始添加。</p>
+            </div>
+          )}
+
+          {loadState === "loaded" && items.length > 0 && viewMode === "list" && (
+            <div className="panel-card">
+              <div className="data-table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>名称</th>
+                      <th>类型</th>
+                      <th>大小</th>
+                      <th>修改时间</th>
+                      <th className="align-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((it) => (
+                      <tr key={it.id}>
+                        <td>
+                          {it.type === "folder" ? (
+                            <button type="button" className="entry-name is-folder" onClick={() => openFolder(it)}>
+                              <FolderIcon />
+                              <span>{it.name}</span>
+                            </button>
+                          ) : (
+                            <span className="entry-name">
+                              <FileIcon />
+                              <span>{it.name}</span>
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          {it.type === "folder" ? (
+                            <span className="tag tag-accent">文件夹</span>
+                          ) : (
+                            <span className="tag tag-neutral">{extLabel(it.name)}</span>
+                          )}
+                        </td>
+                        <td className="muted-cell">{it.type === "folder" ? "—" : formatBytes(it.sizeBytes)}</td>
+                        <td className="muted-cell">{formatDateTime(it.modifiedAt)}</td>
+                        <td className="align-right">
+                          <div className="row-ops">
+                            {it.type === "file" && (
+                              <button type="button" className="op-btn" onClick={() => downloadFile(it.id)}>
+                                下载
+                              </button>
+                            )}
+                            <button type="button" className="op-btn" onClick={() => openMoveDialog(it)}>
+                              重命名/移动
+                            </button>
+                            <button type="button" className="op-btn danger" onClick={() => setDeleteTarget(it)}>
+                              删除
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {loadState === "loaded" && items.length > 0 && viewMode === "grid" && (
+            <div className="grid-wrap">
+              {items.map((it) => (
+                <div key={it.id} className={"grid-card" + (it.type === "folder" ? " is-folder" : "")}>
+                  <div className="grid-icon">{it.type === "folder" ? <FolderIcon /> : <FileIcon />}</div>
+                  {it.type === "folder" ? (
+                    <button type="button" className="grid-name" onClick={() => openFolder(it)}>
+                      {it.name}
+                    </button>
+                  ) : (
+                    <div className="grid-name">{it.name}</div>
+                  )}
+                  <div className="grid-meta">{it.type === "folder" ? "文件夹" : formatBytes(it.sizeBytes)}</div>
+                  <div className="row-ops">
+                    {it.type === "file" && (
+                      <button type="button" className="op-btn" onClick={() => downloadFile(it.id)}>
+                        下载
+                      </button>
+                    )}
+                    <button type="button" className="op-btn" onClick={() => openMoveDialog(it)}>
+                      重命名
+                    </button>
+                    <button type="button" className="op-btn danger" onClick={() => setDeleteTarget(it)}>
+                      删除
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
+
+      {uploads.length > 0 && (
+        <div className="upload-panel is-open">
+          <div className="upload-panel-head">
+            <span>上传</span>
+            <span className="count">{uploads.length} 项</span>
+            <span className="spacer"></span>
+            <button type="button" aria-label="关闭" onClick={() => setUploads([])}>
+              ×
+            </button>
+          </div>
+          <div className="upload-panel-body">
+            {uploads.map((u) => {
+              const pct = Math.min(100, Math.round((u.loaded / u.total) * 100));
+              return (
+                <div key={u.key} className={"upload-row" + (u.status === "done" ? " is-done" : u.status === "error" ? " is-error" : "")}>
+                  <div className="upload-row-top">
+                    <span className="upload-row-name">{u.name}</span>
+                    <span className="upload-row-status">
+                      {u.status === "uploading" && `上传中… ${pct}%`}
+                      {u.status === "done" && "已完成"}
+                      {u.status === "error" && "上传失败"}
+                    </span>
+                  </div>
+                  <div className="upload-progress-track">
+                    <span className="upload-progress-bar" style={{ width: u.status === "uploading" ? `${pct}%` : undefined }}></span>
+                  </div>
+                  {u.status === "error" && (
+                    <button type="button" className="upload-row-retry" onClick={() => runUpload(u.key, u.file, u.targetFolderId)}>
+                      重试
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {newFolderOpen && (
+        <div
+          className="dialog-mask is-open"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !newFolderSubmitting) setNewFolderOpen(false);
+          }}
+        >
+          <div className="dialog-panel">
+            <div className="dialog-head">
+              <h2 className="dialog-title">新建文件夹</h2>
+              <button type="button" className="dialog-close" aria-label="关闭" disabled={newFolderSubmitting} onClick={() => setNewFolderOpen(false)}>
+                ×
+              </button>
+            </div>
+            <div className="dialog-body">
+              <div className="form-field">
+                <label htmlFor="newFolderNameInput">文件夹名称</label>
+                <input
+                  id="newFolderNameInput"
+                  type="text"
+                  placeholder="例如 项目文档"
+                  autoFocus
+                  disabled={newFolderSubmitting}
+                  value={newFolderName}
+                  onChange={(e) => setNewFolderName(e.target.value)}
+                />
+              </div>
+              {newFolderError && (
+                <div className="alert danger">
+                  <span className="dot" />
+                  <div>{newFolderError}</div>
+                </div>
+              )}
+            </div>
+            <div className="dialog-foot">
+              <button type="button" className="btn btn-secondary" disabled={newFolderSubmitting} onClick={() => setNewFolderOpen(false)}>
+                取消
+              </button>
+              <button type="button" className="btn btn-primary" disabled={newFolderSubmitting} onClick={handleConfirmNewFolder}>
+                {newFolderSubmitting ? (
+                  <>
+                    <span className="spinner" aria-hidden="true" />
+                    创建中…
+                  </>
+                ) : (
+                  "创建"
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {moveTarget && (
+        <div
+          className="dialog-mask is-open"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !moveSubmitting) setMoveTarget(null);
+          }}
+        >
+          <div className="dialog-panel">
+            <div className="dialog-head">
+              <h2 className="dialog-title">移动 / 重命名</h2>
+              <button type="button" className="dialog-close" aria-label="关闭" disabled={moveSubmitting} onClick={() => setMoveTarget(null)}>
+                ×
+              </button>
+            </div>
+            <div className="dialog-body">
+              <p>
+                当前位置：
+                <span className="target-path">
+                  /{[...breadcrumb.map((c) => c.name), moveTarget.name].join("/")}
+                </span>
+              </p>
+              <div className="form-field">
+                <label htmlFor="moveNameInput">新名称</label>
+                <input
+                  id="moveNameInput"
+                  type="text"
+                  disabled={moveSubmitting}
+                  value={moveName}
+                  onChange={(e) => setMoveName(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label>移动到</label>
+                <FolderPicker initialFolderId={currentFolderId} initialBreadcrumb={breadcrumb} onChange={setMoveTargetFolderId} />
+              </div>
+              {moveError && (
+                <div className="alert danger">
+                  <span className="dot" />
+                  <div>{moveError}</div>
+                </div>
+              )}
+            </div>
+            <div className="dialog-foot">
+              <button type="button" className="btn btn-secondary" disabled={moveSubmitting} onClick={() => setMoveTarget(null)}>
+                取消
+              </button>
+              <button type="button" className="btn btn-primary" disabled={moveSubmitting} onClick={handleConfirmMove}>
+                {moveSubmitting ? (
+                  <>
+                    <span className="spinner" aria-hidden="true" />
+                    移动中…
+                  </>
+                ) : (
+                  "确认移动"
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div
+          className="dialog-mask is-open"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deleteSubmitting) setDeleteTarget(null);
+          }}
+        >
+          <div className="dialog-panel">
+            <div className="dialog-head">
+              <h2 className="dialog-title">删除</h2>
+              <button type="button" className="dialog-close" aria-label="关闭" disabled={deleteSubmitting} onClick={() => setDeleteTarget(null)}>
+                ×
+              </button>
+            </div>
+            <div className="dialog-body">
+              <p>
+                确定要删除 <span className="target-path">{deleteTarget.name}</span> 吗？
+              </p>
+              {deleteTarget.type === "folder" && (
+                <p style={{ color: "var(--danger)" }}>这是一个文件夹，其中的所有文件和子文件夹都会被一并删除。</p>
+              )}
+            </div>
+            <div className="dialog-foot">
+              <button type="button" className="btn btn-secondary" disabled={deleteSubmitting} onClick={() => setDeleteTarget(null)}>
+                取消
+              </button>
+              <button type="button" className="btn btn-danger" disabled={deleteSubmitting} onClick={handleConfirmDelete}>
+                {deleteSubmitting ? (
+                  <>
+                    <span className="spinner" aria-hidden="true" />
+                    删除中…
+                  </>
+                ) : (
+                  "确认删除"
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
