@@ -464,3 +464,147 @@ WHERE content_id = ? ORDER BY segment_order ASC
 典型查询均按本节设计确定；`env GOCACHE=/tmp/zonevault-go-build-cache go test ./...`
 全量通过（含 `internal/migrate` 对真实 MySQL zvtest_ 前缀表的全量测试），无回归。
 五个设计步骤（可行性/原型/字段与状态/接口/数据）全部确认完毕，进入实现与验收。
+
+## 6. 实现与自验证记录
+
+**实现范围。** 按第 3-5 节原样实现，未偏离：
+
+- `internal/migrate/sql/`：`0007_zone_contents.up.sql`/`0008_zone_content_segments.up.sql`/
+  `0009_files.up.sql`/`0010_upload_tasks_add_target_file_id.up.sql` 四个新文件。
+- `internal/files`：从纯内存树改写为节点表 + 内存镜像（§3.1/§3.2）。`Service` 新增
+  `DB`/`FilesTable` 字段；`CreateFolder`/`CreateFile`/`Move`/`Delete` 写穿透到 `files`
+  表；`CreateFile` 签名去掉 `cacheSHA256` 参数，新建行固定 `status=pending`；新增
+  `LoadAll`（启动时重建内存树，含文件夹）、`MarkCommitted`、`Discard`；删掉不再需要的
+  `CacheRef`。`Node` 新增 `Status`/`ContentID` 字段。
+- 新包 `internal/zonewrite`：`alloc.go` 实现顺序 zone 分配（`AllocateSegments`，移植
+  参考项目算法，不排除 zone 0）、字节写入（`writeSegments`，`O_APPEND` + 对齐补零 +
+  sha256 累积）、崩溃/失败回滚（`truncateSegments`）；`zonewrite.go` 实现
+  `Service`（`ConsumeOne`/`Run`/`Reconcile`/`ResolveContent`/`WriteContent`），全局锁
+  串行化真实写入（决策 7），单一可写设备现场判定（§3.7），失败静默丢弃复用崩溃回滚
+  逻辑（§3.3）。
+- `internal/uploadcache`：`Task` 新增 `TargetFileID`；新增 `OpenCached`/
+  `RemoveFileIfExists`/`Release` 三个方法供 `zonewrite` 消费完成后清理缓存和配额
+  （§3.5 的"谁先删就由谁释放"去重逻辑）。
+- `internal/httpapi`：`fileNodeResponse` 新增 `status` 字段（仅文件条目，§4.1）；
+  `handleUploadFile`/`handleUploadCommit` 调整为先 `CreateFile` 拿 `id` 再
+  `InsertTask` 带 `TargetFileID`；`handleDownloadFile` 改为
+  `Files.Get` 判 `status` → `ZoneWrite.ResolveContent` 定位 → 写头（含真实
+  `Content-Length`）→ `zonewrite.WriteContent` 流式写出，新增
+  `409 CONTENT_NOT_READY`/`503 CONTENT_UNAVAILABLE`（§4.2）；`Server`/`NewMux` 新增
+  `ZoneWrite` 依赖。
+- `cmd/zonevaultd/main.go`：`files.Service` 传入 `DB`；新增
+  `zonewrite.Service`，启动顺序 `uploadCache.Reconcile` → `zoneWrite.Reconcile` →
+  `filesService.LoadAll` → `go zoneWrite.Run(...)` 后台 goroutine（1 秒空闲间隔）→
+  `NewMux`。
+- 前端 `web-ui/src/api.ts`：`FileNode` 新增 `status?: "pending" | "committed"`。
+  `web-ui/src/HomeShell.tsx`：新增 `handleDownload` 本地判断 `status`（pending 时走
+  `pageAlert` 的 `warning` 提示，不发请求），列表/网格视图给 pending 文件加
+  "处理中"标签（复用既有 `.tag-warning`，新增 `.pulse-dot` 脉动动画）。
+
+**实现中发现并修正的一处设计遗漏（未改变已确认的设计，只是补全细节）：**
+`Move`/`MarkCommitted` 最初按 `RowsAffected() == 0` 判断"目标行不存在"，但
+MySQL 默认按"值有没有真的变化"而不是"匹配到几行"计数受影响行数——一次不改变任何
+字段的无操作改名（同名重复提交）会让 `RowsAffected` 报 0，被误判成"找不到"。两处
+都已经在同一把锁内用 `s.nodes[id]`/`findOwned` 确认过行存在，改成不再依赖
+`RowsAffected` 做存在性判断，只用它捕获真正的 DB 错误。已补
+`TestMoveAllowsNoOpRename`（复用切片 08 就有的用例，之前用内存实现从未触发过这个
+问题）覆盖。
+
+**测试覆盖。**
+
+- `internal/files`：29 个测试（含改写的既有用例 + 新增的节点表专属场景：根目录
+  哨兵值唯一性、`LoadAll` 跨 `Service` 实例重建整棵树含空文件夹、`MarkCommitted`/
+  `Discard`、移动文件夹不改写子孙行）。
+- `internal/zonewrite`：18 个测试——`alloc_test.go` 7 个纯函数测试（单 zone/跨
+  zone/跳过写满的 zone/共享剩余空间/空间不足/零字节文件/写入+truncate 回滚的完整
+  往返，含物理对齐补零和逻辑长度精确读回的校验），`service_test.go` 11 个
+  DB+合成设备测试（新内容写入并标记 committed、跨用户去重只写一次、0 个/多个
+  可写设备时跳过且不丢任务、崩溃回滚真实 truncate 一个"写到一半"的合成 zone
+  文件、清理 `target_file_id` 为空的历史行、清理指向已删除 `files` 行的孤儿任务、
+  设备取消登记后下载返回"内容不可用"）。
+- `internal/uploadcache`：新增/改写用例覆盖 `TargetFileID` 落库、
+  `RemoveFileIfExists` 的"真删除才返回 true"语义。
+- `internal/httpapi`：新增 5 个文件相关测试（pending 下载返回
+  `409 CONTENT_NOT_READY`、committed 下载读真实 zone 字节且 `Content-Length`
+  正确、跨用户去重只留一行 `zone_contents` 且双方都能各自下载到正确内容），
+  改写既有用例适配"上传即 `pending`、需要 `drainQueue` 才会变成 `committed`"
+  的新时序。
+
+**验证命令与结果（均通过）：**
+
+```
+env GOCACHE=/tmp/zonevault-go-build-cache go vet ./...                     # 通过
+env GOCACHE=/tmp/zonevault-go-build-cache go test ./...                    # 全部 10 个包 ok
+npm --prefix web-ui run build                                              # tsc + vite 通过
+npm --prefix web-ui run lint                                               # oxlint 零告警
+go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd              # 成功
+```
+
+`go test ./...` 里 `internal/files`/`internal/zonewrite`/`internal/httpapi` 等包
+按 AGENTS.md §6 连接 `config.json` 配置的真实 MySQL，仅操作
+`zvtest_<pid>_<n>_` 前缀的 fixture 表，用完即删。
+
+**实现中修的一个和本项目既有 fixture 手法相关的 bug（不是这个切片引入的新问题，
+是这个切片第一次触发它）：** MySQL 的 CHECK 约束名是整个 database 级别唯一的，不是
+表级别的——`internal/httpapi/auth_handlers_test.go` 早就为 `chk_users_state` 这一个
+约束名做了"按前缀重命名"处理，但本轮新增的 `files`/`zone_contents` 迁移各自新增了
+`chk_files_type`/`chk_files_status`/`chk_zone_contents_status` 三个约束，我在
+`internal/files`/`internal/httpapi`/`internal/zonewrite` 三处新写的 fixture 助手
+最初都没有照做,只在后面的真实端到端走查（见下）里因为撞到真实 `users` 表的
+`chk_users_state` 而暴露出来。已在四处（三个包的测试 fixture + 下面提到的临时
+验证程序）统一改成用正则 `CONSTRAINT `(chk_[a-zA-Z0-9_]+)`` 批量按前缀重命名，
+不再需要每处手动列具体约束名；自动化测试本身因为严格串行执行、每个用例结束就
+清理，没有暴露过这个问题。
+
+**真实端到端浏览器验证（不是纯截图或合成数据、也不是真实设备）。** 沿用切片 08/09
+验收时的技术：临时程序 `cmd/uiverify10`（已删除，未提交）用 `zvtest_uiverify10_`
+前缀表起一个真实绑定 `internal/httpapi` + `internal/webui`（含真实前端构建产物）的
+服务，种一个测试管理员账号，登记一台**合成**（不是真实硬件）HM-SMR 设备——
+`internal/storage.Scanner` 注入指向 `t.TempDir()` 风格的合成 sysfs/mounts 树,
+`zonewrite.Service` 用真实的 `Run` 后台 goroutine（3 秒空闲间隔，故意拉长方便截到
+中间态）。用无头 Chrome（系统 `google-chrome` 二进制 + Playwright 驱动，通过
+`NODE_PATH` 指到系统已有的 Playwright 安装，没有新增本项目的依赖）驱动真实交互，
+7 张截图逐屏核对：
+
+1. 登录 → 首页空态。
+2. 上传一个真实文件（`uiverify10-testfile.txt`）。
+3. 立刻刷新列表：文件行带琥珀色"处理中"标签（原型已确认的样式，真实还原）。
+4. 点击"下载"：页面顶部出现 warning 提示"…的内容还在写入存储中，请稍后重试。"
+   （`409 CONTENT_NOT_READY` 触发，前端没有发请求就本地拦下,匹配决策：靠已知的
+   `status` 字段本地判断，不是发请求后解析错误——下载是 `<a>` 导航,没有机会读
+   JSON 错误体）。
+5. 等待 4 秒（超过 worker 的 3 秒空闲间隔）后刷新：处理中标签消失。
+6. 点击"下载"，真实触发浏览器保存：下载文件与原始文件逐字节比对完全一致
+   （`diff` 确认）。
+
+验证完成后用 `cmd/uiverify10cleanup`（同样临时、已删除）删除了
+`zvtest_uiverify10_` 前缀的全部七张表，并确认真实 `users`（4 行）/`sessions`
+（4 行）/`devices`（1 行，是切片 06/07 登记的那块真实盘）/`schema_migrations`
+（7 行，`0000`–`0006`——本轮新增的 `0007`–`0010` 尚未在真实库执行，属于用户自己
+运行 `zonevaultd` 时才会应用的正式变更）未受影响，且确认没有任何 `zvtest_` 前缀
+表残留。
+
+**真实环境边界（AGENTS.md §6，精确说明）。**
+
+- 全程没有写过、格式化过、挂载过、卸载过任何真实块设备；上面的端到端验证用的是
+  合成 sysfs/mounts 树，`zonewrite` 真实写入的 zone 文件是临时目录里的普通文件,
+  不是任何真实 HM-SMR 硬件。
+- 写过的东西全部限定在 `zvtest_<pid>_<n>_`/`zvtest_uiverify10_` 前缀的 MySQL
+  表（均已删除）,以及 `build/zonevaultd`（已加入 `.gitignore`）和已清理的临时
+  `cmd/` 目录。
+- 没有对 `config.json` 指向的正式数据库执行过 `0007`–`0010` 任何一个迁移。
+- **本轮没有在真实 `/dev/sda` 上做过任何写入验证**——这是决策 1 里"只有在黑盒
+  验收阶段才会真正写 /dev/sda"的既定安排，真实设备的读写验证留给你的黑盒验收
+  步骤，需要之前先明确一次确切的操作范围（AGENTS.md §6）。
+
+**未覆盖，留给你黑盒验收：**
+
+- 真实 `/dev/sda` 上的实际写入/读回（上面的合成设备验证覆盖的是同一套代码逻辑，
+  但没有覆盖真实 zonefs 设备的行为，比如真实的块对齐、真实的 `max_open_zones`
+  限制、真实的写入延迟）。
+- 用你自己的账号、在正常使用场景下（不是这次验证专门创建的临时账号）走一遍
+  完整流程：上传 → 观察"处理中" → 等待变成正常态 → 下载核对内容 → 尝试跨用户
+  上传相同内容确认秒级完成（不需要真的等真实 zone 写入）。
+- 服务器重启后浏览树（含空文件夹）是否正确从 `files` 表恢复——这一点自动化测试
+  已经用 `TestLoadAllRebuildsTreeAcrossServiceInstances` 覆盖了逻辑正确性，但没有
+  用你真实运行的 `zonevaultd` 实际重启验证过。

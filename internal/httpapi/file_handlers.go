@@ -10,14 +10,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"time"
 
 	"zonevault/internal/files"
 	"zonevault/internal/uploadcache"
+	"zonevault/internal/zonewrite"
+)
+
+// 下面两个是 docs/slices/10-zone-write.md §4.2 新增的下载失败码,只在这个
+// handler 用,没有对应的业务包错误类型(不是 files/uploadcache 包的既有
+// 错误,不复用它们的 Code* 常量)。
+const (
+	codeContentNotReady    = "CONTENT_NOT_READY"
+	codeContentUnavailable = "CONTENT_UNAVAILABLE"
 )
 
 // requireAuthenticated 校验请求带有效会话,不检查 is_admin——和
@@ -65,21 +74,29 @@ func parseOptionalParentID(w http.ResponseWriter, r *http.Request) (*uint64, boo
 }
 
 type fileNodeResponse struct {
-	ID         uint64 `json:"id"`
-	Name       string `json:"name"`
-	Type       string `json:"type"`
-	SizeBytes  int64  `json:"sizeBytes"`
-	ModifiedAt string `json:"modifiedAt"`
+	ID         uint64  `json:"id"`
+	Name       string  `json:"name"`
+	Type       string  `json:"type"`
+	SizeBytes  int64   `json:"sizeBytes"`
+	ModifiedAt string  `json:"modifiedAt"`
+	Status     *string `json:"status,omitempty"`
 }
 
+// toFileNodeResponse 实现 docs/slices/10-zone-write.md §4.1:status 只有
+// type=="file" 的条目才带,文件夹这个键完全不出现(不是 null)。
 func toFileNodeResponse(n files.Node) fileNodeResponse {
-	return fileNodeResponse{
+	resp := fileNodeResponse{
 		ID:         n.ID,
 		Name:       n.Name,
 		Type:       string(n.Type),
 		SizeBytes:  n.SizeBytes,
 		ModifiedAt: n.ModifiedAt.UTC().Format(time.RFC3339),
 	}
+	if n.Type == files.TypeFile {
+		status := string(n.Status)
+		resp.Status = &status
+	}
+	return resp
 }
 
 type folderRefResponse struct {
@@ -257,17 +274,20 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 		actualSize = stagedSize // 新的物理字节,计入准入配额;命中去重则保持 0
 	}
 
-	if err := s.UploadCache.InsertTask(r.Context(), uploadcache.Task{
-		UserID: userID, SHA256: declaredSHA256, Path: virtualPath, SizeBytes: stagedSize,
-	}); err != nil {
-		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "记录上传任务失败", time.Time{})
-		return
-	}
-
-	node, ferr := s.Files.CreateFile(r.Context(), userID, parentID, fileName, int64(stagedSize), declaredSHA256)
+	// docs/slices/10-zone-write.md §3.5:先建 files 行(status=pending)拿到
+	// 它的 id,再把这个 id 作为 target_file_id 写进 upload_tasks——异步 worker
+	// 按这个 id 精确关联,不再靠 Path 快照(用户可能在 worker 处理到这一行
+	// 之前就把文件改了名/挪了目录)。
+	node, ferr := s.Files.CreateFile(r.Context(), userID, parentID, fileName, int64(stagedSize))
 	if ferr != nil {
 		status, message := mapFilesError(ferr)
 		writeError(w, status, ferr.Code, message, time.Time{})
+		return
+	}
+	if err := s.UploadCache.InsertTask(r.Context(), uploadcache.Task{
+		UserID: userID, SHA256: declaredSHA256, Path: virtualPath, SizeBytes: stagedSize, TargetFileID: node.ID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "记录上传任务失败", time.Time{})
 		return
 	}
 	writeJSON(w, http.StatusCreated, toFileNodeResponse(node))
@@ -311,25 +331,26 @@ func (s *Server) handleUploadCommit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return
 	}
-	if err := s.UploadCache.InsertTask(r.Context(), uploadcache.Task{
-		UserID: userID, SHA256: req.SHA256, Path: virtualPath, SizeBytes: size,
-	}); err != nil {
-		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "记录上传任务失败", time.Time{})
-		return
-	}
-
-	node, ferr := s.Files.CreateFile(r.Context(), userID, req.ParentID, req.Name, int64(size), req.SHA256)
+	node, ferr := s.Files.CreateFile(r.Context(), userID, req.ParentID, req.Name, int64(size))
 	if ferr != nil {
 		status, message := mapFilesError(ferr)
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return
 	}
+	if err := s.UploadCache.InsertTask(r.Context(), uploadcache.Task{
+		UserID: userID, SHA256: req.SHA256, Path: virtualPath, SizeBytes: size, TargetFileID: node.ID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "记录上传任务失败", time.Time{})
+		return
+	}
 	writeJSON(w, http.StatusCreated, toFileNodeResponse(node))
 }
 
-// handleDownloadFile 实现 §4.4 GET /api/v1/files/{id}/content。docs/slices/
-// 09-upload-cache.md §4.3 起,不再返回固定占位文本——按内部的缓存文件
-// 关联(files.Service.CacheRef)读出真实字节。
+// handleDownloadFile 实现 docs/slices/10-zone-write.md §4.2 GET
+// /api/v1/files/{id}/content。切片 10 起不再读本地上传缓存目录——
+// status=committed 的文件按 ContentID 从真实 zone 里读字节;pending 的文件
+// 内容还没写进 zone,报 409 CONTENT_NOT_READY(原型 §2 已确认的提示文案由
+// 这个响应触发)。
 func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	userID, ok := s.requireAuthenticated(w, r)
 	if !ok {
@@ -345,32 +366,37 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return
 	}
-	sha256Hex, cacheUserID, ferr := s.Files.CacheRef(r.Context(), userID, id)
-	if ferr != nil {
-		status, message := mapFilesError(ferr)
-		writeError(w, status, ferr.Code, message, time.Time{})
+	if node.Status != files.StatusCommitted || node.ContentID == nil {
+		writeError(w, http.StatusConflict, codeContentNotReady, "内容还在写入存储中，请稍后重试", time.Time{})
 		return
 	}
-	f, err := os.Open(s.UploadCache.Path(sha256Hex, cacheUserID))
+
+	loc, found, avail, err := s.ZoneWrite.ResolveContent(r.Context(), *node.ContentID)
 	if err != nil {
-		// 本切片没有任何会删除缓存文件的路径(§4.4),这个分支理论上不会
-		//发生;真的发生只能是内部状态不一致,如实报 500。
-		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "无法读取文件内容", time.Time{})
+		writeError(w, http.StatusInternalServerError, files.CodeInternal, "无法读取文件内容", time.Time{})
 		return
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "无法读取文件内容", time.Time{})
+	if !found {
+		// 内部状态不一致(files 行指向的 content_id 已经不存在)理论上不会
+		// 发生——本轮没有任何路径会删除已经 committed 的 zone_contents 行。
+		writeError(w, http.StatusInternalServerError, files.CodeInternal, "无法读取文件内容", time.Time{})
 		return
 	}
+	if !avail {
+		writeError(w, http.StatusServiceUnavailable, codeContentUnavailable, "内容所在的存储设备当前不可用，请稍后重试", time.Time{})
+		return
+	}
+
 	// 中文文件名通过 RFC 5987 的 filename* 传递,ASCII 的 filename 作为老浏览器
 	// 兜底,两者都指向同一个名字。
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="download"; filename*=UTF-8''%s`, url.PathEscape(node.Name)))
-	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	w.Header().Set("Content-Length", strconv.FormatUint(loc.TotalLength, 10))
 	w.WriteHeader(http.StatusOK)
-	io.Copy(w, f)
+	if err := zonewrite.WriteContent(w, loc); err != nil {
+		// 响应头已经发出去了,这里没法再改状态码,只能如实记日志。
+		log.Printf("httpapi: stream content for file %d failed mid-transfer: %v", id, err)
+	}
 }
 
 type moveFileRequest struct {

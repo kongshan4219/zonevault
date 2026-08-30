@@ -133,6 +133,28 @@ func createUploadTasksTable(t *testing.T, db *sql.DB, prefix string) {
 	if _, err := db.ExecContext(ctx, ddl); err != nil {
 		t.Fatalf("apply upload_tasks migration against %supload_tasks: %v", prefix, err)
 	}
+
+	// docs/slices/10-zone-write.md §3.4:target_file_id 是紧接着的一条独立
+	// ALTER 迁移,同样按前缀改写表名后原样跑一遍,这样这个包的 fixture 表
+	// 形状和真实 upload_tasks 表(0006 + 0010)完全一致。
+	var alter migrate.Migration
+	var alterFound bool
+	for _, cand := range source {
+		if cand.Name == "upload_tasks_add_target_file_id" {
+			alter, alterFound = cand, true
+			break
+		}
+	}
+	if !alterFound {
+		t.Fatalf("embedded migration %q not found", "upload_tasks_add_target_file_id")
+	}
+	alterDDL := strings.ReplaceAll(alter.SQL, "`upload_tasks`", "`"+prefix+"upload_tasks`")
+	if !strings.Contains(alterDDL, "`"+prefix+"upload_tasks`") {
+		t.Fatalf("could not point the target_file_id migration at %supload_tasks", prefix)
+	}
+	if _, err := db.ExecContext(ctx, alterDDL); err != nil {
+		t.Fatalf("apply target_file_id migration against %supload_tasks: %v", prefix, err)
+	}
 }
 
 // newFixture 建好一张专属的 upload_tasks 表和一个专属的临时缓存目录,返回

@@ -1293,6 +1293,29 @@ form {
   color: var(--danger);
 }
 
+/* 切片 10(docs/slices/10-zone-write.md §2):pending 文件的"处理中"标签,
+   复用已有的 .tag-warning 配色,只加一个轻微脉动的圆点表示"还在进行中"。 */
+.pulse-tag {
+  gap: 5px;
+}
+
+.pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+  animation: pulse-tag-dot 1.6s ease-in-out infinite;
+}
+
+@keyframes pulse-tag-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.grid-pending-tag {
+  margin-top: -2px;
+}
+
 .alert.success {
   background: var(--success-soft);
   color: var(--success);

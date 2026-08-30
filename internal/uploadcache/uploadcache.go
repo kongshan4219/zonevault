@@ -44,12 +44,14 @@ func ValidSHA256(s string) bool { return sha256HexPattern.MatchString(s) }
 // 客户端声明的大小(用于准入预占)比实际发送的内容小,视为异常请求。
 var ErrSizeExceeded = errors.New("uploadcache: uploaded content exceeds declared size")
 
-// Task 是准备写入/已经写入 upload_tasks 的一行(§3.3)。
+// Task 是准备写入/已经写入 upload_tasks 的一行(§3.3;docs/slices/
+// 10-zone-write.md §3.4 追加 TargetFileID)。
 type Task struct {
-	UserID    uint64
-	SHA256    string
-	Path      string // 目标虚拟路径,如 "/文档/收据/9月.pdf"
-	SizeBytes uint64
+	UserID       uint64
+	SHA256       string
+	Path         string // 目标虚拟路径,如 "/文档/收据/9月.pdf";仅供展示,消费时不读
+	SizeBytes    uint64
+	TargetFileID uint64 // 对应 files.id,消费时按这个字段精确关联,不再靠 Path 快照
 }
 
 // Service 持有上传缓存目录的准入计数器和 upload_tasks 表的读写。Dir/MaxBytes/
@@ -114,6 +116,45 @@ func (s *Service) StagedSize(sha256Hex string, userID uint64) (size uint64, ok b
 		return 0, false
 	}
 	return uint64(info.Size()), true
+}
+
+// OpenCached 打开 Path(sha256Hex, userID) 指向的缓存文件供读取,供
+// internal/zonewrite 消费 upload_tasks 时把字节真正写进 zone(docs/slices/
+// 10-zone-write.md §3.5)。调用方负责 Close。
+func (s *Service) OpenCached(sha256Hex string, userID uint64) (*os.File, error) {
+	f, err := os.Open(s.Path(sha256Hex, userID))
+	if err != nil {
+		return nil, fmt.Errorf("uploadcache: open cached file: %w", err)
+	}
+	return f, nil
+}
+
+// RemoveFileIfExists 删除 Path(sha256Hex, userID) 指向的物理缓存文件。
+// removed 是这次调用是否真的删除了一个文件——同一个 (sha256, userID) 可能
+// 被多行 upload_tasks 共享,调用方据此只在真的删除时才调用 Release,避免
+// 同一份缓存占用被重复释放。
+func (s *Service) RemoveFileIfExists(sha256Hex string, userID uint64) (removed bool, err error) {
+	err = os.Remove(s.Path(sha256Hex, userID))
+	if err == nil {
+		return true, nil
+	}
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return false, fmt.Errorf("uploadcache: remove cached file: %w", err)
+}
+
+// Release 减少准入计数器 size 字节,供 internal/zonewrite 消费完一行任务后
+// 释放配额——和 Reserve 返回的 release 闭包做的是同一件事,只是这次调用发生
+// 在异步 worker 的 goroutine 里,不是当初预占的那次 HTTP 请求内,拿不到那个
+// 闭包。size 超过当前占用时截断到当前占用,不会减出负数。
+func (s *Service) Release(size uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if size > s.usedBytes {
+		size = s.usedBytes
+	}
+	s.usedBytes -= size
 }
 
 // Reserve 按声明大小做准入检查(决策 3):当前占用 + size 超过 MaxBytes 就
@@ -199,8 +240,8 @@ func (s *Service) InsertTask(ctx context.Context, t Task) error {
 		return err
 	}
 	_, err = cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"INSERT INTO `%s` (user_id, sha256, path, size_bytes, created_at) VALUES (?, ?, ?, ?, ?)", cfg.tasksTable),
-		t.UserID, t.SHA256, t.Path, t.SizeBytes, cfg.now())
+		"INSERT INTO `%s` (user_id, sha256, path, size_bytes, target_file_id, created_at) VALUES (?, ?, ?, ?, ?, ?)", cfg.tasksTable),
+		t.UserID, t.SHA256, t.Path, t.SizeBytes, t.TargetFileID, cfg.now())
 	if err != nil {
 		return fmt.Errorf("uploadcache: insert task: %w", err)
 	}
