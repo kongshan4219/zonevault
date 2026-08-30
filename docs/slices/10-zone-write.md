@@ -219,7 +219,9 @@ zone 剩余空间意味着段数不固定，必须是子表；写入前和写入
 worker 处理到这一行之前就把文件改了名/挪了目录，`path` 快照会和这时 `files` 里的
 真实 `parent_id`/`name` 不一致。本轮改成按 `id` 精确关联：`ALTER TABLE upload_tasks
 ADD COLUMN target_file_id BIGINT UNSIGNED NULL`（新迁移文件
-`0007_upload_tasks_add_target_file_id.up.sql`，不改动已执行的 `0006`）。上传请求
+`0010_upload_tasks_add_target_file_id.up.sql`，不改动已执行的 `0006`；这是四个新
+迁移文件里编号最后的一个，前三个依次是 `0007_zone_contents.up.sql`/
+`0008_zone_content_segments.up.sql`/`0009_files.up.sql`，见第 5 节完整 DDL）。上传请求
 同一次处理里先插 `files`（`type='file'`, `status='pending'`）拿到新 `id`，再插这一行
 `upload_tasks` 把 `id` 填进 `target_file_id`。
 
@@ -345,3 +347,120 @@ IS NULL` 就是这批历史行的标记，启动 `Reconcile`（3.6 节）会把�
 
 **接口确认结论（2026-08-30，用户确认）：** 用户回复「确认」，`status` 字段位置、下载
 接口新增的两个失败码、不重复校验 sha256 均按本节设计确定，进入下一步（数据）。
+
+## 5. 数据
+
+新增四个迁移文件（下一个连续编号起，一张表/一次改表一个文件，遵循
+[SCHEMA.md §2](../SCHEMA.md) 已确认的变更方式）。已对 `config.json` 配置的真实
+MySQL（`zvtest_` 前缀隔离）跑过 `internal/migrate` 全部测试（含
+`TestRunCreatesSchemaFromScratch`/`TestEmbeddedSourceIsWellFormed`），四个文件均能
+从零正确建出，语法和既有迁移一致。
+
+### 5.1 `internal/migrate/sql/0007_zone_contents.up.sql`
+
+```sql
+CREATE TABLE IF NOT EXISTS `zone_contents` (
+  `id`          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '内容账本主键',
+  `sha256`      CHAR(64)        NOT NULL COMMENT '内容哈希,小写十六进制',
+  `size_bytes`  BIGINT UNSIGNED NOT NULL COMMENT '内容真实字节数',
+  `device_id`   BIGINT UNSIGNED NOT NULL COMMENT '写在哪块已登记设备上,对应 devices.id,应用层维护,无外键约束',
+  `status`      VARCHAR(16)     NOT NULL DEFAULT 'pending' COMMENT '写入状态:pending(写入前占位,可能是崩溃/失败残留) 或 committed(已确认写入成功)',
+  `created_at`  DATETIME(3)     NOT NULL COMMENT '行创建(即开始写入)时间(UTC)',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_zone_contents_sha_size` (`sha256`, `size_bytes`),
+  CONSTRAINT `chk_zone_contents_status` CHECK (`status` IN ('pending','committed'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin
+  COMMENT='跨用户共享的内容账本:一份内容(按 sha256+size 去重)对应一行,写在哪些 zone/偏移见 zone_content_segments;pending 行是写入中途或崩溃/失败残留,启动时按 zone_content_segments 记录的 offset truncate 回滚后删除';
+```
+
+### 5.2 `internal/migrate/sql/0008_zone_content_segments.up.sql`
+
+```sql
+CREATE TABLE IF NOT EXISTS `zone_content_segments` (
+  `id`             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '段主键',
+  `content_id`     BIGINT UNSIGNED NOT NULL COMMENT '对应 zone_contents.id,应用层维护,无外键约束',
+  `segment_order`  INT UNSIGNED    NOT NULL COMMENT '从 0 开始,重建字节流时的拼接顺序',
+  `zone`           BIGINT UNSIGNED NOT NULL COMMENT '目标设备 seq/ 下的 zone 编号',
+  `offset`         BIGINT UNSIGNED NOT NULL COMMENT '这个 zone 文件内的起始字节偏移;写入前是计划起始位置,也是失败/崩溃回滚 truncate 的目标值',
+  `length`         BIGINT UNSIGNED NOT NULL COMMENT '这一段的字节长度',
+  PRIMARY KEY (`id`),
+  KEY `idx_zone_content_segments_content` (`content_id`, `segment_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin
+  COMMENT='zone_contents 一行可能跨多个 zone 的分段记录,一份内容对应若干行,按 segment_order 拼接';
+```
+
+### 5.3 `internal/migrate/sql/0009_files.up.sql`
+
+```sql
+CREATE TABLE IF NOT EXISTS `files` (
+  `id`           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '节点主键,跨重启稳定,即 internal/files.Node.ID',
+  `owner_id`     BIGINT UNSIGNED NOT NULL COMMENT '所属用户,对应 users.id,应用层维护,无外键约束',
+  `parent_id`    BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '所属目录的 files.id;0 是根目录哨兵值(id 从 1 自增,0 不会是真实节点),不用 NULL 是为了让唯一索引能拦住根目录下的重名',
+  `name`         VARCHAR(255)    NOT NULL COMMENT '文件/文件夹名,同目录下唯一',
+  `type`         VARCHAR(16)     NOT NULL COMMENT 'folder 或 file',
+  `size_bytes`   BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '文件夹恒为 0;文件是上传时已知的真实字节数,pending 期间也有值',
+  `status`       VARCHAR(16)     NULL COMMENT '仅 type=file 有意义:pending 或 committed;文件夹这一列是 NULL',
+  `content_id`   BIGINT UNSIGNED NULL COMMENT '仅 type=file 且 status=committed 有值,对应 zone_contents.id,应用层维护,无外键约束',
+  `created_at`   DATETIME(3)     NOT NULL COMMENT '创建时间(UTC)',
+  `modified_at`  DATETIME(3)     NOT NULL COMMENT '最近一次改名或移动的时间(UTC)',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_files_owner_parent_name` (`owner_id`, `parent_id`, `name`),
+  CONSTRAINT `chk_files_type` CHECK (`type` IN ('folder','file')),
+  CONSTRAINT `chk_files_status` CHECK (`status` IS NULL OR `status` IN ('pending','committed'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin
+  COMMENT='按用户隔离的文件/文件夹节点树,internal/files.Service 内存树的耐久影子,parent_id 自引用(0=根目录)';
+```
+
+### 5.4 `internal/migrate/sql/0010_upload_tasks_add_target_file_id.up.sql`
+
+```sql
+ALTER TABLE `upload_tasks`
+  ADD COLUMN `target_file_id` BIGINT UNSIGNED NULL COMMENT '对应 files.id,应用层维护;NULL 表示这一行是本列新增前插入的历史行,启动 Reconcile 会清理掉,不会尝试处理' AFTER `path`;
+```
+
+### 5.5 典型查询
+
+**启动重建内存树**（按 `owner_id` 分组，`internal/files.Service` 启动时对每个已知
+`owner_id` 各跑一次，或一次性全表读入再按 `owner_id` 分片）：
+
+```sql
+SELECT id, owner_id, parent_id, name, type, size_bytes, status, content_id,
+       created_at, modified_at
+FROM files
+ORDER BY owner_id ASC, id ASC
+```
+
+**消费一行 `upload_tasks` 时查去重**：
+
+```sql
+SELECT id, device_id FROM zone_contents
+WHERE sha256 = ? AND size_bytes = ? AND status = 'committed'
+```
+
+**下载时取段列表**：
+
+```sql
+SELECT device_id FROM zone_contents WHERE id = ?
+SELECT zone, `offset`, length FROM zone_content_segments
+WHERE content_id = ? ORDER BY segment_order ASC
+```
+
+**启动 Reconcile 找遗留意图**：
+
+```sql
+SELECT id, device_id FROM zone_contents WHERE status = 'pending'
+SELECT zone, `offset`, length FROM zone_content_segments
+WHERE content_id = ? ORDER BY segment_order ASC
+```
+
+### 5.6 `docs/SCHEMA.md` 影响预告
+
+验收通过后回写时，`SCHEMA.md §3` 新增 `files`/`zone_contents`/`zone_content_segments`
+三张表的完整条目，`upload_tasks` 条目补一段说明 `target_file_id` 列（含"允许 `NULL`
+是为了兼容本列新增前的历史行"这条说明，3.4 节已有文字可以直接搬）；不改变已有表结构
+之外的任何字段。
+
+**数据确认结论（2026-08-30，用户确认）：** 用户回复「确认」，四张表/一次改表的 DDL、
+典型查询均按本节设计确定；`env GOCACHE=/tmp/zonevault-go-build-cache go test ./...`
+全量通过（含 `internal/migrate` 对真实 MySQL zvtest_ 前缀表的全量测试），无回归。
+五个设计步骤（可行性/原型/字段与状态/接口/数据）全部确认完毕，进入实现与验收。
