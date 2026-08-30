@@ -1,0 +1,287 @@
+// uploadcache 包实现 docs/slices/09-upload-cache.md 描述的上传缓存:上传的
+// 字节先流式落进本地磁盘缓存目录、按 (sha256, user_id) 隔离物理文件名,
+// 一条记录写进 upload_tasks 表扛过重启,是留给"zone 写入"切片消费的任务
+// 队列。这一层完全不碰真实 zonefs/设备,也不认识 internal/files 的浏览树。
+package uploadcache
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sync"
+	"time"
+)
+
+// 下面这些是返回给 HTTP 层的错误码,对应 docs/slices/09-upload-cache.md §4
+// 定义的稳定 ASCII 值。
+const (
+	CodeCacheBusy        = "CACHE_BUSY"
+	CodeChecksumMismatch = "CHECKSUM_MISMATCH"
+	CodeCacheMiss        = "CACHE_MISS"
+)
+
+const defaultTasksTable = "upload_tasks"
+
+// identifierPattern 和 internal/devices/internal/auth 是同一个思路:防住
+// 拼接进 SQL 文本的表名,只有测试 fixture 会覆盖默认值。
+var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+
+// sha256HexPattern 校验十六进制小写、64 个字符的 sha256。
+var sha256HexPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// ValidSHA256 供 HTTP 层校验客户端声明的 sha256 格式(§4.1 INVALID_REQUEST)。
+func ValidSHA256(s string) bool { return sha256HexPattern.MatchString(s) }
+
+// ErrSizeExceeded 表示实际读到的字节数超过了 StageFile 的 limit 参数——
+// 客户端声明的大小(用于准入预占)比实际发送的内容小,视为异常请求。
+var ErrSizeExceeded = errors.New("uploadcache: uploaded content exceeds declared size")
+
+// Task 是准备写入/已经写入 upload_tasks 的一行(§3.3)。
+type Task struct {
+	UserID    uint64
+	SHA256    string
+	Path      string // 目标虚拟路径,如 "/文档/收据/9月.pdf"
+	SizeBytes uint64
+}
+
+// Service 持有上传缓存目录的准入计数器和 upload_tasks 表的读写。Dir/MaxBytes/
+// DB 必须显式设置;TasksTable/Now 未设置时取默认值,和 devices.Service 同一个
+// 注入风格,测试用 zvtest_ 前缀表和 t.TempDir()。
+type Service struct {
+	Dir      string
+	MaxBytes uint64
+	DB       *sql.DB
+
+	// TasksTable 默认是 "upload_tasks"。测试指向 zvtest_<pid>_<n>_ 前缀表。
+	TasksTable string
+
+	// Now 默认是 time.Now。
+	Now func() time.Time
+
+	mu        sync.Mutex
+	usedBytes uint64
+}
+
+type resolved struct {
+	db         *sql.DB
+	tasksTable string
+	now        func() time.Time
+}
+
+func (s *Service) resolveDB() (*resolved, error) {
+	if s.DB == nil {
+		return nil, errors.New("uploadcache: no database handle")
+	}
+	table := s.TasksTable
+	if table == "" {
+		table = defaultTasksTable
+	}
+	if !identifierPattern.MatchString(table) {
+		return nil, fmt.Errorf("uploadcache: invalid tasks table name %q", table)
+	}
+	now := s.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &resolved{db: s.DB, tasksTable: table, now: now}, nil
+}
+
+// Path 返回按内容 + 用户隔离的缓存文件路径(决策 6:同一用户重复上传相同
+// 内容只留一份物理文件,不同用户各自独立)。
+func (s *Service) Path(sha256Hex string, userID uint64) string {
+	return filepath.Join(s.Dir, fmt.Sprintf("%s_%d", sha256Hex, userID))
+}
+
+// Exists 判断某个用户是否已经在缓存里有这份内容的物理文件,免传快速路径用。
+func (s *Service) Exists(sha256Hex string, userID uint64) bool {
+	info, err := os.Stat(s.Path(sha256Hex, userID))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// StagedSize 返回已缓存内容的真实字节数。免传提交路径不信任客户端声明的
+// 大小,以物理文件的真实大小为准。
+func (s *Service) StagedSize(sha256Hex string, userID uint64) (size uint64, ok bool) {
+	info, err := os.Stat(s.Path(sha256Hex, userID))
+	if err != nil || !info.Mode().IsRegular() {
+		return 0, false
+	}
+	return uint64(info.Size()), true
+}
+
+// Reserve 按声明大小做准入检查(决策 3):当前占用 + size 超过 MaxBytes 就
+// 拒绝(ok=false,系统繁忙)。成功时返回的 release 必须在最终确定真实占用
+// 大小后调用且只调用一次——校验失败/内容重复丢弃临时文件等场景,真实占用
+// (actualSize)可能小于预占的声明值,甚至是 0。
+func (s *Service) Reserve(size uint64) (release func(actualSize uint64), ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.usedBytes+size > s.MaxBytes {
+		return nil, false
+	}
+	s.usedBytes += size
+	reserved := size
+	var once sync.Once
+	return func(actualSize uint64) {
+		once.Do(func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.usedBytes -= reserved
+			s.usedBytes += actualSize
+		})
+	}, true
+}
+
+// StageFile 把 r 的内容流式写进缓存目录里的一个临时文件,同时计算 sha256。
+// limit 是硬顶(按 Content-Length 预占的声明字节数):实际读到超过 limit 的
+// 字节视为客户端撒谎,返回 ErrSizeExceeded 并清理临时文件。调用方随后决定
+// CommitStaged(校验通过)还是 DiscardStaged(校验失败/中止)。
+func (s *Service) StageFile(r io.Reader, limit uint64) (tmpPath, sha256Hex string, size uint64, err error) {
+	if err := os.MkdirAll(s.Dir, 0o750); err != nil {
+		return "", "", 0, fmt.Errorf("uploadcache: create cache dir: %w", err)
+	}
+	tmp, err := os.CreateTemp(s.Dir, "stage-*")
+	if err != nil {
+		return "", "", 0, fmt.Errorf("uploadcache: create temp file: %w", err)
+	}
+	tmpPath = tmp.Name()
+
+	h := sha256.New()
+	limited := io.LimitReader(r, int64(limit)+1)
+	n, copyErr := io.Copy(io.MultiWriter(tmp, h), limited)
+	closeErr := tmp.Close()
+	if copyErr == nil {
+		copyErr = closeErr
+	}
+	if copyErr != nil {
+		os.Remove(tmpPath)
+		return "", "", 0, fmt.Errorf("uploadcache: write staged file: %w", copyErr)
+	}
+	if uint64(n) > limit {
+		os.Remove(tmpPath)
+		return "", "", 0, ErrSizeExceeded
+	}
+	return tmpPath, hex.EncodeToString(h.Sum(nil)), uint64(n), nil
+}
+
+// CommitStaged 把临时文件确定性地落到 Path(sha256Hex, userID):目标已存在
+// (同用户内容重复,决策 6)就丢弃临时文件,物理上只留一份;不存在就 rename
+// 过去。
+func (s *Service) CommitStaged(tmpPath, sha256Hex string, userID uint64) (alreadyExisted bool, err error) {
+	dest := s.Path(sha256Hex, userID)
+	if s.Exists(sha256Hex, userID) {
+		os.Remove(tmpPath)
+		return true, nil
+	}
+	if err := os.Rename(tmpPath, dest); err != nil {
+		return false, fmt.Errorf("uploadcache: commit staged file: %w", err)
+	}
+	return false, nil
+}
+
+// DiscardStaged 删除一个不再需要的临时文件(校验失败/中止等场景)。
+func (s *Service) DiscardStaged(tmpPath string) {
+	os.Remove(tmpPath)
+}
+
+// InsertTask 插入一行 upload_tasks(§3.3),不做去重判断——同一份内容被同一个
+// 用户重复上传时,每次都各插一行(决策 8)。
+func (s *Service) InsertTask(ctx context.Context, t Task) error {
+	cfg, err := s.resolveDB()
+	if err != nil {
+		return err
+	}
+	_, err = cfg.db.ExecContext(ctx, fmt.Sprintf(
+		"INSERT INTO `%s` (user_id, sha256, path, size_bytes, created_at) VALUES (?, ?, ?, ?, ?)", cfg.tasksTable),
+		t.UserID, t.SHA256, t.Path, t.SizeBytes, cfg.now())
+	if err != nil {
+		return fmt.Errorf("uploadcache: insert task: %w", err)
+	}
+	return nil
+}
+
+// Reconcile 是启动时对账(决策 11/§5.2):按 upload_tasks 表和缓存目录做一次
+// 核对,重建准入计数器的初始值。调用方(cmd/zonevaultd)在开始监听前执行
+// 一次,之后不再重复运行。
+func (s *Service) Reconcile(ctx context.Context) error {
+	cfg, err := s.resolveDB()
+	if err != nil {
+		return err
+	}
+
+	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
+		"SELECT id, user_id, sha256, size_bytes FROM `%s`", cfg.tasksTable))
+	if err != nil {
+		return fmt.Errorf("uploadcache: query tasks: %w", err)
+	}
+	type taskRow struct {
+		id     uint64
+		userID uint64
+		sha256 string
+		size   uint64
+	}
+	var tasks []taskRow
+	for rows.Next() {
+		var t taskRow
+		if err := rows.Scan(&t.id, &t.userID, &t.sha256, &t.size); err != nil {
+			rows.Close()
+			return fmt.Errorf("uploadcache: scan task row: %w", err)
+		}
+		tasks = append(tasks, t)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("uploadcache: iterate task rows: %w", err)
+	}
+	rows.Close()
+
+	if err := os.MkdirAll(s.Dir, 0o750); err != nil {
+		return fmt.Errorf("uploadcache: create cache dir: %w", err)
+	}
+	entries, err := os.ReadDir(s.Dir)
+	if err != nil {
+		return fmt.Errorf("uploadcache: read cache dir: %w", err)
+	}
+	present := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() {
+			present[e.Name()] = true
+		}
+	}
+
+	var usedBytes uint64
+	matched := make(map[string]bool, len(tasks))
+	for _, t := range tasks {
+		name := fmt.Sprintf("%s_%d", t.sha256, t.userID)
+		if present[name] {
+			usedBytes += t.size
+			matched[name] = true
+			continue
+		}
+		if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.tasksTable), t.id); err != nil {
+			return fmt.Errorf("uploadcache: delete orphaned task row %d: %w", t.id, err)
+		}
+		log.Printf("uploadcache: startup reconcile: removed task row %d (%s), backing file %q missing", t.id, t.sha256, name)
+	}
+	for name := range present {
+		if matched[name] {
+			continue
+		}
+		if err := os.Remove(filepath.Join(s.Dir, name)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("uploadcache: remove orphaned cache file %q: %w", name, err)
+		}
+		log.Printf("uploadcache: startup reconcile: removed cache file %q with no matching task row", name)
+	}
+
+	s.mu.Lock()
+	s.usedBytes = usedBytes
+	s.mu.Unlock()
+	return nil
+}

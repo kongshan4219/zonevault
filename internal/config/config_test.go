@@ -32,6 +32,7 @@ func TestLoadReadsMySQLSectionAndIgnoresUnknownKeys(t *testing.T) {
 	    "database": "zonevault",
 	    "tls": "preferred"
 	  },
+	  "upload_cache": { "dir": "/var/lib/zonevault/cache", "max_bytes": 1073741824 },
 	  "cookie_secure": true,
 	  "refresh_token_ttl": "168h"
 	}`)
@@ -47,16 +48,24 @@ func TestLoadReadsMySQLSectionAndIgnoresUnknownKeys(t *testing.T) {
 	if cfg.MySQL != want {
 		t.Errorf("MySQL = %+v, want %+v", cfg.MySQL, want)
 	}
+	wantCache := UploadCacheConfig{Dir: "/var/lib/zonevault/cache", MaxBytes: 1073741824}
+	if cfg.UploadCache != wantCache {
+		t.Errorf("UploadCache = %+v, want %+v", cfg.UploadCache, wantCache)
+	}
 }
 
 func TestLoadRejectsBadConfigs(t *testing.T) {
+	validBase := `"listen_addr":":28282","mysql":{"host":"h","port":3306,"user":"u","database":"d"}`
 	cases := map[string]string{
-		"missing host": `{"mysql":{"port":3306,"user":"u","database":"d"}}`,
-		"bad port":     `{"mysql":{"host":"h","port":0,"user":"u","database":"d"}}`,
-		"missing user": `{"mysql":{"host":"h","port":3306,"database":"d"}}`,
-		"missing db":   `{"mysql":{"host":"h","port":3306,"user":"u"}}`,
-		"unknown tls":  `{"mysql":{"host":"h","port":3306,"user":"u","database":"d","tls":"maybe"}}`,
-		"not json":     `{`,
+		"missing host":         `{"mysql":{"port":3306,"user":"u","database":"d"}}`,
+		"bad port":             `{"mysql":{"host":"h","port":0,"user":"u","database":"d"}}`,
+		"missing user":         `{"mysql":{"host":"h","port":3306,"database":"d"}}`,
+		"missing db":           `{"mysql":{"host":"h","port":3306,"user":"u"}}`,
+		"unknown tls":          `{"mysql":{"host":"h","port":3306,"user":"u","database":"d","tls":"maybe"}}`,
+		"not json":             `{`,
+		"missing upload_cache": `{` + validBase + `}`,
+		"empty cache dir":      `{` + validBase + `,"upload_cache":{"dir":"","max_bytes":1}}`,
+		"zero cache max_bytes": `{` + validBase + `,"upload_cache":{"dir":"/tmp/x","max_bytes":0}}`,
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {

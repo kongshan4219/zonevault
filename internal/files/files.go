@@ -69,9 +69,18 @@ type Service struct {
 	// Now 默认是 time.Now。测试用它固定 ModifiedAt。
 	Now func() time.Time
 
-	mu     sync.Mutex
-	nodes  map[uint64]Node
-	nextID uint64
+	mu       sync.Mutex
+	nodes    map[uint64]Node
+	nextID   uint64
+	cacheRef map[uint64]cacheRef // node ID -> 切片 09 的缓存文件定位信息,仅内部使用
+}
+
+// cacheRef 记录一个 file 节点对应的上传缓存文件(docs/slices/09-upload-cache.md
+// §3.4)。不作为 Node 的导出字段,避免被误当成 API 契约的一部分——只有
+// CacheRef 方法能读到它,专供下载 handler 使用。
+type cacheRef struct {
+	SHA256 string
+	UserID uint64
 }
 
 func (s *Service) now() time.Time {
@@ -85,6 +94,9 @@ func (s *Service) now() time.Time {
 func (s *Service) ensureInit() {
 	if s.nodes == nil {
 		s.nodes = make(map[uint64]Node)
+	}
+	if s.cacheRef == nil {
+		s.cacheRef = make(map[uint64]cacheRef)
 	}
 }
 
@@ -212,10 +224,11 @@ func (s *Service) CreateFolder(_ context.Context, ownerID uint64, parentID *uint
 	return node, nil
 }
 
-// CreateFile 实现 §4.3 POST /api/v1/files/upload 的落地部分——调用方(HTTP
-// 层)已经把请求体真实读完、算出 sizeBytes 并丢弃内容(§3.5),这里只记录
-// 元数据,不接触任何字节。
-func (s *Service) CreateFile(_ context.Context, ownerID uint64, parentID *uint64, name string, sizeBytes int64) (Node, *Error) {
+// CreateFile 实现 §4.2/§4.3 POST /api/v1/files/upload(以及免传的 .../commit)
+// 的落地部分——调用方(HTTP 层)已经把字节流式落进上传缓存目录、算出真实
+// sizeBytes 和 cacheSHA256(docs/slices/09-upload-cache.md §3.5),这里只记录
+// 元数据和缓存文件的内部关联,不接触任何字节。
+func (s *Service) CreateFile(_ context.Context, ownerID uint64, parentID *uint64, name string, sizeBytes int64, cacheSHA256 string) (Node, *Error) {
 	cleanName, verr := validateName(name)
 	if verr != nil {
 		return Node{}, verr
@@ -241,7 +254,52 @@ func (s *Service) CreateFile(_ context.Context, ownerID uint64, parentID *uint64
 		ParentID: parentID, SizeBytes: sizeBytes, ModifiedAt: s.now(),
 	}
 	s.nodes[node.ID] = node
+	s.cacheRef[node.ID] = cacheRef{SHA256: cacheSHA256, UserID: ownerID}
 	return node, nil
+}
+
+// CacheRef 返回 file 节点在上传缓存目录里的定位信息(§3.4),专供下载 handler
+// 使用;文件夹节点或找不到时按 Get 同样的判断返回 CodeNotFound。
+func (s *Service) CacheRef(_ context.Context, ownerID, id uint64) (sha256Hex string, userID uint64, ferr *Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	n, ok := s.findOwned(ownerID, id)
+	if !ok || n.Type != TypeFile {
+		return "", 0, &Error{Code: CodeNotFound}
+	}
+	ref, ok := s.cacheRef[id]
+	if !ok {
+		return "", 0, &Error{Code: CodeNotFound}
+	}
+	return ref.SHA256, ref.UserID, nil
+}
+
+// VirtualPath 实现 §3.3 的目标虚拟路径:从 parentID 沿内存树向上走到根,
+// 拼出形如 "/文档/收据/9月.pdf" 的字符串,同时复用现有的 parentID 校验
+// (PARENT_NOT_FOUND)——调用方在真正落缓存/建 upload_tasks 行之前用它算出
+// 要记录的 path,不需要单独再校验一次 parentID 是否存在。
+func (s *Service) VirtualPath(_ context.Context, ownerID uint64, parentID *uint64, name string) (string, *Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	var segments []string
+	cur := parentID
+	for cur != nil {
+		n, ok := s.findOwned(ownerID, *cur)
+		if !ok || n.Type != TypeFolder {
+			return "", &Error{Code: CodeParentNotFound}
+		}
+		segments = append(segments, n.Name)
+		cur = n.ParentID
+	}
+	for i, j := 0, len(segments)-1; i < j; i, j = i+1, j-1 {
+		segments[i], segments[j] = segments[j], segments[i]
+	}
+	segments = append(segments, name)
+	return "/" + strings.Join(segments, "/"), nil
 }
 
 // Get 实现 §4.4 下载的定位部分:只有 file 节点可以下载(§3.6)。
@@ -303,6 +361,7 @@ func (s *Service) Delete(_ context.Context, ownerID, id uint64) *Error {
 	}
 	for _, doomed := range s.collectSubtree(ownerID, id) {
 		delete(s.nodes, doomed)
+		delete(s.cacheRef, doomed)
 	}
 	return nil
 }

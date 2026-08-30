@@ -374,12 +374,42 @@ export async function createFolder(parentId: number | null, name: string): Promi
   return (await res.json()) as FileNode;
 }
 
-// uploadFile 用 XMLHttpRequest 而不是 fetch,因为需要 upload.onprogress 事件
-// 驱动悬浮上传面板的真实进度条(§3.5:服务端真实读取整个请求体,前端的进度
-// 条也应该反映真实的字节传输过程,不是假动画)。
-export function uploadFile(parentId: number | null, file: File, onProgress?: (loaded: number, total: number) => void): Promise<FileNode> {
+// ---- docs/slices/09-upload-cache.md §4 的真实上传缓存接入 ----
+// 上传分两步:先在浏览器本地算出 sha256 并试探"免传"快速路径(不传一个
+// 字节);未命中(CACHE_MISS)再回退到走真实字节的完整上传。两条路径的
+// sha256 都由前端算出、服务端独立复算校验(§3.5/§4.2)。
+
+async function sha256HexOf(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function uploadCommit(sha256: string, parentId: number | null, name: string): Promise<FileNode> {
+  const res = await adminFetch("/api/v1/files/upload/commit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sha256, parentId, name }),
+  });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as FileNode;
+}
+
+// uploadFileBytes 用 XMLHttpRequest 而不是 fetch,因为需要 upload.onprogress
+// 事件驱动悬浮上传面板的真实进度条(服务端真实流式接收整个请求体,前端的
+// 进度条也应该反映真实的字节传输过程,不是假动画)。sha256 字段必须排在
+// file 字段之前发送(服务端用流式 multipart 解析器,不能回看,§4.2)。
+function uploadFileBytes(
+  sha256: string,
+  parentId: number | null,
+  file: File,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<FileNode> {
   return new Promise((resolve, reject) => {
     const form = new FormData();
+    form.append("sha256", sha256);
     if (parentId !== null) form.append("parentId", String(parentId));
     form.append("file", file);
 
@@ -416,6 +446,32 @@ export function uploadFile(parentId: number | null, file: File, onProgress?: (lo
     xhr.onerror = () => reject(new ApiError("NETWORK", "无法连接到服务器，请检查网络后重试。"));
     xhr.send(form);
   });
+}
+
+export interface UploadCallbacks {
+  // 前端算 sha256 期间调用一次(原型的"校验中…"状态)。
+  onHashing?: () => void;
+  // 命中免传快速路径、没有传一个字节就完成时调用(原型的"秒传完成"状态)。
+  onInstant?: () => void;
+  onProgress?: (loaded: number, total: number) => void;
+}
+
+export async function uploadFile(parentId: number | null, file: File, callbacks?: UploadCallbacks): Promise<FileNode> {
+  callbacks?.onHashing?.();
+  const sha256 = await sha256HexOf(file);
+
+  try {
+    const node = await uploadCommit(sha256, parentId, file.name);
+    callbacks?.onInstant?.();
+    return node;
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.code !== "CACHE_MISS") {
+      throw err;
+    }
+    // 未命中:静默回退到完整上传,不把 CACHE_MISS 展示给用户(§4.1)。
+  }
+
+  return uploadFileBytes(sha256, parentId, file, callbacks?.onProgress);
 }
 
 // downloadFile 直接导航到接口地址触发浏览器保存对话框;真实文件名来自响应头

@@ -125,6 +125,30 @@
 已登记、当前 `unmounted` 的设备触发 `zonevaultd` 执行 `mkzonefs`,但格式化本身不写这张
 表的任何一行(不产生新事实,只是让设备的实时探测结果发生变化)。
 
+### 3.5 `upload_tasks`
+
+已经落进本地上传缓存目录、等待后续切片写入真实 zone 存储的任务队列。由
+`0006_upload_tasks.up.sql` 创建(切片 [09-upload-cache](slices/09-upload-cache.md))。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 主键,纯内部用,不对外暴露 |
+| `user_id` | `BIGINT UNSIGNED NOT NULL` | 上传者,对应 `users.id`,应用层维护,无外键约束 |
+| `sha256` | `CHAR(64) NOT NULL` | 内容哈希,小写十六进制,服务端计算并校验通过后的值 |
+| `path` | `VARCHAR(1024) NOT NULL` | 目标虚拟路径,如 `/文档/收据/9月.pdf`;由上传时的目标文件夹链拼接文件名得出,和浏览树的内存节点没有 ID 关联 |
+| `size_bytes` | `BIGINT UNSIGNED NOT NULL` | 内容真实字节数 |
+| `created_at` | `DATETIME(3) NOT NULL` | 落地时间(UTC) |
+
+主键 `(id)`,索引 `idx_upload_tasks_user_id (user_id)`。
+
+**这张表只写不入,只读不改。** 本切片没有任何路径会查询或消费它——它是纯粹的写入队列,
+留给"zone 写入"切片按 `user_id`/`sha256`/`path` 消费(写进真实 zone 后再删除对应行)。
+物理缓存文件按 `<sha256>_<user_id>` 命名(见 [DEPLOYMENT.md](DEPLOYMENT.md)),不单独存
+一列路径——同一用户重复上传相同内容只留一份物理文件,但每次上传仍然各插一行,不做去重。
+`zonevaultd` 启动时会按这张表和缓存目录做一次对账(表有行文件没了删行,文件在表没行删
+文件),不存在的情况不会静默保留。删除浏览树里的节点不会删除这张表的对应行(如果存在
+关联的话)——两者之间本来就没有 ID 关联,是两个独立生命周期的系统。
+
 ## 4. 启动时的校验
 
 `zonevaultd` 在做任何别的事之前,先把 `schema_migrations` 的记录和二进制里实际存在的 `.sql`

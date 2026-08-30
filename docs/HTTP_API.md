@@ -352,11 +352,13 @@ ZoneVault 不重复实现这层探测)。
 | 500 | `FORMAT_FAILED` | `mkzonefs` 执行退出码非 0,`error.message` 是截断到 2000 字节的 `stderr` 原文 |
 | 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
 
-## 7. 文件管理占位接口(`/api/v1/files/*`)
+## 7. 文件管理接口(`/api/v1/files/*`)
 
-切片 [08-file-browser](slices/08-file-browser.md)。**这组接口的后端是占位实现**:目录树
-保存在 `zonevaultd` 进程内存里,按登录用户隔离,不落库、不接触真实 zonefs 读写,服务重启
-即清空重建为空根目录——这是刻意的临时状态,真实存储引擎留给后续切片。
+切片 [08-file-browser](slices/08-file-browser.md)/[09-upload-cache](slices/09-upload-cache.md)。
+浏览用的目录树(名称/文件夹结构)仍然保存在 `zonevaultd` 进程内存里,按登录用户隔离,
+服务重启即清空重建为空根目录;但上传的字节从切片 09 起是**真实**的——流式落进本地磁盘
+缓存目录(按内容+用户隔离命名),下载读到的就是这些真实字节。真正写进 zonefs zone 的存储
+引擎仍然留给后续切片,详见 [09-upload-cache.md §1](slices/09-upload-cache.md)。
 
 鉴权是 `requireAuthenticated`:只要求 `zv_session` 会话有效,不要求 `is_admin`——是
 ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 的"请求体大小上限 4096 字节"
@@ -404,29 +406,58 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 
 ### 7.3 `POST /api/v1/files/upload`(上传)
 
-`multipart/form-data`:字段 `parentId`(可选,省略表示根目录)+ 字段 `file`(文件本体)。
-服务端真实流式读取整个文件、统计字节数后立即丢弃内容,**不写入磁盘任何位置**——这是
-占位实现的核心边界,`sizeBytes` 反映真实收到的字节数,但下载(§7.4)拿不到这些字节。
-不设文件大小上限。成功 `201`,响应体形状同 §7.1 `items[]` 元素,`type` 恒为 `"file"`。
+`multipart/form-data`,字段顺序有要求(服务端用流式解析器,不能回看):`sha256`(十六进制
+小写,64 位,客户端在本地算出的内容哈希)、`parentId`(可选,省略表示根目录)必须排在
+`file`(文件本体)之前。
+
+服务端准入控制:按请求 `Content-Length` 与"缓存目录已用+在途预占字节数"比对,超过配置的
+`upload_cache.max_bytes` 直接拒绝(`CACHE_BUSY`)。通过准入后真实流式接收 `file` part,
+边写本地缓存目录边计算服务端自己的 sha256,和客户端声明的 `sha256` 字段比对,不一致拒绝
+(`CHECKSUM_MISMATCH`),不会写入任何持久记录。校验通过后按内容+用户隔离落盘(同一用户
+重复上传相同内容物理上只留一份),写入一行 `upload_tasks`(留给后续切片消费,见
+[09-upload-cache.md §5](slices/09-upload-cache.md)),`sizeBytes` 是真实收到的字节数。
+不设单独的文件大小上限,唯一约束是准入控制。成功 `201`,响应体形状同 §7.1 `items[]`
+元素,`type` 恒为 `"file"`。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
-| 400 | `INVALID_REQUEST` | 请求不是合法的 `multipart/form-data`,缺少 `file` 字段,或 `parentId` 不是合法数字 |
+| 400 | `INVALID_REQUEST` | 请求不是合法的 `multipart/form-data`,缺少 `file`/`sha256` 字段,`sha256` 格式不对,或 `parentId` 不是合法数字 |
 | 404 | `PARENT_NOT_FOUND` | `parentId` 不存在或不属于当前用户 |
 | 409 | `DUPLICATE_NAME` | 目标目录下已存在同名文件或文件夹 |
+| 422 | `CHECKSUM_MISMATCH` | 服务端计算的 sha256 与客户端声明值不一致 |
+| 503 | `CACHE_BUSY` | 缓存目录剩余容量不足以容纳这次声明的大小,请稍后重试 |
 
-### 7.4 `GET /api/v1/files/{id}/content`(下载)
+### 7.4 `POST /api/v1/files/upload/commit`(免传快速路径)
+
+```json
+{ "sha256": "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d", "parentId": 12, "name": "员工手册.pdf" }
+```
+
+客户端已经在本地算出 `sha256`,先用这个接口试探"这个用户"是否已经在缓存里有这份内容——
+命中就直接建节点,全程不需要传一个字节。判定按 `(当前用户, sha256)` 严格隔离,不会因为
+别的用户传过同样内容就让这次命中(防止只靠哈希就"拥有"别人上传过的内容)。成功 `201`,
+响应体形状同 §7.1 `items[]` 元素。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `sha256` 不是 64 位十六进制,或 `name` 为空/超长 |
+| 404 | `PARENT_NOT_FOUND` | `parentId` 不存在或不属于当前用户 |
+| 404 | `CACHE_MISS` | 这个用户在缓存里没有这份内容;客户端收到后应静默回退到 §7.3 的完整上传,不展示给用户 |
+| 409 | `DUPLICATE_NAME` | 目标目录下已存在同名文件或文件夹 |
+
+### 7.5 `GET /api/v1/files/{id}/content`(下载)
 
 仅当 `{id}` 指向一个属于当前用户的文件节点时可用。成功 `200`,
 `Content-Type: application/octet-stream`,`Content-Disposition: attachment; filename="download";
-filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名)。**响应体是固定的占位文本,
-不是原始上传内容**——本切片从未真正保留过上传字节(§7.3),下载接口如实返回一段说明文字。
+filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Content-Length` 为真实
+字节数。**响应体是上传时真实保存的原始字节**(切片 09 起从本地缓存目录读出,不再是占位
+文本)。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 404 | `NOT_FOUND` | `{id}` 不存在、不属于当前用户,或指向一个文件夹 |
 
-### 7.5 `POST /api/v1/files/{id}/move`(移动 / 重命名)
+### 7.6 `POST /api/v1/files/{id}/move`(移动 / 重命名)
 
 同一个操作同时覆盖改名和换目录:
 
@@ -443,9 +474,11 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名)。**�
 | 409 | `DUPLICATE_NAME` | 目标目录下已存在同名文件或文件夹(排除自身) |
 | 409 | `CANNOT_MOVE_INTO_DESCENDANT` | `{id}` 指向文件夹,且 `parentId` 是它自己或自己的子孙 |
 
-### 7.6 `DELETE /api/v1/files/{id}`(删除)
+### 7.7 `DELETE /api/v1/files/{id}`(删除)
 
-递归删除:文件夹连同其中全部子孙一并删除。无请求体,成功 `204`。
+递归删除:文件夹连同其中全部子孙一并删除。无请求体,成功 `204`。**只删除用户看到的目录树
+节点,不联动缓存文件或 `upload_tasks` 行**(切片 09 §1 决策 10)——已知代价是删除不是真的
+撤销上传,缓存容量只进不出,直到后续切片开始消费这张表。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |

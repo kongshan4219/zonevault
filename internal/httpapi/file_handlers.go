@@ -1,18 +1,23 @@
-// 本文件实现 docs/slices/08-file-browser.md §4 的一组文件管理占位接口:
-// /api/v1/files 及其子资源。鉴权用 requireAuthenticated——只要求会话有效,
-// 不要求 is_admin,是 ZoneVault 第一组面向任意登录用户而不是管理员的接口。
+// 本文件实现 docs/slices/08-file-browser.md §4 的一组文件管理占位接口,
+// 以及切片 09(docs/slices/09-upload-cache.md)在此基础上接入的真实上传
+// 缓存:/api/v1/files 及其子资源。鉴权用 requireAuthenticated——只要求会话
+// 有效,不要求 is_admin,是 ZoneVault 第一组面向任意登录用户而不是管理员的
+// 接口。
 package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"time"
 
 	"zonevault/internal/files"
+	"zonevault/internal/uploadcache"
 )
 
 // requireAuthenticated 校验请求带有效会话,不检查 is_admin——和
@@ -140,15 +145,30 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toFileNodeResponse(node))
 }
 
-// handleUploadFile 实现 §4.3 POST /api/v1/files/upload。请求体按标准
-// multipart/form-data 流式处理(§3.5):用 r.MultipartReader() 而不是
-// r.ParseMultipartForm/r.FormFile,后者对超过内存阈值的分片会先落一份临时
-// 文件到磁盘再交给调用方,和"读完即丢弃、不写入磁盘任何位置"的确认设计冲突。
+// handleUploadFile 实现 docs/slices/09-upload-cache.md §4.2 POST
+// /api/v1/files/upload。请求体按标准 multipart/form-data 流式处理:用
+// r.MultipartReader() 而不是 r.ParseMultipartForm/r.FormFile,这样才能在
+// 准入控制通过后把字节边收边写进 UploadCache 管理的缓存目录。字段顺序有
+// 要求:`sha256`、`parentId` 必须排在 `file` 之前,流式解析器不能回看
+// (§4.2)。
 func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 	userID, ok := s.requireAuthenticated(w, r)
 	if !ok {
 		return
 	}
+
+	if r.ContentLength <= 0 {
+		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求缺少 Content-Length", time.Time{})
+		return
+	}
+	release, ok := s.UploadCache.Reserve(uint64(r.ContentLength))
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, uploadcache.CodeCacheBusy, "系统繁忙，请稍后重试", time.Time{})
+		return
+	}
+	var actualSize uint64 // 除非落盘成功,否则保持 0——准入配额按真实占用核销(决策 3/§3.2)
+	defer func() { release(actualSize) }()
+
 	reader, err := r.MultipartReader()
 	if err != nil {
 		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求不是合法的 multipart/form-data", time.Time{})
@@ -156,8 +176,9 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var parentID *uint64
+	var declaredSHA256 string
 	var fileName string
-	var sizeBytes int64
+	var tmpPath string
 	foundFile := false
 
 	for {
@@ -170,6 +191,9 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch part.FormName() {
+		case "sha256":
+			buf, _ := io.ReadAll(io.LimitReader(part, 128))
+			declaredSHA256 = string(buf)
 		case "parentId":
 			buf, _ := io.ReadAll(io.LimitReader(part, 64))
 			if val := string(buf); val != "" {
@@ -182,15 +206,30 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 				parentID = &id
 			}
 		case "file":
-			fileName = part.FileName()
-			n, cerr := io.Copy(io.Discard, part)
-			if cerr != nil {
+			if !uploadcache.ValidSHA256(declaredSHA256) {
 				part.Close()
-				writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "读取上传内容失败", time.Time{})
+				writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "缺少合法的 sha256 字段（必须排在 file 之前发送）", time.Time{})
 				return
 			}
-			sizeBytes = n
+			fileName = part.FileName()
+			tp, serverSHA256, _, serr := s.UploadCache.StageFile(part, uint64(r.ContentLength))
+			part.Close()
+			if serr != nil {
+				status := http.StatusInternalServerError
+				if errors.Is(serr, uploadcache.ErrSizeExceeded) {
+					status = http.StatusBadRequest
+				}
+				writeError(w, status, files.CodeInvalidRequest, "读取上传内容失败", time.Time{})
+				return
+			}
+			if serverSHA256 != declaredSHA256 {
+				s.UploadCache.DiscardStaged(tp)
+				writeError(w, http.StatusUnprocessableEntity, uploadcache.CodeChecksumMismatch, "内容校验失败，请重新上传", time.Time{})
+				return
+			}
+			tmpPath = tp
 			foundFile = true
+			continue // StageFile 已经消费并关闭了 part,跳过循环末尾的 part.Close()
 		}
 		part.Close()
 	}
@@ -200,7 +239,32 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	node, ferr := s.Files.CreateFile(r.Context(), userID, parentID, fileName, sizeBytes)
+	virtualPath, ferr := s.Files.VirtualPath(r.Context(), userID, parentID, fileName)
+	if ferr != nil {
+		s.UploadCache.DiscardStaged(tmpPath)
+		status, message := mapFilesError(ferr)
+		writeError(w, status, ferr.Code, message, time.Time{})
+		return
+	}
+
+	alreadyExisted, err := s.UploadCache.CommitStaged(tmpPath, declaredSHA256, userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "保存上传内容失败", time.Time{})
+		return
+	}
+	stagedSize, _ := s.UploadCache.StagedSize(declaredSHA256, userID)
+	if !alreadyExisted {
+		actualSize = stagedSize // 新的物理字节,计入准入配额;命中去重则保持 0
+	}
+
+	if err := s.UploadCache.InsertTask(r.Context(), uploadcache.Task{
+		UserID: userID, SHA256: declaredSHA256, Path: virtualPath, SizeBytes: stagedSize,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "记录上传任务失败", time.Time{})
+		return
+	}
+
+	node, ferr := s.Files.CreateFile(r.Context(), userID, parentID, fileName, int64(stagedSize), declaredSHA256)
 	if ferr != nil {
 		status, message := mapFilesError(ferr)
 		writeError(w, status, ferr.Code, message, time.Time{})
@@ -209,11 +273,63 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toFileNodeResponse(node))
 }
 
-// placeholderDownloadContent 是所有文件下载共用的固定占位内容(§3.6)——本
-// 切片从未真正保留过上传字节,下载接口如实返回一段说明文字,不是原始内容。
-var placeholderDownloadContent = []byte("ZoneVault 文件管理占位后端，尚未接入真实存储引擎，这不是文件的原始内容。\n")
+type uploadCommitRequest struct {
+	SHA256   string  `json:"sha256"`
+	ParentID *uint64 `json:"parentId"`
+	Name     string  `json:"name"`
+}
 
-// handleDownloadFile 实现 §4.4 GET /api/v1/files/{id}/content。
+// handleUploadCommit 实现 docs/slices/09-upload-cache.md §4.1 POST
+// /api/v1/files/upload/commit——免传快速路径:客户端已经在本地算出
+// sha256,先试探这个用户是否已经在缓存里有这份内容,命中就不需要真的传一个
+// 字节。
+func (s *Server) handleUploadCommit(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.requireAuthenticated(w, r)
+	if !ok {
+		return
+	}
+	var req uploadCommitRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求格式不正确", time.Time{})
+		return
+	}
+	if !uploadcache.ValidSHA256(req.SHA256) {
+		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "sha256 格式不正确", time.Time{})
+		return
+	}
+
+	size, ok := s.UploadCache.StagedSize(req.SHA256, userID)
+	if !ok {
+		writeError(w, http.StatusNotFound, uploadcache.CodeCacheMiss, "没有找到可以免传的内容", time.Time{})
+		return
+	}
+
+	virtualPath, ferr := s.Files.VirtualPath(r.Context(), userID, req.ParentID, req.Name)
+	if ferr != nil {
+		status, message := mapFilesError(ferr)
+		writeError(w, status, ferr.Code, message, time.Time{})
+		return
+	}
+	if err := s.UploadCache.InsertTask(r.Context(), uploadcache.Task{
+		UserID: userID, SHA256: req.SHA256, Path: virtualPath, SizeBytes: size,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "记录上传任务失败", time.Time{})
+		return
+	}
+
+	node, ferr := s.Files.CreateFile(r.Context(), userID, req.ParentID, req.Name, int64(size), req.SHA256)
+	if ferr != nil {
+		status, message := mapFilesError(ferr)
+		writeError(w, status, ferr.Code, message, time.Time{})
+		return
+	}
+	writeJSON(w, http.StatusCreated, toFileNodeResponse(node))
+}
+
+// handleDownloadFile 实现 §4.4 GET /api/v1/files/{id}/content。docs/slices/
+// 09-upload-cache.md §4.3 起,不再返回固定占位文本——按内部的缓存文件
+// 关联(files.Service.CacheRef)读出真实字节。
 func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	userID, ok := s.requireAuthenticated(w, r)
 	if !ok {
@@ -229,13 +345,32 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return
 	}
+	sha256Hex, cacheUserID, ferr := s.Files.CacheRef(r.Context(), userID, id)
+	if ferr != nil {
+		status, message := mapFilesError(ferr)
+		writeError(w, status, ferr.Code, message, time.Time{})
+		return
+	}
+	f, err := os.Open(s.UploadCache.Path(sha256Hex, cacheUserID))
+	if err != nil {
+		// 本切片没有任何会删除缓存文件的路径(§4.4),这个分支理论上不会
+		//发生;真的发生只能是内部状态不一致,如实报 500。
+		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "无法读取文件内容", time.Time{})
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "无法读取文件内容", time.Time{})
+		return
+	}
 	// 中文文件名通过 RFC 5987 的 filename* 传递,ASCII 的 filename 作为老浏览器
 	// 兜底,两者都指向同一个名字。
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="download"; filename*=UTF-8''%s`, url.PathEscape(node.Name)))
-	w.Header().Set("Content-Length", strconv.Itoa(len(placeholderDownloadContent)))
+	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	w.WriteHeader(http.StatusOK)
-	w.Write(placeholderDownloadContent)
+	io.Copy(w, f)
 }
 
 type moveFileRequest struct {
