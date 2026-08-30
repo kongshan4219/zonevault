@@ -294,3 +294,54 @@ IS NULL` 就是这批历史行的标记，启动 `Reconcile`（3.6 节）会把�
 `parent_id=0` 作根目录哨兵）、`zone_write_intents` 合并进 `zone_contents`（一张表
 两态）——这两处是这一轮刚谈妥的调整；其余（`target_file_id` 关联、zone 分配不持久化
 游标、单设备判定不落库、失败静默丢弃）延续此前已确认的方向。
+
+**字段与状态确认结论（2026-08-30，用户确认）：** 用户回复「确认」，进入下一步（接口）。
+
+## 4. 接口
+
+不新增路由，全部落在 [HTTP_API.md §7](../HTTP_API.md) 已确认的 `/api/v1/files/*`
+组内，鉴权、错误信封、节点定位方式不变。变化分两类：既有响应体新增字段，和 §7.5
+下载的行为改写。
+
+### 4.1 既有接口响应新增字段：`status`（仅 `type: "file"` 的条目才有）
+
+`GET /api/v1/files`（§7.1）的 `items[]`、`POST /api/v1/files/folders`（§7.2，恒无此
+字段）、`POST /api/v1/files/upload`（§7.3）、`POST /api/v1/files/upload/commit`
+（§7.4）、`POST /api/v1/files/{id}/move`（§7.6）的响应节点，统一新增：
+
+```json
+{ "id": 16, "name": "季度报告.xlsx", "type": "file", "sizeBytes": 1887436,
+  "modifiedAt": "2026-08-30T12:00:00Z", "status": "pending" }
+```
+
+`status` 只有两个取值 `"pending"`/`"committed"`，`type: "folder"` 的条目**不带这个
+字段**（不是 `null`，是键本身不出现，和 `folder` 字段用 `null` 表示根目录是两种不同
+的"没有"——这里是"这个概念对文件夹不适用"，不是"有这个概念但取值为空"）。
+
+§7.3/§7.4 成功响应（`201`）里的节点 `status` 恒为 `"pending"`——决策 8 已确认的异步
+消费不向上暴露，客户端永远看不到"刚好命中跨用户去重、立即 committed"这种情况，统一从
+`pending` 起步，交给后续的列表刷新自然显示 `committed`。
+
+不改变这几个接口现有的失败响应表（§7.1-§7.4/§7.6 原有的 `error.code` 都不变）。
+
+### 4.2 `GET /api/v1/files/{id}/content`（下载）行为改写
+
+响应体不再来自本地上传缓存目录，改为：`{id}` 对应的 `files` 行若 `status='committed'`，
+按 `content_id` 查 `zone_contents` 取 `device_id` + 有序 `zone_content_segments`，按
+`device_id` 现场定位当前挂载点（3.3 节，不存挂载点），依次打开每个 `<mount>/seq/<zone>`
+文件、`Seek` 到 `offset`、读 `length` 字节，按 `segment_order` 顺序拼成响应体流式写出。
+成功响应的头部约定（`Content-Type`/`Content-Disposition`/`Content-Length`）不变。
+
+新增两种失败情况（原有 `404 NOT_FOUND` 不变）：
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 409 | `CONTENT_NOT_READY` | `{id}` 对应的文件 `status` 仍是 `pending`——内容还没有真的写进 zone（原型 §2 已确认的前端提示文案就是这个响应触发的） |
+| 503 | `CONTENT_UNAVAILABLE` | `status` 是 `committed`，但按 `zone_contents.device_id` 现场定位不到当前挂载点（设备被取消登记、卸载，或状态不是 `ok`）——内容本身没丢，只是这一刻访问不到，语义和 `CACHE_BUSY` 的"稍后重试"一致，不归进笼统的 `INTERNAL_ERROR` |
+
+不重新校验 sha256：写入时（决策 4）已经边写边校验过一次，下载时只管把已确认写对的字节
+读出来，不重复算一遍全文件哈希——这是本轮沿用"只在数据第一次落地时校验一次"的既有
+风格（上传时的 `CHECKSUM_MISMATCH` 也是同一个精神），不是遗漏。
+
+**接口确认结论（2026-08-30，用户确认）：** 用户回复「确认」，`status` 字段位置、下载
+接口新增的两个失败码、不重复校验 sha256 均按本节设计确定，进入下一步（数据）。
