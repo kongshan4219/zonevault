@@ -1,6 +1,6 @@
 # 切片 14：Zone 用量卡片
 
-状态：接口已确认，进入数据
+状态：数据设计已确认，进入实现
 分支：`feature/slice-14-zone-usage`
 
 ## 1. 可行性
@@ -216,3 +216,86 @@ zoneSizeBytes`，和浅 GC `bytesReclaimed` 的口径（[13-shallow-gc.md
 | 1 | 独立端点还是塞进 `/overview` | **独立端点**：`GET /api/v1/admin/zones/usage`，前端单独发起、单独管理 `zoneUsageState`（§3.1），不阻塞看板其它四张 KPI 卡片的加载 | 塞进 `GET /api/v1/admin/overview`：52156 次 `os.Stat` 的耗时明显长于 `/overview` 现有的纯 DB 聚合查询（§1 决策 5 已经预告的顾虑），合并后每次看板加载/刷新都会被这一步拖慢，且 `/overview` 目前是"失败了保留旧数据"的语义（[11-admin-dashboard.md §3.1](11-admin-dashboard.md)"刷新中"一行），和这里"零个可写设备是正常空态、不是错误"的语义不一致，混在一个响应里要引入额外的字段来区分这两种"没数据" |
 | 2 | "没有可写设备"算不算错误 | **200 OK + `available:false`**，不是 HTTP 错误码 | 复用浅 GC 的 `409 NO_WRITABLE_DEVICE`：浅 GC 是一次"动作"，没有可写设备确实是它没法执行的原因，属于错误；这里是一次"查看"，没有可写设备是系统当前可能出现的正常配置状态（比如设备还没登记），用错误码表达会让前端要在"业务错误"和"正常空态"之间做一次没有必要的翻译 |
 | 3 | 鉴权级别 | `requireAdmin`，和浅 GC 同一档 | 要求 `requireSuperAdmin`：这是纯展示接口，风险层级低于浅 GC 本身，没有理由更严格 |
+
+## 5. 数据
+
+**零 schema 改动**，复用 [SCHEMA.md §3.4/3.6/3.7/3.8](../SCHEMA.md) 已确认的
+`devices`/`files`/`zone_contents`/`zone_content_segments` 四张表现有列，外加对真实 zone
+文件的只读 `os.Stat`，不新增列、不新增表、不写 migration 文件。
+
+**并发决策（不复用 §1 决策 4/切片 10 决策 7 的全局锁 `Service.mu`）：** `ZoneUsage` 是一次
+纯只读快照，不获取 `s.mu`。理由：这把锁存在的目的是防止两次真实字节级变更（写入或
+Reset）互相踩踏；只读 `os.Stat` 不写任何字节，即便和一次正在进行的写入并发发生，最坏
+结果是读到某个 zone 写到一半的中间大小，下一次刷新（用户随时可以点"刷新"）就会自然
+纠正，不是数据损坏或误判可回收，不值得让这张展示卡片的加载去排队等一次可能耗时较长的
+真实写入完成。
+
+**第一步·设备解析**：复用 `findSingleActiveDevice`；给 `zonewrite.activeDevice`
+（[zonewrite.go](../../internal/zonewrite/zonewrite.go)）加一个 `DevicePath string`
+字段，`findSingleActiveDevice` 内部已经在调用
+`cfg.storage.CheckDeviceStatus(r.deviceID, r.devicePath)`（第 279 行），现在把它的
+`.DevicePath` 一并存进 `chosen`，不新增查询。
+
+**第二步·写入进度扫描**（对应 §3.2）：
+
+```go
+entries, _ := os.ReadDir(filepath.Join(mountPoint, "seq"))
+for _, e := range entries {
+    if _, err := strconv.ParseUint(e.Name(), 10, 64); err != nil {
+        continue // 非数字文件名不是 zone 文件，和 alloc.go numericZoneName 同一个过滤
+    }
+    info, _ := e.Info()
+    switch size := uint64(info.Size()); {
+    case size == 0:
+        idleZones++
+    case size < zoneSizeBytes:
+        partialZones++
+    default:
+        fullZones++
+    }
+}
+```
+
+**第三步·可回收计算**（对应 §3.2 的 SQL，按 `device_id` 限定、只统计 `status='committed'`
+的内容账本）：
+
+```sql
+SELECT s.zone
+FROM zone_content_segments s
+JOIN zone_contents c ON c.id = s.content_id
+WHERE c.device_id = ? AND c.status = 'committed'
+GROUP BY s.zone
+HAVING SUM(
+  CASE WHEN EXISTS (
+    SELECT 1 FROM files f WHERE f.content_id = c.id AND f.status = 'committed'
+  ) THEN 1 ELSE 0 END
+) = 0
+```
+
+`reclaimableZones` 取返回行数，`reclaimableBytes = reclaimableZones × device.ZoneSizeBytes`。
+
+**代码落点：**
+
+- `internal/zonewrite/zonewrite.go`：`activeDevice` 加 `DevicePath` 字段（如上）。
+- 新增 `internal/zonewrite/usage.go`：`type ZoneUsageResult struct { DevicePath string;
+  TotalZones, IdleZones, PartialZones, FullZones, ReclaimableZones int; ReclaimableBytes
+  uint64 }`；`func (s *Service) ZoneUsage(ctx context.Context) (result ZoneUsageResult,
+  available bool, err error)`，内部依次调用第一/二/三步，`available=false` 对应
+  `findSingleActiveDevice` 返回 `ok=false`（这种情况不是 error，err 为 nil）。
+- 新增 `internal/zonewrite/usage_test.go`：直接构造合成 `zone_contents`/
+  `zone_content_segments` 行（和 `gc_test.go` 同一个思路），覆盖三类写入进度分类边界
+  （0 字节/未写满/写满）和可回收判定（含"内容跨多个 zone、部分 zone 已死部分未死"这个
+  和浅 GC 共享的边界场景）。
+- `internal/httpapi/admin_handlers.go`：新增 `handleZoneUsage`，调用
+  `s.ZoneWrite.ZoneUsage(ctx)`；`available=false` 时只编码 `{"available":false}`
+  （单独一个匿名 struct，不是把 `zoneUsageResponse` 其它字段留空——对应 §4 决策 2
+  "不是全零"），`available=true` 时编码完整 `zoneUsageResponse`。
+- `internal/httpapi/server.go`：路由表新增 `GET /api/v1/admin/zones/usage`。
+- 前端 `web-ui/src/api.ts`：新增判别联合类型 `ZoneUsage = { available: false } | {
+  available: true; devicePath: string; totalZones: number; idleZones: number;
+  partialZones: number; fullZones: number; reclaimableZones: number; reclaimableBytes:
+  number }` 和 `getZoneUsage(): Promise<ZoneUsage>`。
+- `web-ui/src/AdminDashboardPage.tsx`：按 §2/§3.1 已确认的原型接入真实数据——挂载和
+  点击顶栏"刷新"时都并发触发 `loadZoneUsage()`（和 `load()` 互不等待，对应 §4 决策 1
+  "不阻塞其它 KPI 卡片"）；`gcState` 变成 `success` 后再触发一次 `loadZoneUsage()`
+  （对应 §2"回收后的联动"）。
