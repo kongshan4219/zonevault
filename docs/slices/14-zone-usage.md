@@ -1,6 +1,6 @@
 # 切片 14：Zone 用量卡片
 
-状态：字段与状态已确认，进入接口
+状态：接口已确认，进入数据
 分支：`feature/slice-14-zone-usage`
 
 ## 1. 可行性
@@ -167,3 +167,52 @@ zoneSizeBytes`，和浅 GC `bytesReclaimed` 的口径（[13-shallow-gc.md
 `DevicePath string` 字段，取自 `findSingleActiveDevice` 内部已经在调用的
 `storage.CheckDeviceStatus(...).DevicePath`（这行代码已经跑了，之前只是把返回值丢掉，
 现在存下来）——不新增查询、不新增设备 I/O。
+
+## 4. 接口
+
+### `GET /api/v1/admin/zones/usage`
+
+鉴权：`requireAdmin`（普通管理员即可）——比浅 GC 的 `POST /api/v1/admin/gc/run`
+风险更低（纯只读，不产生任何真实设备变更），没有理由要求比它更高的权限级别。请求：
+无请求体，无查询参数（对应 §1 决策 5，本节给出最终结论：不塞进
+`GET /api/v1/admin/overview`，见下方决策表）。
+
+成功响应 `200`，两种形状：
+
+**存在唯一可写设备：**
+
+```json
+{
+  "available": true,
+  "devicePath": "/dev/sda",
+  "totalZones": 52156,
+  "idleZones": 12000,
+  "partialZones": 1,
+  "fullZones": 40155,
+  "reclaimableZones": 128,
+  "reclaimableBytes": 34359738368
+}
+```
+
+**零个或多个 `status=ok` 设备（§3.1 `empty` 态，不是错误）：**
+
+```json
+{ "available": false }
+```
+
+`available=false` 时其余字段不下发（不是"全零"，零个 zone 和"没有设备可统计"是两件
+不该混淆的事）。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 401 | `NOT_AUTHENTICATED` | 未登录/会话失效（通用） |
+| 403 | `FORBIDDEN` | 已登录但不是管理员（通用） |
+| 500 | `INTERNAL_ERROR` | `<mountPoint>/seq/` 扫描失败（设备在两次检查之间被拔出/卸载等竞态）、数据库查询失败等服务端内部错误 |
+
+**方案对比与决策：**
+
+| # | 决策点 | 选定方案 | 被否方案与理由 |
+| :-- | :--- | :--- | :--- |
+| 1 | 独立端点还是塞进 `/overview` | **独立端点**：`GET /api/v1/admin/zones/usage`，前端单独发起、单独管理 `zoneUsageState`（§3.1），不阻塞看板其它四张 KPI 卡片的加载 | 塞进 `GET /api/v1/admin/overview`：52156 次 `os.Stat` 的耗时明显长于 `/overview` 现有的纯 DB 聚合查询（§1 决策 5 已经预告的顾虑），合并后每次看板加载/刷新都会被这一步拖慢，且 `/overview` 目前是"失败了保留旧数据"的语义（[11-admin-dashboard.md §3.1](11-admin-dashboard.md)"刷新中"一行），和这里"零个可写设备是正常空态、不是错误"的语义不一致，混在一个响应里要引入额外的字段来区分这两种"没数据" |
+| 2 | "没有可写设备"算不算错误 | **200 OK + `available:false`**，不是 HTTP 错误码 | 复用浅 GC 的 `409 NO_WRITABLE_DEVICE`：浅 GC 是一次"动作"，没有可写设备确实是它没法执行的原因，属于错误；这里是一次"查看"，没有可写设备是系统当前可能出现的正常配置状态（比如设备还没登记），用错误码表达会让前端要在"业务错误"和"正常空态"之间做一次没有必要的翻译 |
+| 3 | 鉴权级别 | `requireAdmin`，和浅 GC 同一档 | 要求 `requireSuperAdmin`：这是纯展示接口，风险层级低于浅 GC 本身，没有理由更严格 |
