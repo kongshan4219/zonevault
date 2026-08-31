@@ -165,3 +165,52 @@ devices.zone_size_bytes`，§3.3），格式化交给前端，和看板其它字
 编号升序扫描）；Reset 失败的 zone 文件大小未变，照常被跳过。这意味着"部分失败、下次
 继续"这个语义不需要写入路径为兼容 GC 做任何改动，是分配算法现有行为的自然结果，不是
 本切片需要新增的逻辑。
+
+## 5. 数据
+
+**零 schema 改动**，复用 [SCHEMA.md §3.4/3.6/3.7/3.8](../SCHEMA.md) 已确认的
+`devices`/`files`/`zone_contents`/`zone_content_segments` 四张表现有列，不新增列、不
+新增表、不写 migration 文件。
+
+**第一步·账本清理**（一个 DB 事务内完成，只扫当前活跃设备的行——`device_id` 指向已经
+不是活跃设备的历史行本轮不碰，见 §3.4）：
+
+```sql
+SELECT id FROM zone_contents
+WHERE status = 'committed' AND device_id = ?
+  AND NOT EXISTS (
+    SELECT 1 FROM files WHERE files.content_id = zone_contents.id AND files.status = 'committed'
+  )
+```
+
+对查到的每个死内容 `id`：先 `SELECT zone FROM zone_content_segments WHERE content_id = ?`
+记下它touch过的 zone 编号（累加进一个 Go `map[uint64]struct{}` 集合），再
+`DELETE FROM zone_content_segments WHERE content_id = ?` 和
+`DELETE FROM zone_contents WHERE id = ?`。
+
+**第二步·物理回收**（事务外，逐 zone 顺序执行；失败即停止，见 §4 决策 2）：对第一步
+集合里的每个 zone 编号 `Z`：
+
+```sql
+SELECT COUNT(*) FROM zone_content_segments WHERE zone = ?
+```
+
+计数为 0 才对 `<mountPoint>/seq/<Z>` 执行 `os.Truncate(path, 0)`（§1 决策 5），成功则
+`zonesReclaimed++`；计数不为 0，这个 zone 本轮跳过。全部处理完后
+`bytesReclaimed = zonesReclaimed × device.ZoneSizeBytes`。
+
+**代码落点**：新增 `internal/zonewrite/gc.go`，给已有的 `zonewrite.Service`
+（`internal/zonewrite/zonewrite.go`）加一个方法 `RunShallowGC(ctx context.Context)
+(zonesReclaimed int, bytesReclaimed uint64, err error)`，内部复用现有的 `s.mu`
+全局锁（决策 4）、`cfg.findSingleActiveDevice`（§3.4）和已有的 `ZoneContentsTable`/
+`ZoneContentSegmentsTable`/`FilesTable` 字段，找不到挂载点时返回代表
+`NO_WRITABLE_DEVICE` 的哨兵错误。零个新的依赖注入——`internal/httpapi.Server` 已经持有
+`ZoneWrite *zonewrite.Service`（`cmd/zonevaultd/main.go` 现有装配），`main.go`/
+`NewMux` 签名都不用改。
+
+`internal/httpapi/admin_handlers.go` 新增 `handleRunGC`，调用
+`s.ZoneWrite.RunShallowGC(ctx)` 并按 §4 的错误表映射状态码；`internal/httpapi/server.go`
+的路由表新增 `POST /api/v1/admin/gc/run`。
+
+前端 `web-ui/src/api.ts` 新增 `runShallowGC()`，返回 `{ zonesReclaimed, bytesReclaimed
+}`；`web-ui/src/AdminDashboardPage.tsx` 按 §2/§3.1 已确认的原型加卡片和五态状态机。
