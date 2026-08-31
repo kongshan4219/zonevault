@@ -139,6 +139,26 @@ func createFilesTable(t *testing.T, db *sql.DB, prefix string) {
 	if _, err := db.ExecContext(ctx, ddl); err != nil {
 		t.Fatalf("apply files migration against %sfiles: %v", prefix, err)
 	}
+
+	// docs/slices/16-defer-file-commit.md §5.2:0011 是紧接着的一条独立
+	// ALTER 迁移(删 status 列),同样按前缀改写表名/约束名后原样重放一遍,
+	// 保证这个包的 fixture 表形状和正式表完全一致。
+	var drop migrate.Migration
+	var dropFound bool
+	for _, cand := range source {
+		if cand.Name == "files_drop_status" {
+			drop, dropFound = cand, true
+			break
+		}
+	}
+	if !dropFound {
+		t.Fatalf("embedded migration %q not found", "files_drop_status")
+	}
+	dropDDL := strings.ReplaceAll(drop.SQL, "`files`", "`"+prefix+"files`")
+	dropDDL = strings.ReplaceAll(dropDDL, "`chk_files_status`", "`"+prefix+"chk_files_status`")
+	if _, err := db.ExecContext(ctx, dropDDL); err != nil {
+		t.Fatalf("apply files_drop_status migration against %sfiles: %v", prefix, err)
+	}
 }
 
 // newTestService 建好一张专属的 files 表,返回一个可直接使用的 Service。
@@ -168,9 +188,12 @@ func mustFolder(t *testing.T, s *Service, ownerID uint64, parentID *uint64, name
 	return n
 }
 
+// mustFile 用一个固定的占位 contentID(1)创建文件节点——大多数测试只关心
+// "这个文件存在",不关心具体的内容账本 id,需要特定 contentID 的测试直接调用
+// s.CreateFile。
 func mustFile(t *testing.T, s *Service, ownerID uint64, parentID *uint64, name string, size int64) Node {
 	t.Helper()
-	n, err := s.CreateFile(context.Background(), ownerID, parentID, name, size)
+	n, err := s.CreateFile(context.Background(), ownerID, parentID, name, size, 1)
 	if err != nil {
 		t.Fatalf("CreateFile(%q): %v", name, err)
 	}
@@ -262,17 +285,17 @@ func TestCreateFolderRejectsFileAsParent(t *testing.T) {
 	}
 }
 
-func TestCreateFileRecordsSizeStatusAndModifiedAt(t *testing.T) {
+func TestCreateFileRecordsSizeContentIDAndModifiedAt(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	n := mustFile(t, s, 1, nil, "部署手册.pdf", 2048)
+	n, err := s.CreateFile(context.Background(), 1, nil, "部署手册.pdf", 2048, 99)
+	if err != nil {
+		t.Fatalf("CreateFile: %v", err)
+	}
 	if n.SizeBytes != 2048 || n.Type != TypeFile || !n.ModifiedAt.Equal(testEpoch) {
 		t.Fatalf("node = %+v, want size=2048 type=file modifiedAt=%v", n, testEpoch)
 	}
-	if n.Status != StatusPending {
-		t.Errorf("status = %q, want pending at creation", n.Status)
-	}
-	if n.ContentID != nil {
-		t.Errorf("contentID = %v, want nil at creation", n.ContentID)
+	if n.ContentID == nil || *n.ContentID != 99 {
+		t.Errorf("contentID = %v, want 99 at creation", n.ContentID)
 	}
 }
 
@@ -442,55 +465,15 @@ func TestDeleteRejectsMissingOrOtherOwnerNode(t *testing.T) {
 	}
 }
 
-func TestMarkCommittedUpdatesStatusAndContentID(t *testing.T) {
-	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "合同.pdf", 100)
-	if err := s.MarkCommitted(context.Background(), f.ID, 42); err != nil {
-		t.Fatalf("MarkCommitted: %v", err)
-	}
-	got, err := s.Get(context.Background(), 1, f.ID)
-	if err != nil {
-		t.Fatalf("Get after MarkCommitted: %v", err)
-	}
-	if got.Status != StatusCommitted || got.ContentID == nil || *got.ContentID != 42 {
-		t.Fatalf("node = %+v, want status=committed contentID=42", got)
-	}
-}
-
-func TestMarkCommittedRejectsMissingNode(t *testing.T) {
-	s := newTestService(t, testEpoch)
-	if err := s.MarkCommitted(context.Background(), 999, 1); err == nil || err.Code != CodeNotFound {
-		t.Fatalf("err = %v, want CodeNotFound", err)
-	}
-}
-
-func TestDiscardRemovesPendingNode(t *testing.T) {
-	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "失败文件.zip", 10)
-	if err := s.Discard(context.Background(), f.ID); err != nil {
-		t.Fatalf("Discard: %v", err)
-	}
-	if _, err := s.Get(context.Background(), 1, f.ID); err == nil {
-		t.Fatalf("node still gettable after Discard")
-	}
-}
-
-func TestDiscardIsSilentOnMissingNode(t *testing.T) {
-	s := newTestService(t, testEpoch)
-	if err := s.Discard(context.Background(), 999); err != nil {
-		t.Fatalf("Discard on missing node = %v, want nil (silent)", err)
-	}
-}
-
 // TestLoadAllRebuildsTreeAcrossServiceInstances 验证节点表的核心承诺:
 // 一个全新的 Service(模拟重启后的新进程)对同一张 files 表跑 LoadAll,能
 // 拿回完全一致的树,包括文件夹(docs/slices/10-zone-write.md §3.1)。
 func TestLoadAllRebuildsTreeAcrossServiceInstances(t *testing.T) {
 	s1 := newTestService(t, testEpoch)
 	folder := mustFolder(t, s1, 1, nil, "项目文档")
-	leaf := mustFile(t, s1, 1, &folder.ID, "会议纪要.docx", 88)
-	if err := s1.MarkCommitted(context.Background(), leaf.ID, 7); err != nil {
-		t.Fatalf("MarkCommitted: %v", err)
+	leaf, cerr := s1.CreateFile(context.Background(), 1, &folder.ID, "会议纪要.docx", 88, 7)
+	if cerr != nil {
+		t.Fatalf("CreateFile: %v", cerr)
 	}
 	emptyFolder := mustFolder(t, s1, 1, nil, "空文件夹")
 
@@ -507,8 +490,8 @@ func TestLoadAllRebuildsTreeAcrossServiceInstances(t *testing.T) {
 	if ferr != nil {
 		t.Fatalf("ListChildren after LoadAll: %v", ferr)
 	}
-	if len(items) != 1 || items[0].ID != leaf.ID || items[0].Status != StatusCommitted || items[0].ContentID == nil || *items[0].ContentID != 7 {
-		t.Fatalf("items = %+v, want the committed leaf with contentID=7", items)
+	if len(items) != 1 || items[0].ID != leaf.ID || items[0].ContentID == nil || *items[0].ContentID != 7 {
+		t.Fatalf("items = %+v, want the leaf with contentID=7", items)
 	}
 	_, rootItems, ferr := s2.ListChildren(context.Background(), 1, nil)
 	if ferr != nil {
@@ -530,23 +513,23 @@ func TestVirtualPathBuildsFromRootToLeaf(t *testing.T) {
 	docs := mustFolder(t, s, 1, nil, "文档")
 	receipts := mustFolder(t, s, 1, &docs.ID, "收据")
 
-	got, ferr := s.VirtualPath(context.Background(), 1, &receipts.ID, "9月.pdf")
+	got, ferr := s.TargetAvailable(context.Background(), 1, &receipts.ID, "9月.pdf")
 	if ferr != nil {
-		t.Fatalf("VirtualPath: %v", ferr)
+		t.Fatalf("TargetAvailable: %v", ferr)
 	}
 	if want := "/文档/收据/9月.pdf"; got != want {
-		t.Errorf("VirtualPath = %q, want %q", got, want)
+		t.Errorf("TargetAvailable = %q, want %q", got, want)
 	}
 }
 
 func TestVirtualPathAtRoot(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	got, ferr := s.VirtualPath(context.Background(), 1, nil, "笔记.txt")
+	got, ferr := s.TargetAvailable(context.Background(), 1, nil, "笔记.txt")
 	if ferr != nil {
-		t.Fatalf("VirtualPath: %v", ferr)
+		t.Fatalf("TargetAvailable: %v", ferr)
 	}
 	if want := "/笔记.txt"; got != want {
-		t.Errorf("VirtualPath = %q, want %q", got, want)
+		t.Errorf("TargetAvailable = %q, want %q", got, want)
 	}
 }
 
@@ -554,39 +537,83 @@ func TestVirtualPathRejectsMissingOrOtherOwnerParent(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	other := mustFolder(t, s, 2, nil, "别人的文件夹")
 
-	if _, ferr := s.VirtualPath(context.Background(), 1, &other.ID, "x.txt"); ferr == nil || ferr.Code != CodeParentNotFound {
-		t.Errorf("VirtualPath(other owner's folder) = %v, want CodeParentNotFound", ferr)
+	if _, ferr := s.TargetAvailable(context.Background(), 1, &other.ID, "x.txt"); ferr == nil || ferr.Code != CodeParentNotFound {
+		t.Errorf("TargetAvailable(other owner's folder) = %v, want CodeParentNotFound", ferr)
 	}
 	missing := other.ID + 999
-	if _, ferr := s.VirtualPath(context.Background(), 1, &missing, "x.txt"); ferr == nil || ferr.Code != CodeParentNotFound {
-		t.Errorf("VirtualPath(missing folder) = %v, want CodeParentNotFound", ferr)
+	if _, ferr := s.TargetAvailable(context.Background(), 1, &missing, "x.txt"); ferr == nil || ferr.Code != CodeParentNotFound {
+		t.Errorf("TargetAvailable(missing folder) = %v, want CodeParentNotFound", ferr)
 	}
 }
 
-func TestStatsCountsFilesByStatusIgnoringFolders(t *testing.T) {
+// TestTargetAvailableRejectsExistingName 覆盖 docs/slices/
+// 16-defer-file-commit.md §3.2 新增的行为:TargetAvailable 现在自己做同名
+// 校验(切片 10 的 VirtualPath 从不做这件事,靠上传时同步的 CreateFile 兜底;
+// 现在 CreateFile 挪到了 worker 阶段,前置校验必须自己补上)。
+func TestTargetAvailableRejectsExistingName(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFile(t, s, 1, nil, "笔记.txt", 10)
+	if _, ferr := s.TargetAvailable(context.Background(), 1, nil, "笔记.txt"); ferr == nil || ferr.Code != CodeDuplicateName {
+		t.Fatalf("err = %v, want CodeDuplicateName", ferr)
+	}
+}
+
+func TestResolvePathFindsParentAndName(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	docs := mustFolder(t, s, 1, nil, "文档")
+	receipts := mustFolder(t, s, 1, &docs.ID, "收据")
+
+	parentID, name, ferr := s.ResolvePath(context.Background(), 1, "/文档/收据/9月.pdf")
+	if ferr != nil {
+		t.Fatalf("ResolvePath: %v", ferr)
+	}
+	if parentID == nil || *parentID != receipts.ID || name != "9月.pdf" {
+		t.Fatalf("ResolvePath = (%v, %q), want (%d, \"9月.pdf\")", parentID, name, receipts.ID)
+	}
+}
+
+func TestResolvePathAtRoot(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	parentID, name, ferr := s.ResolvePath(context.Background(), 1, "/笔记.txt")
+	if ferr != nil {
+		t.Fatalf("ResolvePath: %v", ferr)
+	}
+	if parentID != nil || name != "笔记.txt" {
+		t.Fatalf("ResolvePath = (%v, %q), want (nil, \"笔记.txt\")", parentID, name)
+	}
+}
+
+// TestResolvePathRejectsMissingFolder 覆盖 worker 落地时的真实竞态:用户在
+// worker 处理这一行任务之前删除了目标文件夹(docs/slices/
+// 16-defer-file-commit.md §3.3)。
+func TestResolvePathRejectsMissingFolder(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	if _, _, ferr := s.ResolvePath(context.Background(), 1, "/已删除的文件夹/x.txt"); ferr == nil || ferr.Code != CodeParentNotFound {
+		t.Fatalf("err = %v, want CodeParentNotFound", ferr)
+	}
+}
+
+func TestStatsCountsFilesIgnoringFolders(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	mustFolder(t, s, 1, nil, "文件夹") // 文件夹不计入 Stats
 
-	committed := mustFile(t, s, 1, nil, "已写入.pdf", 100)
-	if err := s.MarkCommitted(context.Background(), committed.ID, 1); err != nil {
-		t.Fatalf("MarkCommitted: %v", err)
-	}
-	mustFile(t, s, 1, nil, "待写入.pdf", 40)       // 保持 pending
-	mustFile(t, s, 2, nil, "另一个用户的待写入.pdf", 10) // 跨用户也要计入,Stats 是全局聚合
+	mustFile(t, s, 1, nil, "文件一.pdf", 100)
+	mustFile(t, s, 1, nil, "文件二.pdf", 40)
+	mustFile(t, s, 2, nil, "另一个用户的文件.pdf", 10) // 跨用户也要计入,Stats 是全局聚合
 
 	st := s.Stats(context.Background())
-	if st.Total != 3 || st.Committed != 1 || st.Pending != 2 {
-		t.Fatalf("Stats = %+v, want Total=3 Committed=1 Pending=2", st)
+	if st.Total != 3 {
+		t.Fatalf("Stats = %+v, want Total=3", st)
 	}
-	if st.LogicalBytes != 100 {
-		t.Fatalf("LogicalBytes = %d, want 100 (only the committed file counts)", st.LogicalBytes)
+	if st.LogicalBytes != 150 {
+		t.Fatalf("LogicalBytes = %d, want 150 (100+40+10)", st.LogicalBytes)
 	}
 }
 
 func TestStatsOnEmptyService(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	st := s.Stats(context.Background())
-	if st.Total != 0 || st.Committed != 0 || st.Pending != 0 || st.LogicalBytes != 0 {
+	if st.Total != 0 || st.LogicalBytes != 0 {
 		t.Fatalf("Stats on empty service = %+v, want all zero", st)
 	}
 }

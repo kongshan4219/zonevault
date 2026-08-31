@@ -108,53 +108,43 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
 	}
 }
 
-func createUploadTasksTable(t *testing.T, db *sql.DB, prefix string) {
+// applyNamedMigration 按迁移的 Name(不含数字前缀)找到嵌入的 .sql、按前缀
+// 改写表名后原样执行——供 createUploadTasksTable 依次重放 upload_tasks 真实
+// 经历过的每一次迁移,保证这个包的 fixture 表形状和正式表完全一致。
+func applyNamedMigration(t *testing.T, db *sql.DB, prefix, migrationName, tableName string) {
 	t.Helper()
 	source, err := migrate.EmbeddedSource()
 	if err != nil {
 		t.Fatalf("load embedded migrations: %v", err)
 	}
-	ctx := testCtx(t)
 	var m migrate.Migration
 	var found bool
 	for _, cand := range source {
-		if cand.Name == "upload_tasks" {
+		if cand.Name == migrationName {
 			m, found = cand, true
 			break
 		}
 	}
 	if !found {
-		t.Fatalf("embedded migration %q not found", "upload_tasks")
+		t.Fatalf("embedded migration %q not found", migrationName)
 	}
-	ddl := strings.ReplaceAll(m.SQL, "`upload_tasks`", "`"+prefix+"upload_tasks`")
-	if !strings.Contains(ddl, "`"+prefix+"upload_tasks`") {
-		t.Fatalf("could not point the upload_tasks migration at %supload_tasks", prefix)
+	ddl := strings.ReplaceAll(m.SQL, "`"+tableName+"`", "`"+prefix+tableName+"`")
+	if !strings.Contains(ddl, "`"+prefix+tableName+"`") {
+		t.Fatalf("could not point the %s migration at %s%s", migrationName, prefix, tableName)
 	}
-	if _, err := db.ExecContext(ctx, ddl); err != nil {
-		t.Fatalf("apply upload_tasks migration against %supload_tasks: %v", prefix, err)
+	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
+		t.Fatalf("apply %s migration against %s%s: %v", migrationName, prefix, tableName, err)
 	}
+}
 
-	// docs/slices/10-zone-write.md §3.4:target_file_id 是紧接着的一条独立
-	// ALTER 迁移,同样按前缀改写表名后原样跑一遍,这样这个包的 fixture 表
-	// 形状和真实 upload_tasks 表(0006 + 0010)完全一致。
-	var alter migrate.Migration
-	var alterFound bool
-	for _, cand := range source {
-		if cand.Name == "upload_tasks_add_target_file_id" {
-			alter, alterFound = cand, true
-			break
-		}
-	}
-	if !alterFound {
-		t.Fatalf("embedded migration %q not found", "upload_tasks_add_target_file_id")
-	}
-	alterDDL := strings.ReplaceAll(alter.SQL, "`upload_tasks`", "`"+prefix+"upload_tasks`")
-	if !strings.Contains(alterDDL, "`"+prefix+"upload_tasks`") {
-		t.Fatalf("could not point the target_file_id migration at %supload_tasks", prefix)
-	}
-	if _, err := db.ExecContext(ctx, alterDDL); err != nil {
-		t.Fatalf("apply target_file_id migration against %supload_tasks: %v", prefix, err)
-	}
+// createUploadTasksTable 依次重放 upload_tasks 真实经历过的三次迁移
+// (0006 建表 → 0010 加 target_file_id → 0012 删 target_file_id,docs/slices/
+// 16-defer-file-commit.md §5.2),保证这个包的 fixture 表形状和正式表一致。
+func createUploadTasksTable(t *testing.T, db *sql.DB, prefix string) {
+	t.Helper()
+	applyNamedMigration(t, db, prefix, "upload_tasks", "upload_tasks")
+	applyNamedMigration(t, db, prefix, "upload_tasks_add_target_file_id", "upload_tasks")
+	applyNamedMigration(t, db, prefix, "upload_tasks_drop_target_file_id", "upload_tasks")
 }
 
 // newFixture 建好一张专属的 upload_tasks 表和一个专属的临时缓存目录,返回
@@ -401,10 +391,10 @@ func TestQueueStatsOnEmptyQueue(t *testing.T) {
 func TestQueueStatsSumsPendingTasks(t *testing.T) {
 	s := newFixture(t, 1<<20)
 	ctx := testCtx(t)
-	if err := s.InsertTask(ctx, Task{UserID: 1, SHA256: strings.Repeat("a", 64), Path: "/a.txt", SizeBytes: 100, TargetFileID: 1}); err != nil {
+	if err := s.InsertTask(ctx, Task{UserID: 1, SHA256: strings.Repeat("a", 64), Path: "/a.txt", SizeBytes: 100}); err != nil {
 		t.Fatalf("InsertTask a: %v", err)
 	}
-	if err := s.InsertTask(ctx, Task{UserID: 1, SHA256: strings.Repeat("b", 64), Path: "/b.txt", SizeBytes: 250, TargetFileID: 2}); err != nil {
+	if err := s.InsertTask(ctx, Task{UserID: 1, SHA256: strings.Repeat("b", 64), Path: "/b.txt", SizeBytes: 250}); err != nil {
 		t.Fatalf("InsertTask b: %v", err)
 	}
 
@@ -414,6 +404,33 @@ func TestQueueStatsSumsPendingTasks(t *testing.T) {
 	}
 	if count != 2 || bytes != 350 {
 		t.Fatalf("QueueStats = (%d, %d), want (2, 350)", count, bytes)
+	}
+}
+
+// TestPathQueuedDetectsInFlightDuplicate 覆盖 docs/slices/
+// 16-defer-file-commit.md §3.2 新增的前置查重:同一个用户已经有一行
+// upload_tasks 排队指向某个虚拟路径时,PathQueued 应该报告命中,按用户隔离
+// (不同用户的相同路径互不影响)。
+func TestPathQueuedDetectsInFlightDuplicate(t *testing.T) {
+	s := newFixture(t, 1<<20)
+	ctx := testCtx(t)
+	if err := s.InsertTask(ctx, Task{UserID: 1, SHA256: strings.Repeat("a", 64), Path: "/文档/9月.pdf", SizeBytes: 100}); err != nil {
+		t.Fatalf("InsertTask: %v", err)
+	}
+
+	queued, err := s.PathQueued(ctx, 1, "/文档/9月.pdf")
+	if err != nil {
+		t.Fatalf("PathQueued: %v", err)
+	}
+	if !queued {
+		t.Errorf("queued = false, want true (a task already targets this path)")
+	}
+
+	if queued, err := s.PathQueued(ctx, 1, "/文档/其它文件.pdf"); err != nil || queued {
+		t.Errorf("PathQueued(different path) = (%v, %v), want (false, nil)", queued, err)
+	}
+	if queued, err := s.PathQueued(ctx, 2, "/文档/9月.pdf"); err != nil || queued {
+		t.Errorf("PathQueued(different user, same path) = (%v, %v), want (false, nil)", queued, err)
 	}
 }
 

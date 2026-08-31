@@ -9,6 +9,7 @@ import {
   logout,
   moveFile,
   uploadFile,
+  uploadLanded,
   type FileNode,
   type FolderRef,
 } from "./api";
@@ -23,18 +24,29 @@ import type { AuthOutletContext } from "./App";
 type LoadState = "loading" | "loaded" | "error";
 type ViewMode = "list" | "grid";
 
-// 状态多了 "hashing"(前端算 sha256,尚未传字节)和 "instant"(命中免传快速
-// 路径,秒传完成)两种,对应 docs/slices/09-upload-cache.md §3.6 的状态机。
+// 状态里 "hashing"(前端算 sha256,尚未传字节)和 "instant"(命中免传快速
+// 路径,秒传完成)对应 docs/slices/09-upload-cache.md §3.6 的状态机;"writing"
+// (缓存已收到,worker 正在写 zone)和 "unknown"(写入耗时过长,轮询放弃但不当
+// 作失败)是 docs/slices/16-defer-file-commit.md 新增的——上传接口只回显参数,
+// 文件行要等 worker 异步写完 zone 才出现,前端不能再在拿到响应的那一刻就报
+// "已完成"。
 interface UploadItem {
   key: string;
   name: string;
   loaded: number;
   total: number;
-  status: "hashing" | "uploading" | "instant" | "done" | "error";
+  status: "hashing" | "uploading" | "instant" | "writing" | "done" | "error" | "unknown";
   errorMessage?: string;
   file: File;
   targetFolderId: number | null;
 }
+
+// 上传成功进入 "writing" 后没有任务状态接口可查,只能轮询目标目录的列表看
+// 文件名是否出现;单次轮询间隔 1.2s、最多 150 次(约 3 分钟)——超过这个时长
+// 大概率是写入本身很慢或任务被静默丢弃(docs/DEPLOYMENT.md §2),不再当作
+// 前端能处理的错误,只是提示用户自行刷新确认。
+const UPLOAD_POLL_INTERVAL_MS = 1200;
+const UPLOAD_POLL_MAX_ATTEMPTS = 150;
 
 function avatarInitial(username: string): string {
   const first = Array.from(username.trim())[0] ?? "?";
@@ -202,6 +214,15 @@ export default function HomeShell() {
   const dragCounter = useRef(0);
 
   const [uploads, setUploads] = useState<UploadItem[]>([]);
+  const pollTimers = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    const timers = pollTimers.current;
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
 
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
@@ -334,16 +355,10 @@ export default function HomeShell() {
   }
 
   // ---- 下载 ----
-  // docs/slices/10-zone-write.md §2:pending 文件的下载按钮仍然可点,点击后
-  // 走已有的 alert 提示条(warning 语义),不发明新提示样式;这里直接按已经
-  // 拿到的 status 字段本地判断,不用发一次请求再解析 409 CONTENT_NOT_READY——
-  // downloadFile 是 <a> 标签导航触发浏览器保存对话框,没有机会读响应体。
+  // docs/slices/16-defer-file-commit.md:文件节点只有在真正写完 zone 之后才
+  // 会出现在列表里,不再有"内容还在写入存储中"的中间态需要本地拦截。
 
   function handleDownload(node: FileNode) {
-    if (node.status === "pending") {
-      setPageAlert({ kind: "warning", text: `“${node.name}” 的内容还在写入存储中，请稍后重试。` });
-      return;
-    }
     downloadFile(node.id);
   }
 
@@ -390,18 +405,52 @@ export default function HomeShell() {
         setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "uploading", loaded, total } : it)));
       },
     })
-      .then(() => {
-        setUploads((u) =>
-          u.map((it) => (it.key === key && it.status !== "instant" ? { ...it, status: "done", loaded: it.total } : it)),
-        );
-        if (currentFolderIdRef.current === targetFolderId) load(targetFolderId);
-        window.setTimeout(() => {
-          setUploads((u) => u.filter((it) => it.key !== key));
-        }, 1800);
+      .then((accepted) => {
+        setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "writing", loaded: it.total } : it)));
+        pollUploadLanding(key, targetFolderId, accepted.name, 0);
       })
       .catch((err) => {
         setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "error", errorMessage: errorMessage(err) } : it)));
       });
+  }
+
+  // ---- 上传第二阶段:等 worker 把内容真正写进 zone ----
+  // 缓存收到字节只是排上了队(docs/slices/16-defer-file-commit.md);这里轮询
+  // 目标目录直到文件名出现,再刷新文件树并把这一项标记为完成。
+
+  function finishUploadPoll(key: string, targetFolderId: number | null) {
+    pollTimers.current.delete(key);
+    setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "done", loaded: it.total } : it)));
+    if (currentFolderIdRef.current === targetFolderId) load(targetFolderId);
+    window.setTimeout(() => {
+      setUploads((u) => u.filter((it) => it.key !== key));
+    }, 1800);
+  }
+
+  function pollUploadLanding(key: string, targetFolderId: number | null, name: string, attempt: number) {
+    uploadLanded(targetFolderId, name)
+      .then((landed) => {
+        if (landed) {
+          finishUploadPoll(key, targetFolderId);
+          return;
+        }
+        scheduleNextUploadPoll(key, targetFolderId, name, attempt);
+      })
+      .catch(() => {
+        scheduleNextUploadPoll(key, targetFolderId, name, attempt);
+      });
+  }
+
+  function scheduleNextUploadPoll(key: string, targetFolderId: number | null, name: string, attempt: number) {
+    if (attempt + 1 >= UPLOAD_POLL_MAX_ATTEMPTS) {
+      pollTimers.current.delete(key);
+      setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "unknown" } : it)));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      pollUploadLanding(key, targetFolderId, name, attempt + 1);
+    }, UPLOAD_POLL_INTERVAL_MS);
+    pollTimers.current.set(key, timer);
   }
 
   function handleFileInputChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -684,12 +733,6 @@ export default function HomeShell() {
                             <span className="entry-name">
                               <FileIcon />
                               <span>{it.name}</span>
-                              {it.status === "pending" && (
-                                <span className="tag tag-warning pulse-tag">
-                                  <span className="pulse-dot" aria-hidden="true" />
-                                  处理中
-                                </span>
-                              )}
                             </span>
                           )}
                         </td>
@@ -737,14 +780,7 @@ export default function HomeShell() {
                   ) : (
                     <div className="grid-name">{it.name}</div>
                   )}
-                  {it.status === "pending" ? (
-                    <span className="tag tag-warning pulse-tag grid-pending-tag">
-                      <span className="pulse-dot" aria-hidden="true" />
-                      处理中
-                    </span>
-                  ) : (
-                    <div className="grid-meta">{it.type === "folder" ? "文件夹" : formatBytes(it.sizeBytes)}</div>
-                  )}
+                  <div className="grid-meta">{it.type === "folder" ? "文件夹" : formatBytes(it.sizeBytes)}</div>
                   <div className="row-ops">
                     {it.type === "file" && (
                       <button type="button" className="op-btn" onClick={() => handleDownload(it)}>
@@ -771,7 +807,15 @@ export default function HomeShell() {
             <span>上传</span>
             <span className="count">{uploads.length} 项</span>
             <span className="spacer"></span>
-            <button type="button" aria-label="关闭" onClick={() => setUploads([])}>
+            <button
+              type="button"
+              aria-label="关闭"
+              onClick={() => {
+                pollTimers.current.forEach((timer) => window.clearTimeout(timer));
+                pollTimers.current.clear();
+                setUploads([]);
+              }}
+            >
               ×
             </button>
           </div>
@@ -783,11 +827,15 @@ export default function HomeShell() {
                   ? " is-hashing"
                   : u.status === "instant"
                     ? " is-instant"
-                    : u.status === "done"
-                      ? " is-done"
-                      : u.status === "error"
-                        ? " is-error"
-                        : "";
+                    : u.status === "writing"
+                      ? " is-writing"
+                      : u.status === "done"
+                        ? " is-done"
+                        : u.status === "error"
+                          ? " is-error"
+                          : u.status === "unknown"
+                            ? " is-unknown"
+                            : "";
               return (
                 <div key={u.key} className={"upload-row" + statusClass}>
                   <div className="upload-row-top">
@@ -801,8 +849,15 @@ export default function HomeShell() {
                           <span className="hint">内容与你之前传过的一致</span>
                         </>
                       )}
+                      {u.status === "writing" && "写入 zone 中…"}
                       {u.status === "done" && "已完成"}
                       {u.status === "error" && (u.errorMessage || "上传失败")}
+                      {u.status === "unknown" && (
+                        <>
+                          写入耗时较长
+                          <span className="hint">请稍后手动刷新查看是否已完成</span>
+                        </>
+                      )}
                     </span>
                   </div>
                   <div className="upload-progress-track">

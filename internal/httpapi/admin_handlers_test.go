@@ -884,11 +884,11 @@ func TestHandleRunGCReclaimsAfterFileDeleted(t *testing.T) {
 	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
 
 	uploadRec := doMultipartUpload(t, s, cookie, "", "浅gc.txt", "浅 GC 测试内容")
-	if uploadRec.Code != http.StatusCreated {
+	if uploadRec.Code != http.StatusAccepted {
 		t.Fatalf("upload: status = %d, body = %s", uploadRec.Code, uploadRec.Body.String())
 	}
-	created := decodeFileNode(t, uploadRec)
 	drainQueue(t, s)
+	created := mustFindFileByName(t, s, cookie, "浅gc.txt")
 
 	delRec := doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(created.ID, 10))
 	if delRec.Code != http.StatusNoContent {
@@ -965,11 +965,11 @@ func TestHandleZoneUsageReflectsRealZoneState(t *testing.T) {
 	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
 
 	uploadRec := doMultipartUpload(t, s, cookie, "", "zone用量.txt", "zone 用量测试内容")
-	if uploadRec.Code != http.StatusCreated {
+	if uploadRec.Code != http.StatusAccepted {
 		t.Fatalf("upload: status = %d, body = %s", uploadRec.Code, uploadRec.Body.String())
 	}
-	created := decodeFileNode(t, uploadRec)
 	drainQueue(t, s)
+	created := mustFindFileByName(t, s, cookie, "zone用量.txt")
 
 	beforeRec := doAdminRequest(t, s, s.handleZoneUsage, "GET", "/api/v1/admin/zones/usage", cookie, "", "")
 	if beforeRec.Code != http.StatusOK {

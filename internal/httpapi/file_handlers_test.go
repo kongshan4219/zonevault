@@ -56,22 +56,25 @@ func setupUploadTasksTable(t *testing.T, prefix string) {
 		t.Fatalf("apply upload_tasks migration against %supload_tasks: %v", prefix, err)
 	}
 
-	// docs/slices/10-zone-write.md §3.4:target_file_id 是紧接着的一条独立
-	// ALTER 迁移,同样按前缀改写表名后原样跑一遍。
-	var alter migrate.Migration
-	var alterFound bool
-	for _, cand := range source {
-		if cand.Name == "upload_tasks_add_target_file_id" {
-			alter, alterFound = cand, true
-			break
+	// docs/slices/10-zone-write.md §3.4 加了 target_file_id,docs/slices/
+	// 16-defer-file-commit.md §5.2 又把它删掉了——依次重放这两条独立 ALTER
+	// 迁移,保证这个包的 fixture 表形状和正式表(0006→0010→0012)完全一致。
+	for _, migrationName := range []string{"upload_tasks_add_target_file_id", "upload_tasks_drop_target_file_id"} {
+		var alter migrate.Migration
+		var alterFound bool
+		for _, cand := range source {
+			if cand.Name == migrationName {
+				alter, alterFound = cand, true
+				break
+			}
 		}
-	}
-	if !alterFound {
-		t.Fatalf("embedded migration %q not found", "upload_tasks_add_target_file_id")
-	}
-	alterDDL := strings.ReplaceAll(alter.SQL, "`upload_tasks`", "`"+prefix+"upload_tasks`")
-	if _, err := db.ExecContext(testCtx(t), alterDDL); err != nil {
-		t.Fatalf("apply target_file_id migration against %supload_tasks: %v", prefix, err)
+		if !alterFound {
+			t.Fatalf("embedded migration %q not found", migrationName)
+		}
+		alterDDL := strings.ReplaceAll(alter.SQL, "`upload_tasks`", "`"+prefix+"upload_tasks`")
+		if _, err := db.ExecContext(testCtx(t), alterDDL); err != nil {
+			t.Fatalf("apply %s migration against %supload_tasks: %v", migrationName, prefix, err)
+		}
 	}
 }
 
@@ -102,19 +105,26 @@ func applyPrefixedMigration(t *testing.T, db *sql.DB, prefix, migrationName, tab
 	}
 	// CHECK 约束的名字是整个 schema 级别唯一的,不是表级别的(和
 	// auth_handlers_test.go 对 chk_users_state 的处理是同一个原因),这里
-	// 用正则统一处理这个表定义里出现的全部 chk_* 约束名,不用每个调用点各
-	// 列一遍具体名字。
-	ddl = checkConstraintNamePattern.ReplaceAllString(ddl, "CONSTRAINT `"+prefix+"$1`")
+	// 用正则统一处理这个表定义/后续 ALTER 里出现的全部 chk_* 约束名,不用
+	// 每个调用点各列一遍具体名字——不锚定在 "CONSTRAINT " 关键字之后,因为
+	// DROP CHECK 语法(docs/slices/16-defer-file-commit.md 的 0011 迁移)
+	// 引用约束名时不带这个关键字。
+	ddl = checkConstraintNamePattern.ReplaceAllString(ddl, "`"+prefix+"$1`")
 	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
 		t.Fatalf("apply %s migration against %s%s: %v", migrationName, prefix, tableName, err)
 	}
 }
 
-var checkConstraintNamePattern = regexp.MustCompile("CONSTRAINT `(chk_[a-zA-Z0-9_]+)`")
+var checkConstraintNamePattern = regexp.MustCompile("`(chk_[a-zA-Z0-9_]+)`")
 
+// setupFilesTable 依次重放 files 表真实经历过的两次迁移(0009 建表 → 0011
+// 删 status 列,docs/slices/16-defer-file-commit.md §5.2),保证这个包的
+// fixture 表形状和正式表完全一致。
 func setupFilesTable(t *testing.T, prefix string) {
 	t.Helper()
-	applyPrefixedMigration(t, testDB(t), prefix, "files", "files")
+	db := testDB(t)
+	applyPrefixedMigration(t, db, prefix, "files", "files")
+	applyPrefixedMigration(t, db, prefix, "files_drop_status", "files")
 }
 
 func setupZoneContentsTables(t *testing.T, prefix string) {
@@ -316,6 +326,34 @@ func decodeListFiles(t *testing.T, rec *httptest.ResponseRecorder) listFilesResp
 	return l
 }
 
+// decodeUploadAccepted 解析上传接口 202 成功响应(docs/slices/
+// 16-defer-file-commit.md §4):这一刻还没有真正的节点,响应体只是请求参数
+// 的回显。
+func decodeUploadAccepted(t *testing.T, rec *httptest.ResponseRecorder) uploadAcceptedResponse {
+	t.Helper()
+	var a uploadAcceptedResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil {
+		t.Fatalf("decode upload accepted response: %v, body = %s", err, rec.Body.String())
+	}
+	return a
+}
+
+// mustFindFileByName 在当前用户的根目录列表里按名字找一个节点,供
+// drainQueue 之后取回 worker 真正创建出的文件行(上传响应不再带 id,见
+// decodeUploadAccepted)。
+func mustFindFileByName(t *testing.T, s *Server, cookie *http.Cookie, name string) fileNodeResponse {
+	t.Helper()
+	rec := doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", cookie, "", "")
+	list := decodeListFiles(t, rec)
+	for _, it := range list.Items {
+		if it.Name == name {
+			return it
+		}
+	}
+	t.Fatalf("no item named %q found in list: %+v", name, list.Items)
+	return fileNodeResponse{}
+}
+
 func uploadTaskCount(t *testing.T, s *Server, prefix string) int {
 	t.Helper()
 	var n int
@@ -410,6 +448,10 @@ func TestCreateFolderRejectsDuplicateName(t *testing.T) {
 	}
 }
 
+// TestUploadFileRecordsRealByteCount 覆盖 docs/slices/16-defer-file-commit.md
+// §4:上传响应立刻返回(202,只回显请求参数),文件节点在 worker 真正写完
+// zone 之前完全不可见——drainQueue 之前列表是空的,drain 之后才能按名字找到
+// 正确的节点。
 func TestUploadFileRecordsRealByteCount(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
@@ -418,18 +460,26 @@ func TestUploadFileRecordsRealByteCount(t *testing.T) {
 
 	content := strings.Repeat("x", 1234)
 	rec := doMultipartUpload(t, s, cookie, "", "部署手册.pdf", content)
-	if rec.Code != 201 {
+	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	node := decodeFileNode(t, rec)
-	if node.Type != "file" || node.Name != "部署手册.pdf" || node.SizeBytes != int64(len(content)) {
-		t.Fatalf("node = %+v, want sizeBytes = %d", node, len(content))
-	}
-	if node.Status == nil || *node.Status != "pending" {
-		t.Errorf("status = %v, want pending immediately after upload (docs/slices/10-zone-write.md §3.5)", node.Status)
+	accepted := decodeUploadAccepted(t, rec)
+	if accepted.Name != "部署手册.pdf" || accepted.SizeBytes != int64(len(content)) || accepted.ParentID != nil {
+		t.Fatalf("accepted = %+v, want name=部署手册.pdf sizeBytes=%d parentId=nil", accepted, len(content))
 	}
 	if got := uploadTaskCount(t, s, prefix); got != 1 {
 		t.Errorf("upload_tasks rows = %d, want 1", got)
+	}
+
+	listRec := doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", cookie, "", "")
+	if list := decodeListFiles(t, listRec); len(list.Items) != 0 {
+		t.Errorf("items = %+v, want empty before the worker drains the queue", list.Items)
+	}
+
+	drainQueue(t, s)
+	node := mustFindFileByName(t, s, cookie, "部署手册.pdf")
+	if node.Type != "file" || node.SizeBytes != int64(len(content)) {
+		t.Fatalf("node = %+v, want sizeBytes = %d", node, len(content))
 	}
 }
 
@@ -497,28 +547,6 @@ func TestUploadFileRejectsWhenCacheBusy(t *testing.T) {
 	}
 }
 
-// TestDownloadPendingFileReturnsContentNotReady 覆盖 docs/slices/
-// 10-zone-write.md §4.2 的新失败码:队列还没消费到这一行之前,下载应该报
-// 409 CONTENT_NOT_READY,不是把还没写进 zone 的内容当成缺失(404)或内部
-// 错误(500)。
-func TestDownloadPendingFileReturnsContentNotReady(t *testing.T) {
-	db, prefix := newFixture(t)
-	insertUser(t, db, prefix, "member", "correct horse")
-	s := newFileTestServer(t, db, prefix, epoch)
-	cookie := loginAndGetCookie(t, s, "member", "correct horse")
-
-	uploadRec := doMultipartUpload(t, s, cookie, "", "还没处理完.bin", "任意内容")
-	node := decodeFileNode(t, uploadRec)
-
-	rec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", cookie, "", strconv.FormatUint(node.ID, 10))
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("status = %d, want 409, body = %s", rec.Code, rec.Body.String())
-	}
-	if env := decodeError(t, rec); env.Error.Code != codeContentNotReady {
-		t.Errorf("code = %s, want %s", env.Error.Code, codeContentNotReady)
-	}
-}
-
 func TestDownloadFileReturnsRealContent(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
@@ -526,9 +554,9 @@ func TestDownloadFileReturnsRealContent(t *testing.T) {
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
 
 	content := "这是真实的文件内容，不是占位文字。"
-	uploadRec := doMultipartUpload(t, s, cookie, "", "架构图.png", content)
-	node := decodeFileNode(t, uploadRec)
+	doMultipartUpload(t, s, cookie, "", "架构图.png", content)
 	drainQueue(t, s)
+	node := mustFindFileByName(t, s, cookie, "架构图.png")
 
 	rec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", cookie, "", strconv.FormatUint(node.ID, 10))
 	if rec.Code != 200 {
@@ -547,8 +575,8 @@ func TestDownloadFileReturnsRealContent(t *testing.T) {
 
 	listRec := doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", cookie, "", "")
 	list := decodeListFiles(t, listRec)
-	if len(list.Items) != 1 || list.Items[0].Status == nil || *list.Items[0].Status != "committed" {
-		t.Fatalf("items = %+v, want the single file to show status=committed after draining the queue", list.Items)
+	if len(list.Items) != 1 || list.Items[0].Name != "架构图.png" {
+		t.Fatalf("items = %+v, want the single file after draining the queue", list.Items)
 	}
 }
 
@@ -575,18 +603,18 @@ func TestUploadCommitSkipsBytesOnCacheHit(t *testing.T) {
 
 	content := "员工手册的真实内容"
 	firstRec := doMultipartUpload(t, s, cookie, "", "员工手册-初次.pdf", content)
-	if firstRec.Code != 201 {
+	if firstRec.Code != http.StatusAccepted {
 		t.Fatalf("initial upload: status = %d, body = %s", firstRec.Code, firstRec.Body.String())
 	}
 
 	commitRec := doAdminRequest(t, s, s.handleUploadCommit, "POST", "/api/v1/files/upload/commit", cookie,
 		fmt.Sprintf(`{"sha256":%q,"name":"员工手册-副本.pdf"}`, sha256Hex(content)), "")
-	if commitRec.Code != 201 {
+	if commitRec.Code != http.StatusAccepted {
 		t.Fatalf("commit: status = %d, body = %s", commitRec.Code, commitRec.Body.String())
 	}
-	node := decodeFileNode(t, commitRec)
-	if node.Name != "员工手册-副本.pdf" || node.SizeBytes != int64(len(content)) {
-		t.Fatalf("committed node = %+v", node)
+	accepted := decodeUploadAccepted(t, commitRec)
+	if accepted.Name != "员工手册-副本.pdf" || accepted.SizeBytes != int64(len(content)) {
+		t.Fatalf("accepted = %+v", accepted)
 	}
 
 	if got := uploadTaskCount(t, s, prefix); got != 2 {
@@ -623,7 +651,7 @@ func TestUploadCommitDoesNotLeakOtherUsersContent(t *testing.T) {
 	bobCookie := loginAndGetCookie(t, s, "bob", "correct horse")
 
 	content := "alice 的私人内容"
-	if rec := doMultipartUpload(t, s, aliceCookie, "", "隐私文件.pdf", content); rec.Code != 201 {
+	if rec := doMultipartUpload(t, s, aliceCookie, "", "隐私文件.pdf", content); rec.Code != http.StatusAccepted {
 		t.Fatalf("alice upload: status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
@@ -668,22 +696,20 @@ func TestQueueDedupsSameContentAcrossUsersIntoOneZoneContentRow(t *testing.T) {
 	bobCookie := loginAndGetCookie(t, s, "bob", "correct horse")
 
 	content := "两个用户都上传了这份完全相同的内容"
-	aliceNode := decodeFileNode(t, doMultipartUpload(t, s, aliceCookie, "", "alice的文件.bin", content))
-	bobNode := decodeFileNode(t, doMultipartUpload(t, s, bobCookie, "", "bob的文件.bin", content))
+	doMultipartUpload(t, s, aliceCookie, "", "alice的文件.bin", content)
+	doMultipartUpload(t, s, bobCookie, "", "bob的文件.bin", content)
 	drainQueue(t, s)
 
 	aliceList := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", aliceCookie, "", ""))
 	bobList := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", bobCookie, "", ""))
-	if len(aliceList.Items) != 1 || aliceList.Items[0].Status == nil || *aliceList.Items[0].Status != "committed" {
-		t.Fatalf("alice's items = %+v, want one committed file", aliceList.Items)
+	if len(aliceList.Items) != 1 || aliceList.Items[0].Name != "alice的文件.bin" {
+		t.Fatalf("alice's items = %+v, want one file", aliceList.Items)
 	}
-	if len(bobList.Items) != 1 || bobList.Items[0].Status == nil || *bobList.Items[0].Status != "committed" {
-		t.Fatalf("bob's items = %+v, want one committed file", bobList.Items)
+	if len(bobList.Items) != 1 || bobList.Items[0].Name != "bob的文件.bin" {
+		t.Fatalf("bob's items = %+v, want one file", bobList.Items)
 	}
-	if aliceList.Items[0].ID != aliceNode.ID || bobList.Items[0].ID != bobNode.ID {
-		t.Fatalf("node identities changed across drain: alice %+v -> %+v, bob %+v -> %+v",
-			aliceNode, aliceList.Items[0], bobNode, bobList.Items[0])
-	}
+	aliceNode := aliceList.Items[0]
+	bobNode := bobList.Items[0]
 
 	var contentRows int
 	if err := db.QueryRowContext(testCtx(t), fmt.Sprintf(
@@ -725,13 +751,22 @@ func TestMoveRenamesAndReturnsUpdatedNode(t *testing.T) {
 	}
 }
 
-func TestDeleteRemovesNodeButNotCacheOrTask(t *testing.T) {
+// TestDeleteRemovesNodeButNotUnrelatedQueuedTask 延续切片 09 决策 10"删除不
+// 联动 upload_tasks/缓存文件"的精神,但覆盖点已经变了(docs/slices/
+// 16-defer-file-commit.md):一个还没被 worker 处理的上传现在根本没有 files
+// 行可删,所以这里改成验证"删除一个已经落地的文件,不影响另一个还在排队、
+// 不相关的上传任务"。
+func TestDeleteRemovesNodeButNotUnrelatedQueuedTask(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
 	s := newFileTestServer(t, db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
 
-	created := decodeFileNode(t, doMultipartUpload(t, s, cookie, "", "待删除.txt", "内容"))
+	doMultipartUpload(t, s, cookie, "", "待删除.txt", "内容")
+	drainQueue(t, s)
+	created := mustFindFileByName(t, s, cookie, "待删除.txt")
+
+	doMultipartUpload(t, s, cookie, "", "还在排队.txt", "另一份内容")
 
 	rec := doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(created.ID, 10))
 	if rec.Code != 204 {
@@ -744,13 +779,13 @@ func TestDeleteRemovesNodeButNotCacheOrTask(t *testing.T) {
 		t.Fatalf("items = %+v, want empty after delete", list.Items)
 	}
 
-	// 决策 10:删除只操作内存树节点,不联动 upload_tasks/缓存文件。
+	// 删除已落地的文件不应该影响另一个还没被 worker 处理的、不相关的任务。
 	if got := uploadTaskCount(t, s, prefix); got != 1 {
-		t.Errorf("upload_tasks rows = %d, want 1 (delete must not remove the task row)", got)
+		t.Errorf("upload_tasks rows = %d, want 1 (the unrelated queued task must survive)", got)
 	}
 	entries, _ := readCacheDir(t, s)
 	if len(entries) != 1 {
-		t.Errorf("cache dir has %d entries, want 1 (delete must not remove the cached file)", len(entries))
+		t.Errorf("cache dir has %d entries, want 1 (the unrelated queued task's cached file must survive)", len(entries))
 	}
 }
 
@@ -825,7 +860,7 @@ func TestFileRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	uploadReq.AddCookie(cookie)
 	uploadRec := httptest.NewRecorder()
 	mux.ServeHTTP(uploadRec, uploadReq)
-	if uploadRec.Code != 201 {
+	if uploadRec.Code != http.StatusAccepted {
 		t.Fatalf("upload via real mux: status = %d, body = %s", uploadRec.Code, uploadRec.Body.String())
 	}
 
@@ -834,8 +869,16 @@ func TestFileRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	commitReq.AddCookie(cookie)
 	commitRec := httptest.NewRecorder()
 	mux.ServeHTTP(commitRec, commitReq)
-	if commitRec.Code != 201 {
+	if commitRec.Code != http.StatusAccepted {
 		t.Fatalf("commit via real mux: status = %d, body = %s", commitRec.Code, commitRec.Body.String())
+	}
+
+	// docs/slices/16-defer-file-commit.md:上传/免传都只是入队,真正的节点要
+	// 等 worker 消费完队列才会出现,这里手动推进两轮(每个任务各一次)。
+	for i := 0; i < 2; i++ {
+		if processed, err := zoneWriteSvc.ConsumeOne(testCtx(t)); err != nil || !processed {
+			t.Fatalf("ConsumeOne #%d: processed=%v err=%v", i, processed, err)
+		}
 	}
 
 	listReq := httptest.NewRequest("GET", "/api/v1/files", nil)

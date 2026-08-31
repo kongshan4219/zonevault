@@ -44,14 +44,16 @@ func ValidSHA256(s string) bool { return sha256HexPattern.MatchString(s) }
 // 客户端声明的大小(用于准入预占)比实际发送的内容小,视为异常请求。
 var ErrSizeExceeded = errors.New("uploadcache: uploaded content exceeds declared size")
 
-// Task 是准备写入/已经写入 upload_tasks 的一行(§3.3;docs/slices/
-// 10-zone-write.md §3.4 追加 TargetFileID)。
+// Task 是准备写入/已经写入 upload_tasks 的一行(§3.3)。docs/slices/
+// 16-defer-file-commit.md §3.2:Path 从"仅供展示"恢复成消费时的权威字段——
+// worker 按它切分出父目录链和文件名,真正落地时才创建 files 节点,不再需要
+// 切片 10 引入的 TargetFileID 精确关联(那时节点在上传请求同步阶段就已经
+// 存在;现在节点在 worker 完成前根本不存在)。
 type Task struct {
-	UserID       uint64
-	SHA256       string
-	Path         string // 目标虚拟路径,如 "/文档/收据/9月.pdf";仅供展示,消费时不读
-	SizeBytes    uint64
-	TargetFileID uint64 // 对应 files.id,消费时按这个字段精确关联,不再靠 Path 快照
+	UserID    uint64
+	SHA256    string
+	Path      string // 目标虚拟路径,如 "/文档/收据/9月.pdf",worker 消费时用它定位落地位置
+	SizeBytes uint64
 }
 
 // Service 持有上传缓存目录的准入计数器和 upload_tasks 表的读写。Dir/MaxBytes/
@@ -233,19 +235,39 @@ func (s *Service) DiscardStaged(tmpPath string) {
 }
 
 // InsertTask 插入一行 upload_tasks(§3.3),不做去重判断——同一份内容被同一个
-// 用户重复上传时,每次都各插一行(决策 8)。
+// 用户重复上传时,每次都各插一行(决策 8)。调用方(httpapi 上传 handler)在
+// 调用这个方法之前应该已经用 PathQueued 排除了"同一个虚拟路径已经有其它
+// 任务在排队"的情况(docs/slices/16-defer-file-commit.md §3.2)。
 func (s *Service) InsertTask(ctx context.Context, t Task) error {
 	cfg, err := s.resolveDB()
 	if err != nil {
 		return err
 	}
 	_, err = cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"INSERT INTO `%s` (user_id, sha256, path, size_bytes, target_file_id, created_at) VALUES (?, ?, ?, ?, ?, ?)", cfg.tasksTable),
-		t.UserID, t.SHA256, t.Path, t.SizeBytes, t.TargetFileID, cfg.now())
+		"INSERT INTO `%s` (user_id, sha256, path, size_bytes, created_at) VALUES (?, ?, ?, ?, ?)", cfg.tasksTable),
+		t.UserID, t.SHA256, t.Path, t.SizeBytes, cfg.now())
 	if err != nil {
 		return fmt.Errorf("uploadcache: insert task: %w", err)
 	}
 	return nil
+}
+
+// PathQueued 判断 userID 是否已经有一行 upload_tasks 排队指向同一个虚拟
+// path——上传接口在插入新任务之前用它做前置查重(docs/slices/
+// 16-defer-file-commit.md §3.2),防止两个并发上传各自通过 files 树的查重、
+// 最终却在 worker 阶段才互相冲突(那时只能静默丢弃其中一个,用户体验更差)。
+func (s *Service) PathQueued(ctx context.Context, userID uint64, path string) (bool, error) {
+	cfg, err := s.resolveDB()
+	if err != nil {
+		return false, err
+	}
+	var n int
+	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT COUNT(*) FROM `%s` WHERE user_id = ? AND path = ?", cfg.tasksTable), userID, path)
+	if err := row.Scan(&n); err != nil {
+		return false, fmt.Errorf("uploadcache: path queued: %w", err)
+	}
+	return n > 0, nil
 }
 
 // QueueStats 统计 upload_tasks 表里还没被 zonewrite.Service 消费掉的任务数

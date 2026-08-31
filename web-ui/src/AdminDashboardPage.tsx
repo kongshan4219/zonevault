@@ -212,14 +212,7 @@ export default function AdminDashboardPage() {
             <div className="panel-card kpi-card">
               <div className="kpi-label">文件对象</div>
               <div className="kpi-value mono">{overview.files.total}</div>
-              {overview.files.total === 0 ? (
-                <div className="kpi-sub muted">暂无文件对象</div>
-              ) : (
-                <div className="kpi-sub">
-                  <span className="tag tag-success">已写入 {overview.files.committed}</span>
-                  <span className="tag tag-warning">待写入 {overview.files.pending}</span>
-                </div>
-              )}
+              {overview.files.total === 0 && <div className="kpi-sub muted">暂无文件对象</div>}
             </div>
 
             <div className="panel-card kpi-card">

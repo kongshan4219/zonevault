@@ -77,7 +77,9 @@ func TestHandleAdminOverviewAggregatesAcrossServices(t *testing.T) {
 	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
 
 	committed := "aaaaaaaaaa" // 10 字节,会被 drainQueue 真正写入
-	pending := "bbbbb"        // 5 字节,故意不 drain,留在队列里
+	pending := "bbbbb"        // 5 字节,故意不 drain,留在队列里——docs/slices/
+	// 16-defer-file-commit.md:这份内容在 worker 处理完之前根本没有 files
+	// 行,不计入 Files.Total,只计入 uploadQueue。
 	doMultipartUpload(t, s, cookie, "", "已写入.txt", committed)
 	drainQueue(t, s)
 	doMultipartUpload(t, s, cookie, "", "待写入.txt", pending)
@@ -91,7 +93,7 @@ func TestHandleAdminOverviewAggregatesAcrossServices(t *testing.T) {
 	want := overviewResponse{
 		Devices: overviewDevicesResponse{Total: 1, OK: 1, Abnormal: 0},
 		Users:   overviewUsersResponse{Total: 3, Active: 1, Disabled: 1, Locked: 1},
-		Files:   overviewFilesResponse{Total: 2, Committed: 1, Pending: 1},
+		Files:   overviewFilesResponse{Total: 1},
 		Storage: overviewStorageResponse{
 			LogicalBytes:  uint64(len(committed)),
 			PhysicalBytes: uint64(len(committed)),

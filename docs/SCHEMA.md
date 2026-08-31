@@ -128,36 +128,43 @@
 ### 3.5 `upload_tasks`
 
 已经落进本地上传缓存目录、等待写入真实 zone 存储的任务队列。由 `0006_upload_tasks.up.sql`
-创建(切片 [09-upload-cache](slices/09-upload-cache.md)),`0010_upload_tasks_add_target_file_id.up.sql`
-追加 `target_file_id` 列(切片 [10-zone-write](slices/10-zone-write.md))。
+创建(切片 [09-upload-cache](slices/09-upload-cache.md));`0010_upload_tasks_add_target_file_id.up.sql`
+曾追加过 `target_file_id` 列(切片 [10-zone-write](slices/10-zone-write.md)),
+`0012_upload_tasks_drop_target_file_id.up.sql` 又把它删掉了(切片
+[16-defer-file-commit](slices/16-defer-file-commit.md)——见 §3.6 的架构调整)。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
 | `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 主键,纯内部用,不对外暴露 |
 | `user_id` | `BIGINT UNSIGNED NOT NULL` | 上传者,对应 `users.id`,应用层维护,无外键约束 |
 | `sha256` | `CHAR(64) NOT NULL` | 内容哈希,小写十六进制,服务端计算并校验通过后的值 |
-| `path` | `VARCHAR(1024) NOT NULL` | 目标虚拟路径,如 `/文档/收据/9月.pdf`;由上传时的目标文件夹链拼接文件名得出,不参与消费逻辑(仅留痕) |
-| `target_file_id` | `BIGINT UNSIGNED NULL` | 对应 `files.id`,应用层维护;worker 按这个 id 精确关联要标记的节点,不再靠 `path` 快照(用户可能在处理前改名/挪目录)。`NULL` 只会出现在本列新增前插入的历史行,启动 `Reconcile` 会清理掉 |
+| `path` | `VARCHAR(1024) NOT NULL` | 目标虚拟路径,如 `/文档/收据/9月.pdf`;由上传时的目标文件夹链拼接文件名得出。消费时的权威字段:worker 按 `/` 切分这个字符串、沿用户的节点树逐级找父目录,落地时才创建 `files` 行 |
 | `size_bytes` | `BIGINT UNSIGNED NOT NULL` | 内容真实字节数 |
 | `created_at` | `DATETIME(3) NOT NULL` | 落地时间(UTC) |
 
 主键 `(id)`,索引 `idx_upload_tasks_user_id (user_id)`。
 
-**从切片 10 起这张表真正被消费**:`internal/zonewrite.Service` 有一个独立 goroutine 持续
-轮询这张表(按 `id` 从小到大,一次处理一行,全局锁串行化,`Run(ctx, idleDelay)`),按
+**这张表真正被消费**:`internal/zonewrite.Service` 有一个独立 goroutine 持续轮询这张表
+(按 `id` 从小到大,一次处理一行,全局锁串行化,`Run(ctx, idleDelay)`),按
 `sha256`+`size_bytes` 到 `zone_contents` 查跨用户去重,命中就跳过真实写入,未命中才真的把
-字节写进 zonefs 顺序 zone;不管命中与否,处理完都会把 `target_file_id` 指向的 `files`
-行标成 `committed`(失败则整行 `Discard`,见 §3.6)、删掉物理缓存文件(引用计数式释放,
-同一份缓存文件被多行任务共享时只在真正删除物理文件那次核销容量配额)、删除这一行。写入
-失败(真实设备 I/O 错误等)按既定决策静默丢弃、不重试(见
-[10-zone-write.md §1](slices/10-zone-write.md))。`zonevaultd` 启动时的 `Reconcile` 会先
-回滚残留的 `pending` 内容行,再清理这张表里 `target_file_id` 为 `NULL` 或指向的 `files`
-行已不存在的历史/孤儿行。
+字节写进 zonefs 顺序 zone;拿到内容账本 `id` 后按 `path` 解析出父目录和文件名,调用
+`internal/files.Service.CreateFile` 直接创建一行已经带 `content_id` 的 `files` 节点(不存在
+中间态,见 §3.6)——目标目录已失效或撞了同名节点(排队期间的竞态)按既定"静默丢弃"路径
+处理。不管走哪条路径,处理完都会删掉物理缓存文件(引用计数式释放,同一份缓存文件被多行
+任务共享时只在真正删除物理文件那次核销容量配额)、删除这一行。写入失败(真实设备 I/O
+错误等)同样静默丢弃、不重试(见 [10-zone-write.md §1](slices/10-zone-write.md))。
+`zonevaultd` 启动时的 `Reconcile` 只回滚残留的 `pending` 内容行(§3.7),不再需要清理这张表
+本身的孤儿行——`path` 恢复权威字段之后,这张表不再依赖 `files` 表的存在。
 
 ### 3.6 `files`
 
 按用户隔离的文件/文件夹节点树,`internal/files.Service` 内存树的耐久影子。由
-`0009_files.up.sql` 创建(切片 [10-zone-write](slices/10-zone-write.md))。
+`0009_files.up.sql` 创建(切片 [10-zone-write](slices/10-zone-write.md)),
+`0011_files_drop_status.up.sql` 删掉 `status` 列(切片
+[16-defer-file-commit](slices/16-defer-file-commit.md))——**文件节点不再有"写入中"的
+中间态**:上传只往 `upload_tasks` 插一行,`files` 行只在字节真正写完 zone(或命中跨用户
+去重)之后才由后台 worker 创建,创建时 `content_id` 就已知,不需要再有一个字段区分"还没
+写完"和"写完了"。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
@@ -166,9 +173,8 @@
 | `parent_id` | `BIGINT UNSIGNED NOT NULL DEFAULT 0` | 所属目录的 `files.id`;`0` 是根目录哨兵值(`id` 从 1 自增,`0` 不会是真实节点)。不用 `NULL` 是因为 MySQL 唯一索引里 `NULL` 互不相等,`NULL` 拦不住根目录下的重名 |
 | `name` | `VARCHAR(255) NOT NULL` | 文件/文件夹名,同目录下唯一 |
 | `type` | `VARCHAR(16) NOT NULL` | `folder` 或 `file`(`CHECK` 约束) |
-| `size_bytes` | `BIGINT UNSIGNED NOT NULL DEFAULT 0` | 文件夹恒为 `0`;文件是上传时已知的真实字节数,`pending` 期间也有值 |
-| `status` | `VARCHAR(16) NULL` | 仅 `type=file` 有意义:`pending` 或 `committed`(`CHECK` 约束);文件夹这一列是 `NULL` |
-| `content_id` | `BIGINT UNSIGNED NULL` | 仅 `type=file` 且 `status=committed` 有值,对应 `zone_contents.id`,应用层维护,无外键约束 |
+| `size_bytes` | `BIGINT UNSIGNED NOT NULL DEFAULT 0` | 文件夹恒为 `0`;文件是创建时已知的真实字节数 |
+| `content_id` | `BIGINT UNSIGNED NULL` | 仅 `type=file` 有值,对应 `zone_contents.id`,应用层维护,无外键约束;文件行创建时必然已知(不落 DB 层 `NOT NULL`/`CHECK` 约束,由应用层保证) |
 | `created_at` | `DATETIME(3) NOT NULL` | 创建时间(UTC) |
 | `modified_at` | `DATETIME(3) NOT NULL` | 最近一次改名或移动的时间(UTC) |
 
