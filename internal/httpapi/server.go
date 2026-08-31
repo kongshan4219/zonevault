@@ -49,6 +49,7 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/enable", s.handleEnableUser)
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/role", s.handleSetUserRole)
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/reset-password", s.handleResetPassword)
+	mux.HandleFunc("POST /api/v1/admin/users/{id}/unlock", s.handleUnlockUser)
 	// docs/slices/06-device-discovery.md §4:设备发现与登记,同样要求
 	// requireAdmin。"scan"/"probe" 是字面量路径,和 "{id}" 通配符按 Go 1.22+
 	// ServeMux 的规则共存不冲突——同一位置字面量段的优先级高于通配符段,见

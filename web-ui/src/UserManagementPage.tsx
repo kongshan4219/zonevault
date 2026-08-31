@@ -8,6 +8,7 @@ import {
   resetUserPassword,
   setUserEnabled,
   setUserRole,
+  unlockUser,
   type AdminUser,
   type UserStatusFilter,
 } from "./api";
@@ -182,6 +183,15 @@ export default function UserManagementPage() {
     }
   }
 
+  async function handleUnlock(user: AdminUser) {
+    try {
+      await unlockUser(user.id);
+      refetch();
+    } catch (err) {
+      setPageAlert(errorMessage(err));
+    }
+  }
+
   async function handleConfirmDisable() {
     if (!disableTarget) return;
     setDisableSubmitting(true);
@@ -341,6 +351,16 @@ export default function UserManagementPage() {
                               停用
                             </button>
                           )}
+                          {u.locked &&
+                            (disabledForAdminTarget ? (
+                              <button type="button" className="op-btn" disabled title={ADMIN_TARGET_HINT}>
+                                解锁
+                              </button>
+                            ) : (
+                              <button type="button" className="op-btn" onClick={() => handleUnlock(u)}>
+                                解锁
+                              </button>
+                            ))}
                           {disabledForAdminTarget ? (
                             <button type="button" className="op-btn" disabled title={ADMIN_TARGET_HINT}>
                               重置密码
@@ -447,7 +467,7 @@ export default function UserManagementPage() {
       </div>
 
       <p className="footnote">
-        连续登录失败 5 次自动锁定 15 分钟，到期自动解除，本轮不提供人工解锁；停用账号会立即拒绝其后续登录请求，不影响其已建立的会话在自然过期前继续有效；不能停用或取消当前登录账号的管理员身份，避免误操作把自己锁在后台外面；除唯一超级管理员 admin 外，管理员之间不能互相停用、启用、取消角色或重置密码，授予管理员权限也只有 admin 能做。
+        连续登录失败 5 次自动锁定 15 分钟，到期自动解除；管理员可对锁定中的账号直接解锁，解锁会同时清零失败次数，与到期自动解除等效；停用账号会立即拒绝其后续登录请求，不影响其已建立的会话在自然过期前继续有效；不能停用或取消当前登录账号的管理员身份，避免误操作把自己锁在后台外面；除唯一超级管理员 admin 外，管理员之间不能互相停用、启用、取消角色、重置密码或解锁，授予管理员权限也只有 admin 能做。
       </p>
 
       {createOpen && (

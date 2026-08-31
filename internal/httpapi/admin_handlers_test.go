@@ -569,6 +569,156 @@ func TestHandleResetPasswordUnknownID(t *testing.T) {
 	}
 }
 
+// readLockState 读取本文件解锁测试需要核对的锁定相关列。
+func readLockState(t *testing.T, db *sql.DB, prefix, username string) (failedCount uint, lockedUntil sql.NullTime) {
+	t.Helper()
+	err := db.QueryRowContext(testCtx(t), fmt.Sprintf(
+		"SELECT failed_login_count, locked_until FROM `%susers` WHERE username = ?", prefix), username,
+	).Scan(&failedCount, &lockedUntil)
+	if err != nil {
+		t.Fatalf("read lock state for %s: %v", username, err)
+	}
+	return failedCount, lockedUntil
+}
+
+func TestHandleUnlockUserClearsLockAndAllowsLogin(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "target", "correct horse", withFailedCount(5))
+	setLockedUntil(t, db, prefix, "target", epoch.Add(10*time.Minute))
+	s := newTestServer(db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+	targetID := strconv.FormatUint(idOf(t, db, prefix, "target"), 10)
+
+	// 解锁前:锁定中的账号即使密码正确也被拒绝。
+	lockedLoginRec := doLogin(t, s, `{"username":"target","password":"correct horse"}`)
+	if env := decodeError(t, lockedLoginRec); env.Error.Code != auth.CodeAccountLocked {
+		t.Fatalf("login before unlock: code = %s, want %s", env.Error.Code, auth.CodeAccountLocked)
+	}
+
+	rec := doAdminRequest(t, s, s.handleUnlockUser, "POST", "/api/v1/admin/users/{id}/unlock", cookie, "", targetID)
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	failedCount, lockedUntil := readLockState(t, db, prefix, "target")
+	if failedCount != 0 {
+		t.Errorf("failed_login_count = %d, want 0", failedCount)
+	}
+	if lockedUntil.Valid {
+		t.Errorf("locked_until = %v, want NULL", lockedUntil.Time)
+	}
+
+	// 解锁后:同一个正确密码应该能登录成功。
+	loginRec := doLogin(t, s, `{"username":"target","password":"correct horse"}`)
+	if loginRec.Code != 200 {
+		t.Fatalf("login after unlock: status = %d, body = %s", loginRec.Code, loginRec.Body.String())
+	}
+}
+
+func TestHandleUnlockUserAlreadyUnlockedIsIdempotent(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "target", "correct horse")
+	s := newTestServer(db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+	targetID := strconv.FormatUint(idOf(t, db, prefix, "target"), 10)
+
+	rec := doAdminRequest(t, s, s.handleUnlockUser, "POST", "/api/v1/admin/users/{id}/unlock", cookie, "", targetID)
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, want 200 (idempotent), body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandleUnlockUserCannotTargetSuperAdmin(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §4 的管辖权规则同样适用于解锁
+	// (docs/slices/12-admin-unlock.md §1 决策 3):其它管理员不能解锁唯一超级
+	// 管理员 admin。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin(), withFailedCount(5))
+	setLockedUntil(t, db, prefix, "admin", epoch.Add(10*time.Minute))
+	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	adminTargetID := strconv.FormatUint(idOf(t, db, prefix, "admin"), 10)
+
+	cookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
+	rec := doAdminRequest(t, s, s.handleUnlockUser, "POST", "/api/v1/admin/users/{id}/unlock", cookie, "", adminTargetID)
+	if rec.Code != 400 {
+		t.Fatalf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeCannotModifySuperAdmin {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeCannotModifySuperAdmin)
+	}
+	failedCount, lockedUntil := readLockState(t, db, prefix, "admin")
+	if failedCount != 5 || !lockedUntil.Valid {
+		t.Error("admin's lock state changed, want unchanged")
+	}
+}
+
+func TestHandleUnlockUserSuperAdminCanUnlockSelfViaExistingSession(t *testing.T) {
+	// docs/slices/12-admin-unlock.md §1 决策 3 的澄清:锁定只挡"新的登录尝试",
+	// 不会使已建立的会话失效。这里先让 admin 正常登录拿到会话,再模拟它被
+	// 别处的暴力破解锁定,验证它仍能用这个已有会话给自己解锁。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	adminCookie := loginAndGetCookie(t, s, "admin", "correct horse")
+	adminTargetID := strconv.FormatUint(idOf(t, db, prefix, "admin"), 10)
+
+	if _, err := db.ExecContext(testCtx(t), fmt.Sprintf(
+		"UPDATE `%susers` SET failed_login_count = 5 WHERE username = 'admin'", prefix)); err != nil {
+		t.Fatalf("simulate concurrent lockout: %v", err)
+	}
+	setLockedUntil(t, db, prefix, "admin", epoch.Add(10*time.Minute))
+
+	rec := doAdminRequest(t, s, s.handleUnlockUser, "POST", "/api/v1/admin/users/{id}/unlock", adminCookie, "", adminTargetID)
+	if rec.Code != 200 {
+		t.Fatalf("admin unlocks self via existing session: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	failedCount, lockedUntil := readLockState(t, db, prefix, "admin")
+	if failedCount != 0 || lockedUntil.Valid {
+		t.Error("admin not unlocked")
+	}
+}
+
+func TestHandleUnlockUserAdminsCannotUnlockEachOther(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §1"决策 2 的修订":管理员之间
+	// 不能互相解锁;admin 本人保留这个权限(决策 3)。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "first-admin", "correct horse", withAdmin(), withFailedCount(5))
+	setLockedUntil(t, db, prefix, "first-admin", epoch.Add(10*time.Minute))
+	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	firstAdminTargetID := strconv.FormatUint(idOf(t, db, prefix, "first-admin"), 10)
+
+	peerCookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
+	rec := doAdminRequest(t, s, s.handleUnlockUser, "POST", "/api/v1/admin/users/{id}/unlock", peerCookie, "", firstAdminTargetID)
+	if rec.Code != 400 {
+		t.Fatalf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeCannotModifyAdmin {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeCannotModifyAdmin)
+	}
+
+	superCookie := loginAndGetCookie(t, s, "admin", "correct horse")
+	rec = doAdminRequest(t, s, s.handleUnlockUser, "POST", "/api/v1/admin/users/{id}/unlock", superCookie, "", firstAdminTargetID)
+	if rec.Code != 200 {
+		t.Fatalf("admin unlocks peer admin: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandleUnlockUserUnknownID(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleUnlockUser, "POST", "/api/v1/admin/users/{id}/unlock", cookie, "", "999999")
+	if rec.Code != 404 {
+		t.Fatalf("status = %d, want 404, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestAdminRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	// 除了直接调用 handler 的单元测试,单独确认路由确实挂在 NewMux 返回的
 	// mux 上,{id} 通配符解析正确——这一点直接调用 handler 加 SetPathValue
@@ -603,5 +753,18 @@ func TestAdminRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	_, state, _, _ := readUserFields(t, db, prefix, "target")
 	if state != auth.StateDisabled {
 		t.Errorf("state = %s, want %s", state, auth.StateDisabled)
+	}
+
+	setLockedUntil(t, db, prefix, "target", epoch.Add(10*time.Minute))
+	unlockReq := httptest.NewRequest("POST", "/api/v1/admin/users/"+targetID+"/unlock", nil)
+	unlockReq.AddCookie(cookie)
+	unlockRec := httptest.NewRecorder()
+	mux.ServeHTTP(unlockRec, unlockReq)
+	if unlockRec.Code != 200 {
+		t.Fatalf("unlock via real mux: status = %d, body = %s", unlockRec.Code, unlockRec.Body.String())
+	}
+	_, lockedUntil := readLockState(t, db, prefix, "target")
+	if lockedUntil.Valid {
+		t.Errorf("locked_until = %v, want NULL after unlock via real mux", lockedUntil.Time)
 	}
 }

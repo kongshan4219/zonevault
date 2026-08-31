@@ -241,6 +241,23 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resetPasswordResponse{Password: password})
 }
 
+func (s *Server) handleUnlockUser(w http.ResponseWriter, r *http.Request) {
+	actingID, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	targetID, ok := parsePathID(w, r)
+	if !ok {
+		return
+	}
+	if adminErr := s.Auth.UnlockUser(r.Context(), actingID, targetID); adminErr != nil {
+		status, message := mapAdminError(adminErr)
+		writeError(w, status, adminErr.Code, message, time.Time{})
+		return
+	}
+	writeOK(w)
+}
+
 func mapAdminError(e *auth.AdminError) (status int, message string) {
 	switch e.Code {
 	case auth.CodeInvalidRequest:

@@ -1,6 +1,6 @@
 # 切片 12：管理员解锁
 
-状态：设计确认完成，待实现
+状态：实现完成，待用户黑盒验收
 分支：`feature/slice-12-admin-unlock`
 
 ## 1. 可行性
@@ -110,3 +110,39 @@ UPDATE users SET failed_login_count = 0, locked_until = NULL, updated_at = ? WHE
    "正常"；管辖权保护命中时按钮禁用态 + 提示文案，和"停用"/"重置密码"按钮一致。
 8. `npm --prefix web-ui run build` 通过；真实构建产物截图确认解锁按钮的正常态/权限禁用态
    与本文档 §2 描述一致。
+
+**自验证记录（2026-08-31）：**
+
+1–6 由 Go 测试覆盖新增代码：`internal/auth/admin_test.go` 新增 6 个用例
+（`TestUnlockUserClearsLockedUntilAndFailedCount`、`TestUnlockUserUnknownIDIsNotFound`、
+`TestUnlockUserIsIdempotentWhenNotLocked`、`TestUnlockUserCannotTargetSuperAdminByOtherAdmin`、
+`TestUnlockUserSuperAdminCanUnlockSelf`、`TestUnlockUserAdminsCannotUnlockEachOther`）、
+`internal/httpapi/admin_handlers_test.go` 新增 6 个用例（含一条端到端登录回归：解锁前用正确
+密码登录仍被 `ACCOUNT_LOCKED` 拒绝，解锁后同一密码登录成功；另有一条模拟"`admin` 用早于被
+并发锁定前就已建立的会话给自己解锁"的场景，验证 §1 决策 3 澄清里的推理），并把新路由纳入
+`TestAdminRoutesAreRegisteredOnTheRealMux`（真实 `ServeMux`，不是直接调用 handler）。全部针对
+`config.json` 配置的真实 MySQL、`zvtest_` 前缀隔离表运行通过；`go vet ./...`、`env
+GOCACHE=/tmp/zonevault-go-build-cache go test ./...` 全量无回归（11 个包全部通过）。
+
+7、8 用真实构建产物验证：`npm --prefix web-ui run build` 产出真实 `internal/webui/dist`（已
+提交）；用一个临时的、不进入提交的 Go 程序起一个真实绑定 `httpapi`+`webui` 的服务，`zvtest_
+verify12_` 前缀表和四个合成账号（`admin`、`second-admin`、一个锁定中的普通用户、一个锁定中
+的其它管理员），服务端直接调用真实 `Login` 换取 `zv_session` Cookie（同源 Set-Cookie，不是
+伪造），无头 Chrome 加载真实构建产物截图：
+
+- 以 `second-admin`（非唯一超级管理员）身份查看列表：两行"锁定中"账号都出现「解锁」按钮，
+  普通用户那行按钮可点击，另一个管理员那行按钮渲染为禁用态 + `title` 提示，和同一行的
+  "停用"/"重置密码"/"取消管理员"按钮状态一致，与本文档 §2 描述完全吻合。
+- 直接用 `second-admin` 的会话对普通用户那个 `{id}` 发 `POST .../unlock`，返回 `200`；对另一
+  个管理员的 `{id}` 发同样的请求，返回 `400 CANNOT_MODIFY_ADMIN`（和按钮禁用态呈现的限制
+  一致）；换 `admin` 的会话对该管理员解锁，返回 `200`。
+- 用 `admin` 身份重新截图：两行账号都变回"正常"，`锁定中` 标签和「解锁」按钮消失。
+
+验证完成后已删除临时验证程序（`cmd/verify12`，未提交）、构建产物（`build/verify12`）、截图
+和 Chrome profile；额外发现并清理了几张与本切片无关、此前测试运行残留的 `zvtest_<pid>_<seq>_`
+前缀表（不是本切片新产生的残留，一并顺手清掉）。`config.json` 配置的正式 `users` 表全程未被
+写入(验证前后行数一致，4 行)。
+
+**未覆盖**：黑盒验收标准 7、8 本身仍然是用户视角的最终确认——AI 用的是自己新建的临时账号，
+不是用户自己在真实浏览器里实际操作；真实设备、`zonefs`、生产配置和 `config.json` 配置的正式
+数据库全程未被写入。
