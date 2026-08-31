@@ -595,6 +595,116 @@ func TestResetUserPasswordAdminsCannotResetEachOther(t *testing.T) {
 	}
 }
 
+func TestUnlockUserClearsLockedUntilAndFailedCount(t *testing.T) {
+	db, prefix := newFixture(t)
+	lockedUntil := epoch.Add(10 * time.Minute)
+	insertUser(t, db, prefix, seedUser{Username: "target", Password: "x", FailedLoginCount: 5, LockedUntil: &lockedUntil})
+	targetID := idOf(t, db, prefix, "target")
+	svc := newService(db, prefix, epoch)
+
+	if adminErr := svc.UnlockUser(testCtx(t), 999, targetID); adminErr != nil {
+		t.Fatalf("UnlockUser: %v", adminErr)
+	}
+	failedCount, gotLockedUntil, _ := userRow(t, db, prefix, targetID)
+	if failedCount != 0 {
+		t.Errorf("failed_login_count = %d, want 0", failedCount)
+	}
+	if gotLockedUntil.Valid {
+		t.Errorf("locked_until = %v, want NULL", gotLockedUntil.Time)
+	}
+}
+
+func TestUnlockUserUnknownIDIsNotFound(t *testing.T) {
+	db, prefix := newFixture(t)
+	svc := newService(db, prefix, epoch)
+
+	if adminErr := svc.UnlockUser(testCtx(t), 999, 999999); adminErr == nil || adminErr.Code != CodeUserNotFound {
+		t.Fatalf("UnlockUser(unknown id) = %v, want %s", adminErr, CodeUserNotFound)
+	}
+}
+
+func TestUnlockUserIsIdempotentWhenNotLocked(t *testing.T) {
+	// docs/slices/12-admin-unlock.md §1 决策 4:目标账号本来就没锁定时同样
+	// 成功,不额外报错。
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, seedUser{Username: "target", Password: "x"})
+	targetID := idOf(t, db, prefix, "target")
+	svc := newService(db, prefix, epoch)
+
+	if adminErr := svc.UnlockUser(testCtx(t), 999, targetID); adminErr != nil {
+		t.Fatalf("UnlockUser(already unlocked): %v", adminErr)
+	}
+	failedCount, gotLockedUntil, _ := userRow(t, db, prefix, targetID)
+	if failedCount != 0 || gotLockedUntil.Valid {
+		t.Errorf("unexpected locked state after idempotent unlock: failedCount=%d lockedUntil=%v", failedCount, gotLockedUntil)
+	}
+}
+
+func TestUnlockUserCannotTargetSuperAdminByOtherAdmin(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §4 的管辖权规则同样适用于解锁
+	// (docs/slices/12-admin-unlock.md §1 决策 3):其它管理员不能解锁唯一超级
+	// 管理员 admin。
+	db, prefix := newFixture(t)
+	lockedUntil := epoch.Add(10 * time.Minute)
+	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x", IsAdmin: true, FailedLoginCount: 5, LockedUntil: &lockedUntil})
+	insertUser(t, db, prefix, seedUser{Username: "second-admin", Password: "x", IsAdmin: true})
+	adminID := idOf(t, db, prefix, "admin")
+	secondAdminID := idOf(t, db, prefix, "second-admin")
+	svc := newService(db, prefix, epoch)
+
+	if adminErr := svc.UnlockUser(testCtx(t), secondAdminID, adminID); adminErr == nil || adminErr.Code != CodeCannotModifySuperAdmin {
+		t.Fatalf("UnlockUser(other admin unlocks admin) = %v, want %s", adminErr, CodeCannotModifySuperAdmin)
+	}
+	failedCount, gotLockedUntil, _ := userRow(t, db, prefix, adminID)
+	if failedCount != 5 || !gotLockedUntil.Valid {
+		t.Errorf("admin's lock state changed, want unchanged: failedCount=%d lockedUntil=%v", failedCount, gotLockedUntil)
+	}
+}
+
+func TestUnlockUserSuperAdminCanUnlockSelf(t *testing.T) {
+	// docs/slices/12-admin-unlock.md §1 决策 3 的澄清:自己解锁自己不受管辖权
+	// 限制,对齐 ResetUserPassword 给自己重置密码的先例。
+	db, prefix := newFixture(t)
+	lockedUntil := epoch.Add(10 * time.Minute)
+	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x", IsAdmin: true, FailedLoginCount: 5, LockedUntil: &lockedUntil})
+	adminID := idOf(t, db, prefix, "admin")
+	svc := newService(db, prefix, epoch)
+
+	if adminErr := svc.UnlockUser(testCtx(t), adminID, adminID); adminErr != nil {
+		t.Fatalf("UnlockUser(admin unlocks self): %v", adminErr)
+	}
+	failedCount, gotLockedUntil, _ := userRow(t, db, prefix, adminID)
+	if failedCount != 0 || gotLockedUntil.Valid {
+		t.Errorf("admin not unlocked: failedCount=%d lockedUntil=%v", failedCount, gotLockedUntil)
+	}
+}
+
+func TestUnlockUserAdminsCannotUnlockEachOther(t *testing.T) {
+	// docs/slices/05-super-admin-protection.md §1"决策 2 的修订":管理员之间
+	// 不能互相解锁;admin 本人保留这个权限(决策 3)。
+	db, prefix := newFixture(t)
+	lockedUntil := epoch.Add(10 * time.Minute)
+	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x", IsAdmin: true})
+	insertUser(t, db, prefix, seedUser{Username: "first-admin", Password: "x", IsAdmin: true, FailedLoginCount: 5, LockedUntil: &lockedUntil})
+	insertUser(t, db, prefix, seedUser{Username: "second-admin", Password: "x", IsAdmin: true})
+	adminID := idOf(t, db, prefix, "admin")
+	firstAdminID := idOf(t, db, prefix, "first-admin")
+	secondAdminID := idOf(t, db, prefix, "second-admin")
+	svc := newService(db, prefix, epoch)
+
+	if adminErr := svc.UnlockUser(testCtx(t), secondAdminID, firstAdminID); adminErr == nil || adminErr.Code != CodeCannotModifyAdmin {
+		t.Fatalf("UnlockUser(peer admin unlocks peer admin) = %v, want %s", adminErr, CodeCannotModifyAdmin)
+	}
+	failedCount, gotLockedUntil, _ := userRow(t, db, prefix, firstAdminID)
+	if failedCount != 5 || !gotLockedUntil.Valid {
+		t.Error("first-admin's lock state changed, want unchanged")
+	}
+
+	if adminErr := svc.UnlockUser(testCtx(t), adminID, firstAdminID); adminErr != nil {
+		t.Fatalf("UnlockUser(admin unlocks peer admin): %v", adminErr)
+	}
+}
+
 func TestGenerateRandomPasswordIsUnpredictable(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 50; i++ {

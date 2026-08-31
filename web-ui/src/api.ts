@@ -197,6 +197,15 @@ export async function resetUserPassword(id: number): Promise<string> {
   return body.password ?? "";
 }
 
+// unlockUser 同时清零锁定截止时间和失败次数(docs/slices/12-admin-unlock.md §5),
+// 与账号自然到期后的既有行为一致。
+export async function unlockUser(id: number): Promise<void> {
+  const res = await adminFetch(`/api/v1/admin/users/${id}/unlock`, {
+    method: "POST",
+  });
+  if (!res.ok) throw await toApiError(res);
+}
+
 // ---- docs/slices/06-device-discovery.md §4 的设备发现与登记接口 ----
 
 export type DeviceType = "hm-smr" | "nvme" | "sata" | "other" | "unknown";

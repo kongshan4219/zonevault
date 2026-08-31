@@ -401,6 +401,31 @@ func (s *Service) ResetUserPassword(ctx context.Context, actingUserID, targetID 
 	return password, nil
 }
 
+// UnlockUser 实现 §5 的 POST .../{id}/unlock(docs/slices/12-admin-unlock.md
+// §5):同时清零 locked_until 和 failed_login_count,与账号自然到期后的既有
+// 行为一致(§1 决策 2)。目标已经处于未锁定状态时同样成功,是幂等空操作
+// (§1 决策 4)。targetID != actingUserID 时目标是管理员账号一律走
+// checkAdminAuthorityByID(docs/slices/05-super-admin-protection.md §4);
+// 给自己解锁不受影响(§1 决策 3 的澄清,和 ResetUserPassword 同一先例)。
+func (s *Service) UnlockUser(ctx context.Context, actingUserID, targetID uint64) *AdminError {
+	cfg, err := s.resolve()
+	if err != nil {
+		return &AdminError{Code: CodeInternal, Err: err}
+	}
+	if targetID != actingUserID {
+		if adminErr := s.checkAdminAuthorityByID(ctx, cfg, actingUserID, targetID); adminErr != nil {
+			return adminErr
+		}
+	}
+	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
+		"UPDATE `%s` SET failed_login_count = 0, locked_until = NULL, updated_at = ? WHERE id = ?",
+		cfg.usersTable), cfg.now(), targetID)
+	if err != nil {
+		return &AdminError{Code: CodeInternal, Err: fmt.Errorf("unlock user: %w", err)}
+	}
+	return checkRowsAffected(res)
+}
+
 // checkRowsAffected 把"UPDATE 影响 0 行"翻译成 CodeUserNotFound——目标 id 不
 // 存在是这几个按 id 操作的接口唯一会导致零行受影响的原因。
 func checkRowsAffected(res sql.Result) *AdminError {

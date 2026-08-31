@@ -184,6 +184,23 @@
 停用、启用、取消角色或重置密码;授予管理员权限(新建时勾选,或把已有账号设为管理员)只有
 `admin` 能做。`admin` 本人不受这三条限制,保留对其它所有账号(含其它管理员)的管辖权。
 
+### 5.6 `POST /api/v1/admin/users/{id}/unlock`
+
+切片 [12-admin-unlock](slices/12-admin-unlock.md)。无请求体。成功 `200 {}`,同时清零
+`locked_until`(置 `NULL`)和 `failed_login_count`(置 `0`),与账号自然到期后的既有行为
+一致。目标账号当前未锁定时同样成功(幂等空操作),不额外报错。
+
+管理员权限保护规则和 §5.3/§5.4/§5.5 一致,但**没有** `CANNOT_MODIFY_SELF`——给自己解锁不
+受限制(和 §5.5 重置密码同一先例:锁定只挡新的登录尝试,不会使已建立的会话失效,`admin`
+若持有一个仍然有效的会话,可以用它给被并发暴力破解锁定的自己解锁)。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `CANNOT_MODIFY_SUPER_ADMIN` | 目标用户是唯一超级管理员 `admin`,且发起者不是 `admin` 本人 |
+| 400 | `CANNOT_MODIFY_ADMIN` | 目标用户 `isAdmin=true` 但不是 `admin`,且发起者既不是目标本人、也不是 `admin` 本人 |
+| 404 | `USER_NOT_FOUND` | `{id}` 不存在 |
+| 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
+
 ## 6. 设备发现与登记接口(`/api/v1/admin/devices/*`)
 
 切片 [06-device-discovery](slices/06-device-discovery.md)。前缀 `/api/v1/admin/devices`,
