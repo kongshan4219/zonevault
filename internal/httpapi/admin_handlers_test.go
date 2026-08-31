@@ -144,6 +144,96 @@ func TestHandleListUsersFiltersByQueryAndStatus(t *testing.T) {
 	}
 }
 
+// TestHandleListUsersScopesToSelfAndRegularUsersForRegularAdmin 覆盖
+// docs/slices/15-admin-list-scope.md §1/§2:普通管理员(is_admin=true 但不是
+// 唯一超级管理员 admin)登录时,列表只包含自己 + 所有普通用户,admin 本人和
+// 其它管理员账号都不出现,分页 total 同口径收紧。
+func TestHandleListUsersScopesToSelfAndRegularUsersForRegularAdmin(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "member-one", "correct horse")
+	insertUser(t, db, prefix, "member-two", "correct horse")
+	s := newTestServer(db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleListUsers, "GET", "/api/v1/admin/users", cookie, "", "")
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body listUsersResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.Total != 3 {
+		t.Fatalf("Total = %d, want 3 (self + 2 regular users, admin 和 second-admin 之外)", body.Total)
+	}
+	seen := map[string]bool{}
+	for _, u := range body.Items {
+		seen[u.Username] = true
+	}
+	if seen["admin"] {
+		t.Error("items 里出现了 admin,普通管理员不应该看到唯一超级管理员账号")
+	}
+	if !seen["second-admin"] {
+		t.Error("items 里缺少 second-admin,普通管理员应该能看到自己")
+	}
+	if !seen["member-one"] || !seen["member-two"] {
+		t.Errorf("items 缺少普通用户,want member-one/member-two 都在, got %+v", body.Items)
+	}
+}
+
+// TestHandleListUsersSuperAdminSeesEveryone 覆盖同一份切片文档:admin 本人
+// 登录时列表行为不变,看到所有账号,含其它管理员——这是决策 4"过滤规则"里
+// 明确要保持不变的一半。
+func TestHandleListUsersSuperAdminSeesEveryone(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "member-one", "correct horse")
+	s := newTestServer(db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleListUsers, "GET", "/api/v1/admin/users", cookie, "", "")
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body listUsersResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.Total != 3 {
+		t.Fatalf("Total = %d, want 3 (admin 本人不受收紧影响,看到所有账号)", body.Total)
+	}
+}
+
+// TestHandleAdminOverviewCountsAllUsersRegardlessOfViewer 覆盖决策 2:看板
+// 统计口径不收紧,普通管理员和 admin 看到的用户总数一致。用
+// newFileTestServer(而不是只挂 Auth 的 newTestServer)是因为
+// handleAdminOverview 还要读 Devices/Files/ZoneWrite/UploadCache,见
+// TestHandleAdminOverviewAggregatesAcrossServices 同样的写法。
+func TestHandleAdminOverviewCountsAllUsersRegardlessOfViewer(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
+	insertUser(t, db, prefix, "member-one", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	s.Devices = &devices.Service{DB: db, DevicesTable: prefix + "devices", Storage: s.ZoneWrite.Storage}
+	cookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleAdminOverview, "GET", "/api/v1/admin/overview", cookie, "", "")
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body overviewResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.Users.Total != 3 || body.Users.Active != 3 {
+		t.Fatalf("Users = %+v, want Total=3 Active=3 (普通管理员看到的看板统计应该和 admin 一致,不按查看者身份收紧)", body.Users)
+	}
+}
+
 func TestHandleCreateUserSucceeds(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())

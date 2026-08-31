@@ -37,6 +37,28 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (userID ui
 	return result.UserID, true
 }
 
+// requireAdminIdentity 和 requireAdmin 校验条件完全一样,额外多返回一次
+// CheckSession 已经查到的 IsSuperAdmin,只给 handleListUsers 用于列表可见
+// 范围收紧(docs/slices/15-admin-list-scope.md §4)。其余调用点不需要这个
+// 信息,继续用 requireAdmin,不为了这一处需求改动全部调用点的返回签名。
+func (s *Server) requireAdminIdentity(w http.ResponseWriter, r *http.Request) (userID uint64, isSuperAdmin bool, ok bool) {
+	var token string
+	if c, err := r.Cookie(cookieName); err == nil {
+		token = c.Value
+	}
+	result, sessErr := s.Auth.CheckSession(r.Context(), token)
+	if sessErr != nil {
+		status, message := mapSessionError(sessErr)
+		writeError(w, status, sessErr.Code, message, time.Time{})
+		return 0, false, false
+	}
+	if !result.IsAdmin {
+		writeError(w, http.StatusForbidden, auth.CodeForbidden, "没有权限执行此操作", time.Time{})
+		return 0, false, false
+	}
+	return result.UserID, result.IsSuperAdmin, true
+}
+
 // requireSuperAdmin 在 requireAdmin 的会话和管理员校验基础上,进一步要求
 // 登录者是唯一超级管理员 admin。用户名判断只在 auth 包内完成,HTTP 层只消费
 // 同一次 CheckSession 查询返回的 IsSuperAdmin,不重复硬编码用户名。
@@ -112,7 +134,8 @@ type listUsersResponse struct {
 }
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	viewerID, viewerIsSuperAdmin, ok := s.requireAdminIdentity(w, r)
+	if !ok {
 		return
 	}
 	q := r.URL.Query()
@@ -120,10 +143,12 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	pageSize, _ := strconv.Atoi(q.Get("pageSize"))
 
 	result, adminErr := s.Auth.ListUsers(r.Context(), auth.ListUsersParams{
-		Query:    strings.TrimSpace(q.Get("q")),
-		Status:   q.Get("status"),
-		Page:     page,
-		PageSize: pageSize,
+		Query:              strings.TrimSpace(q.Get("q")),
+		Status:             q.Get("status"),
+		Page:               page,
+		PageSize:           pageSize,
+		ViewerUserID:       viewerID,
+		ViewerIsSuperAdmin: viewerIsSuperAdmin,
 	})
 	if adminErr != nil {
 		status, message := mapAdminError(adminErr)

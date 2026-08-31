@@ -1,6 +1,6 @@
 # 切片 15：普通管理员用户列表可见范围收紧
 
-状态：可行性、原型、字段与状态、接口、数据已确认，进入实现
+状态：实现完成，待用户黑盒验收
 分支：`feature/slice-15-admin-user-scope`
 
 ## 1. 可行性
@@ -158,3 +158,40 @@ func (s *Server) requireAdminIdentity(w http.ResponseWriter, r *http.Request) (u
    `go vet`/`npm run build` 均无警告。
 6. 全量 Go 测试通过，`web-ui` 构建通过，`docs/HTTP_API.md` 同步（如果响应体描述涉及"哪些行会
    出现"的措辞需要更新）。
+
+**自验证记录（2026-08-31）：**
+
+`internal/auth/admin.go` 新增 `viewerScopeClause`，`ListUsers` 的 `WHERE` 拼接追加第三个 `AND`
+片段；`internal/httpapi/admin_handlers.go` 新增 `requireAdminIdentity`，`handleListUsers` 改用它
+并把 `ViewerUserID`/`ViewerIsSuperAdmin` 传给 `ListUsers`；`overview_handlers.go` 的 3 处
+`ListUsers` 调用显式传 `ViewerIsSuperAdmin: true` 保持看板统计口径不变。前端删除
+`disabledForAdminTarget` 分支及 `ADMIN_TARGET_HINT` 常量，`viewerIsSuperAdmin`/`isSelf` 保留给
+仍然可达的"新建用户"授权收紧和"操作自己"规则用。
+
+- `internal/auth/admin_test.go` 已有 9 处 `ListUsers` 调用补上 `ViewerIsSuperAdmin: true`（这些
+  测试验证的是搜索/状态筛选/分页/锁定派生字段，和本切片的可见范围收紧无关，需要保持"看到全部"
+  的原有断言不受影响）。
+- `internal/httpapi/admin_handlers_test.go` 新增 3 个用例：
+  `TestHandleListUsersScopesToSelfAndRegularUsersForRegularAdmin`（普通管理员登录只看到自己 + 2
+  个普通用户，`admin`/`second-admin` 都不出现，`total=3`）、
+  `TestHandleListUsersSuperAdminSeesEveryone`（`admin` 本人登录 `total=4`，不受影响）、
+  `TestHandleAdminOverviewCountsAllUsersRegardlessOfViewer`（普通管理员看到的看板用户总数和
+  `admin` 一致，验证决策 2）。三个用例连同既有的 `TestHandleListUsersReturnsItemsAndTotal`/
+  `TestHandleListUsersFiltersByQueryAndStatus`（两处登录用户名都是 `admin`，`IsSuperAdmin` 自动
+  为真，行为不受影响，未改动）对 `config.json` 配置的真实 MySQL、`zvtest_` 前缀隔离表运行通过。
+- `env GOCACHE=/tmp/zonevault-go-build-cache go test ./...` 全量无回归；`go build -buildvcs=false
+  -o build/zonevaultd ./cmd/zonevaultd`、`npm --prefix web-ui run build`、`gofmt -l`（本切片改动
+  的文件）、`go vet ./...`、`git diff --check -- docs/` 均通过/无输出。`docs/HTTP_API.md` §5.1
+  已同步"可见范围"小节。
+- 前端渲染额外用了一次真实浏览器核对：临时写了个不提交的 `cmd/uiverify15`（内存假数据,不连
+  MySQL、不碰真实设备），用已经在切片 13/14 装好的 Playwright headless Chromium 分别以
+  `second-admin`（普通管理员）和 `admin` 身份打开 `/admin/users` 截图，确认表格只渲染服务端已经
+  过滤好的行、不再出现"不能操作其它管理员账号"之类的失效提示文案，`second-admin`/`admin` 自己
+  那一行的"操作自己"禁用态渲染正常。验证完成后 `cmd/uiverify15` 已整个删除，从未提交。
+- 验收标准 3（绕过前端直接调用写接口验证 `CANNOT_MODIFY_ADMIN` 等错误码不受影响）复用的是切片
+  05 已有的 15 个测试用例，本切片没有改动 `internal/auth/admin.go` 里 `checkAdminAuthority`/
+  `requireSuperAdminActor` 等写路径逻辑，只改了 `ListUsers` 这一个只读方法，因此这部分行为原样
+  沿用、随全量测试一起验证，没有另外新增用例。
+
+真实设备、`zonefs`、生产配置和 `config.json` 配置的正式数据库全程未被写入；本切片没有涉及任何
+真实 HM-SMR/ZBD 设备或活动服务。

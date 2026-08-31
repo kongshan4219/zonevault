@@ -76,6 +76,15 @@ type ListUsersParams struct {
 	Status   string // "all"/"active"/"disabled"/"locked",空字符串按 "all" 处理
 	Page     int    // 从 1 开始,<=0 按 1 处理
 	PageSize int    // <=0 按 defaultPageSize 处理,超过 maxPageSize 截断
+
+	// ViewerUserID/ViewerIsSuperAdmin 描述"谁在看这个列表"
+	// (docs/slices/15-admin-list-scope.md §1/§3):ViewerIsSuperAdmin=true 时不
+	// 收紧,返回所有行;为 false 时只返回"查看者自己"+ 所有 is_admin=false 的行,
+	// 唯一超级管理员 admin 和其它管理员账号都不出现。两个字段要求调用方显式
+	// 传入,不依赖零值语义——漏传时 ViewerIsSuperAdmin 的零值 false 会让结果
+	// 收紧到几乎看不到任何行(fail-closed),不会意外泄露管理员账号信息。
+	ViewerUserID       uint64
+	ViewerIsSuperAdmin bool
 }
 
 // ListUsersResult 是 ListUsers 的成功结果。
@@ -106,8 +115,10 @@ func (s *Service) ListUsers(ctx context.Context, p ListUsersParams) (*ListUsersR
 
 	now := cfg.now()
 	statusClause, statusArgs := statusFilterClause(p.Status, now)
-	where := "(? = '' OR username LIKE CONCAT('%', ?, '%')) AND (" + statusClause + ")"
+	scopeClause, scopeArgs := viewerScopeClause(p.ViewerIsSuperAdmin, p.ViewerUserID)
+	where := "(? = '' OR username LIKE CONCAT('%', ?, '%')) AND (" + statusClause + ") AND (" + scopeClause + ")"
 	whereArgs := append([]any{p.Query, p.Query}, statusArgs...)
+	whereArgs = append(whereArgs, scopeArgs...)
 
 	var total int
 	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM `%s` WHERE %s", cfg.usersTable, where)
@@ -167,6 +178,17 @@ func statusFilterClause(status string, now time.Time) (clause string, args []any
 	default:
 		return "1 = 1", nil
 	}
+}
+
+// viewerScopeClause 把"谁在看列表"翻译成 SQL 条件片段
+// (docs/slices/15-admin-list-scope.md §1/§3):超级管理员不收紧;普通管理员
+// 只能看到自己这一行和所有非管理员账号,唯一超级管理员和其它管理员账号都被
+// 排除在外。
+func viewerScopeClause(viewerIsSuperAdmin bool, viewerUserID uint64) (clause string, args []any) {
+	if viewerIsSuperAdmin {
+		return "1 = 1", nil
+	}
+	return "(is_admin = FALSE OR id = ?)", []any{viewerUserID}
 }
 
 // CreateUserParams 是 CreateUser 的请求参数(§4.3)。

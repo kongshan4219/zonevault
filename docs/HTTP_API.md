@@ -121,6 +121,13 @@
 `locked` 是派生字段(`locked_until` 是否仍在服务端当前时间之后),由服务端算好下发,不是
 `state` 的一部分;`state=DISABLED` 和 `locked=true` 是两个独立维度,可以同时成立。
 
+**可见范围**([15-admin-list-scope](slices/15-admin-list-scope.md)):唯一超级管理员
+`admin` 登录时,`items`/`total` 覆盖所有账号;其它管理员(`is_admin=true` 但不是 `admin`)
+登录时,`items`/`total` 只包含"自己"这一行和所有 `is_admin=false` 的行——`admin` 本人和
+其它管理员账号不会出现在响应里。`q`/`status` 筛选和这条可见范围规则是 `AND` 关系。
+`GET /api/v1/admin/overview` 的用户总数/在线/禁用/锁定统计不受这条规则影响,始终是系统
+全量口径。
+
 ### 5.2 `POST /api/v1/admin/users`(新建用户)
 
 请求:`{ "username": "lucy", "password": "at-least-8-chars", "isAdmin": false, "mustChangePassword": true }`

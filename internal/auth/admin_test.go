@@ -41,7 +41,7 @@ func TestListUsersReturnsAllByDefaultOrderedByCreatedAt(t *testing.T) {
 	insertUser(t, db, prefix, seedUser{Username: "ops", Password: "x"})
 	svc := newService(db, prefix, epoch)
 
-	result, adminErr := svc.ListUsers(testCtx(t), ListUsersParams{})
+	result, adminErr := svc.ListUsers(testCtx(t), ListUsersParams{ViewerIsSuperAdmin: true})
 	if adminErr != nil {
 		t.Fatalf("ListUsers: %v", adminErr)
 	}
@@ -59,7 +59,7 @@ func TestListUsersFiltersByUsernameSubstring(t *testing.T) {
 	insertUser(t, db, prefix, seedUser{Username: "reviewer", Password: "x"})
 	svc := newService(db, prefix, epoch)
 
-	result, adminErr := svc.ListUsers(testCtx(t), ListUsersParams{Query: "vie"})
+	result, adminErr := svc.ListUsers(testCtx(t), ListUsersParams{Query: "vie", ViewerIsSuperAdmin: true})
 	if adminErr != nil {
 		t.Fatalf("ListUsers: %v", adminErr)
 	}
@@ -85,7 +85,7 @@ func TestListUsersFiltersByStatus(t *testing.T) {
 		{"locked", []string{"locked-user"}},
 	}
 	for _, tc := range cases {
-		result, adminErr := svc.ListUsers(testCtx(t), ListUsersParams{Status: tc.status})
+		result, adminErr := svc.ListUsers(testCtx(t), ListUsersParams{Status: tc.status, ViewerIsSuperAdmin: true})
 		if adminErr != nil {
 			t.Fatalf("ListUsers(status=%s): %v", tc.status, adminErr)
 		}
@@ -107,7 +107,7 @@ func TestListUsersLockedIsDerivedFromNow(t *testing.T) {
 
 	// Now() 还在锁定期内 -> Locked = true。
 	beforeExpiry := newService(db, prefix, epoch)
-	result, adminErr := beforeExpiry.ListUsers(testCtx(t), ListUsersParams{})
+	result, adminErr := beforeExpiry.ListUsers(testCtx(t), ListUsersParams{ViewerIsSuperAdmin: true})
 	if adminErr != nil {
 		t.Fatalf("ListUsers: %v", adminErr)
 	}
@@ -121,7 +121,7 @@ func TestListUsersLockedIsDerivedFromNow(t *testing.T) {
 	// Now() 已经过了锁定期 -> Locked = false,即使 locked_until 这一列本身
 	// 没有被清理(§4.2:state 和锁定是两个独立维度,这里只验证派生字段)。
 	afterExpiry := newService(db, prefix, until.Add(time.Second))
-	result, adminErr = afterExpiry.ListUsers(testCtx(t), ListUsersParams{})
+	result, adminErr = afterExpiry.ListUsers(testCtx(t), ListUsersParams{ViewerIsSuperAdmin: true})
 	if adminErr != nil {
 		t.Fatalf("ListUsers: %v", adminErr)
 	}
@@ -137,7 +137,7 @@ func TestListUsersPagination(t *testing.T) {
 	}
 	svc := newService(db, prefix, epoch)
 
-	page1, adminErr := svc.ListUsers(testCtx(t), ListUsersParams{Page: 1, PageSize: 2})
+	page1, adminErr := svc.ListUsers(testCtx(t), ListUsersParams{Page: 1, PageSize: 2, ViewerIsSuperAdmin: true})
 	if adminErr != nil {
 		t.Fatalf("ListUsers page 1: %v", adminErr)
 	}
@@ -148,7 +148,7 @@ func TestListUsersPagination(t *testing.T) {
 		t.Fatalf("page 1 Items = %+v, want [user-0, user-1]", page1.Items)
 	}
 
-	page3, adminErr := svc.ListUsers(testCtx(t), ListUsersParams{Page: 3, PageSize: 2})
+	page3, adminErr := svc.ListUsers(testCtx(t), ListUsersParams{Page: 3, PageSize: 2, ViewerIsSuperAdmin: true})
 	if adminErr != nil {
 		t.Fatalf("ListUsers page 3: %v", adminErr)
 	}
@@ -162,7 +162,7 @@ func TestListUsersLastLoginAtNullBecomesNilPointer(t *testing.T) {
 	insertUser(t, db, prefix, seedUser{Username: "never-logged-in", Password: "x"})
 	svc := newService(db, prefix, epoch)
 
-	result, adminErr := svc.ListUsers(testCtx(t), ListUsersParams{})
+	result, adminErr := svc.ListUsers(testCtx(t), ListUsersParams{ViewerIsSuperAdmin: true})
 	if adminErr != nil {
 		t.Fatalf("ListUsers: %v", adminErr)
 	}
