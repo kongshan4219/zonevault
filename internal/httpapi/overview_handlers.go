@@ -71,19 +71,21 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	devicesResp.Abnormal = devicesResp.Total - devicesResp.OK
 
-	activeResult, adminErr := s.Auth.ListUsers(ctx, auth.ListUsersParams{Status: "active", PageSize: 1})
+	// 看板统计口径不按查看者身份收紧(docs/slices/15-admin-list-scope.md §1
+	// 决策 2),显式传 ViewerIsSuperAdmin: true 保持"系统全量统计"。
+	activeResult, adminErr := s.Auth.ListUsers(ctx, auth.ListUsersParams{Status: "active", PageSize: 1, ViewerIsSuperAdmin: true})
 	if adminErr != nil {
 		respStatus, message := mapAdminError(adminErr)
 		writeError(w, respStatus, adminErr.Code, message, time.Time{})
 		return
 	}
-	disabledResult, adminErr := s.Auth.ListUsers(ctx, auth.ListUsersParams{Status: "disabled", PageSize: 1})
+	disabledResult, adminErr := s.Auth.ListUsers(ctx, auth.ListUsersParams{Status: "disabled", PageSize: 1, ViewerIsSuperAdmin: true})
 	if adminErr != nil {
 		respStatus, message := mapAdminError(adminErr)
 		writeError(w, respStatus, adminErr.Code, message, time.Time{})
 		return
 	}
-	lockedResult, adminErr := s.Auth.ListUsers(ctx, auth.ListUsersParams{Status: "locked", PageSize: 1})
+	lockedResult, adminErr := s.Auth.ListUsers(ctx, auth.ListUsersParams{Status: "locked", PageSize: 1, ViewerIsSuperAdmin: true})
 	if adminErr != nil {
 		respStatus, message := mapAdminError(adminErr)
 		writeError(w, respStatus, adminErr.Code, message, time.Time{})

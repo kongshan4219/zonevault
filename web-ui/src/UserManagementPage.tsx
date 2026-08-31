@@ -31,8 +31,7 @@ function errorMessage(err: unknown): string {
   return err instanceof ApiError && err.message ? err.message : "操作失败，请稍后重试";
 }
 
-// 管理员权限保护的两条按钮提示文案（docs/slices/05-super-admin-protection.md §2）。
-const ADMIN_TARGET_HINT = "不能操作其它管理员账号，只有唯一超级管理员能管理管理员账号";
+// 授予管理员权限的按钮提示文案（docs/slices/05-super-admin-protection.md §2）。
 const GRANT_ADMIN_HINT = "只有唯一超级管理员能授予管理员权限";
 
 function pad2(n: number): string {
@@ -310,13 +309,14 @@ export default function UserManagementPage() {
               <tbody>
                 {rows.map((u) => {
                   const isSelf = u.username === currentUsername;
-                  // disabledForAdminTarget：目标是管理员账号（admin 本人，或
-                  // 任何 isAdmin=true 的其它管理员），且查看者既不是本人也不是
-                  // 唯一超级管理员 admin 时，一律不能操作（docs/slices/05-super-
-                  // admin-protection.md §3）。这一个表达式同时覆盖“目标是 admin”
-                  // 和“目标是别的管理员”两种情况：admin 只有它自己登录时 isSelf
-                  // 才为真，viewerIsSuperAdmin 为真时（查看者是 admin）恒为假。
-                  const disabledForAdminTarget = u.isAdmin && !isSelf && !viewerIsSuperAdmin;
+                  // 目标是 admin 本人/其它管理员账号那一整套“不能操作”按钮
+                  // 置灰逻辑（docs/slices/05-super-admin-protection.md §3）已经
+                  // 随切片 15 的服务端可见范围收紧变成不可达代码并删除：普通
+                  // 管理员的列表里根本不会再出现这些行（docs/slices/
+                  // 15-admin-list-scope.md §1“连带影响”），只有 admin 本人能看到
+                  // 它们，而 admin 对其它任意账号本来就不受限制。服务端的
+                  // CANNOT_MODIFY_ADMIN 等错误码不受影响，仍然是绕过前端直接调
+                  // 接口时的最后防线。
                   return (
                     <tr key={u.id}>
                       <td className="mono">{u.username}</td>
@@ -329,21 +329,11 @@ export default function UserManagementPage() {
                       <td className="align-right">
                         <div className="row-ops">
                           {u.state === "DISABLED" ? (
-                            disabledForAdminTarget ? (
-                              <button type="button" className="op-btn" disabled title={ADMIN_TARGET_HINT}>
-                                启用
-                              </button>
-                            ) : (
-                              <button type="button" className="op-btn" onClick={() => handleEnable(u)}>
-                                启用
-                              </button>
-                            )
+                            <button type="button" className="op-btn" onClick={() => handleEnable(u)}>
+                              启用
+                            </button>
                           ) : isSelf ? (
                             <button type="button" className="op-btn" disabled title="不能停用当前登录账号">
-                              停用
-                            </button>
-                          ) : disabledForAdminTarget ? (
-                            <button type="button" className="op-btn" disabled title={ADMIN_TARGET_HINT}>
                               停用
                             </button>
                           ) : (
@@ -351,32 +341,17 @@ export default function UserManagementPage() {
                               停用
                             </button>
                           )}
-                          {u.locked &&
-                            (disabledForAdminTarget ? (
-                              <button type="button" className="op-btn" disabled title={ADMIN_TARGET_HINT}>
-                                解锁
-                              </button>
-                            ) : (
-                              <button type="button" className="op-btn" onClick={() => handleUnlock(u)}>
-                                解锁
-                              </button>
-                            ))}
-                          {disabledForAdminTarget ? (
-                            <button type="button" className="op-btn" disabled title={ADMIN_TARGET_HINT}>
-                              重置密码
-                            </button>
-                          ) : (
-                            <button type="button" className="op-btn" onClick={() => setResetConfirmTarget(u)}>
-                              重置密码
+                          {u.locked && (
+                            <button type="button" className="op-btn" onClick={() => handleUnlock(u)}>
+                              解锁
                             </button>
                           )}
+                          <button type="button" className="op-btn" onClick={() => setResetConfirmTarget(u)}>
+                            重置密码
+                          </button>
                           {u.isAdmin ? (
                             isSelf ? (
                               <button type="button" className="op-btn" disabled title="不能取消当前登录账号的管理员身份">
-                                取消管理员
-                              </button>
-                            ) : disabledForAdminTarget ? (
-                              <button type="button" className="op-btn" disabled title={ADMIN_TARGET_HINT}>
                                 取消管理员
                               </button>
                             ) : (
