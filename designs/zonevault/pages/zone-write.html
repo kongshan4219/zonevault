@@ -7,11 +7,15 @@
     <title>zone 写入 · 我的文件 · ZoneVault 原型</title>
     <link rel="stylesheet" href="../styles.css" />
     <style>
-      /* ---- 外壳：与 upload-cache.html(切片 09 已确认)相同的网盘式布局，
-         本页是它的下一个状态——文件行新增 pending(处理中)/committed(已写入)
-         两态(切片 10)：上传请求同步插入一行文件记录，内容真正写进 zone 是
-         后台异步完成的，pending 期间列表里能看到这一行，但下载会被拦下。
-         页面结构、目录/上传交互不变。 ---- */
+      /* ---- 外壳：与 upload-cache.html(切片 09 已确认)相同的网盘式布局。
+         本页原本演示切片 10 的设计——文件行新增 pending(处理中)/committed
+         (已写入)两态，上传请求同步插入一行 pending 记录，列表里能看到、但
+         下载会被拦下。切片 16（2026-08-31）推翻了这个设计：字节真正写进
+         zone 之前 files 表根本不落库，文件在列表里"要么不存在、要么已经
+         能下载"，不再有中间态。本页改为演示切片 16 的最终形态——"正在写入
+         zone"这件事从文件列表的徽标搬到了上传悬浮面板里，是一个和上传中/
+         校验中并列的面板行状态（is-writing / is-unknown），不是文件列表的
+         常驻标签。 ---- */
       .page-wrap {
         display: flex;
         min-height: 100vh;
@@ -568,11 +572,6 @@
         white-space: nowrap;
       }
 
-      /* 切片 10：pending 行的文件名整体降低一档视觉权重(不是置灰/删除线，
-         那两种读法容易被当成"失效"或"已删除")，靠一旁的"处理中"标签
-         承担主要的状态传达。 */
-      .entry-name.is-pending span { color: var(--text-secondary); }
-
       .tag {
         display: inline-flex;
         align-items: center;
@@ -586,29 +585,6 @@
 
       .tag-accent { background: var(--accent-soft); color: var(--accent); }
       .tag-neutral { background: var(--bg-well); color: var(--text-secondary); }
-
-      /* 切片 10：pending 状态用 warning 色系——不是错误(danger)，是"正在
-         处理，等一下就好"；圆点做轻微脉动，和上传面板里已有的状态反馈
-         风格区分开(那边用不确定进度条，这里是持续存在的列表态，脉动点
-         更克制)。 */
-      .tag-pending {
-        background: var(--warning-soft);
-        color: var(--warning);
-        gap: 5px;
-      }
-
-      .tag-pending .pulse-dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background: var(--warning);
-        animation: pending-pulse 1.6s ease-in-out infinite;
-      }
-
-      @keyframes pending-pulse {
-        0%, 100% { opacity: 1; }
-        50% { opacity: 0.35; }
-      }
 
       .row-ops {
         display: flex;
@@ -683,8 +659,6 @@
       }
 
       .grid-card .row-ops { justify-content: center; flex-wrap: wrap; }
-
-      .grid-card .grid-pending-tag { margin-top: -2px; }
 
       /* ---- 表格空/加载/错误态 ---- */
       .table-empty, .table-error {
@@ -928,6 +902,27 @@
 
       /* 秒传完成：命中免传快速路径，复用 is-done 的绿色，状态文案单独区分 */
       .upload-row.is-instant .upload-row-status { color: var(--success); }
+
+      /* 切片 16：缓存已收到字节（或命中去重），worker 还在异步把内容写进
+         zone——文件此时还不存在于列表里，用和 is-hashing 一样的不确定进度条
+         提醒"这一段还没完成"，不能提前显示"已完成"。 */
+      .upload-row.is-writing .upload-row-status { color: var(--accent); }
+
+      .upload-row.is-writing .upload-progress-bar {
+        width: 40%;
+        background: var(--accent);
+        animation: upload-hash-scan 1.1s ease-in-out infinite;
+      }
+
+      /* 切片 16：轮询超时放弃，不等于失败——也可能只是任务被静默丢弃
+         （docs/DEPLOYMENT.md §2），用警示色和 is-error 区分开，且不给"重试"
+         按钮，重新上传同名文件会被服务端当作和仍在排队的任务重名拒绝。 */
+      .upload-row.is-unknown .upload-row-status { color: var(--warning); }
+
+      .upload-row.is-unknown .upload-progress-bar {
+        background: var(--warning);
+        width: 100%;
+      }
 
       .upload-row-status .hint {
         display: block;
@@ -1220,23 +1215,18 @@
     <script>
       (function () {
         // ---- 演示数据：内存里的一棵目录树，纯前端模拟，不代表真实接口返回结构 ----
-        // 切片 10：文件节点新增 status 字段，"committed"(默认，已写入 zone) 或
-        // "pending"(后台还在处理，可能是真的在写 zone，也可能刚命中跨用户去重
-        // 还没落库)。文件夹节点没有这个字段——目录结构本身不受这条流水线影响。
+        // 切片 16：文件节点不再有 status 字段——能出现在这棵树里的文件必然
+        // 已经写完 zone，没有中间态需要区分。
         var autoId = 0;
         var tree = {
-          root: { id: "root", type: "folder", name: "全部文件", parent: null, children: ["projdocs", "backup", "f-deploy", "f-devlist", "f-quarterly", "f-scan"] },
+          root: { id: "root", type: "folder", name: "全部文件", parent: null, children: ["projdocs", "backup", "f-deploy", "f-devlist"] },
           projdocs: { id: "projdocs", type: "folder", name: "项目文档", parent: "root", children: ["q3", "f-minutes", "f-arch"] },
           backup: { id: "backup", type: "folder", name: "备份", parent: "root", children: [] },
           q3: { id: "q3", type: "folder", name: "2026-Q3", parent: "projdocs", children: [] },
-          "f-deploy": { id: "f-deploy", type: "file", status: "committed", name: "部署手册.pdf", parent: "root", size: "2.4 MB", modified: "2026-08-25 14:02" },
-          "f-devlist": { id: "f-devlist", type: "file", status: "committed", name: "设备清单.xlsx", parent: "root", size: "340 KB", modified: "2026-08-28 09:41" },
-          "f-minutes": { id: "f-minutes", type: "file", status: "committed", name: "会议纪要.docx", parent: "projdocs", size: "88 KB", modified: "2026-08-20 16:10" },
-          "f-arch": { id: "f-arch", type: "file", status: "committed", name: "架构图.png", parent: "projdocs", size: "1.1 MB", modified: "2026-08-18 11:30" },
-          // 两个 pending 行：刚上传完，后台 worker 还没处理完，和 committed
-          // 行混排在同一个目录里，用来验证视觉区分度（§2 场景"pending-mixed"）。
-          "f-quarterly": { id: "f-quarterly", type: "file", status: "pending", name: "季度报告.xlsx", parent: "root", size: "1.8 MB", modified: "刚刚" },
-          "f-scan": { id: "f-scan", type: "file", status: "pending", name: "合同扫描件.pdf", parent: "root", size: "640 KB", modified: "刚刚" },
+          "f-deploy": { id: "f-deploy", type: "file", name: "部署手册.pdf", parent: "root", size: "2.4 MB", modified: "2026-08-25 14:02" },
+          "f-devlist": { id: "f-devlist", type: "file", name: "设备清单.xlsx", parent: "root", size: "340 KB", modified: "2026-08-28 09:41" },
+          "f-minutes": { id: "f-minutes", type: "file", name: "会议纪要.docx", parent: "projdocs", size: "88 KB", modified: "2026-08-20 16:10" },
+          "f-arch": { id: "f-arch", type: "file", name: "架构图.png", parent: "projdocs", size: "1.1 MB", modified: "2026-08-18 11:30" },
         };
 
         var currentDirId = "root";
@@ -1296,11 +1286,6 @@
 
         function svg(paths, extraClass) {
           return '<svg class="' + (extraClass || "") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + "</svg>";
-        }
-
-        // 切片 10：pending 标签，warning 色系 + 轻微脉动圆点。
-        function pendingTagHtml(extraClass) {
-          return '<span class="tag tag-pending' + (extraClass ? " " + extraClass : "") + '"><span class="pulse-dot" aria-hidden="true"></span>处理中</span>';
         }
 
         function childrenOf(id) {
@@ -1383,18 +1368,13 @@
           fileTableBody.innerHTML = kids
             .map(function (node) {
               var isFolder = node.type === "folder";
-              var isPending = !isFolder && node.status === "pending";
               var typeTag = isFolder ? '<span class="tag tag-accent">文件夹</span>' : '<span class="tag tag-neutral">' + extOf(node.name) + "</span>";
               var icon = svg(isFolder ? folderIconPath : fileIconPath);
               var nameCell = isFolder
                 ? '<button type="button" class="entry-name is-folder" data-open-folder="' + node.id + '">' + icon + "<span>" + escapeHtml(node.name) + "</span></button>"
-                : '<span class="entry-name' + (isPending ? " is-pending" : "") + '">' + icon + "<span>" + escapeHtml(node.name) + "</span></span>" + (isPending ? pendingTagHtml() : "");
-              // 切片 10：pending 行的下载按钮仍然可点——点了会走真实交互
-              // (提示"内容还在写入存储中"，见 §2 决策 2)，不做成禁用态，
-              // 禁用态更适合"这个用户没权限"这类静态判断，pending 是会
-              // 自己变化的临时状态，禁用+置灰容易被读成"永久不能下载"。
-              // 重命名/移动/删除不受影响：它们只操作虚拟路径记录，不依赖
-              // 内容是否已经写完 zone。
+                : '<span class="entry-name">' + icon + "<span>" + escapeHtml(node.name) + "</span></span>";
+              // 切片 16：能出现在这里的文件必然已经写完 zone，下载按钮不需要
+              // 再区分"内容还没到"这种中间态。
               var ops =
                 '<div class="row-ops">' +
                 (isFolder ? "" : '<button type="button" class="op-btn" data-download="' + node.id + '">下载</button>') +
@@ -1415,11 +1395,10 @@
           gridWrap.innerHTML = kids
             .map(function (node) {
               var isFolder = node.type === "folder";
-              var isPending = !isFolder && node.status === "pending";
               var icon = svg(isFolder ? folderIconPath : fileIconPath);
               var nameHtml = isFolder
                 ? '<button type="button" class="grid-name entry-name is-folder" data-open-folder="' + node.id + '" style="justify-content:center">' + escapeHtml(node.name) + "</button>"
-                : '<div class="grid-name' + (isPending ? " is-pending" : "") + '">' + escapeHtml(node.name) + "</div>";
+                : '<div class="grid-name">' + escapeHtml(node.name) + "</div>";
               var ops =
                 '<div class="row-ops">' +
                 (isFolder ? "" : '<button type="button" class="op-btn" data-download="' + node.id + '">下载</button>') +
@@ -1430,7 +1409,7 @@
                 '<div class="grid-card' + (isFolder ? " is-folder" : "") + '">' +
                 '<div class="grid-icon">' + icon + "</div>" +
                 nameHtml +
-                (isPending ? pendingTagHtml("grid-pending-tag") : '<div class="grid-meta">' + (isFolder ? "文件夹" : node.size) + "</div>") +
+                '<div class="grid-meta">' + (isFolder ? "文件夹" : node.size) + "</div>" +
                 ops +
                 "</div>"
               );
@@ -1596,22 +1575,32 @@
         // 切片 09：先"校验中"(前端算 sha256，不确定进度条)，再分叉成
         // "秒传完成"(命中免传快速路径，约三分之一概率，仅作演示)或正常的
         // "上传中"确定进度条——和真实实现里前端先出结果再决定要不要传字节
-        // 的顺序一致。切片 10：上传面板的"已完成"仍然只代表"字节已经交给
-        // 服务端处理完"(缓存写完、重名校验通过)，新建的文件节点固定给
-        // status="pending"——是否真的写进 zone 是后台异步的事，和这个面板
-        // 的生命周期无关，不在这里模拟"处理中→committed"的转换(没有轮询，
-        // 要等用户下次自然重新拉取列表，§1 已确认)。
+        // 的顺序一致。切片 16：缓存收到字节只是排上了队，真正的文件行要等
+        // 后台 worker 异步写完 zone 才出现——两条路径都要再经过一段"写入
+        // zone 中"，不能一拿到缓存侧的结果就直接标"已完成"。
         function finishUpload(row, status, bar, file) {
+          row.classList.remove("is-writing");
           row.classList.add("is-done");
           status.textContent = "已完成";
           var id = "up-file-" + autoId;
-          tree[id] = { id: id, type: "file", status: "pending", name: file.name, parent: currentDirId, size: humanSize(file.size || 51200), modified: "刚刚" };
+          tree[id] = { id: id, type: "file", name: file.name, parent: currentDirId, size: humanSize(file.size || 51200), modified: "刚刚" };
           tree[currentDirId].children.push(id);
           if (currentDirId) renderDir();
           window.setTimeout(function () {
             row.remove();
             refreshUploadCount();
           }, 1800);
+        }
+
+        // 真实前端没有任务状态查询接口，靠轮询 GET /api/v1/files 判断文件是否
+        // 已经落地（docs/slices/16-defer-file-commit.md §3.6）；这里用一段固定
+        // 延迟模拟"轮询期间"，不是真的发请求。
+        function enterWriting(row, status, bar, file) {
+          row.classList.remove("is-instant");
+          row.classList.add("is-writing");
+          status.textContent = "写入 zone 中…";
+          bar.removeAttribute("style");
+          window.setTimeout(function () { finishUpload(row, status, bar, file); }, 900 + Math.random() * 700);
         }
 
         function simulateUpload(files) {
@@ -1637,7 +1626,7 @@
                 status.innerHTML = "秒传完成<span class=\"hint\">内容与你之前传过的一致</span>";
                 bar.style.width = "100%";
                 bar.style.background = "var(--success)";
-                window.setTimeout(function () { finishUpload(row, status, bar, file); }, 500);
+                window.setTimeout(function () { enterWriting(row, status, bar, file); }, 500);
                 return;
               }
               status.textContent = "上传中…";
@@ -1647,7 +1636,7 @@
                 if (pct >= 100) {
                   pct = 100;
                   window.clearInterval(timer);
-                  finishUpload(row, status, bar, file);
+                  enterWriting(row, status, bar, file);
                 }
                 bar.style.width = pct + "%";
               }, 180);
@@ -1715,15 +1704,9 @@
           var download = e.target.closest && e.target.closest("[data-download]");
           if (download) {
             var node = tree[download.getAttribute("data-download")];
-            // 切片 10 §2 决策 3：pending 文件点下载不是报错(danger)，是一个
-            // "对，你没点错，只是内容还没到"的中性等待提示——复用页面已有的
-            // warning alert 变体(和设备详情页"未挂载"用的是同一套颜色语义)，
-            // 不发明新的提示样式。
-            if (node.status === "pending") {
-              renderAlert("warning", "“" + escapeHtml(node.name) + "” 的内容还在写入存储中，请稍后重试。");
-            } else {
-              renderAlert("success", "已开始下载 “" + escapeHtml(node.name) + "”（原型演示，不会真的下载文件）。");
-            }
+            // 切片 16：能出现在列表里、能点下载的文件必然已经写完 zone，
+            // 不再需要区分"内容还没到"这种中间态提示。
+            renderAlert("success", "已开始下载 “" + escapeHtml(node.name) + "”（原型演示，不会真的下载文件）。");
             window.setTimeout(function () { renderAlert(null, ""); }, 3000);
             return;
           }
@@ -1786,27 +1769,26 @@
             apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); viewMode = "list"; navigateTo("projdocs"); },
           },
           {
-            key: "pending-mixed",
-            label: "切片10·pending 与 committed 混排",
-            apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); viewMode = "list"; navigateTo("root"); },
-          },
-          {
-            key: "pending-mixed-grid",
-            label: "切片10·pending·网格视图",
+            key: "upload-writing",
+            label: "上传·写入 zone 中",
             apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true);
-              viewMode = "grid";
-              viewGridBtn.classList.add("is-active"); viewGridBtn.setAttribute("aria-pressed", "true");
-              viewListBtn.classList.remove("is-active"); viewListBtn.setAttribute("aria-pressed", "false");
-              navigateTo("root");
+              resetAll(); setIdentity("admin", "A"); setRole(true); viewMode = "list"; navigateTo("root");
+              uploadPanel.classList.add("is-open");
+              uploadPanelBody.innerHTML =
+                '<div class="upload-row is-writing"><div class="upload-row-top"><span class="upload-row-name">季度报告.xlsx</span><span class="upload-row-status">写入 zone 中…</span></div><div class="upload-progress-track"><span class="upload-progress-bar"></span></div></div>' +
+                '<div class="upload-row is-done"><div class="upload-row-top"><span class="upload-row-name">部署手册.pdf</span><span class="upload-row-status">已完成</span></div><div class="upload-progress-track"><span class="upload-progress-bar"></span></div></div>';
+              refreshUploadCount();
             },
           },
           {
-            key: "pending-download",
-            label: "切片10·下载 pending 文件·提示",
+            key: "upload-writing-unknown",
+            label: "上传·写入耗时较长",
             apply: function () {
               resetAll(); setIdentity("admin", "A"); setRole(true); viewMode = "list"; navigateTo("root");
-              renderAlert("warning", "“合同扫描件.pdf” 的内容还在写入存储中，请稍后重试。");
+              uploadPanel.classList.add("is-open");
+              uploadPanelBody.innerHTML =
+                '<div class="upload-row is-unknown"><div class="upload-row-top"><span class="upload-row-name">合同扫描件.pdf</span><span class="upload-row-status">写入耗时较长<span class="hint">请稍后手动刷新查看是否已完成</span></span></div><div class="upload-progress-track"><span class="upload-progress-bar"></span></div></div>';
+              refreshUploadCount();
             },
           },
           {
@@ -1853,11 +1835,6 @@
             apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("projdocs"); openMoveDialog("f-minutes"); },
           },
           {
-            key: "move-pending",
-            label: "切片10·移动/重命名 pending 文件",
-            apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openMoveDialog("f-scan"); },
-          },
-          {
             key: "move-error",
             label: "移动/重命名·错误",
             apply: function () {
@@ -1871,11 +1848,6 @@
             key: "delete-file",
             label: "删除确认·文件",
             apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openDeleteDialog("f-deploy"); },
-          },
-          {
-            key: "delete-pending",
-            label: "切片10·删除确认·pending 文件",
-            apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openDeleteDialog("f-quarterly"); },
           },
           {
             key: "delete-folder",
@@ -1978,7 +1950,7 @@
         ];
 
         // 支持 ?scenario=<key> 直接定位到某个场景，方便验收时逐个截图核对。
-        var initialScenario = new URLSearchParams(location.search).get("scenario") || "pending-mixed";
+        var initialScenario = new URLSearchParams(location.search).get("scenario") || "upload-writing";
         initScenarioBar(document.getElementById("scenarios"), scenarios, initialScenario);
       })();
     </script>

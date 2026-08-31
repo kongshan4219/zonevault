@@ -897,6 +897,27 @@
       /* 秒传完成：命中免传快速路径，复用 is-done 的绿色，状态文案单独区分 */
       .upload-row.is-instant .upload-row-status { color: var(--success); }
 
+      /* 切片 16：缓存已收到字节（或命中去重），worker 还在异步把内容写进
+         zone——文件此时还不存在于列表里，用和 is-hashing 一样的不确定进度条
+         提醒"这一段还没完成"，不能提前显示"已完成"。 */
+      .upload-row.is-writing .upload-row-status { color: var(--accent); }
+
+      .upload-row.is-writing .upload-progress-bar {
+        width: 40%;
+        background: var(--accent);
+        animation: upload-hash-scan 1.1s ease-in-out infinite;
+      }
+
+      /* 切片 16：轮询超时放弃，不等于失败——也可能只是任务被静默丢弃
+         （docs/DEPLOYMENT.md §2），用警示色和 is-error 区分开，且不给"重试"
+         按钮，重新上传同名文件会被服务端当作和仍在排队的任务重名拒绝。 */
+      .upload-row.is-unknown .upload-row-status { color: var(--warning); }
+
+      .upload-row.is-unknown .upload-progress-bar {
+        background: var(--warning);
+        width: 100%;
+      }
+
       .upload-row-status .hint {
         display: block;
         margin-top: 1px;
@@ -1544,8 +1565,11 @@
         // 切片 09：先"校验中"(前端算 sha256，不确定进度条)，再分叉成
         // "秒传完成"(命中免传快速路径，约三分之一概率，仅作演示)或正常的
         // "上传中"确定进度条——和真实实现里前端先出结果再决定要不要传字节
-        // 的顺序一致。
+        // 的顺序一致。切片 16：缓存收到字节只是排上了队，真正的文件行要等
+        // 后台 worker 异步写完 zone 才出现——两条路径都要再经过一段"写入
+        // zone 中"，不能一拿到缓存侧的结果就直接标"已完成"。
         function finishUpload(row, status, bar, file) {
+          row.classList.remove("is-writing");
           row.classList.add("is-done");
           status.textContent = "已完成";
           var id = "up-file-" + autoId;
@@ -1556,6 +1580,17 @@
             row.remove();
             refreshUploadCount();
           }, 1800);
+        }
+
+        // 真实前端没有任务状态查询接口，靠轮询 GET /api/v1/files 判断文件是否
+        // 已经落地（docs/slices/16-defer-file-commit.md §3.6）；这里用一段固定
+        // 延迟模拟"轮询期间"，不是真的发请求。
+        function enterWriting(row, status, bar, file) {
+          row.classList.remove("is-instant");
+          row.classList.add("is-writing");
+          status.textContent = "写入 zone 中…";
+          bar.removeAttribute("style");
+          window.setTimeout(function () { finishUpload(row, status, bar, file); }, 900 + Math.random() * 700);
         }
 
         function simulateUpload(files) {
@@ -1581,7 +1616,7 @@
                 status.innerHTML = "秒传完成<span class=\"hint\">内容与你之前传过的一致</span>";
                 bar.style.width = "100%";
                 bar.style.background = "var(--success)";
-                window.setTimeout(function () { finishUpload(row, status, bar, file); }, 500);
+                window.setTimeout(function () { enterWriting(row, status, bar, file); }, 500);
                 return;
               }
               status.textContent = "上传中…";
@@ -1591,7 +1626,7 @@
                 if (pct >= 100) {
                   pct = 100;
                   window.clearInterval(timer);
-                  finishUpload(row, status, bar, file);
+                  enterWriting(row, status, bar, file);
                 }
                 bar.style.width = pct + "%";
               }, 180);
@@ -1806,6 +1841,29 @@
               uploadPanelBody.innerHTML =
                 '<div class="upload-row is-instant"><div class="upload-row-top"><span class="upload-row-name">员工手册.pdf</span><span class="upload-row-status">秒传完成<span class="hint">内容与你之前传过的一致</span></span></div><div class="upload-progress-track"><span class="upload-progress-bar" style="width:100%;background:var(--success)"></span></div></div>' +
                 '<div class="upload-row"><div class="upload-row-top"><span class="upload-row-name">季度总结.pptx</span><span class="upload-row-status">上传中…</span></div><div class="upload-progress-track"><span class="upload-progress-bar" style="width:28%"></span></div></div>';
+              refreshUploadCount();
+            },
+          },
+          {
+            key: "upload-writing",
+            label: "上传·写入 zone 中",
+            apply: function () {
+              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root");
+              uploadPanel.classList.add("is-open");
+              uploadPanelBody.innerHTML =
+                '<div class="upload-row is-writing"><div class="upload-row-top"><span class="upload-row-name">季度总结.pptx</span><span class="upload-row-status">写入 zone 中…</span></div><div class="upload-progress-track"><span class="upload-progress-bar"></span></div></div>' +
+                '<div class="upload-row is-done"><div class="upload-row-top"><span class="upload-row-name">截图.png</span><span class="upload-row-status">已完成</span></div><div class="upload-progress-track"><span class="upload-progress-bar"></span></div></div>';
+              refreshUploadCount();
+            },
+          },
+          {
+            key: "upload-writing-unknown",
+            label: "上传·写入耗时较长",
+            apply: function () {
+              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root");
+              uploadPanel.classList.add("is-open");
+              uploadPanelBody.innerHTML =
+                '<div class="upload-row is-unknown"><div class="upload-row-top"><span class="upload-row-name">超大文件.zip</span><span class="upload-row-status">写入耗时较长<span class="hint">请稍后手动刷新查看是否已完成</span></span></div><div class="upload-progress-track"><span class="upload-progress-bar"></span></div></div>';
               refreshUploadCount();
             },
           },
