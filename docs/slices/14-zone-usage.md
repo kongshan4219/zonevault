@@ -1,6 +1,6 @@
 # 切片 14：Zone 用量卡片
 
-状态：原型已确认，进入字段与状态
+状态：字段与状态已确认，进入接口
 分支：`feature/slice-14-zone-usage`
 
 ## 1. 可行性
@@ -88,3 +88,82 @@ zone 里有多少其实已经没有存活引用、点一下浅 GC（切片 [13-s
 进入加载态→子卡片刷新为回收后的新数字"整条链路，截图确认符合预期。
 
 以上设计和状态表用户已确认（"可以"），进入下一步（字段与状态）。
+
+## 3. 字段与状态
+
+**不新增任何表或字段**——和浅 GC 一样，只读 `devices`/`zone_contents`/
+`zone_content_segments`/`files`（[SCHEMA.md §3.4/3.6/3.7/3.8](../SCHEMA.md)）已有列，
+外加一次对真实 zone 文件的只读 `os.Stat`，不写数据库、不碰任何真实设备字节。
+
+### 3.1 前端状态机
+
+子卡片区状态（`zoneUsageState`）和顶栏按钮状态（`gcState`，[13-shallow-gc.md
+§3.1](13-shallow-gc.md) 原样复用未改动）是两条独立状态机，互不阻塞：
+
+| `zoneUsageState` | 触发 | 子卡片区表现 |
+| :-- | :--- | :--- |
+| `loading` | 页面首次挂载 / 点击顶栏"刷新" / 点击子卡片区自己的"重试" / `gcState` 变成 `success` 之后自动触发的重新扫描 | 两个骨架占位块 |
+| `content` | 请求成功且存在唯一 `status=ok` 设备 | 渲染设备路径 + 总数 + 三个分类 tag + 可回收行 |
+| `empty` | 请求成功但零个或多个 `status=ok` 设备（判定见 §3.4） | 不渲染子卡片，只有 hint 文案 |
+| `error` | 请求失败（网络/服务端错误） | 子卡片区替换为一个"重试"按钮 |
+
+结果只存在当前页面会话内存，不跨刷新持久化（和 `gcResult` 一致）。`gcState` 五态定义
+完全复用切片 13，未新增任何分支。
+
+### 3.2 服务端计算（三步，只读）
+
+**第一步·设备解析。** 复用 `findSingleActiveDevice`（[10-zone-write.md §1 决策
+2](10-zone-write.md)），零个或多个 `status=ok` 设备时返回和浅 GC 同一个
+`ErrNoWritableDevice` 哨兵错误——接口把它映射成空态而不是错误（§3.1 `empty`），因为
+"当前没有唯一可写设备"是这个系统的一种正常配置状态，不是故障。
+
+**第二步·写入进度实时扫描。** 对 `<mountPoint>/seq/` 目录 `os.ReadDir`，对每个文件名是
+数字的条目 `os.Stat` 取真实文件大小——和 `AllocateSegments`（[alloc.go](../../internal/zonewrite/alloc.go)）同一个"不信任任何持久化字段，只信真实文件大小"的原则（[§1 决策
+3](#1-可行性)）。按大小分三类：
+
+- `size == 0` → 空闲
+- `0 < size < zoneSizeBytes` → 部分写入
+- `size >= zoneSizeBytes` → 已写满
+
+`totalZones` = 这一步实际扫描到的 zone 文件数（三类计数之和），**不直接读
+`devices.nr_zones`**——如果真实目录里的文件数和登记时探测到的 `nr_zones` 因为某种原因
+不一致，三个分类 tag 和总数之间不应该出现对不上的情况，扫描到多少就是多少。
+
+**第三步·可回收计算（纯 DB 查询，不做任何设备 I/O，也不修改任何数据）。** 一个 zone
+"可回收"，定义为：它涉及的每一个 `zone_content_segments` 行，对应的 `zone_contents`
+都已经没有任何存活 `files` 引用。这是浅 GC（[gc.go](../../internal/zonewrite/gc.go)）
+两步算法"如果现在跑一次"会产生的最终效果的只读预测——不需要真的执行删除/Reset 就能
+算出来：
+
+```sql
+SELECT s.zone
+FROM zone_content_segments s
+JOIN zone_contents c ON c.id = s.content_id
+WHERE c.device_id = ? AND c.status = 'committed'
+GROUP BY s.zone
+HAVING SUM(
+  CASE WHEN EXISTS (
+    SELECT 1 FROM files f WHERE f.content_id = c.id AND f.status = 'committed'
+  ) THEN 1 ELSE 0 END
+) = 0
+```
+
+`reclaimableZones` = 这个查询返回的行数；`reclaimableBytes = reclaimableZones ×
+zoneSizeBytes`，和浅 GC `bytesReclaimed` 的口径（[13-shallow-gc.md
+§3.3](13-shallow-gc.md)）完全一致——回收拿回的是整个 zone 的容量。
+
+### 3.3 结果字段定义
+
+| 字段 | 说明 |
+| :-- | :--- |
+| `devicePath` | 唯一可写设备的实时探测路径（`storage.CheckDeviceStatus` 返回值，不是注册时的路径），展示用，对齐 [SCHEMA.md §3.4](../SCHEMA.md)"还能定位到就展示实时探测出的当前路径"的既有约定 |
+| `totalZones` / `idleZones` / `partialZones` / `fullZones` | §3.2 第二步的扫描结果，后三者之和恒等于 `totalZones` |
+| `reclaimableZones` / `reclaimableBytes` | §3.2 第三步的查询结果 |
+
+### 3.4 目标设备解析的一处小扩展
+
+`zonewrite.activeDevice`（[zonewrite.go](../../internal/zonewrite/zonewrite.go)）目前
+只有 `ID`/`ZoneSizeBytes` 两个字段，浅 GC 用不到设备路径。本切片给它加一个
+`DevicePath string` 字段，取自 `findSingleActiveDevice` 内部已经在调用的
+`storage.CheckDeviceStatus(...).DevicePath`（这行代码已经跑了，之前只是把返回值丢掉，
+现在存下来）——不新增查询、不新增设备 I/O。
