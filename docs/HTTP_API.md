@@ -541,3 +541,31 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 500 | `INTERNAL_ERROR` | 数据库查询失败,或设备实时探测出错 |
+
+## 9. 浅 GC 接口(`/api/v1/admin/gc/run`)
+
+切片 [13-shallow-gc](slices/13-shallow-gc.md)。前缀延续 §5 的 `/api/v1/admin/` 分组,
+鉴权是普通管理员即可的 `requireAdmin`(401 `NOT_AUTHENTICATED`/403 `FORBIDDEN`),不要求
+超级管理员——浅 GC 按设计只处理已确认没有任何存活引用的内容,不会摧毁用户还需要的数据。
+
+### 9.1 `POST /api/v1/admin/gc/run`
+
+管理员手动触发一次浅 GC:一个 zone 里涉及的全部内容都已经没有任何存活 `files` 引用时,
+才对整个 zone 执行 Reset(物理 `truncate` 到 0);只要 zone 里还有一份存活内容,这个
+zone 本轮不被回收。无请求体,同步执行完直接返回这次的回收结果,不做异步轮询。
+
+成功响应 `200`:
+
+```json
+{ "zonesReclaimed": 3, "bytesReclaimed": 805306368 }
+```
+
+`zonesReclaimed = 0` 就是"本次无可回收",不是错误,也不是单独的响应形状。
+`bytesReclaimed` 是原始字节数(`zonesReclaimed × devices.zone_size_bytes`),回收拿回
+的是整个 zone 的容量,不是"死内容原来占的字节数"。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 409 | `NO_WRITABLE_DEVICE` | 零个或多个 `status=ok` 已登记设备,不区分具体是哪种 |
+| 500 | `GC_FAILED` | 物理 Reset 某个 zone 时失败(真实设备 I/O 错误等);处理到这一步之前已经成功 Reset 的 zone 结果保留,不整体回滚,`error.message` 截断到 2000 字节的错误原文 |
+| 500 | `INTERNAL_ERROR` | 数据库查询/删除失败等服务端内部错误 |

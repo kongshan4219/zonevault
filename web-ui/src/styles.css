@@ -2370,6 +2370,27 @@ button.grid-name:hover {
   font-weight: 500;
 }
 
+.gc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.gc-card-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.gc-result-empty {
+  margin: 0;
+  padding: 1px 0 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
 .skel {
   border-radius: 6px;
   background: var(--bg-well);
@@ -2434,6 +2455,10 @@ button.grid-name:hover {
   }
 
   .queue-card {
+    flex-wrap: wrap;
+  }
+
+  .gc-card-row {
     flex-wrap: wrap;
   }
 

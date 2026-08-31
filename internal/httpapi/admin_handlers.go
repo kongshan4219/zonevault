@@ -6,12 +6,14 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"zonevault/internal/auth"
+	"zonevault/internal/zonewrite"
 )
 
 // requireAdmin 校验请求带有效会话且 users.is_admin = TRUE;不满足时直接写好
@@ -256,6 +258,55 @@ func (s *Server) handleUnlockUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w)
+}
+
+const (
+	codeNoWritableDevice = "NO_WRITABLE_DEVICE"
+	codeGCFailed         = "GC_FAILED"
+)
+
+// maxGCErrorMessageBytes 对齐格式化接口 FORMAT_FAILED 的先例
+// (internal/storage/format.go maxFormatErrorBytes),截断下发给客户端的
+// 错误原文,防止意外的超长错误信息。
+const maxGCErrorMessageBytes = 2000
+
+// handleRunGC 实现 docs/slices/13-shallow-gc.md §4 POST
+// /api/v1/admin/gc/run:普通管理员权限即可,无请求体,同步执行完浅 GC 并
+// 直接返回这次的回收结果。
+func (s *Server) handleRunGC(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	result, err := s.ZoneWrite.RunShallowGC(r.Context())
+	if err != nil {
+		status, code, message := mapGCError(err)
+		writeError(w, status, code, message, time.Time{})
+		return
+	}
+	writeJSON(w, http.StatusOK, gcRunResponse{
+		ZonesReclaimed: result.ZonesReclaimed,
+		BytesReclaimed: result.BytesReclaimed,
+	})
+}
+
+type gcRunResponse struct {
+	ZonesReclaimed int    `json:"zonesReclaimed"`
+	BytesReclaimed uint64 `json:"bytesReclaimed"`
+}
+
+func mapGCError(err error) (status int, code, message string) {
+	if errors.Is(err, zonewrite.ErrNoWritableDevice) {
+		return http.StatusConflict, codeNoWritableDevice, "没有找到唯一可写设备，请检查设备登记状态"
+	}
+	var zoneErr *zonewrite.ZoneResetError
+	if errors.As(err, &zoneErr) {
+		msg := zoneErr.Error()
+		if len(msg) > maxGCErrorMessageBytes {
+			msg = msg[:maxGCErrorMessageBytes]
+		}
+		return http.StatusInternalServerError, codeGCFailed, msg
+	}
+	return http.StatusInternalServerError, "INTERNAL_ERROR", "服务器内部错误，请稍后重试"
 }
 
 func mapAdminError(e *auth.AdminError) (status int, message string) {

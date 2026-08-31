@@ -61,6 +61,9 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	mux.HandleFunc("GET /api/v1/admin/devices/{id}", s.handleGetDevice)
 	mux.HandleFunc("DELETE /api/v1/admin/devices/{id}", s.handleUnregisterDevice)
 	mux.HandleFunc("POST /api/v1/admin/devices/{id}/format", s.handleFormatDevice)
+	// docs/slices/13-shallow-gc.md §4:管理员手动触发浅 GC,requireAdmin
+	// 即可(不要求 requireSuperAdmin,理由见该文档 §4 决策 1)。
+	mux.HandleFunc("POST /api/v1/admin/gc/run", s.handleRunGC)
 	// docs/slices/08-file-browser.md §4:文件管理占位后端,鉴权是
 	// requireAuthenticated(任意登录用户,不要求 is_admin)。"folders"/"upload"
 	// 和 "{id}" 通配符共存的道理与上面的 "scan"/"probe" 一致。

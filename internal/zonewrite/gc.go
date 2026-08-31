@@ -1,0 +1,166 @@
+// gc.go 实现 docs/slices/13-shallow-gc.md 描述的浅 GC:管理员手动触发、
+// 同步执行完的两步回收——第一步删除已经没有任何存活 files 引用的内容账本
+// (不管其分段落在哪个 zone,§3.2);第二步对第一步触及过的每个 zone,若这个
+// zone 已经没有剩余分段,才物理 Reset(truncate 到 0)。和 ConsumeOne 共用
+// 同一把全局锁(决策 4),任意时刻最多一次真实 zone 操作在跑。
+package zonewrite
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+)
+
+// ErrNoWritableDevice 对应 docs/slices/13-shallow-gc.md §4 的
+// 409 NO_WRITABLE_DEVICE:系统里当前没有恰好一个 status=ok 的已登记设备,
+// 零个或多个都返回这个哨兵错误,不区分具体是哪种(§3.4)。
+var ErrNoWritableDevice = errors.New("zonewrite: 没有找到唯一可写设备")
+
+// ZoneResetError 包装物理 Reset(真实设备 I/O)失败,和账本清理阶段的
+// DB 错误区分开——调用方用 errors.As 识别后映射成 §4 的 500 GC_FAILED,
+// 其它错误映射成 500 INTERNAL_ERROR。
+type ZoneResetError struct {
+	Zone uint64
+	Err  error
+}
+
+func (e *ZoneResetError) Error() string {
+	return fmt.Sprintf("zonewrite: gc reset zone %d: %v", e.Zone, e.Err)
+}
+
+func (e *ZoneResetError) Unwrap() error { return e.Err }
+
+// ShallowGCResult 是 RunShallowGC 的执行结果,直接对应 §4 成功响应的两个
+// 字段。ZonesReclaimed=0 就是"无可回收",不是错误。
+type ShallowGCResult struct {
+	ZonesReclaimed int
+	BytesReclaimed uint64
+}
+
+// RunShallowGC 执行一次浅 GC(§3.2 两步算法)。err 非空时 result 里已经
+// 处理成功的部分仍然是真实发生过的(§4 决策 2:不做整体回滚),调用方按
+// §4 的错误表映射状态码,但不把这个中间 result 下发给客户端。
+func (s *Service) RunShallowGC(ctx context.Context) (ShallowGCResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	cfg, err := s.resolve()
+	if err != nil {
+		return ShallowGCResult{}, err
+	}
+
+	device, mountPoint, ok, err := cfg.findSingleActiveDevice(ctx)
+	if err != nil {
+		return ShallowGCResult{}, err
+	}
+	if !ok {
+		return ShallowGCResult{}, ErrNoWritableDevice
+	}
+
+	touched, err := cfg.reclaimDeadContentLedger(ctx, device.ID)
+	if err != nil {
+		return ShallowGCResult{}, fmt.Errorf("zonewrite: gc ledger cleanup: %w", err)
+	}
+
+	zones := make([]uint64, 0, len(touched))
+	for zone := range touched {
+		zones = append(zones, zone)
+	}
+	sort.Slice(zones, func(i, j int) bool { return zones[i] < zones[j] })
+
+	result := ShallowGCResult{}
+	for _, zone := range zones {
+		empty, err := cfg.zoneIsEmpty(ctx, device.ID, zone)
+		if err != nil {
+			return result, fmt.Errorf("zonewrite: gc check zone %d: %w", zone, err)
+		}
+		if !empty {
+			continue
+		}
+		if err := resetZone(mountPoint, zone); err != nil {
+			return result, &ZoneResetError{Zone: zone, Err: err}
+		}
+		result.ZonesReclaimed++
+	}
+	result.BytesReclaimed = uint64(result.ZonesReclaimed) * device.ZoneSizeBytes
+	return result, nil
+}
+
+// deadContentIDs 返回 deviceRowID 上已经没有任何 files(status='committed')
+// 行引用的 zone_contents(status='committed')行 id。
+func (cfg *resolved) deadContentIDs(ctx context.Context, deviceRowID uint64) ([]uint64, error) {
+	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
+		"SELECT zc.id FROM `%s` zc WHERE zc.status = 'committed' AND zc.device_id = ?"+
+			" AND NOT EXISTS (SELECT 1 FROM `%s` f WHERE f.content_id = zc.id AND f.status = 'committed')",
+		cfg.zoneContentsTable, cfg.filesTable), deviceRowID)
+	if err != nil {
+		return nil, fmt.Errorf("list dead content: %w", err)
+	}
+	defer rows.Close()
+	var ids []uint64
+	for rows.Next() {
+		var id uint64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan dead content id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate dead content: %w", err)
+	}
+	return ids, nil
+}
+
+// reclaimDeadContentLedger 是 §3.2 第一步:对每个死内容,先记下它触及过的
+// zone 编号,再无条件删除它的账本(deleteContent 已经同时删 segments 和
+// 内容行本身)。不用显式 SQL 事务——每个死内容的删除本身就是独立、幂等的:
+// 中途失败最多是这一轮少清理几行,下一次 GC 会重新发现剩下的死内容,不会
+// 有数据损坏或误删活内容的风险。
+func (cfg *resolved) reclaimDeadContentLedger(ctx context.Context, deviceRowID uint64) (map[uint64]struct{}, error) {
+	ids, err := cfg.deadContentIDs(ctx, deviceRowID)
+	if err != nil {
+		return nil, err
+	}
+	touched := make(map[uint64]struct{})
+	for _, id := range ids {
+		segments, err := cfg.segmentsOf(ctx, id)
+		if err != nil {
+			return touched, err
+		}
+		for _, seg := range segments {
+			touched[seg.Zone] = struct{}{}
+		}
+		if err := cfg.deleteContent(ctx, id); err != nil {
+			return touched, err
+		}
+	}
+	return touched, nil
+}
+
+// zoneIsEmpty 是 §3.2 第二步的判定:deviceRowID 上这个 zone 编号是否已经
+// 没有任何 zone_content_segments 行——按 device_id 限定,避免(理论上的)
+// 跨设备 zone 编号巧合导致误判。
+func (cfg *resolved) zoneIsEmpty(ctx context.Context, deviceRowID, zone uint64) (bool, error) {
+	var count int
+	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT COUNT(*) FROM `%s` s JOIN `%s` c ON c.id = s.content_id WHERE s.zone = ? AND c.device_id = ?",
+		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), zone, deviceRowID)
+	if err := row.Scan(&count); err != nil {
+		return false, fmt.Errorf("count zone %d segments: %w", zone, err)
+	}
+	return count == 0, nil
+}
+
+// resetZone 对齐决策 5:zonefs 对 seq/N 文件 truncate 到 0 即触发内核层面的
+// Zone Reset,标准 os.Truncate,不引入外部工具。
+func resetZone(mountPoint string, zone uint64) error {
+	path := filepath.Join(mountPoint, "seq", strconv.FormatUint(zone, 10))
+	if err := os.Truncate(path, 0); err != nil {
+		return err
+	}
+	return nil
+}
