@@ -264,7 +264,7 @@ export default function HomeShell() {
 
   function handleOpenAdmin() {
     setMenuOpen(false);
-    navigate("/admin/users");
+    navigate("/admin");
   }
 
   function goToRoot() {
