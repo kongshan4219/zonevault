@@ -1,6 +1,6 @@
 # 切片 14：Zone 用量卡片
 
-状态：数据设计已确认，进入实现
+状态：实现完成，待用户黑盒验收
 分支：`feature/slice-14-zone-usage`
 
 ## 1. 可行性
@@ -299,3 +299,56 @@ HAVING SUM(
   点击顶栏"刷新"时都并发触发 `loadZoneUsage()`（和 `load()` 互不等待，对应 §4 决策 1
   "不阻塞其它 KPI 卡片"）；`gcState` 变成 `success` 后再触发一次 `loadZoneUsage()`
   （对应 §2"回收后的联动"）。
+
+## 6. 验收标准
+
+1. `GET /api/v1/admin/zones/usage` 对存在唯一 `status=ok` 设备时返回该设备当前真实的
+   zone 写入进度三分类（空闲/部分写入/已写满，三者之和等于总数）和可回收 zone 数/字节。
+2. 零个或多个 `status=ok` 设备时返回 `200 {"available":false}`，不是 HTTP 错误。
+3. 一个 zone 只要还有存活内容，就不计入可回收；一份内容跨多个 zone 时，只有真正没有
+   剩余存活分段的 zone 才计入可回收——和浅 GC（切片 13）实际会回收的结果一致。
+4. `GET /api/v1/admin/zones/usage` 本身是只读的：调用后账本没有变化、任何 zone 文件的
+   物理大小都不会改变，之后真的跑一次浅 GC 仍然能正常回收。
+5. `GET /api/v1/admin/zones/usage` 普通管理员权限即可，非管理员 `403`，未登录 `401`。
+6. 黑盒：看板"Zone 用量 · 手动回收空间"合并卡片的四个子卡片区状态（加载中/扫描失败·
+   可重试/暂无可用设备/正常展示）、点击"手动回收空间"后子卡片区自动重新扫描并刷新数字
+   这条联动，都和 §2 已确认的原型一致。
+7. `npm --prefix web-ui run build` 通过；真实构建产物截图确认渲染与本文档 §2 描述一致。
+
+**自验证记录（2026-08-31）：**
+
+1–5 由 Go 测试覆盖：`internal/zonewrite/usage_test.go` 新增 6 个用例
+（`TestZoneUsageClassifiesWriteProgress`——验证三分类边界、
+`TestZoneUsageReclaimsableForFullyDeadZone`、
+`TestZoneUsageNotReclaimableWhenZoneHasLiveContent`、
+`TestZoneUsageReclaimablePredictionMatchesGCAcrossZones`——复用切片 13 那个"内容跨
+zone、其中一个 zone 因共享存活内容不能回收"的核心场景，额外断言预测结果和真正跑一次
+`RunShallowGC` 的结果完全一致、`TestZoneUsageUnavailableWhenZeroActiveDevices`、
+`TestZoneUsageUnavailableWhenMultipleActiveDevices`）；`internal/httpapi/
+admin_handlers_test.go` 新增 3 个用例（`TestHandleZoneUsageRequiresAdmin`、
+`TestHandleZoneUsageReflectsRealZoneState`——真实走 upload → drainQueue → delete →
+GET zones/usage 全链路，含"GET 请求本身不触发回收，之后真的跑 GC 仍能回收到 1 个 zone"
+的只读性回归、`TestHandleZoneUsageUnavailableWhenNoWritableDevice`——额外断言响应体
+逐字节是 `{"available":false}`，不带其它字段）。全部针对 `config.json` 配置的真实
+MySQL、`zvtest_` 前缀隔离表运行通过，物理操作只作用于测试用的合成 `t.TempDir()`
+zonefs 挂载点，全程未接触真实 `/dev/sda` 或任何真实块设备。`go vet ./...`、
+`env GOCACHE=/tmp/zonevault-go-build-cache go test ./...` 全量无回归（11 个包全部
+通过）。
+
+6、7 用真实构建产物验证：`npm --prefix web-ui run build` 产出真实 `internal/webui/dist`
+（已提交）；用一个临时的、不进入提交的 Go 程序（`cmd/uiverify14`，已删除）起一个只服务
+真实构建产物的 HTTP 服务，`/api/v1/*` 全部是硬编码假响应（不连 MySQL、不碰任何真实/
+合成设备），`zones/usage`/`gc/run` 都故意加了几百毫秒延迟制造可截图的"加载中"/"回收中"
+窗口，且 `gc/run` 调用后 `zones/usage` 的假数据会切换成"回收后"的数字（125/12003/
+40152），验证前端真的用了回收后重新拉取的新数据而不是旧数字。用 Playwright(Chromium)
+无头浏览器走完"初始加载→内容→点击回收→回收中→成功+子卡片重新加载中→数字刷新为回收后
+新值→点顶部刷新联动重新加载"整条链路，逐步截图核对，和 `designs/zonevault/pages/
+admin-dashboard.html` 已确认的原型完全吻合。验证完成后已删除临时程序
+`cmd/uiverify14`、`build/uiverify14` 和截图。
+
+**未覆盖**：黑盒验收标准 6、7 本身仍然是用户视角的最终确认——AI 的 UI 截图验证用的是
+完全假响应的模拟后端，不是用户自己在真实浏览器里对着真实设备操作；真实 HM-SMR/ZBD
+设备、`zonefs`、生产配置和 `config.json` 配置的正式数据库全程未被写入或执行任何
+Reset/Truncate（`ZoneUsage` 本身设计上就是纯只读，见 §5）——CLAUDE.md §6 明确禁止 AI
+对真实设备执行写入类操作，本切片"看板上显示的 zone 数字是否和真实设备状态吻合"这件
+事，必须由你在真实设备上亲自验证。

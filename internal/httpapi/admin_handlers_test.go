@@ -851,3 +851,103 @@ func TestHandleRunGCNoWritableDevice(t *testing.T) {
 		t.Errorf("error.code = %s, want %s", env.Error.Code, codeNoWritableDevice)
 	}
 }
+
+func TestHandleZoneUsageRequiresAdmin(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "user", "correct horse")
+	s := newTestServer(db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "user", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleZoneUsage, "GET", "/api/v1/admin/zones/usage", cookie, "", "")
+	if rec.Code != 403 {
+		t.Fatalf("status = %d, want 403, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestHandleZoneUsageReflectsRealZoneState 是端到端集成测试:真实走
+// POST /api/v1/files/upload → drainQueue(真实写进合成 zonefs)→
+// DELETE /api/v1/files/{id} 之后,GET /api/v1/admin/zones/usage 应该如实
+// 反映出"这份内容已经没有存活引用,它落的那个 zone 可回收"。
+func TestHandleZoneUsageReflectsRealZoneState(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	uploadRec := doMultipartUpload(t, s, cookie, "", "zone用量.txt", "zone 用量测试内容")
+	if uploadRec.Code != http.StatusCreated {
+		t.Fatalf("upload: status = %d, body = %s", uploadRec.Code, uploadRec.Body.String())
+	}
+	created := decodeFileNode(t, uploadRec)
+	drainQueue(t, s)
+
+	beforeRec := doAdminRequest(t, s, s.handleZoneUsage, "GET", "/api/v1/admin/zones/usage", cookie, "", "")
+	if beforeRec.Code != http.StatusOK {
+		t.Fatalf("zone usage before delete: status = %d, body = %s", beforeRec.Code, beforeRec.Body.String())
+	}
+	var before zoneUsageResponse
+	if err := json.Unmarshal(beforeRec.Body.Bytes(), &before); err != nil {
+		t.Fatalf("decode zone usage response: %v, body = %s", err, beforeRec.Body.String())
+	}
+	if !before.Available {
+		t.Fatalf("available = false, want true")
+	}
+	if before.DevicePath != "/dev/sda" {
+		t.Errorf("devicePath = %q, want /dev/sda", before.DevicePath)
+	}
+	if before.TotalZones != 4 {
+		t.Errorf("totalZones = %d, want 4", before.TotalZones)
+	}
+	if before.IdleZones+before.PartialZones+before.FullZones != before.TotalZones {
+		t.Errorf("idle(%d)+partial(%d)+full(%d) != total(%d)", before.IdleZones, before.PartialZones, before.FullZones, before.TotalZones)
+	}
+	if before.ReclaimableZones != 0 {
+		t.Errorf("reclaimableZones = %d, want 0 (file still alive)", before.ReclaimableZones)
+	}
+
+	delRec := doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(created.ID, 10))
+	if delRec.Code != http.StatusNoContent {
+		t.Fatalf("delete: status = %d, body = %s", delRec.Code, delRec.Body.String())
+	}
+
+	afterRec := doAdminRequest(t, s, s.handleZoneUsage, "GET", "/api/v1/admin/zones/usage", cookie, "", "")
+	var after zoneUsageResponse
+	if err := json.Unmarshal(afterRec.Body.Bytes(), &after); err != nil {
+		t.Fatalf("decode zone usage response: %v, body = %s", err, afterRec.Body.String())
+	}
+	if after.ReclaimableZones != 1 {
+		t.Errorf("reclaimableZones = %d, want 1 (file deleted, zone now reclaimable)", after.ReclaimableZones)
+	}
+	if after.ReclaimableBytes != uint64(testDeviceZoneSizeBytes) {
+		t.Errorf("reclaimableBytes = %d, want %d", after.ReclaimableBytes, uint64(testDeviceZoneSizeBytes))
+	}
+
+	// 只读:GET 请求本身不应该触发任何回收——再跑一次浅 GC 应该仍然真的
+	// 回收到这个 zone,证明 zones/usage 没有提前把账本删掉或把 zone Reset。
+	gcRec := doAdminRequest(t, s, s.handleRunGC, "POST", "/api/v1/admin/gc/run", cookie, "", "")
+	var gcBody gcRunResponse
+	if err := json.Unmarshal(gcRec.Body.Bytes(), &gcBody); err != nil {
+		t.Fatalf("decode gc response: %v, body = %s", err, gcRec.Body.String())
+	}
+	if gcBody.ZonesReclaimed != 1 {
+		t.Errorf("gc zonesReclaimed = %d, want 1 (zones/usage must not have already reclaimed it)", gcBody.ZonesReclaimed)
+	}
+}
+
+func TestHandleZoneUsageUnavailableWhenNoWritableDevice(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newFileTestServer(t, db, prefix, epoch)
+	if _, err := db.ExecContext(testCtx(t), "DELETE FROM `"+prefix+"devices`"); err != nil {
+		t.Fatalf("delete devices: %v", err)
+	}
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleZoneUsage, "GET", "/api/v1/admin/zones/usage", cookie, "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (unavailable is not an error), body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Body.String(); got != `{"available":false}`+"\n" {
+		t.Errorf("body = %q, want exactly {\"available\":false} (no other fields)", got)
+	}
+}

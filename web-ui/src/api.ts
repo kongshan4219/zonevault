@@ -547,3 +547,24 @@ export async function runShallowGC(): Promise<ShallowGCResult> {
   if (!res.ok) throw await toApiError(res);
   return (await res.json()) as ShallowGCResult;
 }
+
+// ---- docs/slices/14-zone-usage.md §4 的 Zone 用量只读快照接口 ----
+
+export type ZoneUsage =
+  | { available: false }
+  | {
+      available: true;
+      devicePath: string;
+      totalZones: number;
+      idleZones: number;
+      partialZones: number;
+      fullZones: number;
+      reclaimableZones: number;
+      reclaimableBytes: number;
+    };
+
+export async function getZoneUsage(): Promise<ZoneUsage> {
+  const res = await adminFetch("/api/v1/admin/zones/usage");
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as ZoneUsage;
+}

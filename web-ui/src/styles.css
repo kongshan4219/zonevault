@@ -2370,17 +2370,86 @@ button.grid-name:hover {
   font-weight: 500;
 }
 
-.gc-card {
+.zone-usage-card {
   display: flex;
   flex-direction: column;
   gap: 12px;
   margin-bottom: 16px;
 }
 
-.gc-card-row {
+.zone-usage-row {
   display: flex;
   align-items: center;
   gap: 16px;
+}
+
+.zone-usage-stats-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.zone-usage-device-card {
+  display: flex;
+  flex: 1 1 220px;
+  min-width: 200px;
+  max-width: 320px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-well);
+}
+
+/* 卡片本身用 var(--bg-well),全局 .tag-neutral 也是 var(--bg-well),嵌在
+   这张子卡片里会没有对比度,只在这里覆盖成和外层大卡片一样的 surface。 */
+.zone-usage-device-card .tag-neutral {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.zone-usage-device-name {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.zone-usage-device-total {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.zone-usage-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.zone-usage-reclaim {
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.zone-usage-reclaim.is-muted {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.zone-usage-skel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
 
 .gc-result-empty {
@@ -2458,7 +2527,7 @@ button.grid-name:hover {
     flex-wrap: wrap;
   }
 
-  .gc-card-row {
+  .zone-usage-row {
     flex-wrap: wrap;
   }
 

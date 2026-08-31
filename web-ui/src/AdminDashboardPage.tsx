@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getOverview, runShallowGC, type OverviewResponse, type ShallowGCResult } from "./api";
+import { getOverview, getZoneUsage, runShallowGC, type OverviewResponse, type ShallowGCResult, type ZoneUsage } from "./api";
 
 // 后台看板(docs/slices/11-admin-dashboard.md §3/§4),对应
 // designs/zonevault/pages/admin-dashboard.html 确认过的原型:KPI 网格
@@ -8,10 +8,15 @@ import { getOverview, runShallowGC, type OverviewResponse, type ShallowGCResult 
 
 type LoadState = "loading" | "loaded" | "error";
 
-// GcState 是切片 13 浅 GC 卡片的五态状态机(docs/slices/13-shallow-gc.md
+// GcState 是切片 13 浅 GC 按钮的五态状态机(docs/slices/13-shallow-gc.md
 // §3.1),独立于上面看板整体的 LoadState——结果只存在于当前页面会话内存
 // 中,不跨刷新持久化。
 type GcState = "idle" | "running" | "success" | "empty" | "error";
+
+// ZoneUsageState 是切片 14 Zone 用量子卡片区的状态机(docs/slices/
+// 14-zone-usage.md §3.1),和 GcState 是两条独立状态机,同挂在合并后的
+// "Zone 用量 · 手动回收空间"卡片里。
+type ZoneUsageState = "loading" | "content" | "empty" | "error";
 
 // formatBytes 和 DeviceManagementPage.tsx/HomeShell.tsx 里的同名函数是同一个
 // 实现,ZoneVault 的页面组件刻意不共享这类小工具(和后端各包 fixture 不共用
@@ -46,6 +51,20 @@ export default function AdminDashboardPage() {
   const [refreshError, setRefreshError] = useState(false);
   const [gcState, setGcState] = useState<GcState>("idle");
   const [gcResult, setGcResult] = useState<ShallowGCResult | null>(null);
+  const [zoneUsageState, setZoneUsageState] = useState<ZoneUsageState>("loading");
+  const [zoneUsage, setZoneUsage] = useState<ZoneUsage | null>(null);
+
+  function loadZoneUsage() {
+    setZoneUsageState("loading");
+    getZoneUsage()
+      .then((data) => {
+        setZoneUsage(data);
+        setZoneUsageState(data.available ? "content" : "empty");
+      })
+      .catch(() => {
+        setZoneUsageState("error");
+      });
+  }
 
   function runGC() {
     setGcState("running");
@@ -53,6 +72,11 @@ export default function AdminDashboardPage() {
       .then((result) => {
         setGcResult(result);
         setGcState(result.zonesReclaimed > 0 ? "success" : "empty");
+        // 回收后子卡片区自动重新扫描一遍(docs/slices/14-zone-usage.md
+        // §2"回收后的联动"),避免"可回收 N 个"停在回收前的旧数字。
+        if (result.zonesReclaimed > 0) {
+          loadZoneUsage();
+        }
       })
       .catch(() => {
         setGcState("error");
@@ -66,6 +90,10 @@ export default function AdminDashboardPage() {
     } else {
       setLoadState("loading");
     }
+    // 和 getOverview() 并发、互不等待(docs/slices/14-zone-usage.md §4 决策
+    // 1):zone 用量的现场扫描可能比其它 KPI 的纯 DB 聚合慢得多,不该互相
+    // 拖慢。
+    loadZoneUsage();
     getOverview()
       .then((data) => {
         setOverview(data);
@@ -233,17 +261,24 @@ export default function AdminDashboardPage() {
             </div>
           </div>
 
-          <div className="panel-card gc-card">
-            <div className="gc-card-row">
+          <div className="panel-card zone-usage-card">
+            <div className="zone-usage-row">
               <div className="queue-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="4" y="4" width="16" height="16" rx="2.5"></rect>
-                  <path d="M8.5 12.5l2.5 2.5 5-5"></path>
+                  <rect x="3.5" y="3.5" width="7" height="7" rx="1.4"></rect>
+                  <rect x="13.5" y="3.5" width="7" height="7" rx="1.4"></rect>
+                  <rect x="3.5" y="13.5" width="7" height="7" rx="1.4"></rect>
+                  <rect x="13.5" y="13.5" width="7" height="7" rx="1.4"></rect>
                 </svg>
               </div>
               <div className="queue-body">
-                <p className="queue-title">浅 GC · 手动回收空间</p>
-                <p className="queue-hint">一个 Zone 里的内容全部失去存活引用后才会被回收；仍有存活文件的 Zone 不会被处理，不保证收回全部可释放空间</p>
+                <p className="queue-title">Zone 用量 · 手动回收空间</p>
+                <p className="queue-hint">
+                  {zoneUsageState === "loading" && "正在扫描该设备的 zone 使用情况…"}
+                  {zoneUsageState === "error" && "扫描失败，请检查网络后重试"}
+                  {zoneUsageState === "empty" && "暂无可用于统计的设备"}
+                  {zoneUsageState === "content" && "该设备的 zone 写入进度与可回收情况一览"}
+                </p>
               </div>
               <button type="button" className="btn btn-secondary" disabled={gcState === "running"} onClick={runGC}>
                 {gcState === "running" ? (
@@ -257,6 +292,44 @@ export default function AdminDashboardPage() {
                 {gcState === "running" ? "回收中…" : "手动回收空间"}
               </button>
             </div>
+
+            {zoneUsageState === "loading" && (
+              <div className="zone-usage-skel-row">
+                <div className="skel" style={{ width: 220, height: 86, borderRadius: 10 }} />
+              </div>
+            )}
+
+            {zoneUsageState === "error" && (
+              <button type="button" className="btn btn-secondary" onClick={loadZoneUsage}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-3-6.7"></path>
+                  <polyline points="21 3 21 9 15 9"></polyline>
+                </svg>
+                重试
+              </button>
+            )}
+
+            {zoneUsageState === "content" && zoneUsage && zoneUsage.available && (
+              <div className="zone-usage-stats-row">
+                <div className="zone-usage-device-card">
+                  <div className="zone-usage-device-name">{zoneUsage.devicePath}</div>
+                  <div className="zone-usage-device-total">共 {zoneUsage.totalZones} 个 zone</div>
+                  <div className="zone-usage-tags">
+                    <span className="tag tag-neutral">空闲 {zoneUsage.idleZones}</span>
+                    <span className="tag tag-warning">部分写入 {zoneUsage.partialZones}</span>
+                    <span className="tag tag-success">已写满 {zoneUsage.fullZones}</span>
+                  </div>
+                  {zoneUsage.reclaimableZones > 0 ? (
+                    <div className="zone-usage-reclaim">
+                      可回收 <b>{zoneUsage.reclaimableZones}</b> 个（约 <b>{formatBytes(zoneUsage.reclaimableBytes)}</b>）
+                    </div>
+                  ) : (
+                    <div className="zone-usage-reclaim is-muted">当前没有可回收的 zone</div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {gcState === "success" && gcResult && (
               <div className="alert success">
                 <span className="dot" />
