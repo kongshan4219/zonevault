@@ -2,7 +2,8 @@
 // 以及切片 09(docs/slices/09-upload-cache.md)在此基础上接入的真实上传
 // 缓存:/api/v1/files 及其子资源。鉴权用 requireAuthenticated——只要求会话
 // 有效,不要求 is_admin,是 ZoneVault 第一组面向任意登录用户而不是管理员的
-// 接口。
+// 接口。docs/slices/16-defer-file-commit.md:上传接口不再同步创建 files
+// 节点,只插一行 upload_tasks,节点在后台 worker 真正写完 zone 后才出现。
 package httpapi
 
 import (
@@ -21,13 +22,13 @@ import (
 	"zonevault/internal/zonewrite"
 )
 
-// 下面两个是 docs/slices/10-zone-write.md §4.2 新增的下载失败码,只在这个
-// handler 用,没有对应的业务包错误类型(不是 files/uploadcache 包的既有
-// 错误,不复用它们的 Code* 常量)。
-const (
-	codeContentNotReady    = "CONTENT_NOT_READY"
-	codeContentUnavailable = "CONTENT_UNAVAILABLE"
-)
+// codeContentUnavailable 是 docs/slices/10-zone-write.md §4.2 新增的下载
+// 失败码,只在这个 handler 用,没有对应的业务包错误类型(不是
+// files/uploadcache 包的既有错误,不复用它们的 Code* 常量)。
+// docs/slices/16-defer-file-commit.md 删除了同批引入的 CONTENT_NOT_READY——
+// 文件节点只要能被 Files.Get 到就已经是写完 zone 的,不再有"内容还没写完"
+// 这个中间态。
+const codeContentUnavailable = "CONTENT_UNAVAILABLE"
 
 // requireAuthenticated 校验请求带有效会话,不检查 is_admin——和
 // requireAdmin/requireSuperAdmin(admin_handlers.go)共用同一次 CheckSession
@@ -74,29 +75,33 @@ func parseOptionalParentID(w http.ResponseWriter, r *http.Request) (*uint64, boo
 }
 
 type fileNodeResponse struct {
-	ID         uint64  `json:"id"`
-	Name       string  `json:"name"`
-	Type       string  `json:"type"`
-	SizeBytes  int64   `json:"sizeBytes"`
-	ModifiedAt string  `json:"modifiedAt"`
-	Status     *string `json:"status,omitempty"`
+	ID         uint64 `json:"id"`
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	SizeBytes  int64  `json:"sizeBytes"`
+	ModifiedAt string `json:"modifiedAt"`
 }
 
-// toFileNodeResponse 实现 docs/slices/10-zone-write.md §4.1:status 只有
-// type=="file" 的条目才带,文件夹这个键完全不出现(不是 null)。
+// toFileNodeResponse 把一个已经落库的节点(文件夹,或已经写完 zone 的文件)
+// 转成响应体形状。docs/slices/16-defer-file-commit.md 删除了切片 10 引入的
+// status 字段——文件节点不再有"还没写完"的中间态,能查到就是完整的。
 func toFileNodeResponse(n files.Node) fileNodeResponse {
-	resp := fileNodeResponse{
+	return fileNodeResponse{
 		ID:         n.ID,
 		Name:       n.Name,
 		Type:       string(n.Type),
 		SizeBytes:  n.SizeBytes,
 		ModifiedAt: n.ModifiedAt.UTC().Format(time.RFC3339),
 	}
-	if n.Type == files.TypeFile {
-		status := string(n.Status)
-		resp.Status = &status
-	}
-	return resp
+}
+
+// uploadAcceptedResponse 是 handleUploadFile/handleUploadCommit 的成功响应
+// (docs/slices/16-defer-file-commit.md §4):这一刻还没有真正的 files
+// 节点——只是回显请求参数,确认"已经排队等待写入",不冒充一个已创建的节点。
+type uploadAcceptedResponse struct {
+	Name      string  `json:"name"`
+	ParentID  *uint64 `json:"parentId"`
+	SizeBytes int64   `json:"sizeBytes"`
 }
 
 type folderRefResponse struct {
@@ -256,11 +261,26 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	virtualPath, ferr := s.Files.VirtualPath(r.Context(), userID, parentID, fileName)
+	// docs/slices/16-defer-file-commit.md §3.2:上传阶段只做前置校验(目标
+	// 目录存在、当前树里没有同名节点、没有其它任务已经排队去同一个虚拟
+	// 路径),不再同步创建 files 节点——真正的节点由后台 worker 在字节写完
+	// zone 之后才创建(§3.3)。
+	targetPath, ferr := s.Files.TargetAvailable(r.Context(), userID, parentID, fileName)
 	if ferr != nil {
 		s.UploadCache.DiscardStaged(tmpPath)
 		status, message := mapFilesError(ferr)
 		writeError(w, status, ferr.Code, message, time.Time{})
+		return
+	}
+	queued, err := s.UploadCache.PathQueued(r.Context(), userID, targetPath)
+	if err != nil {
+		s.UploadCache.DiscardStaged(tmpPath)
+		writeError(w, http.StatusInternalServerError, files.CodeInternal, "服务器内部错误，请稍后重试", time.Time{})
+		return
+	}
+	if queued {
+		s.UploadCache.DiscardStaged(tmpPath)
+		writeError(w, http.StatusConflict, files.CodeDuplicateName, "该目录下已存在同名文件或文件夹", time.Time{})
 		return
 	}
 
@@ -274,23 +294,13 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 		actualSize = stagedSize // 新的物理字节,计入准入配额;命中去重则保持 0
 	}
 
-	// docs/slices/10-zone-write.md §3.5:先建 files 行(status=pending)拿到
-	// 它的 id,再把这个 id 作为 target_file_id 写进 upload_tasks——异步 worker
-	// 按这个 id 精确关联,不再靠 Path 快照(用户可能在 worker 处理到这一行
-	// 之前就把文件改了名/挪了目录)。
-	node, ferr := s.Files.CreateFile(r.Context(), userID, parentID, fileName, int64(stagedSize))
-	if ferr != nil {
-		status, message := mapFilesError(ferr)
-		writeError(w, status, ferr.Code, message, time.Time{})
-		return
-	}
 	if err := s.UploadCache.InsertTask(r.Context(), uploadcache.Task{
-		UserID: userID, SHA256: declaredSHA256, Path: virtualPath, SizeBytes: stagedSize, TargetFileID: node.ID,
+		UserID: userID, SHA256: declaredSHA256, Path: targetPath, SizeBytes: stagedSize,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "记录上传任务失败", time.Time{})
 		return
 	}
-	writeJSON(w, http.StatusCreated, toFileNodeResponse(node))
+	writeJSON(w, http.StatusAccepted, uploadAcceptedResponse{Name: fileName, ParentID: parentID, SizeBytes: int64(stagedSize)})
 }
 
 type uploadCommitRequest struct {
@@ -325,32 +335,35 @@ func (s *Server) handleUploadCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	virtualPath, ferr := s.Files.VirtualPath(r.Context(), userID, req.ParentID, req.Name)
+	targetPath, ferr := s.Files.TargetAvailable(r.Context(), userID, req.ParentID, req.Name)
 	if ferr != nil {
 		status, message := mapFilesError(ferr)
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return
 	}
-	node, ferr := s.Files.CreateFile(r.Context(), userID, req.ParentID, req.Name, int64(size))
-	if ferr != nil {
-		status, message := mapFilesError(ferr)
-		writeError(w, status, ferr.Code, message, time.Time{})
+	queued, err := s.UploadCache.PathQueued(r.Context(), userID, targetPath)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, files.CodeInternal, "服务器内部错误，请稍后重试", time.Time{})
+		return
+	}
+	if queued {
+		writeError(w, http.StatusConflict, files.CodeDuplicateName, "该目录下已存在同名文件或文件夹", time.Time{})
 		return
 	}
 	if err := s.UploadCache.InsertTask(r.Context(), uploadcache.Task{
-		UserID: userID, SHA256: req.SHA256, Path: virtualPath, SizeBytes: size, TargetFileID: node.ID,
+		UserID: userID, SHA256: req.SHA256, Path: targetPath, SizeBytes: size,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "记录上传任务失败", time.Time{})
 		return
 	}
-	writeJSON(w, http.StatusCreated, toFileNodeResponse(node))
+	writeJSON(w, http.StatusAccepted, uploadAcceptedResponse{Name: req.Name, ParentID: req.ParentID, SizeBytes: int64(size)})
 }
 
 // handleDownloadFile 实现 docs/slices/10-zone-write.md §4.2 GET
-// /api/v1/files/{id}/content。切片 10 起不再读本地上传缓存目录——
-// status=committed 的文件按 ContentID 从真实 zone 里读字节;pending 的文件
-// 内容还没写进 zone,报 409 CONTENT_NOT_READY(原型 §2 已确认的提示文案由
-// 这个响应触发)。
+// /api/v1/files/{id}/content,按 docs/slices/16-defer-file-commit.md §4 简化:
+// 不再读本地上传缓存目录,按 ContentID 从真实 zone 里读字节。能被
+// Files.Get 到的文件节点必然已经写完 zone(不存在中间态),不再需要判断
+// "内容还没写完"。
 func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	userID, ok := s.requireAuthenticated(w, r)
 	if !ok {
@@ -366,8 +379,11 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return
 	}
-	if node.Status != files.StatusCommitted || node.ContentID == nil {
-		writeError(w, http.StatusConflict, codeContentNotReady, "内容还在写入存储中，请稍后重试", time.Time{})
+	if node.ContentID == nil {
+		// 理论上不会发生:本包是 files 表唯一的写者,文件行创建时 ContentID
+		// 必然已知(docs/slices/16-defer-file-commit.md §3.1)。如实报内部
+		// 错误,不当成用户可预期的失败。
+		writeError(w, http.StatusInternalServerError, files.CodeInternal, "无法读取文件内容", time.Time{})
 		return
 	}
 

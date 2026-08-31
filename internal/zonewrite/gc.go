@@ -90,12 +90,14 @@ func (s *Service) RunShallowGC(ctx context.Context) (ShallowGCResult, error) {
 	return result, nil
 }
 
-// deadContentIDs 返回 deviceRowID 上已经没有任何 files(status='committed')
-// 行引用的 zone_contents(status='committed')行 id。
+// deadContentIDs 返回 deviceRowID 上已经没有任何 files 行引用的
+// zone_contents(status='committed')行 id。docs/slices/16-defer-file-commit.md
+// §3.5:files 表不再有 status 列——任何存在的 files 行本就等价于旧版的
+// status='committed',直接判断"存在"即可。
 func (cfg *resolved) deadContentIDs(ctx context.Context, deviceRowID uint64) ([]uint64, error) {
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
 		"SELECT zc.id FROM `%s` zc WHERE zc.status = 'committed' AND zc.device_id = ?"+
-			" AND NOT EXISTS (SELECT 1 FROM `%s` f WHERE f.content_id = zc.id AND f.status = 'committed')",
+			" AND NOT EXISTS (SELECT 1 FROM `%s` f WHERE f.content_id = zc.id)",
 		cfg.zoneContentsTable, cfg.filesTable), deviceRowID)
 	if err != nil {
 		return nil, fmt.Errorf("list dead content: %w", err)

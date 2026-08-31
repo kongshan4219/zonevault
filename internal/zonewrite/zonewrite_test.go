@@ -142,14 +142,17 @@ func applyMigration(t *testing.T, db *sql.DB, prefix, migrationName, tableName s
 	}
 	// CHECK 约束的名字是整个 schema 级别唯一的,不是表级别的(和
 	// internal/httpapi/auth_handlers_test.go 对 chk_users_state 的处理是
-	// 同一个原因),用正则统一处理这个表定义里出现的全部 chk_* 约束名。
-	ddl = checkConstraintNamePattern.ReplaceAllString(ddl, "CONSTRAINT `"+prefix+"$1`")
+	// 同一个原因),用正则统一处理这个表定义/后续 ALTER 里出现的全部 chk_*
+	// 约束名——不锚定在 "CONSTRAINT " 关键字之后,因为 DROP CHECK 语法
+	// (docs/slices/16-defer-file-commit.md 的 0011 迁移)引用约束名时不带
+	// 这个关键字。
+	ddl = checkConstraintNamePattern.ReplaceAllString(ddl, "`"+prefix+"$1`")
 	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
 		t.Fatalf("apply %s migration against %s%s: %v", migrationName, prefix, tableName, err)
 	}
 }
 
-var checkConstraintNamePattern = regexp.MustCompile("CONSTRAINT `(chk_[a-zA-Z0-9_]+)`")
+var checkConstraintNamePattern = regexp.MustCompile("`(chk_[a-zA-Z0-9_]+)`")
 
 // fixture 建好这个包测试要用的全部表(devices/files/upload_tasks(+
 // target_file_id)/zone_contents/zone_content_segments),返回一个已经接好
@@ -180,8 +183,10 @@ func newFixture(t *testing.T) *fixture {
 
 	applyMigration(t, db, prefix, "devices", "devices")
 	applyMigration(t, db, prefix, "files", "files")
+	applyMigration(t, db, prefix, "files_drop_status", "files")
 	applyMigration(t, db, prefix, "upload_tasks", "upload_tasks")
 	applyMigration(t, db, prefix, "upload_tasks_add_target_file_id", "upload_tasks")
+	applyMigration(t, db, prefix, "upload_tasks_drop_target_file_id", "upload_tasks")
 	applyMigration(t, db, prefix, "zone_contents", "zone_contents")
 	applyMigration(t, db, prefix, "zone_content_segments", "zone_content_segments")
 
@@ -319,26 +324,39 @@ func insertDevice(t *testing.T, db *sql.DB, prefix, deviceID, devicePath string,
 	return uint64(id)
 }
 
-// uploadOne 通过 Files/UploadCache 走一遍和真实 HTTP handler 等价的最小流程
-// (建 pending 节点、落缓存文件、插队列行),返回新建的 files 行 id。
-func uploadOne(t *testing.T, fx *fixture, name, content string) uint64 {
+// uploadOne 走一遍和真实 HTTP handler 等价的最小上传流程(docs/slices/
+// 16-defer-file-commit.md:落缓存文件、插队列行),不再预先建 files 节点——
+// 节点由 ConsumeOne 真正处理完这一行之后才会出现,调用方需要的话用
+// mustGetByName 按名字取。
+func uploadOne(t *testing.T, fx *fixture, name, content string) {
 	t.Helper()
-	ctx := testCtx(t)
-	node, ferr := fx.files.CreateFile(ctx, 1, nil, name, int64(len(content)))
-	if ferr != nil {
-		t.Fatalf("CreateFile: %v", ferr)
-	}
 	sum := sha256Sum(content)
 	dest := fx.uc.Path(sum, 1)
 	if err := os.WriteFile(dest, []byte(content), 0o644); err != nil {
 		t.Fatalf("seed cache file: %v", err)
 	}
-	if err := fx.uc.InsertTask(ctx, uploadcache.Task{
-		UserID: 1, SHA256: sum, Path: "/" + name, SizeBytes: uint64(len(content)), TargetFileID: node.ID,
+	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{
+		UserID: 1, SHA256: sum, Path: "/" + name, SizeBytes: uint64(len(content)),
 	}); err != nil {
 		t.Fatalf("InsertTask: %v", err)
 	}
-	return node.ID
+}
+
+// mustGetByName 在 ownerID 的根目录下按名字找一个节点,供 ConsumeOne 处理完
+// 之后取回真正创建出的文件行(创建前没有可预知的 id,见 uploadOne)。
+func mustGetByName(t *testing.T, fx *fixture, ownerID uint64, name string) files.Node {
+	t.Helper()
+	_, items, ferr := fx.files.ListChildren(testCtx(t), ownerID, nil)
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	for _, it := range items {
+		if it.Name == name {
+			return it
+		}
+	}
+	t.Fatalf("no node named %q found under owner %d's root", name, ownerID)
+	return files.Node{}
 }
 
 func sha256Sum(s string) string {

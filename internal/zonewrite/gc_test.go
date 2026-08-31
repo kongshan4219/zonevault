@@ -70,17 +70,13 @@ func zoneFileSize(t *testing.T, mountPoint string, zone uint64) int64 {
 	return info.Size()
 }
 
-// seedLiveFileFor 用真实的 files.Service 建一个 committed 状态、指向
-// contentID 的文件行,让这份内容算"存活"。
+// seedLiveFileFor 用真实的 files.Service 建一个指向 contentID 的文件行,
+// 让这份内容算"存活"。
 func seedLiveFileFor(t *testing.T, fx *fixture, ownerID uint64, name string, contentID uint64) uint64 {
 	t.Helper()
-	ctx := testCtx(t)
-	node, ferr := fx.files.CreateFile(ctx, ownerID, nil, name, 1)
+	node, ferr := fx.files.CreateFile(testCtx(t), ownerID, nil, name, 1, contentID)
 	if ferr != nil {
 		t.Fatalf("CreateFile: %v", ferr)
-	}
-	if ferr := fx.files.MarkCommitted(ctx, node.ID, contentID); ferr != nil {
-		t.Fatalf("MarkCommitted: %v", ferr)
 	}
 	return node.ID
 }

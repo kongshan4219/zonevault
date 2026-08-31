@@ -1,9 +1,12 @@
 // zonewrite 包实现 docs/slices/10-zone-write.md 描述的"zone 写入"消费
 // 流水线:异步消费 upload_tasks(切片 09 建的队列),按 sha256+size 跨用户
-// 去重,未命中则用 alloc.go 的顺序分配算法真的把字节写进 zonefs,写完/命中
-// 都把对应的 internal/files 节点标成 committed。任意时刻最多一次真实 zone
-// 写入(决策 7 的全局锁),写入前先落一行 pending 的 zone_contents(决策 4
-// 的崩溃/失败回滚意图记录),失败或崩溃后重启都走同一套 truncate 回滚。
+// 去重,未命中则用 alloc.go 的顺序分配算法真的把字节写进 zonefs。docs/slices/
+// 16-defer-file-commit.md 推翻了"先插 pending 节点、写完再标 committed"的
+// 设计:内容真正确定(去重命中或写入成功)之后才第一次调用
+// internal/files.CreateFile 创建可见节点,contentID 创建时就已知,不存在
+// 中间态。任意时刻最多一次真实 zone 写入(决策 7 的全局锁),写入前先落一行
+// pending 的 zone_contents(决策 4 的崩溃/失败回滚意图记录),失败或崩溃后
+// 重启都走同一套 truncate 回滚。
 package zonewrite
 
 import (
@@ -109,13 +112,13 @@ func (s *Service) resolve() (*resolved, error) {
 // Reconcile 是启动时对账,zonevaultd 在开始监听前调用一次(docs/slices/
 // 10-zone-write.md §3.5 顺序:uploadcache.Reconcile 先跑,清理缓存目录和
 // upload_tasks 的孤儿;这个方法接着跑,只碰
-// zone_contents/zone_content_segments/upload_tasks,不改 files 表):
-//  1. 清理遗留的 pending zone_contents 行——truncate 对应 zone 回段记录的
-//     offset,删这一行(含它的段),这是决策 4 的崩溃回滚。
-//  2. 清理 target_file_id 为 NULL 的历史行(本列新增前插入的,§3.4)。
-//  3. 清理 target_file_id 指向的 files 行已经不存在的行——用户在 worker
-//     处理前就删除了这个 pending 文件,直接丢弃任务,没有 zone 内容需要
-//     回滚(还没开始写)。
+// zone_contents/zone_content_segments,不改 files/upload_tasks 表)。
+// docs/slices/16-defer-file-commit.md §3.4:节点在 worker 完成前根本不存在
+// 于 files 表,原来"清理 target_file_id 为空/指向孤儿 files 行"的两步随
+// 那个字段一起删除,只剩崩溃回滚这一步——truncate 遗留 pending
+// zone_contents 行对应 zone 回段记录的 offset,删这一行(含它的段),这是
+// 决策 4 的崩溃回滚;对应的 upload_tasks 行原样留在队列里,下一轮
+// ConsumeOne 会重新处理它(内容之前没写完,这次重新走一遍分配/写入)。
 func (s *Service) Reconcile(ctx context.Context) error {
 	cfg, err := s.resolve()
 	if err != nil {
@@ -123,12 +126,6 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	}
 	if err := cfg.rollbackPendingContents(ctx); err != nil {
 		return fmt.Errorf("zonewrite: reconcile pending contents: %w", err)
-	}
-	if err := cfg.dropLegacyTasks(ctx); err != nil {
-		return fmt.Errorf("zonewrite: reconcile legacy tasks: %w", err)
-	}
-	if err := cfg.dropOrphanedTasks(ctx); err != nil {
-		return fmt.Errorf("zonewrite: reconcile orphaned tasks: %w", err)
 	}
 	return nil
 }
@@ -193,31 +190,6 @@ func (cfg *resolved) rollbackPendingContents(ctx context.Context) error {
 			return err
 		}
 		log.Printf("zonewrite: reconcile: 回滚了遗留的 pending 内容行 %d", p.id)
-	}
-	return nil
-}
-
-func (cfg *resolved) dropLegacyTasks(ctx context.Context) error {
-	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"DELETE FROM `%s` WHERE target_file_id IS NULL", cfg.uploadTasksTable))
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n > 0 {
-		log.Printf("zonewrite: reconcile: 清理了 %d 行 target_file_id 为空的历史 upload_tasks", n)
-	}
-	return nil
-}
-
-func (cfg *resolved) dropOrphanedTasks(ctx context.Context) error {
-	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"DELETE t FROM `%s` t LEFT JOIN `%s` f ON f.id = t.target_file_id WHERE f.id IS NULL",
-		cfg.uploadTasksTable, cfg.filesTable))
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n > 0 {
-		log.Printf("zonewrite: reconcile: 清理了 %d 行指向不存在 files 记录的 upload_tasks", n)
 	}
 	return nil
 }
@@ -292,27 +264,26 @@ func (cfg *resolved) findSingleActiveDevice(_ context.Context) (chosen activeDev
 }
 
 // uploadTask 是 upload_tasks 里等待消费的一行,只取消费流程需要的列。
+// docs/slices/16-defer-file-commit.md §3.2:Path 恢复成落地时的权威字段,
+// 不再有 TargetFileID。
 type uploadTask struct {
-	ID           uint64
-	UserID       uint64
-	SHA256       string
-	SizeBytes    uint64
-	TargetFileID uint64
+	ID        uint64
+	UserID    uint64
+	SHA256    string
+	Path      string
+	SizeBytes uint64
 }
 
 func (cfg *resolved) nextTask(ctx context.Context) (uploadTask, bool, error) {
 	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT id, user_id, sha256, size_bytes, target_file_id FROM `%s`"+
-			" WHERE target_file_id IS NOT NULL ORDER BY id ASC LIMIT 1", cfg.uploadTasksTable))
+		"SELECT id, user_id, sha256, path, size_bytes FROM `%s` ORDER BY id ASC LIMIT 1", cfg.uploadTasksTable))
 	var t uploadTask
-	var targetFileID sql.NullInt64
-	if err := row.Scan(&t.ID, &t.UserID, &t.SHA256, &t.SizeBytes, &targetFileID); err != nil {
+	if err := row.Scan(&t.ID, &t.UserID, &t.SHA256, &t.Path, &t.SizeBytes); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return uploadTask{}, false, nil
 		}
 		return uploadTask{}, false, fmt.Errorf("next task: %w", err)
 	}
-	t.TargetFileID = uint64(targetFileID.Int64)
 	return t, true, nil
 }
 
@@ -424,8 +395,8 @@ func (cfg *resolved) writeAndVerify(mountPoint string, segments []Segment, expec
 	return nil
 }
 
-// ConsumeOne 处理 upload_tasks 里最老的一行(docs/slices/10-zone-write.md
-// §3.5)。processed=false 且 err=nil 表示队列当前是空的,或者这一行暂时
+// ConsumeOne 处理 upload_tasks 里最老的一行(docs/slices/16-defer-file-commit.md
+// §3.2/§3.3)。processed=false 且 err=nil 表示队列当前是空的,或者这一行暂时
 // 处理不了(没有唯一可写设备/空间不足),调用方应该退避等待,不当错误处理。
 func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 	s.mu.Lock()
@@ -449,8 +420,14 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 		return false, err
 	}
 
+	var mountPoint string
+	var segments []Segment
+	freshlyWritten := false
+
 	if !hit {
-		device, mountPoint, ok, err := cfg.findSingleActiveDevice(ctx)
+		var device activeDevice
+		var ok bool
+		device, mountPoint, ok, err = cfg.findSingleActiveDevice(ctx)
 		if err != nil {
 			return false, err
 		}
@@ -459,7 +436,8 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 			return false, nil
 		}
 
-		segments, aerr := AllocateSegments(mountPoint, task.SizeBytes, device.ZoneSizeBytes)
+		var aerr error
+		segments, aerr = AllocateSegments(mountPoint, task.SizeBytes, device.ZoneSizeBytes)
 		if aerr != nil {
 			log.Printf("zonewrite: 跳过任务 %d:分配 zone 空间失败: %v", task.ID, aerr)
 			return false, nil
@@ -478,7 +456,7 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 				log.Printf("zonewrite: 清理任务 %d 的失败内容行 %d 失败: %v", task.ID, newContentID, derr)
 			}
 			log.Printf("zonewrite: 任务 %d 写入失败,静默丢弃: %v", task.ID, werr)
-			cfg.finishTask(ctx, s, task, nil)
+			cfg.cleanupTask(ctx, s, task)
 			return true, nil
 		}
 
@@ -486,30 +464,41 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 			return false, err
 		}
 		contentID = newContentID
+		freshlyWritten = true
 	}
 
-	cfg.finishTask(ctx, s, task, &contentID)
+	// docs/slices/16-defer-file-commit.md §3.3:内容已经确定,现在才第一次
+	// 尝试把它落地成用户可见的 files 节点。ResolvePath/CreateFile 失败(目标
+	// 目录被删除,或排队期间出现了同名节点)是上传之后才会出现的真实竞态,
+	// 复用"写入失败静默丢弃"的同一套精神处理——已经真实写入的内容按崩溃
+	// 回滚逻辑清理;命中去重的已有内容不动(可能还有其它引用)。
+	parentID, name, ferr := s.Files.ResolvePath(ctx, task.UserID, task.Path)
+	if ferr == nil {
+		_, ferr = s.Files.CreateFile(ctx, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
+	}
+	if ferr != nil {
+		log.Printf("zonewrite: 任务 %d 无法按路径 %q 落地为可见文件,静默丢弃: %v", task.ID, task.Path, ferr)
+		if freshlyWritten {
+			if terr := truncateSegments(mountPoint, segments); terr != nil {
+				log.Printf("zonewrite: 任务 %d 回滚 truncate 失败: %v(真实磁盘占用可能和分配器认知不一致)", task.ID, terr)
+			}
+			if derr := cfg.deleteContent(ctx, contentID); derr != nil {
+				log.Printf("zonewrite: 清理任务 %d 的内容行 %d 失败: %v", task.ID, contentID, derr)
+			}
+		}
+		cfg.cleanupTask(ctx, s, task)
+		return true, nil
+	}
+
+	cfg.cleanupTask(ctx, s, task)
 	return true, nil
 }
 
-// finishTask 是一行 upload_tasks 无论走哪条路径(去重命中/真实写入成功/
-// 真实写入失败)都要做的收尾:回写 files 行状态、释放缓存配额并删缓存文件、
-// 删任务行。contentID 为 nil 表示失败路径,files 行走 Discard 而不是
-// MarkCommitted。
-func (cfg *resolved) finishTask(ctx context.Context, s *Service, task uploadTask, contentID *uint64) {
-	if contentID != nil {
-		if ferr := s.Files.MarkCommitted(ctx, task.TargetFileID, *contentID); ferr != nil && ferr.Code != files.CodeNotFound {
-			log.Printf("zonewrite: 任务 %d 标记 files 行 %d 为 committed 失败: %v", task.ID, task.TargetFileID, ferr)
-		}
-		// files.CodeNotFound 是良性场景:用户在处理过程中删除了这个 pending
-		// 文件。zone_contents 已经提交,只是没有可见记录指向它——符合本轮
-		// "不做 GC"的既定范围,不额外清理。
-	} else {
-		if ferr := s.Files.Discard(ctx, task.TargetFileID); ferr != nil {
-			log.Printf("zonewrite: 任务 %d 丢弃 files 行 %d 失败: %v", task.ID, task.TargetFileID, ferr)
-		}
-	}
-
+// cleanupTask 是一行 upload_tasks 无论走哪条路径(落地成功/内容写入失败/
+// 落地失败)都要做的收尾:释放缓存配额并删缓存文件、删任务行。
+// docs/slices/16-defer-file-commit.md:files 行的创建/是否创建已经在
+// ConsumeOne 里处理完,这里不再需要区分 MarkCommitted/Discard。
+func (cfg *resolved) cleanupTask(ctx context.Context, s *Service, task uploadTask) {
 	removed, rerr := s.UploadCache.RemoveFileIfExists(task.SHA256, task.UserID)
 	if rerr != nil {
 		log.Printf("zonewrite: 任务 %d 删除缓存文件失败: %v", task.ID, rerr)

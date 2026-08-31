@@ -347,17 +347,14 @@ export async function formatDevice(id: number, label: string): Promise<void> {
 
 export type FileNodeType = "folder" | "file";
 
-// FileNodeStatus 只有 type === "file" 的条目才带这个字段(docs/slices/
-// 10-zone-write.md §4.1):文件夹条目里这个键完全不出现。
-export type FileNodeStatus = "pending" | "committed";
-
+// docs/slices/16-defer-file-commit.md:文件节点不再有 pending 中间态——能
+// 出现在这里的文件必然已经写完 zone,不再带 status 字段。
 export interface FileNode {
   id: number;
   name: string;
   type: FileNodeType;
   sizeBytes: number;
   modifiedAt: string;
-  status?: FileNodeStatus;
 }
 
 export interface FolderRef {
@@ -401,14 +398,24 @@ async function sha256HexOf(file: File): Promise<string> {
     .join("");
 }
 
-async function uploadCommit(sha256: string, parentId: number | null, name: string): Promise<FileNode> {
+// UploadAccepted 是上传接口的成功响应(docs/slices/16-defer-file-commit.md
+// §4):这一刻还没有真正的文件节点,只是回显请求参数,确认"已经排队等待
+// 写入"——真正的节点要等后台 worker 写完 zone 后,靠下一次 listFiles 才能
+// 看到。
+export interface UploadAccepted {
+  name: string;
+  parentId: number | null;
+  sizeBytes: number;
+}
+
+async function uploadCommit(sha256: string, parentId: number | null, name: string): Promise<UploadAccepted> {
   const res = await adminFetch("/api/v1/files/upload/commit", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ sha256, parentId, name }),
   });
   if (!res.ok) throw await toApiError(res);
-  return (await res.json()) as FileNode;
+  return (await res.json()) as UploadAccepted;
 }
 
 // uploadFileBytes 用 XMLHttpRequest 而不是 fetch,因为需要 upload.onprogress
@@ -420,7 +427,7 @@ function uploadFileBytes(
   parentId: number | null,
   file: File,
   onProgress?: (loaded: number, total: number) => void,
-): Promise<FileNode> {
+): Promise<UploadAccepted> {
   return new Promise((resolve, reject) => {
     const form = new FormData();
     form.append("sha256", sha256);
@@ -438,7 +445,7 @@ function uploadFileBytes(
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
-          resolve(JSON.parse(xhr.responseText) as FileNode);
+          resolve(JSON.parse(xhr.responseText) as UploadAccepted);
         } catch {
           reject(new ApiError("UNKNOWN", "上传响应格式不正确"));
         }
@@ -470,14 +477,22 @@ export interface UploadCallbacks {
   onProgress?: (loaded: number, total: number) => void;
 }
 
-export async function uploadFile(parentId: number | null, file: File, callbacks?: UploadCallbacks): Promise<FileNode> {
+// uploadLanded 检查目标目录下是否已经出现这个文件名。上传接口只回显请求
+// 参数,真正的节点由后台 worker 异步写完 zone 才创建,没有专门的任务状态查询
+// 接口,前端只能靠反复拉取列表判断“是否已经落地”(docs/slices/16-defer-file-commit.md)。
+export async function uploadLanded(parentId: number | null, name: string): Promise<boolean> {
+  const res = await listFiles(parentId);
+  return res.items.some((it) => it.type === "file" && it.name === name);
+}
+
+export async function uploadFile(parentId: number | null, file: File, callbacks?: UploadCallbacks): Promise<UploadAccepted> {
   callbacks?.onHashing?.();
   const sha256 = await sha256HexOf(file);
 
   try {
-    const node = await uploadCommit(sha256, parentId, file.name);
+    const accepted = await uploadCommit(sha256, parentId, file.name);
     callbacks?.onInstant?.();
-    return node;
+    return accepted;
   } catch (err) {
     if (!(err instanceof ApiError) || err.code !== "CACHE_MISS") {
       throw err;
@@ -524,7 +539,7 @@ export async function deleteFile(id: number): Promise<void> {
 export interface OverviewResponse {
   devices: { total: number; ok: number; abnormal: number };
   users: { total: number; active: number; disabled: number; locked: number };
-  files: { total: number; committed: number; pending: number };
+  files: { total: number };
   storage: { logicalBytes: number; physicalBytes: number };
   uploadQueue: { taskCount: number; pendingBytes: number };
 }

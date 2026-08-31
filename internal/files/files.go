@@ -5,9 +5,10 @@
 // 仍然是内存,增删改在同一次调用里写穿透到 DB,zonevaultd 启动时用 LoadAll
 // 把 DB 内容原样搬回内存(节点 id 跨重启稳定,不再是进程内自增)。
 //
-// file 类型节点新增 Status(pending/committed)/ContentID 两个字段:上传
-// 请求同步插入一行 pending 节点,真正把字节写进 zone、决定 ContentID 的是
-// 后台 worker(internal/zonewrite),通过 MarkCommitted/Discard 两个方法回写。
+// docs/slices/16-defer-file-commit.md 推翻了切片 10 的"先插 pending 节点、
+// 后台 worker 异步标成 committed"设计:file 类型节点创建时 ContentID 必须
+// 已知(即已经真正写进 zone 或命中跨用户去重),不存在中间态,也就没有
+// Status 字段——缓存文件在写进 zone 之前根本不会出现在这张表里。
 package files
 
 import (
@@ -64,17 +65,9 @@ const (
 	TypeFile   NodeType = "file"
 )
 
-// NodeStatus 只对 Type == TypeFile 的节点有意义。
-type NodeStatus string
-
-const (
-	StatusPending   NodeStatus = "pending"
-	StatusCommitted NodeStatus = "committed"
-)
-
 // Node 是节点树里的一行(docs/slices/10-zone-write.md §3.2)。ParentID 为 nil
-// 表示直属根目录;根目录本身不作为一个 Node 存在或返回(§3.4)。Status/ContentID
-// 只有 Type == TypeFile 时才有意义,文件夹节点上是零值。
+// 表示直属根目录;根目录本身不作为一个 Node 存在或返回(§3.4)。ContentID
+// 只有 Type == TypeFile 时才有意义,文件夹节点上是 nil。
 type Node struct {
 	ID         uint64
 	OwnerID    uint64
@@ -82,7 +75,6 @@ type Node struct {
 	Type       NodeType
 	ParentID   *uint64
 	SizeBytes  int64
-	Status     NodeStatus
 	ContentID  *uint64
 	ModifiedAt time.Time
 }
@@ -266,7 +258,7 @@ func (s *Service) LoadAll(ctx context.Context) error {
 		return err
 	}
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT id, owner_id, parent_id, name, type, size_bytes, status, content_id, modified_at FROM `%s`",
+		"SELECT id, owner_id, parent_id, name, type, size_bytes, content_id, modified_at FROM `%s`",
 		cfg.filesTable))
 	if err != nil {
 		return fmt.Errorf("files: load all: %w", err)
@@ -279,20 +271,16 @@ func (s *Service) LoadAll(ctx context.Context) error {
 			id, ownerID, parentID uint64
 			name, typ             string
 			sizeBytes             int64
-			status                sql.NullString
-			contentID              sql.NullInt64
-			modifiedAt             time.Time
+			contentID             sql.NullInt64
+			modifiedAt            time.Time
 		)
-		if err := rows.Scan(&id, &ownerID, &parentID, &name, &typ, &sizeBytes, &status, &contentID, &modifiedAt); err != nil {
+		if err := rows.Scan(&id, &ownerID, &parentID, &name, &typ, &sizeBytes, &contentID, &modifiedAt); err != nil {
 			return fmt.Errorf("files: scan row: %w", err)
 		}
 		n := Node{ID: id, OwnerID: ownerID, Name: name, Type: NodeType(typ), SizeBytes: sizeBytes, ModifiedAt: modifiedAt}
 		if parentID != rootParentID {
 			pid := parentID
 			n.ParentID = &pid
-		}
-		if status.Valid {
-			n.Status = NodeStatus(status.String)
 		}
 		if contentID.Valid {
 			cid := uint64(contentID.Int64)
@@ -310,15 +298,15 @@ func (s *Service) LoadAll(ctx context.Context) error {
 	return nil
 }
 
-func (cfg *resolved) insertNode(ctx context.Context, ownerID uint64, parentID *uint64, name string, typ NodeType, sizeBytes int64, status *NodeStatus, when time.Time) (uint64, error) {
-	var statusVal sql.NullString
-	if status != nil {
-		statusVal = sql.NullString{String: string(*status), Valid: true}
+func (cfg *resolved) insertNode(ctx context.Context, ownerID uint64, parentID *uint64, name string, typ NodeType, sizeBytes int64, contentID *uint64, when time.Time) (uint64, error) {
+	var contentVal sql.NullInt64
+	if contentID != nil {
+		contentVal = sql.NullInt64{Int64: int64(*contentID), Valid: true}
 	}
 	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"INSERT INTO `%s` (owner_id, parent_id, name, type, size_bytes, status, content_id, created_at, modified_at)"+
-			" VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)", cfg.filesTable),
-		ownerID, parentIDValue(parentID), name, string(typ), sizeBytes, statusVal, when, when)
+		"INSERT INTO `%s` (owner_id, parent_id, name, type, size_bytes, content_id, created_at, modified_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?)", cfg.filesTable),
+		ownerID, parentIDValue(parentID), name, string(typ), sizeBytes, contentVal, when, when)
 	if err != nil {
 		return 0, err
 	}
@@ -330,15 +318,14 @@ func (cfg *resolved) insertNode(ctx context.Context, ownerID uint64, parentID *u
 }
 
 // FileStats 是 Stats() 的聚合结果,只统计 Type == TypeFile 的节点(文件夹恒
-// 是 0 字节,对存储没有意义)。
+// 是 0 字节,对存储没有意义)。docs/slices/16-defer-file-commit.md:文件节点
+// 不再有 pending 中间态,不再区分 Committed/Pending,只有一个 Total。
 type FileStats struct {
 	Total        int
-	Committed    int
-	Pending      int
 	LogicalBytes uint64
 }
 
-// Stats 遍历内存节点树按 Type/Status 计数,供后台看板(docs/slices/
+// Stats 遍历内存节点树按 Type 计数,供后台看板(docs/slices/
 // 11-admin-dashboard.md)聚合展示。不产生任何 SQL——files 表的内存镜像本就是
 // 唯一真相来源(见 docs/SCHEMA.md §3.6),和 LoadAll 之后所有读操作同一个
 // 数据源。
@@ -353,13 +340,7 @@ func (s *Service) Stats(_ context.Context) FileStats {
 			continue
 		}
 		st.Total++
-		switch n.Status {
-		case StatusCommitted:
-			st.Committed++
-			st.LogicalBytes += uint64(n.SizeBytes)
-		case StatusPending:
-			st.Pending++
-		}
+		st.LogicalBytes += uint64(n.SizeBytes)
 	}
 	return st
 }
@@ -421,9 +402,11 @@ func (s *Service) CreateFolder(ctx context.Context, ownerID uint64, parentID *ui
 }
 
 // CreateFile 实现 §4.3/§4.4 POST /api/v1/files/upload(以及免传的 .../commit)
-// 的落地部分。docs/slices/10-zone-write.md §3.5:节点一律以 status=pending
-// 创建,是否真的写进 zone 由后台 worker 决定,通过 MarkCommitted/Discard 回写。
-func (s *Service) CreateFile(ctx context.Context, ownerID uint64, parentID *uint64, name string, sizeBytes int64) (Node, *Error) {
+// 的落地部分。docs/slices/16-defer-file-commit.md §3.1:只有内容已经真正写
+// 进 zone(或命中跨用户去重)、contentID 已知时才会调用这个方法——调用方是
+// internal/zonewrite 的消费流程,不再是上传请求本身(上传请求现在只插一行
+// upload_tasks,见 TargetAvailable)。
+func (s *Service) CreateFile(ctx context.Context, ownerID uint64, parentID *uint64, name string, sizeBytes int64, contentID uint64) (Node, *Error) {
 	cleanName, verr := validateName(name)
 	if verr != nil {
 		return Node{}, verr
@@ -448,8 +431,7 @@ func (s *Service) CreateFile(ctx context.Context, ownerID uint64, parentID *uint
 	}
 
 	now := s.now()
-	pending := StatusPending
-	id, err := cfg.insertNode(ctx, ownerID, parentID, cleanName, TypeFile, sizeBytes, &pending, now)
+	id, err := cfg.insertNode(ctx, ownerID, parentID, cleanName, TypeFile, sizeBytes, &contentID, now)
 	if err != nil {
 		if isDuplicateKeyErr(err) {
 			return Node{}, &Error{Code: CodeDuplicateName}
@@ -457,82 +439,26 @@ func (s *Service) CreateFile(ctx context.Context, ownerID uint64, parentID *uint
 		return Node{}, &Error{Code: CodeInternal, Err: fmt.Errorf("insert file: %w", err)}
 	}
 
+	cid := contentID
 	node := Node{
 		ID: id, OwnerID: ownerID, Name: cleanName, Type: TypeFile, ParentID: parentID,
-		SizeBytes: sizeBytes, Status: StatusPending, ModifiedAt: now,
+		SizeBytes: sizeBytes, ContentID: &cid, ModifiedAt: now,
 	}
 	s.nodes[id] = node
 	return node, nil
 }
 
-// MarkCommitted 把一个 pending 文件节点转成 committed 并记下它的
-// zone_contents 行 id,供 internal/zonewrite 的消费流程调用(docs/slices/
-// 10-zone-write.md §3.5)。id 找不到时返回 CodeNotFound——调用方应当把它
-// 当作"这个 pending 文件在处理过程中被用户删除了"这个良性场景,不是错误
-// (worker 侧继续清理 upload_tasks 那一行即可,不需要回滚已经写好的 zone
-// 内容)。
-func (s *Service) MarkCommitted(ctx context.Context, id, contentID uint64) *Error {
-	cfg, err := s.resolve()
-	if err != nil {
-		return &Error{Code: CodeInternal, Err: err}
+// TargetAvailable 供 HTTP 上传接口在真正落地之前做前置校验(docs/slices/
+// 16-defer-file-commit.md §3.2):校验 name 合法、parentID 存在且属于
+// ownerID、目标目录下没有同名节点,通过后返回可以直接写入
+// upload_tasks.path 的目标虚拟路径,形如 "/文档/收据/9月.pdf"。这只是"挡住
+// 绝大多数冲突"的前置检查——worker 真正调用 CreateFile 时还会再做一次同样
+// 的校验,那里才是排队期间竞态的最终兜底。
+func (s *Service) TargetAvailable(_ context.Context, ownerID uint64, parentID *uint64, name string) (path string, ferr *Error) {
+	cleanName, verr := validateName(name)
+	if verr != nil {
+		return "", verr
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ensureInit()
-
-	n, ok := s.nodes[id]
-	if !ok || n.Type != TypeFile {
-		return &Error{Code: CodeNotFound}
-	}
-
-	// 不检查 RowsAffected:上面的 s.nodes[id] 查找已经在同一把锁内确认过这一行
-	// 存在(本包是这张表唯一的写者,内存态和 DB 之间不会在锁内出现别的写入),
-	// MySQL 默认按"值有没有真的变化"而不是"匹配到几行"计数受影响行数——如果
-	// 恰好 status/content_id 和已有值相同,RowsAffected 会是 0,不代表没找到。
-	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"UPDATE `%s` SET status = ?, content_id = ? WHERE id = ?", cfg.filesTable),
-		string(StatusCommitted), contentID, id); err != nil {
-		return &Error{Code: CodeInternal, Err: fmt.Errorf("mark committed: %w", err)}
-	}
-
-	n.Status = StatusCommitted
-	cid := contentID
-	n.ContentID = &cid
-	s.nodes[id] = n
-	return nil
-}
-
-// Discard 删除一个还没处理完就失败/被抢先删除的 pending 文件节点
-// (docs/slices/10-zone-write.md §3.5:静默丢弃路径)。id 已经不存在时静默
-// 返回 nil——调用方(worker 失败分支)不需要区分"本来就没有"和"删除成功"。
-func (s *Service) Discard(ctx context.Context, id uint64) *Error {
-	cfg, err := s.resolve()
-	if err != nil {
-		return &Error{Code: CodeInternal, Err: err}
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ensureInit()
-
-	if n, ok := s.nodes[id]; !ok || n.Type != TypeFile {
-		return nil
-	}
-
-	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.filesTable), id); err != nil {
-		return &Error{Code: CodeInternal, Err: fmt.Errorf("discard: %w", err)}
-	}
-	delete(s.nodes, id)
-	return nil
-}
-
-// VirtualPath 实现 §3.3 的目标虚拟路径:从 parentID 沿内存树向上走到根,
-// 拼出形如 "/文档/收据/9月.pdf" 的字符串,同时复用现有的 parentID 校验
-// (PARENT_NOT_FOUND)——调用方在真正插入 upload_tasks 行之前用它算出要
-// 记录的 path(仅供展示,见 docs/slices/10-zone-write.md §3.4),不需要单独
-// 再校验一次 parentID 是否存在。
-func (s *Service) VirtualPath(_ context.Context, ownerID uint64, parentID *uint64, name string) (string, *Error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureInit()
@@ -547,11 +473,51 @@ func (s *Service) VirtualPath(_ context.Context, ownerID uint64, parentID *uint6
 		segments = append(segments, n.Name)
 		cur = n.ParentID
 	}
+	if s.nameTaken(ownerID, parentID, cleanName, 0) {
+		return "", &Error{Code: CodeDuplicateName}
+	}
 	for i, j := 0, len(segments)-1; i < j; i, j = i+1, j-1 {
 		segments[i], segments[j] = segments[j], segments[i]
 	}
-	segments = append(segments, name)
+	segments = append(segments, cleanName)
 	return "/" + strings.Join(segments, "/"), nil
+}
+
+// ResolvePath 是 TargetAvailable 拼出的虚拟路径的逆运算:把形如
+// "/文档/收据/9月.pdf" 的字符串按 "/" 切分,沿 ownerID 的节点树逐级找到
+// 父目录,供 internal/zonewrite 消费 upload_tasks.path 时定位真正要创建
+// 节点的位置(docs/slices/16-defer-file-commit.md §3.2)。中途某一级文件夹
+// 已经不存在(用户在 worker 处理前删除/改名了目标目录)返回
+// CodeParentNotFound。
+func (s *Service) ResolvePath(_ context.Context, ownerID uint64, path string) (parentID *uint64, name string, ferr *Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	segments := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	if len(segments) == 0 || segments[len(segments)-1] == "" {
+		return nil, "", &Error{Code: CodeInvalidRequest}
+	}
+
+	var cur *uint64
+	for _, seg := range segments[:len(segments)-1] {
+		n, ok := s.findFolderByName(ownerID, cur, seg)
+		if !ok {
+			return nil, "", &Error{Code: CodeParentNotFound}
+		}
+		id := n.ID
+		cur = &id
+	}
+	return cur, segments[len(segments)-1], nil
+}
+
+func (s *Service) findFolderByName(ownerID uint64, parentID *uint64, name string) (Node, bool) {
+	for _, n := range s.nodes {
+		if n.OwnerID == ownerID && n.Type == TypeFolder && sameParent(n.ParentID, parentID) && n.Name == name {
+			return n, true
+		}
+	}
+	return Node{}, false
 }
 
 // Get 实现 §4.4 下载的定位部分:只有 file 节点可以下载(§3.6)。
@@ -599,10 +565,10 @@ func (s *Service) Move(ctx context.Context, ownerID, id uint64, newName string, 
 		return Node{}, &Error{Code: CodeDuplicateName}
 	}
 
-	// 不检查 RowsAffected,理由同 MarkCommitted:findOwned 已经在同一把锁内
-	// 确认过这一行存在,no-op 改名(名字、父目录、modified_at 都没变时)会让
-	// MySQL 按"值没变"报 0 行受影响,不代表这一行不存在(TestMoveAllowsNoOpRename
-	// 覆盖了这个场景)。
+	// 不检查 RowsAffected:findOwned 已经在同一把锁内确认过这一行存在,
+	// no-op 改名(名字、父目录、modified_at 都没变时)会让 MySQL 按"值没变"
+	// 报 0 行受影响,不代表这一行不存在(TestMoveAllowsNoOpRename 覆盖了
+	// 这个场景)。
 	now := s.now()
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET parent_id = ?, name = ?, modified_at = ? WHERE id = ?", cfg.filesTable),

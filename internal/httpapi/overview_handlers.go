@@ -26,10 +26,11 @@ type overviewUsersResponse struct {
 	Locked   int `json:"locked"`
 }
 
+// docs/slices/16-defer-file-commit.md §1 决策 3:文件表不再有 pending 中间
+// 态,去掉 committed/pending 拆分,只留总数——"还有多少在途"由旁边独立的
+// uploadQueue 卡片承担。
 type overviewFilesResponse struct {
-	Total     int `json:"total"`
-	Committed int `json:"committed"`
-	Pending   int `json:"pending"`
+	Total int `json:"total"`
 }
 
 type overviewStorageResponse struct {
@@ -99,11 +100,7 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	usersResp.Total = usersResp.Active + usersResp.Disabled + usersResp.Locked
 
 	fileStats := s.Files.Stats(ctx)
-	filesResp := overviewFilesResponse{
-		Total:     fileStats.Total,
-		Committed: fileStats.Committed,
-		Pending:   fileStats.Pending,
-	}
+	filesResp := overviewFilesResponse{Total: fileStats.Total}
 
 	// 内容行数(去重后有多少份不同内容)不直接展示,这里只用它的 PhysicalBytes。
 	_, physicalBytes, err := s.ZoneWrite.ContentStats(ctx)

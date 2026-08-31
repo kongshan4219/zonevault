@@ -94,14 +94,16 @@ func scanZoneWriteProgress(mountPoint string, zoneSizeBytes uint64) (idle, parti
 
 // reclaimableZoneCount 是 §3.2 第三步的只读预测:一个 zone 涉及的每一份
 // 内容都已经没有存活 files 引用,就是"如果现在跑一次浅 GC 会回收它"——和
-// gc.go 两步算法最终会产生的效果等价,但不做任何删除/Reset。
+// gc.go 两步算法最终会产生的效果等价,但不做任何删除/Reset。docs/slices/
+// 16-defer-file-commit.md §3.5:files 表不再有 status 列,任何存在的行本就
+// 等价于旧版的 status='committed',直接判断"存在"即可。
 func (cfg *resolved) reclaimableZoneCount(ctx context.Context, deviceRowID uint64) (int, error) {
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
 		"SELECT s.zone FROM `%s` s JOIN `%s` c ON c.id = s.content_id"+
 			" WHERE c.device_id = ? AND c.status = 'committed'"+
 			" GROUP BY s.zone"+
 			" HAVING SUM(CASE WHEN EXISTS ("+
-			"   SELECT 1 FROM `%s` f WHERE f.content_id = c.id AND f.status = 'committed'"+
+			"   SELECT 1 FROM `%s` f WHERE f.content_id = c.id"+
 			" ) THEN 1 ELSE 0 END) = 0",
 		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable, cfg.filesTable), deviceRowID)
 	if err != nil {
