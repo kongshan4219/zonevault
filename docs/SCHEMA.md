@@ -177,8 +177,11 @@
 `zonevaultd` 启动时用 `LoadAll` 把这张表整个读进内存重建 `internal/files.Service` 的树
 (id→节点、`(owner_id,parent_id,name)`→id 两张索引),此后读写都走内存、同步写穿透回这张
 表——和 `devices` 表"实时探测不落库"的路数不同,这张表是浏览树的唯一真相来源。删除文件
-夹递归删除全部子孙,只删除这张表的节点,不联动 `zone_contents`/缓存文件(见
-[09-upload-cache.md §1 决策 10](slices/09-upload-cache.md)和 §3.5,已知代价是本轮不做 GC)。
+夹递归删除全部子孙,只删除这张表的节点,不同步联动 `zone_contents`/缓存文件(见
+[09-upload-cache.md §1 决策 10](slices/09-upload-cache.md)和 §3.5)——被删文件真正失去
+存活引用后,由管理员手动触发的浅 GC(切片 [13-shallow-gc](slices/13-shallow-gc.md))
+负责清理 `zone_contents`/`zone_content_segments` 账本,并在一个 zone 彻底没有存活内容
+时物理回收该 zone。
 
 ### 3.7 `zone_contents`
 
@@ -198,8 +201,12 @@ zone/偏移见 §3.8。由 `0007_zone_contents.up.sql` 创建(切片
 主键 `(id)`,唯一键 `uq_zone_contents_sha_size (sha256, size_bytes)`。
 
 `pending` 行是写入中途或崩溃/失败残留:`zonevaultd` 启动时的 `Reconcile` 按 §3.8 记录的
-`offset` 把对应 zone 文件 `truncate` 回滚,再删掉这一行(含它的段)。本轮删除文件不会级联
-删除已 `committed` 的行,不做 GC(见 §3.6)。
+`offset` 把对应 zone 文件 `truncate` 回滚,再删掉这一行(含它的段)。删除文件不会同步
+级联删除已 `committed` 的行(见 §3.6);已经没有任何存活 `files` 引用的 `committed` 行,
+由浅 GC(切片 [13-shallow-gc](slices/13-shallow-gc.md),`POST
+/api/v1/admin/gc/run`)整份删除——不管其分段落在哪个 zone,删除后若某个 zone 已经没有
+任何剩余分段,该 zone 才会被物理 Reset;只要 zone 里还有一份存活内容,这个 zone 不会被
+回收,是已知的浅 GC 局限,深度回收(跨 zone 搬迁存活数据)留给未来切片。
 
 ### 3.8 `zone_content_segments`
 
