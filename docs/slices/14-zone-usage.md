@@ -1,6 +1,6 @@
 # 切片 14：Zone 用量卡片
 
-状态：实现完成，待用户黑盒验收
+状态：验收通过
 分支：`feature/slice-14-zone-usage`
 
 ## 1. 可行性
@@ -128,6 +128,17 @@ zone 里有多少其实已经没有存活引用、点一下浅 GC（切片 [13-s
 `totalZones` = 这一步实际扫描到的 zone 文件数（三类计数之和），**不直接读
 `devices.nr_zones`**——如果真实目录里的文件数和登记时探测到的 `nr_zones` 因为某种原因
 不一致，三个分类 tag 和总数之间不应该出现对不上的情况，扫描到多少就是多少。
+
+**真机验收确认的两个差值（2026-08-31，真实设备 `/mnt/smr/sda`）：**
+
+- `totalZones` 只扫 `<mountPoint>/seq/`，不含 `<mountPoint>/cnv/`（conventional zone）——
+  和 `AllocateSegments` 从一开始就只处理 `seq/` 是同一个范围，conventional zone 本来就
+  不在 ZoneVault 的写入/回收范围内。真机上 `cnv/` 有 523 个文件。
+- `totalZones` 比登记时的 `nr_zones` 少 1（真机：`nr_zones=52156`，`cnv` 523 +
+  `totalZones` 51632 = 52155）：这是 `mkzonefs` 的既定行为——设备容量不是 zone 大小的
+  整数倍时，最后一个 zone（"runt zone"）比标称大小小，`mkzonefs` 默认把它排除在
+  `seq/`/`cnv/` 之外，不生成对应文件；`nr_zones` 是探测自 sysfs 的设备原始 zone 总数，
+  这个"少 1"的差值会一直存在，不是 bug。
 
 **第三步·可回收计算（纯 DB 查询，不做任何设备 I/O，也不修改任何数据）。** 一个 zone
 "可回收"，定义为：它涉及的每一个 `zone_content_segments` 行，对应的 `zone_contents`
