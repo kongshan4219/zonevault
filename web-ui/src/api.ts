@@ -534,3 +534,16 @@ export async function getOverview(): Promise<OverviewResponse> {
   if (!res.ok) throw await toApiError(res);
   return (await res.json()) as OverviewResponse;
 }
+
+// ---- docs/slices/13-shallow-gc.md §4 的浅 GC 手动触发接口 ----
+
+export interface ShallowGCResult {
+  zonesReclaimed: number;
+  bytesReclaimed: number;
+}
+
+export async function runShallowGC(): Promise<ShallowGCResult> {
+  const res = await adminFetch("/api/v1/admin/gc/run", { method: "POST" });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as ShallowGCResult;
+}

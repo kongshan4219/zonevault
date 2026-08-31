@@ -768,3 +768,86 @@ func TestAdminRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 		t.Errorf("locked_until = %v, want NULL after unlock via real mux", lockedUntil.Time)
 	}
 }
+
+func TestHandleRunGCRequiresAdmin(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "user", "correct horse")
+	s := newTestServer(db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "user", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleRunGC, "POST", "/api/v1/admin/gc/run", cookie, "", "")
+	if rec.Code != 403 {
+		t.Fatalf("status = %d, want 403, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestHandleRunGCReclaimsAfterFileDeleted 是端到端集成测试:真实走
+// POST /api/v1/files/upload → drainQueue(真实写进合成 zonefs)→
+// DELETE /api/v1/files/{id} → POST /api/v1/admin/gc/run 这条完整链路,
+// 不是直接调用 internal/zonewrite.Service(那一层已经在
+// internal/zonewrite/gc_test.go 覆盖过算法本身的各种边界)。这里只需要
+// 证明 HTTP 层把这条链路正确串起来。
+func TestHandleRunGCReclaimsAfterFileDeleted(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	uploadRec := doMultipartUpload(t, s, cookie, "", "浅gc.txt", "浅 GC 测试内容")
+	if uploadRec.Code != http.StatusCreated {
+		t.Fatalf("upload: status = %d, body = %s", uploadRec.Code, uploadRec.Body.String())
+	}
+	created := decodeFileNode(t, uploadRec)
+	drainQueue(t, s)
+
+	delRec := doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(created.ID, 10))
+	if delRec.Code != http.StatusNoContent {
+		t.Fatalf("delete: status = %d, body = %s", delRec.Code, delRec.Body.String())
+	}
+
+	rec := doAdminRequest(t, s, s.handleRunGC, "POST", "/api/v1/admin/gc/run", cookie, "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("gc run: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body gcRunResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode gc response: %v, body = %s", err, rec.Body.String())
+	}
+	if body.ZonesReclaimed != 1 {
+		t.Errorf("zonesReclaimed = %d, want 1", body.ZonesReclaimed)
+	}
+	if body.BytesReclaimed != uint64(testDeviceZoneSizeBytes) {
+		t.Errorf("bytesReclaimed = %d, want %d", body.BytesReclaimed, uint64(testDeviceZoneSizeBytes))
+	}
+
+	// 再跑一次:已经回收过的内容不会重复计入。
+	again := doAdminRequest(t, s, s.handleRunGC, "POST", "/api/v1/admin/gc/run", cookie, "", "")
+	var againBody gcRunResponse
+	if err := json.Unmarshal(again.Body.Bytes(), &againBody); err != nil {
+		t.Fatalf("decode second gc response: %v, body = %s", err, again.Body.String())
+	}
+	if againBody.ZonesReclaimed != 0 {
+		t.Errorf("second run zonesReclaimed = %d, want 0", againBody.ZonesReclaimed)
+	}
+}
+
+func TestHandleRunGCNoWritableDevice(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newFileTestServer(t, db, prefix, epoch)
+	// newFileTestServer 预先登记好一台 status=ok 的合成设备,删掉它模拟
+	// "没有任何已登记设备"。
+	if _, err := db.ExecContext(testCtx(t), "DELETE FROM `"+prefix+"devices`"); err != nil {
+		t.Fatalf("delete devices: %v", err)
+	}
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleRunGC, "POST", "/api/v1/admin/gc/run", cookie, "", "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409, body = %s", rec.Code, rec.Body.String())
+	}
+	env := decodeError(t, rec)
+	if env.Error.Code != codeNoWritableDevice {
+		t.Errorf("error.code = %s, want %s", env.Error.Code, codeNoWritableDevice)
+	}
+}

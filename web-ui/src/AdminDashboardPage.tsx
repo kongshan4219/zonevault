@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getOverview, type OverviewResponse } from "./api";
+import { getOverview, runShallowGC, type OverviewResponse, type ShallowGCResult } from "./api";
 
 // 后台看板(docs/slices/11-admin-dashboard.md §3/§4),对应
 // designs/zonevault/pages/admin-dashboard.html 确认过的原型:KPI 网格
@@ -7,6 +7,11 @@ import { getOverview, type OverviewResponse } from "./api";
 // GET /api/v1/admin/overview 一次性聚合返回,零查询参数。
 
 type LoadState = "loading" | "loaded" | "error";
+
+// GcState 是切片 13 浅 GC 卡片的五态状态机(docs/slices/13-shallow-gc.md
+// §3.1),独立于上面看板整体的 LoadState——结果只存在于当前页面会话内存
+// 中,不跨刷新持久化。
+type GcState = "idle" | "running" | "success" | "empty" | "error";
 
 // formatBytes 和 DeviceManagementPage.tsx/HomeShell.tsx 里的同名函数是同一个
 // 实现,ZoneVault 的页面组件刻意不共享这类小工具(和后端各包 fixture 不共用
@@ -39,6 +44,20 @@ export default function AdminDashboardPage() {
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState(false);
+  const [gcState, setGcState] = useState<GcState>("idle");
+  const [gcResult, setGcResult] = useState<ShallowGCResult | null>(null);
+
+  function runGC() {
+    setGcState("running");
+    runShallowGC()
+      .then((result) => {
+        setGcResult(result);
+        setGcState(result.zonesReclaimed > 0 ? "success" : "empty");
+      })
+      .catch(() => {
+        setGcState("error");
+      });
+  }
 
   function load(isRefresh: boolean) {
     if (isRefresh) {
@@ -212,6 +231,47 @@ export default function AdminDashboardPage() {
                 </>
               )}
             </div>
+          </div>
+
+          <div className="panel-card gc-card">
+            <div className="gc-card-row">
+              <div className="queue-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="4" y="4" width="16" height="16" rx="2.5"></rect>
+                  <path d="M8.5 12.5l2.5 2.5 5-5"></path>
+                </svg>
+              </div>
+              <div className="queue-body">
+                <p className="queue-title">浅 GC · 手动回收空间</p>
+                <p className="queue-hint">一个 Zone 里的内容全部失去存活引用后才会被回收；仍有存活文件的 Zone 不会被处理，不保证收回全部可释放空间</p>
+              </div>
+              <button type="button" className="btn btn-secondary" disabled={gcState === "running"} onClick={runGC}>
+                {gcState === "running" ? (
+                  <span className="spinner" aria-hidden="true" />
+                ) : (
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-3-6.7"></path>
+                    <polyline points="21 3 21 9 15 9"></polyline>
+                  </svg>
+                )}
+                {gcState === "running" ? "回收中…" : "手动回收空间"}
+              </button>
+            </div>
+            {gcState === "success" && gcResult && (
+              <div className="alert success">
+                <span className="dot" />
+                <div>
+                  回收了 <b>{gcResult.zonesReclaimed}</b> 个 Zone，释放 <b>{formatBytes(gcResult.bytesReclaimed)}</b> 空间
+                </div>
+              </div>
+            )}
+            {gcState === "empty" && <p className="gc-result-empty">本次没有可回收空间——大部分 Zone 里仍有存活文件，不是错误</p>}
+            {gcState === "error" && (
+              <div className="alert danger">
+                <span className="dot" />
+                <div>回收失败，请检查网络后重试</div>
+              </div>
+            )}
           </div>
         </>
       )}

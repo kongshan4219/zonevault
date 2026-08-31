@@ -1,6 +1,6 @@
 # 切片 13：浅 GC
 
-状态：接口已确认，进入数据设计
+状态：实现完成，待用户黑盒验收
 分支：`feature/slice-13-shallow-gc`
 
 ## 1. 可行性
@@ -172,8 +172,10 @@ devices.zone_size_bytes`，§3.3），格式化交给前端，和看板其它字
 `devices`/`files`/`zone_contents`/`zone_content_segments` 四张表现有列，不新增列、不
 新增表、不写 migration 文件。
 
-**第一步·账本清理**（一个 DB 事务内完成，只扫当前活跃设备的行——`device_id` 指向已经
-不是活跃设备的历史行本轮不碰，见 §3.4）：
+**第一步·账本清理**（不用显式 SQL 事务，逐个死内容独立删除——每一行删除本身就是幂等
+的，中途失败只是这一轮少清理几行，下次 GC 会重新发现，不会有数据损坏，和这个包里其它
+方法一贯不用事务、靠全局锁串行化的风格一致；只扫当前活跃设备的行，`device_id` 指向
+已经不是活跃设备的历史行本轮不碰，见 §3.4）：
 
 ```sql
 SELECT id FROM zone_contents
@@ -188,14 +190,17 @@ WHERE status = 'committed' AND device_id = ?
 `DELETE FROM zone_content_segments WHERE content_id = ?` 和
 `DELETE FROM zone_contents WHERE id = ?`。
 
-**第二步·物理回收**（事务外，逐 zone 顺序执行；失败即停止，见 §4 决策 2）：对第一步
-集合里的每个 zone 编号 `Z`：
+**第二步·物理回收**（逐 zone 顺序执行，按编号升序；失败即停止，见 §4 决策 2）：对第一
+步集合里的每个 zone 编号 `Z`：
 
 ```sql
-SELECT COUNT(*) FROM zone_content_segments WHERE zone = ?
+SELECT COUNT(*) FROM zone_content_segments s
+JOIN zone_contents c ON c.id = s.content_id
+WHERE s.zone = ? AND c.device_id = ?
 ```
 
-计数为 0 才对 `<mountPoint>/seq/<Z>` 执行 `os.Truncate(path, 0)`（§1 决策 5），成功则
+（按 `device_id` 限定，避免理论上的跨设备 zone 编号巧合导致误判。）计数为 0 才对
+`<mountPoint>/seq/<Z>` 执行 `os.Truncate(path, 0)`（§1 决策 5），成功则
 `zonesReclaimed++`；计数不为 0，这个 zone 本轮跳过。全部处理完后
 `bytesReclaimed = zonesReclaimed × device.ZoneSizeBytes`。
 
@@ -214,3 +219,60 @@ SELECT COUNT(*) FROM zone_content_segments WHERE zone = ?
 
 前端 `web-ui/src/api.ts` 新增 `runShallowGC()`，返回 `{ zonesReclaimed, bytesReclaimed
 }`；`web-ui/src/AdminDashboardPage.tsx` 按 §2/§3.1 已确认的原型加卡片和五态状态机。
+
+## 6. 验收标准（实现阶段的验收标准草案，实现完成后如有偏差以实际提交为准）
+
+1. 一个 zone 里涉及的全部内容都已经没有存活 `files` 引用时，`RunShallowGC` 对整个
+   zone 执行 Reset（物理 truncate 到 0），`zonesReclaimed`/`bytesReclaimed` 如实反映。
+2. 一个 zone 里只要还有一份存活内容，这个 zone 本轮不被 Reset；但死内容的账本
+   （`zone_contents`/`zone_content_segments`）无条件删除，不受这个 zone 是否被回收
+   影响。
+3. 一份内容跨多个 zone 时，死后账本整份删除；只有真正没有剩余分段的 zone 才被物理
+   回收，不会出现"部分 zone 被清零、部分账本残留指向已清零字节"的坏状态。
+4. 零个或多个 `status=ok` 已登记设备时，`POST /api/v1/admin/gc/run` 返回
+   `409 NO_WRITABLE_DEVICE`。
+5. 处理到某个 zone 物理 Reset 失败时，之前已经成功 Reset 的 zone 结果保留，不整体
+   回滚；接口返回 `500 GC_FAILED`。
+6. `POST /api/v1/admin/gc/run` 普通管理员权限即可，非管理员 `403`，未登录 `401`。
+7. 黑盒：管理员看板"浅 GC"卡片五个状态（正常/进行中/有回收/无可回收/失败）的按钮
+   交互、文案、视觉和 §2 已确认的原型一致；点击后能看到真实回收结果。
+8. `npm --prefix web-ui run build` 通过；真实构建产物截图确认卡片五态渲染与本文档
+   §2 描述一致。
+
+**自验证记录（2026-08-31）：**
+
+1–6 由 Go 测试覆盖：`internal/zonewrite/gc_test.go` 新增 7 个用例
+（`TestRunShallowGCReclaimsFullyDeadZone`、`TestRunShallowGCSkipsZoneWithLiveContent`、
+`TestRunShallowGCNoOpWhenNothingDead`、
+`TestRunShallowGCDeletesLedgerAcrossZonesEvenWhenOneZoneStaysLive`——直接验证 §3.2
+两步分离的核心正确性、`TestRunShallowGCErrNoWritableDeviceWhenZeroActiveDevices`、
+`TestRunShallowGCErrNoWritableDeviceWhenMultipleActiveDevices`、
+`TestRunShallowGCPartialFailureKeepsPriorReclaims`——验证 §4 决策 2 的部分失败语义），
+测试直接构造合成 `zone_contents`/`zone_content_segments` 行（不走真实分配器），精确
+控制"哪份内容落在哪个 zone"，覆盖真实分配器用小文件永远凑不出来的跨 zone 场景。
+`internal/httpapi/admin_handlers_test.go` 新增 3 个用例
+（`TestHandleRunGCRequiresAdmin`、`TestHandleRunGCReclaimsAfterFileDeleted`——真实走
+`POST /api/v1/files/upload → drainQueue → DELETE /api/v1/files/{id} → POST
+/api/v1/admin/gc/run` 完整链路，含"回收过的内容不重复计入"回归、
+`TestHandleRunGCNoWritableDevice`）。全部针对 `config.json` 配置的真实 MySQL、
+`zvtest_` 前缀隔离表运行通过，物理 Reset 只作用于测试用的合成 `t.TempDir()` zonefs
+挂载点（`newRegisterableDevice`），全程未接触真实 `/dev/sda` 或任何真实块设备。
+`go vet ./...`、`env GOCACHE=/tmp/zonevault-go-build-cache go test ./...` 全量无回归
+（11 个包全部通过）。
+
+7、8 用真实构建产物验证：`npm --prefix web-ui run build` 产出真实
+`internal/webui/dist`（已提交）；用一个临时的、不进入提交的 Go 程序（`cmd/uiverify13`，
+已删除）起一个只服务真实构建产物的 HTTP 服务，`/api/v1/*` 全部是硬编码假响应（不连
+MySQL、不碰任何真实/合成设备——这一步只验证前端渲染，后端行为已经被上面的 Go 测试
+覆盖过），配合 `POST /api/v1/admin/gc/run` 故意 700ms 延迟制造可截图的"进行中"窗口；
+用 Playwright(Chromium) 无头浏览器依次点击按钮走完全部五态，逐场景截图核对，和
+`designs/zonevault/pages/admin-dashboard.html` 已确认的原型完全吻合（字节格式化用的
+是真实 `formatBytes` 函数，"768 MiB" 无小数点是该函数既有的"去掉多余 .0"行为，不是
+偏差）。验证完成后已删除临时程序 `cmd/uiverify13`、`build/uiverify13`、截图和一次性
+`npm install playwright` 的临时目录。
+
+**未覆盖**：黑盒验收标准 7、8 本身仍然是用户视角的最终确认——AI 的 UI 截图验证用的
+是完全假响应的模拟后端，不是用户自己在真实浏览器里对着真实设备操作；真实 HM-SMR/ZBD
+设备、`zonefs`、生产配置和 `config.json` 配置的正式数据库全程未被写入或执行任何
+Reset/Truncate——AGENTS.md §6 明确禁止 AI 对真实设备执行这类操作，本切片"点一次按钮
+真的从一个满 Zone 里收回 256 MiB 空间"这件事，必须由你在真实设备上亲自验证。
