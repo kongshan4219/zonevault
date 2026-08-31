@@ -569,3 +569,48 @@ zone 本轮不被回收。无请求体,同步执行完直接返回这次的回�
 | 409 | `NO_WRITABLE_DEVICE` | 零个或多个 `status=ok` 已登记设备,不区分具体是哪种 |
 | 500 | `GC_FAILED` | 物理 Reset 某个 zone 时失败(真实设备 I/O 错误等);处理到这一步之前已经成功 Reset 的 zone 结果保留,不整体回滚,`error.message` 截断到 2000 字节的错误原文 |
 | 500 | `INTERNAL_ERROR` | 数据库查询/删除失败等服务端内部错误 |
+
+## 10. Zone 用量接口(`/api/v1/admin/zones/usage`)
+
+切片 [14-zone-usage](slices/14-zone-usage.md)。前缀延续 §5 的 `/api/v1/admin/` 分组,
+鉴权 `requireAdmin`(401 `NOT_AUTHENTICATED`/403 `FORBIDDEN`)——纯只读展示接口,风险
+低于浅 GC,不要求超级管理员。
+
+### 10.1 `GET /api/v1/admin/zones/usage`
+
+唯一可写设备当前的 zone 用量只读快照:现场扫描 `<mountPoint>/seq/`(不含
+`<mountPoint>/cnv/`)每个 zone 文件的真实大小算出写入进度三分类,外加一条纯 SQL 查询
+预测"如果现在跑一次浅 GC 会回收哪些 zone"。不做任何设备 I/O 之外的写操作,不获取写入/
+GC 用的全局锁。无请求体,无查询参数。
+
+成功响应 `200`,两种形状:
+
+```json
+{
+  "available": true,
+  "devicePath": "/dev/sda",
+  "totalZones": 52156,
+  "idleZones": 12000,
+  "partialZones": 1,
+  "fullZones": 40155,
+  "reclaimableZones": 128,
+  "reclaimableBytes": 34359738368
+}
+```
+
+```json
+{ "available": false }
+```
+
+`available=false` 对应零个或多个 `status=ok` 已登记设备,是正常空态,不是错误,`200`
+状态码,响应体只有这一个字段(不下发全零的其它字段)。`available=true` 时:
+`idleZones + partialZones + fullZones = totalZones`,`totalZones` 只统计
+`<mountPoint>/seq/` 下的 zone 文件,比设备登记时的 `devices.nr_zones` 通常少 1(`mkzonefs`
+默认排除末尾不完整的 runt zone)且不含 `cnv/` 目录的 conventional zone。`devicePath` 是
+`storage.CheckDeviceStatus` 现场探测出的当前路径,和 §6.3 `GET /admin/devices` 的既有
+惯例一致。`reclaimableBytes = reclaimableZones × devices.zone_size_bytes`,和 §9.1
+`bytesReclaimed` 同一个口径。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 500 | `INTERNAL_ERROR` | `<mountPoint>/seq/` 扫描失败(设备在两次检查之间被拔出/卸载等竞态)、数据库查询失败等服务端内部错误 |

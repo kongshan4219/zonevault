@@ -107,7 +107,7 @@
 | `vendor` | `VARCHAR(255) NULL` | 厂商,探测不到时为 `NULL` |
 | `capacity_bytes` | `BIGINT UNSIGNED NOT NULL` | 容量(字节),来自 `size` × 512 |
 | `zone_size_bytes` | `BIGINT UNSIGNED NOT NULL` | Zone 大小(字节),来自 `chunk_sectors` × 512 |
-| `nr_zones` | `INT UNSIGNED NOT NULL` | Zone 数量 |
+| `nr_zones` | `INT UNSIGNED NOT NULL` | Zone 数量,探测自 sysfs 的设备原始总数(conventional + sequential);比 `<mountPoint>/seq/` 实际暴露的文件数通常多 1——`mkzonefs` 默认排除设备容量不是 zone 大小整数倍时末尾那个不完整的 runt zone,不生成对应文件(切片 [14-zone-usage](slices/14-zone-usage.md) §3.2 真机验收确认) |
 | `max_open_zones` | `INT UNSIGNED NOT NULL` | 最大同时打开 Zone 数 |
 | `logical_block_size` | `INT UNSIGNED NOT NULL` | 逻辑块大小(字节) |
 | `registered_at` | `DATETIME(3) NOT NULL` | 登记时间(UTC) |

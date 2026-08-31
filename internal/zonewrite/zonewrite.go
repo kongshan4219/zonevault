@@ -243,10 +243,12 @@ func (cfg *resolved) mountPointFor(_ context.Context, deviceRowID uint64) (mount
 }
 
 // activeDevice 是决策 2/§3.7 的"唯一可写设备"实时判定:系统里必须只有一个
-// status=ok 的已登记设备,查询时现场判定,不落库、不加配置项。
+// status=ok 的已登记设备,查询时现场判定,不落库、不加配置项。DevicePath 是
+// CheckDeviceStatus 现场探测出的当前路径(切片 14 用于展示,写入/GC 不需要它)。
 type activeDevice struct {
 	ID            uint64
 	ZoneSizeBytes uint64
+	DevicePath    string
 }
 
 func (cfg *resolved) findSingleActiveDevice(_ context.Context) (chosen activeDevice, mountPoint string, ok bool, err error) {
@@ -279,7 +281,7 @@ func (cfg *resolved) findSingleActiveDevice(_ context.Context) (chosen activeDev
 		result := cfg.storage.CheckDeviceStatus(r.deviceID, r.devicePath)
 		if result.Status == storage.StatusOK && result.MountPoint != nil {
 			count++
-			chosen = activeDevice{ID: r.id, ZoneSizeBytes: r.zoneSizeBytes}
+			chosen = activeDevice{ID: r.id, ZoneSizeBytes: r.zoneSizeBytes, DevicePath: result.DevicePath}
 			mountPoint = *result.MountPoint
 		}
 	}

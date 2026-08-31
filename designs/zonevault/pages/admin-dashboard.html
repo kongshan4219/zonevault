@@ -563,18 +563,85 @@
         font-weight: 500;
       }
 
-      /* ---- 浅 GC 卡片 ---- */
-      .gc-card {
+      /* ---- Zone 用量 · 手动回收空间卡片（切片 14 与切片 13 的浅 GC 按钮合并） ---- */
+      .zone-usage-card {
         display: flex;
         flex-direction: column;
         gap: 12px;
         margin-bottom: 16px;
       }
 
-      .gc-card-row {
+      .zone-usage-row {
         display: flex;
         align-items: center;
         gap: 16px;
+      }
+
+      .zone-usage-stats-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .zone-usage-device-card {
+        display: flex;
+        flex: 1 1 220px;
+        min-width: 200px;
+        max-width: 320px;
+        flex-direction: column;
+        gap: 8px;
+        padding: 12px 14px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--bg-well);
+      }
+
+      .zone-usage-device-name {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      .zone-usage-device-total {
+        color: var(--text-muted);
+        font-size: 11.5px;
+        font-weight: 500;
+      }
+
+      .zone-usage-tags {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .tag-neutral {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        color: var(--text-secondary);
+      }
+
+      .zone-usage-reclaim {
+        padding: 7px 10px;
+        border-radius: 7px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 11.5px;
+        line-height: 1.5;
+      }
+
+      .zone-usage-reclaim.is-muted {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        color: var(--text-muted);
+      }
+
+      .zone-usage-skel-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
       }
 
       .gc-result-empty {
@@ -673,7 +740,7 @@
           text-align: left;
         }
 
-        .gc-card-row {
+        .zone-usage-row {
           flex-wrap: wrap;
         }
       }
@@ -902,17 +969,19 @@
                 </div>
               </div>
 
-              <div class="panel-card gc-card" id="gcCard">
-                <div class="gc-card-row">
+              <div class="panel-card zone-usage-card" id="zoneUsageCard">
+                <div class="zone-usage-row">
                   <div class="queue-icon">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <rect x="4" y="4" width="16" height="16" rx="2.5"></rect>
-                      <path d="M8.5 12.5l2.5 2.5 5-5"></path>
+                      <rect x="3.5" y="3.5" width="7" height="7" rx="1.4"></rect>
+                      <rect x="13.5" y="3.5" width="7" height="7" rx="1.4"></rect>
+                      <rect x="3.5" y="13.5" width="7" height="7" rx="1.4"></rect>
+                      <rect x="13.5" y="13.5" width="7" height="7" rx="1.4"></rect>
                     </svg>
                   </div>
                   <div class="queue-body">
-                    <p class="queue-title">浅 GC · 手动回收空间</p>
-                    <p class="queue-hint">一个 Zone 里的内容全部失去存活引用后才会被回收；仍有存活文件的 Zone 不会被处理，不保证收回全部可释放空间</p>
+                    <p class="queue-title">Zone 用量 · 手动回收空间</p>
+                    <p class="queue-hint" id="zoneUsageHint">各已登记设备的 zone 写入进度与可回收情况；只有当前可写设备支持手动回收</p>
                   </div>
                   <button type="button" class="btn btn-secondary" id="gcRunBtn">
                     <svg id="gcRunIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -922,6 +991,24 @@
                     <span id="gcRunLabel">手动回收空间</span>
                   </button>
                 </div>
+
+                <div id="zoneUsageLoading" class="zone-usage-skel-row" style="display: none">
+                  <div class="skel" style="width: 220px; height: 86px; border-radius: 10px"></div>
+                  <div class="skel" style="width: 220px; height: 86px; border-radius: 10px"></div>
+                </div>
+
+                <div id="zoneUsageErrorRetry" style="display: none">
+                  <button type="button" class="btn btn-secondary" id="zoneUsageRetryBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M21 12a9 9 0 1 1-3-6.7"></path>
+                      <polyline points="21 3 21 9 15 9"></polyline>
+                    </svg>
+                    重试
+                  </button>
+                </div>
+
+                <div id="zoneUsageStats" class="zone-usage-stats-row" style="display: none"></div>
+
                 <div class="gc-result" id="gcResult" style="display: none"></div>
               </div>
             </div>
@@ -957,6 +1044,12 @@
         var gcRunIcon = document.getElementById("gcRunIcon");
         var gcRunLabel = document.getElementById("gcRunLabel");
         var gcResult = document.getElementById("gcResult");
+
+        var zoneUsageHint = document.getElementById("zoneUsageHint");
+        var zoneUsageLoading = document.getElementById("zoneUsageLoading");
+        var zoneUsageErrorRetry = document.getElementById("zoneUsageErrorRetry");
+        var zoneUsageStats = document.getElementById("zoneUsageStats");
+        var zoneUsageRetryBtn = document.getElementById("zoneUsageRetryBtn");
 
         function setMode(mode) {
           kpiLoading.style.display = mode === "loading" ? "block" : "none";
@@ -1022,7 +1115,81 @@
           setGcState("running");
           window.setTimeout(function () {
             setGcState("success", { zones: "3", bytes: "768.0 MiB" });
+            // 回收成功后重新扫描一遍 zone 用量（2026-08-31 用户确认：不留旧数字），
+            // 和顶部"刷新"按钮触发的是同一次扫描，不是回收接口本身返回的数据。
+            setZoneUsage("loading");
+            window.setTimeout(function () {
+              setZoneUsage("content", DEVICE_AFTER_RECLAIM);
+            }, 500);
           }, 900);
+        });
+
+        // 单一可写设备（切片 10 决策 2/切片 13 §3.4，本切片沿用，不重复讨论）：
+        // 卡片只会有一份 zone 用量，renderDeviceCard 只是把它放进一个比整卡更窄的
+        // 子卡片里、带上设备路径标签，不是多设备列表的第一项。
+        function renderDeviceCard(dev) {
+          var tags =
+            '<div class="zone-usage-tags"><span class="tag tag-neutral">空闲 ' +
+            dev.idle +
+            '</span><span class="tag tag-warning">部分写入 ' +
+            dev.partial +
+            '</span><span class="tag tag-success">已写满 ' +
+            dev.full +
+            "</span></div>";
+
+          var reclaim;
+          if (dev.reclaimZones > 0) {
+            reclaim =
+              '<div class="zone-usage-reclaim">可回收 <b>' +
+              dev.reclaimZones +
+              "</b> 个（约 <b>" +
+              dev.reclaimBytes +
+              "</b>）</div>";
+          } else {
+            reclaim = '<div class="zone-usage-reclaim is-muted">当前没有可回收的 zone</div>';
+          }
+
+          return (
+            '<div class="zone-usage-device-card">' +
+            '<div class="zone-usage-device-name">' +
+            dev.path +
+            "</div>" +
+            '<div class="zone-usage-device-total">共 ' +
+            dev.total +
+            " 个 zone</div>" +
+            tags +
+            reclaim +
+            "</div>"
+          );
+        }
+
+        function setZoneUsage(mode, device) {
+          zoneUsageLoading.style.display = mode === "loading" ? "flex" : "none";
+          zoneUsageErrorRetry.style.display = mode === "error" ? "block" : "none";
+          zoneUsageStats.style.display = mode === "content" ? "flex" : "none";
+
+          if (mode === "loading") {
+            zoneUsageHint.textContent = "正在扫描该设备的 zone 使用情况…";
+          } else if (mode === "error") {
+            zoneUsageHint.textContent = "扫描失败，请检查网络后重试";
+          } else if (mode === "empty") {
+            zoneUsageHint.textContent = "暂无可用于统计的设备";
+          } else if (mode === "content" && device) {
+            zoneUsageHint.textContent = "该设备的 zone 写入进度与可回收情况一览";
+            zoneUsageStats.innerHTML = renderDeviceCard(device);
+          }
+        }
+
+        var DEVICE_SAMPLE = { path: "/dev/sda", total: "52156", idle: "12000", partial: "1", full: "40155", reclaimZones: "128", reclaimBytes: "32.0 GiB" };
+        var DEVICE_NO_RECLAIM = { path: "/dev/sda", total: "52156", idle: "11872", partial: "1", full: "40283", reclaimZones: "0", reclaimBytes: "0 字节" };
+        // 回收 3 个 zone 之后重新扫描应得的数字：空闲 +3、已写满 -3、可回收 -3。
+        var DEVICE_AFTER_RECLAIM = { path: "/dev/sda", total: "52156", idle: "12003", partial: "1", full: "40152", reclaimZones: "125", reclaimBytes: "31.3 GiB" };
+
+        zoneUsageRetryBtn.addEventListener("click", function () {
+          setZoneUsage("loading");
+          window.setTimeout(function () {
+            setZoneUsage("content", DEVICE_SAMPLE);
+          }, 700);
         });
 
         function renderEmpty() {
@@ -1104,6 +1271,7 @@
               renderData();
               setMode("content");
               setGcState("idle");
+              setZoneUsage("content", DEVICE_SAMPLE);
             },
           },
           {
@@ -1116,6 +1284,7 @@
               renderEmpty();
               setMode("content");
               setGcState("idle");
+              setZoneUsage("empty");
             },
           },
           {
@@ -1127,6 +1296,7 @@
               setRefreshing(false);
               setMode("loading");
               setGcState("idle");
+              setZoneUsage("loading");
             },
           },
           {
@@ -1138,6 +1308,7 @@
               setRefreshing(false);
               setMode("error");
               setGcState("idle");
+              setZoneUsage("content", DEVICE_SAMPLE);
             },
           },
           {
@@ -1150,6 +1321,7 @@
               setMode("content");
               setRefreshing(true);
               setGcState("idle");
+              setZoneUsage("content", DEVICE_SAMPLE);
             },
           },
           {
@@ -1162,6 +1334,7 @@
               renderData();
               setMode("content");
               setGcState("running");
+              setZoneUsage("content", DEVICE_SAMPLE);
             },
           },
           {
@@ -1174,6 +1347,7 @@
               renderData();
               setMode("content");
               setGcState("success", { zones: "3", bytes: "768.0 MiB" });
+              setZoneUsage("content", DEVICE_AFTER_RECLAIM);
             },
           },
           {
@@ -1186,6 +1360,7 @@
               renderData();
               setMode("content");
               setGcState("empty");
+              setZoneUsage("content", DEVICE_SAMPLE);
             },
           },
           {
@@ -1198,6 +1373,59 @@
               renderData();
               setMode("content");
               setGcState("error");
+              setZoneUsage("content", DEVICE_SAMPLE);
+            },
+          },
+          {
+            key: "zone-loading",
+            label: "Zone 用量·加载中",
+            apply: function () {
+              closeMenu();
+              renderAlert(null, "");
+              setRefreshing(false);
+              renderData();
+              setMode("content");
+              setGcState("idle");
+              setZoneUsage("loading");
+            },
+          },
+          {
+            key: "zone-empty",
+            label: "Zone 用量·无可写设备",
+            apply: function () {
+              closeMenu();
+              renderAlert(null, "");
+              setRefreshing(false);
+              renderData();
+              setMode("content");
+              setGcState("idle");
+              setZoneUsage("empty");
+            },
+          },
+          {
+            key: "zone-no-reclaim",
+            label: "Zone 用量·无可回收",
+            apply: function () {
+              closeMenu();
+              renderAlert(null, "");
+              setRefreshing(false);
+              renderData();
+              setMode("content");
+              setGcState("idle");
+              setZoneUsage("content", DEVICE_NO_RECLAIM);
+            },
+          },
+          {
+            key: "zone-error",
+            label: "Zone 用量·扫描失败",
+            apply: function () {
+              closeMenu();
+              renderAlert(null, "");
+              setRefreshing(false);
+              renderData();
+              setMode("content");
+              setGcState("idle");
+              setZoneUsage("error");
             },
           },
         ];

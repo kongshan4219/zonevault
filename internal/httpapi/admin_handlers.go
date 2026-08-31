@@ -309,6 +309,50 @@ func mapGCError(err error) (status int, code, message string) {
 	return http.StatusInternalServerError, "INTERNAL_ERROR", "服务器内部错误，请稍后重试"
 }
 
+// handleZoneUsage 实现 docs/slices/14-zone-usage.md §4 GET
+// /api/v1/admin/zones/usage:普通管理员权限即可,无请求体/参数,纯只读。
+// available=false(零个或多个 status=ok 设备)不是错误,是 §4 决策 2 定下的
+// 正常空态,响应里不下发其它字段(不是"全零")。
+func (s *Server) handleZoneUsage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	result, available, err := s.ZoneWrite.ZoneUsage(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "服务器内部错误，请稍后重试", time.Time{})
+		return
+	}
+	if !available {
+		writeJSON(w, http.StatusOK, zoneUsageUnavailableResponse{Available: false})
+		return
+	}
+	writeJSON(w, http.StatusOK, zoneUsageResponse{
+		Available:        true,
+		DevicePath:       result.DevicePath,
+		TotalZones:       result.TotalZones,
+		IdleZones:        result.IdleZones,
+		PartialZones:     result.PartialZones,
+		FullZones:        result.FullZones,
+		ReclaimableZones: result.ReclaimableZones,
+		ReclaimableBytes: result.ReclaimableBytes,
+	})
+}
+
+type zoneUsageUnavailableResponse struct {
+	Available bool `json:"available"`
+}
+
+type zoneUsageResponse struct {
+	Available        bool   `json:"available"`
+	DevicePath       string `json:"devicePath"`
+	TotalZones       int    `json:"totalZones"`
+	IdleZones        int    `json:"idleZones"`
+	PartialZones     int    `json:"partialZones"`
+	FullZones        int    `json:"fullZones"`
+	ReclaimableZones int    `json:"reclaimableZones"`
+	ReclaimableBytes uint64 `json:"reclaimableBytes"`
+}
+
 func mapAdminError(e *auth.AdminError) (status int, message string) {
 	switch e.Code {
 	case auth.CodeInvalidRequest:
