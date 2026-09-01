@@ -242,7 +242,7 @@ func TestHandleLoginSuccessSetsSessionCookie(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"isAdmin":false,"isSuperAdmin":true}` {
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"isAdmin":false,"isSuperAdmin":true,"mustChangePassword":false}` {
 		t.Errorf("body = %q, want isAdmin=false and isSuperAdmin=true", got)
 	}
 	cookies := rec.Result().Cookies()
@@ -276,7 +276,7 @@ func TestHandleLoginSuccessReportsIsAdmin(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"isAdmin":true,"isSuperAdmin":true}` {
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"isAdmin":true,"isSuperAdmin":true,"mustChangePassword":false}` {
 		t.Errorf("body = %q, want both admin flags true", got)
 	}
 }
@@ -358,17 +358,21 @@ func TestHandleLoginAccountDisabled(t *testing.T) {
 	}
 }
 
-func TestHandleLoginPasswordResetRequired(t *testing.T) {
+func TestHandleLoginMustChangePasswordStillIssuesSession(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "admin", "admininit", withMustChange())
 	s := newTestServer(db, prefix, epoch)
 
 	rec := doLogin(t, s, `{"username":"admin","password":"admininit"}`)
-	if rec.Code != 403 {
-		t.Fatalf("status = %d, want 403", rec.Code)
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s, want 200 (docs/slices/19-web-change-password.md §1: no longer blocked at login)", rec.Code, rec.Body.String())
 	}
-	if env := decodeError(t, rec); env.Error.Code != auth.CodePasswordResetRequired {
-		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodePasswordResetRequired)
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"isAdmin":false,"isSuperAdmin":true,"mustChangePassword":true}` {
+		t.Errorf("body = %q, want mustChangePassword=true", got)
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Value == "" {
+		t.Fatalf("cookies = %+v, want a non-empty session cookie despite must_change_password", cookies)
 	}
 }
 
@@ -421,7 +425,7 @@ func TestHandleSessionWithValidCookieReportsUsernameAndIsAdmin(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"username":"admin","isAdmin":true,"isSuperAdmin":true}` {
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"username":"admin","isAdmin":true,"isSuperAdmin":true,"mustChangePassword":false}` {
 		t.Errorf("body = %q, want username admin and both admin flags true", got)
 	}
 }

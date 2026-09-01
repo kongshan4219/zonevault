@@ -7,6 +7,7 @@ import AdminDashboardPage from "./AdminDashboardPage";
 import UserManagementPage from "./UserManagementPage";
 import DeviceManagementPage from "./DeviceManagementPage";
 import SessionCheck from "./SessionCheck";
+import ForcedChangePassword from "./ForcedChangePassword";
 import { ApiError, checkSession, type LoginResult } from "./api";
 
 // 切片 04(docs/slices/04-admin-console.md §1 决策 3)引入了 react-router-dom,
@@ -19,6 +20,10 @@ export interface Session {
   username: string;
   isAdmin: boolean;
   isSuperAdmin: boolean;
+  // mustChangePassword(docs/slices/19-web-change-password.md §3)为 true 时,
+  // App 不挂载 <BrowserRouter> 的路由树,直接渲染强制改密全屏页——和下面
+  // "未登录 → 渲染 LoginPage"是同一层级的分支,不是某个路由下的子页面。
+  mustChangePassword: boolean;
 }
 
 // AuthOutletContext 是登录后受保护路由树共享的会话信息,通过 <Outlet
@@ -45,6 +50,7 @@ export default function App() {
           username: result.username,
           isAdmin: result.isAdmin,
           isSuperAdmin: result.isSuperAdmin,
+          mustChangePassword: result.mustChangePassword,
         });
       })
       .catch((err: unknown) => {
@@ -66,15 +72,25 @@ export default function App() {
   }, []);
 
   function handleLoggedIn(username: string, result: LoginResult) {
-    setSession({ username, isAdmin: result.isAdmin, isSuperAdmin: result.isSuperAdmin });
+    setSession({ username, isAdmin: result.isAdmin, isSuperAdmin: result.isSuperAdmin, mustChangePassword: result.mustChangePassword });
   }
 
   function handleLoggedOut() {
     setSession(null);
   }
 
+  // 改密成功后本地把 mustChangePassword 直接置为 false,不重新拉取
+  // /api/v1/auth/session(docs/slices/19-web-change-password.md §3)。
+  function handlePasswordChanged() {
+    setSession((s) => (s ? { ...s, mustChangePassword: false } : s));
+  }
+
   if (checking) {
     return <SessionCheck />;
+  }
+
+  if (session?.mustChangePassword) {
+    return <ForcedChangePassword onChanged={handlePasswordChanged} onLoggedOut={handleLoggedOut} />;
   }
 
   const authContext: AuthOutletContext | null = session

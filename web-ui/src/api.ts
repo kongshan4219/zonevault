@@ -32,9 +32,12 @@ async function toApiError(res: Response): Promise<ApiError> {
   return new ApiError("UNKNOWN", `请求失败 (HTTP ${res.status})`);
 }
 
+// mustChangePassword(docs/slices/19-web-change-password.md §1)为 true 时,
+// 前端要强制跳转到改密页——登录本身不再因为这个原因失败。
 export interface LoginResult {
   isAdmin: boolean;
   isSuperAdmin: boolean;
+  mustChangePassword: boolean;
 }
 
 // SessionResult 比 LoginResult 多一个 username:登录时前端已经有表单里刚
@@ -44,6 +47,7 @@ export interface SessionResult {
   username: string;
   isAdmin: boolean;
   isSuperAdmin: boolean;
+  mustChangePassword: boolean;
 }
 
 export async function login(username: string, password: string): Promise<LoginResult> {
@@ -62,7 +66,11 @@ export async function login(username: string, password: string): Promise<LoginRe
     throw await toApiError(res);
   }
   const body = (await res.json()) as Partial<LoginResult>;
-  return { isAdmin: body.isAdmin === true, isSuperAdmin: body.isSuperAdmin === true };
+  return {
+    isAdmin: body.isAdmin === true,
+    isSuperAdmin: body.isSuperAdmin === true,
+    mustChangePassword: body.mustChangePassword === true,
+  };
 }
 
 // checkSession 用浏览器自动带上的现有 zv_session Cookie 做无感校验
@@ -87,6 +95,7 @@ export async function checkSession(): Promise<SessionResult> {
     username: body.username ?? "",
     isAdmin: body.isAdmin === true,
     isSuperAdmin: body.isSuperAdmin === true,
+    mustChangePassword: body.mustChangePassword === true,
   };
 }
 
@@ -101,6 +110,18 @@ export async function logout(): Promise<void> {
     // PlaceholderHome),这里网络请求失败只是意味着下一次受保护请求带的是
     // 一个过期 Cookie,而不是完全没有 Cookie。
   }
+}
+
+// changePassword 实现 docs/slices/19-web-change-password.md §4 的
+// POST /api/v1/auth/change-password。用 adminFetch 是因为它是这个文件里现成
+// 的"带凭据 fetch + 统一错误转换"包装,和是不是管理员接口无关。
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  const res = await adminFetch("/api/v1/auth/change-password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+  if (!res.ok) throw await toApiError(res);
 }
 
 // ---- docs/slices/04-admin-console.md §5 的后台用户管理接口 ----

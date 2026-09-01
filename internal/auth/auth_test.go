@@ -479,14 +479,20 @@ func TestLoginDisabledAccountWrongPasswordIsStillInvalidCredentials(t *testing.T
 	}
 }
 
-func TestLoginRequiresPasswordReset(t *testing.T) {
+func TestLoginWithMustChangePasswordStillIssuesSession(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "admininit", MustChangePassword: true})
 	svc := newService(db, prefix, epoch)
 
-	_, loginErr := svc.Login(testCtx(t), "admin", "admininit")
-	if loginErr == nil || loginErr.Code != CodePasswordResetRequired {
-		t.Fatalf("Login = %v, want %s", loginErr, CodePasswordResetRequired)
+	result, loginErr := svc.Login(testCtx(t), "admin", "admininit")
+	if loginErr != nil {
+		t.Fatalf("Login = %v, want success (docs/slices/19-web-change-password.md §1: no longer blocked at login)", loginErr)
+	}
+	if result.SessionToken == "" {
+		t.Error("SessionToken is empty, want a session issued despite must_change_password")
+	}
+	if !result.MustChangePassword {
+		t.Error("MustChangePassword = false, want true")
 	}
 }
 

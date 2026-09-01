@@ -14,6 +14,7 @@ import {
   type FolderRef,
 } from "./api";
 import type { AuthOutletContext } from "./App";
+import ChangePasswordDialog from "./ChangePasswordDialog";
 
 // 真实实现,对应 docs/slices/08-file-browser.md 确认过的设计和
 // designs/zonevault/pages/file-browser.html 原型:目录导航、列表/网格视图、
@@ -193,6 +194,7 @@ export default function HomeShell() {
   const { username, isAdmin, onLoggedOut } = useOutletContext<AuthOutletContext>();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
@@ -286,6 +288,11 @@ export default function HomeShell() {
   function handleOpenAdmin() {
     setMenuOpen(false);
     navigate("/admin");
+  }
+
+  function handleOpenChangePassword() {
+    setMenuOpen(false);
+    setChangePasswordOpen(true);
   }
 
   function goToRoot() {
@@ -641,6 +648,14 @@ export default function HomeShell() {
                 </>
               )}
               <div className="menu-divider"></div>
+              <button className="menu-item" type="button" role="menuitem" onClick={handleOpenChangePassword}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="5" y="11" width="14" height="9" rx="2"></rect>
+                  <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
+                </svg>
+                修改密码
+              </button>
+              <div className="menu-divider"></div>
               <button className="menu-item" type="button" role="menuitem" disabled={loggingOut} onClick={handleLogout}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
@@ -874,6 +889,8 @@ export default function HomeShell() {
           </div>
         </div>
       )}
+
+      {changePasswordOpen && <ChangePasswordDialog onClose={() => setChangePasswordOpen(false)} />}
 
       {newFolderOpen && (
         <div

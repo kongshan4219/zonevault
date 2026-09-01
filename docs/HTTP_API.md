@@ -21,7 +21,8 @@
 
 ## 2. `POST /api/v1/auth/login`
 
-切片 [01-login](slices/01-login.md)、[02-home-shell](slices/02-home-shell.md)。
+切片 [01-login](slices/01-login.md)、[02-home-shell](slices/02-home-shell.md)、
+[19-web-change-password](slices/19-web-change-password.md)。
 
 请求:
 
@@ -29,15 +30,21 @@
 { "username": "admin", "password": "••••••••" }
 ```
 
-成功响应:`200 { "isAdmin": true, "isSuperAdmin": false }`(`isAdmin` 对应
-`users.is_admin`,决定 Web 端是否展示"后台管理"入口,见
+成功响应:`200 { "isAdmin": true, "isSuperAdmin": false, "mustChangePassword": false }`
+(`isAdmin` 对应 `users.is_admin`,决定 Web 端是否展示"后台管理"入口,见
 [02-home-shell.md](slices/02-home-shell.md);`isSuperAdmin` 是
 `username == "admin"`,唯一超级管理员专属能力的判断依据,见
-[07-device-format.md §1](slices/07-device-format.md)),同时下发:
+[07-device-format.md §1](slices/07-device-format.md);`mustChangePassword` 对应
+`users.must_change_password`,为 `true` 时前端强制跳转到改密页,见
+[19-web-change-password.md §1](slices/19-web-change-password.md)),同时下发:
 
 | Cookie | 属性 |
 | :--- | :--- |
 | `zv_session` | `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=43200`(12 小时,不支持刷新) |
+
+`users.must_change_password=TRUE` **不影响能否登录**——正常签发会话,只是响应体里
+`mustChangePassword` 为 `true`(切片 19 之前这里会返回 `403 PASSWORD_RESET_REQUIRED`
+且不发会话;这个旧行为已废弃,见下方失败响应表和 §12)。
 
 失败响应:
 
@@ -47,7 +54,6 @@
 | 401 | `INVALID_CREDENTIALS` | 用户名不存在,或密码不匹配(且未触发本次锁定) | — |
 | 401 | `ACCOUNT_LOCKED` | 账号处于锁定期,或本次失败恰好使连续失败次数达到 5 | `lockedUntil`(ISO 8601 UTC) |
 | 403 | `ACCOUNT_DISABLED` | 账号 `state=DISABLED` | — |
-| 403 | `PASSWORD_RESET_REQUIRED` | 凭据正确但账号待改密 | — |
 | 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 | — |
 
 不存在的用户名和密码错误返回同一个 `INVALID_CREDENTIALS`,不区分,防止用户名枚举。
@@ -56,16 +62,19 @@
 
 ## 3. `GET /api/v1/auth/session`
 
-切片 [03-session-restore](slices/03-session-restore.md)。无请求体、无查询参数,身份完全来自
-`zv_session` Cookie。
+切片 [03-session-restore](slices/03-session-restore.md)、
+[19-web-change-password](slices/19-web-change-password.md)。无请求体、无查询参数,身份完全
+来自 `zv_session` Cookie。
 
 用于前端刷新页面后无感恢复登录态:纯只读校验,不刷新/延长会话过期时间,不检查
-`users.state`/`must_change_password`(见 [03-session-restore.md §5](slices/03-session-restore.md)
-"不做的事")。
+`users.state`(见 [03-session-restore.md §5](slices/03-session-restore.md)"不做的事")。
+切片 19 起额外读取 `users.must_change_password` 并原样下发(仍然是只读,不做拦截判断——
+拦截发生在 §5/§7 的受保护接口,见 §12)。
 
-成功响应:`200 { "username": "admin", "isAdmin": true, "isSuperAdmin": true }`——比登录
-成功响应多一个 `username` 字段(登录时前端已经有表单输入的用户名,这个接口是刷新场景下
-前端唯一能拿到用户名的地方)。`isSuperAdmin` 含义同 §2。
+成功响应:
+`200 { "username": "admin", "isAdmin": true, "isSuperAdmin": true, "mustChangePassword": false }`
+——比登录成功响应多一个 `username` 字段(登录时前端已经有表单输入的用户名,这个接口是刷新
+场景下前端唯一能拿到用户名的地方)。`isSuperAdmin`/`mustChangePassword` 含义同 §2。
 
 失败响应:
 
@@ -176,7 +185,9 @@
 
 无请求体。成功响应:`200 { "password": "k7Qm2xF9pR4t..." }`——服务端生成一个随机密码
 (16 位,字母+数字),写回 `password_hash` 并把 `must_change_password` 强制置为
-`true`;明文密码只在这一次响应体里出现,不落库、不写日志。
+`true`;明文密码只在这一次响应体里出现,不落库、不写日志。该账号用这个临时密码仍能正常
+登录(§2),但在调用 §12 完成改密之前,除登出/查会话/改密本身外的所有请求都会被拦截
+(§12 末尾)。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
@@ -721,3 +732,42 @@ GC 用的全局锁。无请求体,无查询参数。
 
 **一旦进入真实处理候选 zone 的循环,不管处理了几个候选、成功还是失败,响应恒为 `200`**
 ——只有在这之前的失败才会体现为 400/401/403/409/500。
+
+## 12. `POST /api/v1/auth/change-password`
+
+切片 [19-web-change-password](slices/19-web-change-password.md)。修复"管理员用 §5.5
+重置密码后,该账号因为 `must_change_password=TRUE` 永久登不进 Web"的死锁(旧行为:登录阶段
+直接 403,见 §2 的历史说明),同时提供自助改密入口。
+
+鉴权只要求会话有效(不要求 `is_admin`,也**不**做下面提到的强制改密拦截)——账号本身处于
+"待改密"状态时必须还能调通这一个接口,否则永远解不开。
+
+请求:
+
+```json
+{ "currentPassword": "••••••••", "newPassword": "••••••••••" }
+```
+
+成功响应 `200 {}`。服务端在同一个事务里:校验 `currentPassword` 匹配当前
+`users.password_hash`、写入新的 `password_hash`、把 `must_change_password` 置 `FALSE`、
+`DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`(清理该账号在其它设备/浏览器上
+的登录,只保留这次改密请求所用的会话)。
+
+失败响应:
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `currentPassword` 为空,或 `newPassword` 短于 8 位(和 §5.2 创建用户同一条密码策略) |
+| 400 | `OLD_PASSWORD_INCORRECT` | `currentPassword` 与当前密码不匹配 |
+| 401 | `NOT_AUTHENTICATED` | 未登录/会话失效 |
+| 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
+
+不做失败次数锁定:发起请求的前提是已经持有有效会话,锁定只会误伤账号本人,拦不住已经拿到
+会话的攻击者。
+
+**受保护接口的强制改密拦截(§5/§7 的既有改动,不是新接口)**:`requireAuthenticated`
+(§7)和 `requireAdmin`/`requireAdminIdentity`/`requireSuperAdmin`(§5)在会话校验通过之后
+新增一步——若该会话对应账号 `must_change_password=TRUE`,直接 `403
+PASSWORD_RESET_REQUIRED`("该账号需要先修改密码后才能继续"),不再往下走各自原有的鉴权
+判断。`/api/v1/files/*`(§7)和 `/api/v1/admin/*`(§5、§6、§8–§11)的全部现有路径受此影响;
+本接口、§4 登出、§3 会话校验不经过这两组辅助函数,不受影响。

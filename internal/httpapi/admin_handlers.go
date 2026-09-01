@@ -30,6 +30,10 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (userID ui
 		writeError(w, status, sessErr.Code, message, time.Time{})
 		return 0, false
 	}
+	if result.MustChangePassword {
+		writePasswordResetRequired(w)
+		return 0, false
+	}
 	if !result.IsAdmin {
 		writeError(w, http.StatusForbidden, auth.CodeForbidden, "没有权限执行此操作", time.Time{})
 		return 0, false
@@ -52,6 +56,10 @@ func (s *Server) requireAdminIdentity(w http.ResponseWriter, r *http.Request) (u
 		writeError(w, status, sessErr.Code, message, time.Time{})
 		return 0, false, false
 	}
+	if result.MustChangePassword {
+		writePasswordResetRequired(w)
+		return 0, false, false
+	}
 	if !result.IsAdmin {
 		writeError(w, http.StatusForbidden, auth.CodeForbidden, "没有权限执行此操作", time.Time{})
 		return 0, false, false
@@ -71,6 +79,10 @@ func (s *Server) requireSuperAdmin(w http.ResponseWriter, r *http.Request) (user
 	if sessErr != nil {
 		status, message := mapSessionError(sessErr)
 		writeError(w, status, sessErr.Code, message, time.Time{})
+		return 0, false
+	}
+	if result.MustChangePassword {
+		writePasswordResetRequired(w)
 		return 0, false
 	}
 	if !result.IsAdmin {

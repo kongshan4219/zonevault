@@ -51,8 +51,7 @@ export default function LoginPage({ onLoggedIn, initialError }: Props) {
       };
     }
     if (!errorCode) return null;
-    const kind = errorCode === "PASSWORD_RESET_REQUIRED" ? "warning" : "danger";
-    return { kind, message: errorMessage };
+    return { kind: "danger", message: errorMessage };
   }, [isLocked, remainingSeconds, errorCode, errorMessage]);
 
   const canSubmit = username.trim() !== "" && password !== "" && !submitting && !isLocked;
@@ -92,11 +91,6 @@ export default function LoginPage({ onLoggedIn, initialError }: Props) {
       case "ACCOUNT_DISABLED":
         setPassword("");
         setErrorMessage("该账号已被停用，请联系管理员重新开通。");
-        setLockedUntil(null);
-        break;
-      case "PASSWORD_RESET_REQUIRED":
-        setPassword("");
-        setErrorMessage("该账号需要先在服务器本机执行命令行设置密码。");
         setLockedUntil(null);
         break;
       case "INVALID_REQUEST":
