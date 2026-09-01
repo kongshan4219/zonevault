@@ -211,8 +211,10 @@ zone/偏移见 §3.8。由 `0007_zone_contents.up.sql` 创建(切片
 级联删除已 `committed` 的行(见 §3.6);已经没有任何存活 `files` 引用的 `committed` 行,
 由浅 GC(切片 [13-shallow-gc](slices/13-shallow-gc.md),`POST
 /api/v1/admin/gc/run`)整份删除——不管其分段落在哪个 zone,删除后若某个 zone 已经没有
-任何剩余分段,该 zone 才会被物理 Reset;只要 zone 里还有一份存活内容,这个 zone 不会被
-回收,是已知的浅 GC 局限,深度回收(跨 zone 搬迁存活数据)留给未来切片。
+任何剩余分段,该 zone 才会被物理 Reset;只要 zone 里还有一份存活内容,浅 GC 不会回收这个
+zone,这是已知的浅 GC 局限。深度回收(跨 zone 搬迁存活数据)由深 GC(切片
+[17-deep-gc](slices/17-deep-gc.md),`POST /api/v1/admin/gc/deep/run`,详见
+[HTTP_API.md](HTTP_API.md) §11)补上。
 
 ### 3.8 `zone_content_segments`
 
