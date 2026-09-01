@@ -130,13 +130,6 @@ export default function AdminLayout() {
             </svg>
             返回我的文件
           </button>
-        </div>
-      </aside>
-
-      <div className="admin-main">
-        <header className="admin-topbar">
-          <div className="title">{SECTION_TITLES[section]}</div>
-          <div className="admin-topbar-spacer"></div>
 
           <div className="user-menu" ref={menuRef}>
             <button
@@ -198,6 +191,13 @@ export default function AdminLayout() {
               </button>
             </div>
           </div>
+        </div>
+      </aside>
+
+      <div className="admin-main">
+        <header className="admin-topbar">
+          <div className="title">{SECTION_TITLES[section]}</div>
+          <div className="admin-topbar-spacer"></div>
         </header>
 
         <main className="admin-content">

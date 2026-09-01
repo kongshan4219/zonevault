@@ -641,21 +641,32 @@ form {
 }
 
 .username {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
   font-size: 13px;
   font-weight: 600;
 }
 
+/* 用户区域固定在侧栏左下角(brand/导航之下),不再是顶栏右上角的悬浮控件,
+   所以触发按钮做成占满侧栏宽度的矩形行,下拉菜单从底部向上展开、左对齐,
+   避免在页面底部被视口边缘裁切。 */
 .user-menu {
   position: relative;
+  margin-top: 10px;
 }
 
 .user-trigger {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 10px 5px 5px;
+  width: 100%;
+  padding: 7px 8px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 10px;
   background: transparent;
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease;
@@ -673,6 +684,8 @@ form {
 .user-trigger .chevron {
   width: 14px;
   height: 14px;
+  flex: 0 0 auto;
+  margin-left: auto;
   color: var(--text-muted);
   transition: transform 150ms ease;
 }
@@ -683,8 +696,8 @@ form {
 
 .user-dropdown {
   position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
+  bottom: calc(100% + 8px);
+  left: 0;
   z-index: 20;
   display: none;
   flex-direction: column;
@@ -897,6 +910,18 @@ form {
     display: none;
   }
 
+  .sidebar .user-menu {
+    margin-top: 0;
+    margin-left: auto;
+  }
+
+  .sidebar .user-dropdown {
+    top: calc(100% + 8px);
+    right: 0;
+    bottom: auto;
+    left: auto;
+  }
+
   .top-row {
     padding: 14px 18px;
     flex-wrap: wrap;
@@ -1057,9 +1082,15 @@ form {
 }
 
 .admin-sidebar .sidebar-foot {
+  display: flex;
+  flex-direction: column;
   margin-top: auto;
   padding-top: 14px;
   border-top: 1px solid var(--border);
+}
+
+.admin-sidebar .sidebar-foot .user-menu {
+  margin-top: 6px;
 }
 
 .back-link {
