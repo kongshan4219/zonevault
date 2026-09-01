@@ -1,6 +1,6 @@
 # 切片 19：Web 端修改密码
 
-状态：字段与状态已确认，进入接口
+状态：接口已确认，进入数据
 分支：`feature/slice-19-web-change-password`
 
 ## 1. 可行性
@@ -159,4 +159,71 @@
   `HomeShell` 现有的"文件列表加载失败"提示），不特殊识别这个错误码、不自动跳转到强制改密页。
   这是可接受的已知限制，留给用户下一次刷新页面（届时会话校验会带回最新的 `mustChangePassword`）
   自然解决，本切片不为这个小概率的并发场景单独处理。
-- 两处都提示"改密后，你在其它设备/浏览器上的登录会被自动退出"，呼应第 1 节已确认的会话处理。
+
+## 4. 接口
+
+### `POST /api/v1/auth/change-password`
+
+新增接口。鉴权：需要有效会话（任意登录用户，不要求 `is_admin`），但**不**经过
+`requireAuthenticated`——用一个新的、不做 `mustChangePassword` 拦截的辅助函数
+`requireAnySession`（放在 `auth_handlers.go`，逻辑等同于本切片改动前的 `requireAuthenticated`：
+校验 Cookie 对应的会话有效即可），否则会自锁：账号一旦需要改密，就永远调不通这个把它解锁的
+接口。
+
+请求：
+
+```json
+{ "currentPassword": "••••••••", "newPassword": "••••••••••" }
+```
+
+成功响应：`200 {}`。服务端在同一个事务里：校验 `currentPassword`、写入新的 `password_hash`、
+把 `must_change_password` 置 `FALSE`、删除该用户在 `sessions` 表里除当前这一行以外的所有行
+（第 1 节已确认的"改密后清理其它会话"）。
+
+失败响应：
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `currentPassword`/`newPassword` 去除空值校验后为空（服务端独立校验，不依赖前端就绪态），或 `newPassword` 短于 8 位（复用 04-admin-console 创建用户时同一条"密码至少 8 位"规则和错误码——见下方"复用的理由"） |
+| 400 | `OLD_PASSWORD_INCORRECT` | `currentPassword` 与当前 `password_hash` 不匹配（新增错误码，专属这一个接口） |
+| 401 | `NOT_AUTHENTICATED` | 没有有效会话，和其它受保护接口一致 |
+| 500 | `INTERNAL_ERROR` | 数据库等意外故障 |
+
+**复用 `INVALID_REQUEST` 而不是新建一个"密码过短"专属码的理由**：到达这个接口时，前端已经保证
+三个字段非空（§3 就绪态），所以服务端在这里只可能因为"改完之后小于 8 位"这一种原因触发
+`INVALID_REQUEST`（空值这条路径理论上只会在绕过前端直接调接口时触发，属于同一个码本来就该覆盖
+的"请求不合法"范畴）；前端据此把收到的 `INVALID_REQUEST` 展示在"新密码"字段下方。
+
+**不做的事（已确认，避免过度设计）**：这个接口不做失败次数锁定——`Login` 的锁定机制是为了防止
+没有任何凭据的人在线暴力猜密码；而这里发起请求的前提是已经有一个有效会话，锁定只会误伤真正的
+账号主人，拿到会话的攻击者也不会在意被锁，起不到防御作用，所以不引入。
+
+### `POST /api/v1/auth/login`、`GET /api/v1/auth/session`（在原有基础上修改）
+
+- 登录：`must_change_password=TRUE` 不再提前返回 `403 PASSWORD_RESET_REQUIRED`——正常走完锁定/
+  停用判断后签发会话，成功响应体新增 `mustChangePassword` 字段：
+
+  ```json
+  { "isAdmin": false, "isSuperAdmin": false, "mustChangePassword": true }
+  ```
+
+  `docs/slices/01-login.md` §5 原有的"`403 PASSWORD_RESET_REQUIRED`：凭据正确但
+  `must_change_password=true`"这一行失败响应，从登录接口的行为里移除（登录不再因为这个原因
+  失败）；`PASSWORD_RESET_REQUIRED` 这个错误码本身保留，含义转移到下面的"受保护接口的强制改密
+  拦截"。
+- 会话校验成功响应体同样新增这个字段：
+
+  ```json
+  { "username": "alice", "isAdmin": false, "isSuperAdmin": false, "mustChangePassword": true }
+  ```
+
+### 受保护接口的强制改密拦截（`requireAuthenticated`/`requireAdmin` 内部改动，不是新接口）
+
+`requireAuthenticated`（`file_handlers.go`）和 `requireAdmin`/`requireAdminIdentity`/
+`requireSuperAdmin`（`admin_handlers.go`）在 `CheckSession` 成功之后新增一步：若
+`result.MustChangePassword == true`，直接返回 `403 PASSWORD_RESET_REQUIRED`（错误信封
+`message` 用"该账号需要先修改密码后才能继续"），不再往下走各自原有的鉴权判断。受影响范围是
+`/api/v1/files/*` 和 `/api/v1/admin/*` 这两组已有接口的全部现有路径，本切片不新增/不修改它们各自
+的请求/响应结构。`POST /api/v1/auth/change-password`、`POST /api/v1/auth/logout`、
+`GET /api/v1/auth/session` 不经过这两个函数（各自直接读 Cookie 校验），天然不受这条新增判断
+影响，不需要额外的白名单列表。
