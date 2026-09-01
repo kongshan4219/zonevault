@@ -1,5 +1,16 @@
 import { useEffect, useState } from "react";
-import { getOverview, getZoneUsage, runShallowGC, type OverviewResponse, type ShallowGCResult, type ZoneUsage } from "./api";
+import {
+  getDeepGCCandidates,
+  getOverview,
+  getZoneUsage,
+  runDeepGC,
+  runShallowGC,
+  type DeepGCCandidates,
+  type DeepGCResult,
+  type OverviewResponse,
+  type ShallowGCResult,
+  type ZoneUsage,
+} from "./api";
 
 // 后台看板(docs/slices/11-admin-dashboard.md §3/§4),对应
 // designs/zonevault/pages/admin-dashboard.html 确认过的原型:KPI 网格
@@ -17,6 +28,12 @@ type GcState = "idle" | "running" | "success" | "empty" | "error";
 // 14-zone-usage.md §3.1),和 GcState 是两条独立状态机,同挂在合并后的
 // "Zone 用量 · 手动回收空间"卡片里。
 type ZoneUsageState = "loading" | "content" | "empty" | "error";
+
+// DeepGcCandidateState/DeepGcRunState 是切片 17 深度回收（压缩）的两条独立
+// 状态机(docs/slices/17-deep-gc.md §3.1),嵌在同一张合并卡片里,和上面两条
+// 状态机相互独立。
+type DeepGcCandidateState = "idle" | "loading" | "content" | "empty" | "error";
+type DeepGcRunState = "idle" | "running" | "success" | "partial" | "error";
 
 // formatBytes 和 DeviceManagementPage.tsx/HomeShell.tsx 里的同名函数是同一个
 // 实现,ZoneVault 的页面组件刻意不共享这类小工具(和后端各包 fixture 不共用
@@ -53,6 +70,12 @@ export default function AdminDashboardPage() {
   const [gcResult, setGcResult] = useState<ShallowGCResult | null>(null);
   const [zoneUsageState, setZoneUsageState] = useState<ZoneUsageState>("loading");
   const [zoneUsage, setZoneUsage] = useState<ZoneUsage | null>(null);
+  const [deepGcThresholdInput, setDeepGcThresholdInput] = useState("50");
+  const [deepGcCandidateState, setDeepGcCandidateState] = useState<DeepGcCandidateState>("idle");
+  const [deepGcCandidates, setDeepGcCandidates] = useState<DeepGCCandidates | null>(null);
+  const [deepGcExecCountInput, setDeepGcExecCountInput] = useState("20");
+  const [deepGcRunState, setDeepGcRunState] = useState<DeepGcRunState>("idle");
+  const [deepGcResult, setDeepGcResult] = useState<DeepGCResult | null>(null);
 
   function loadZoneUsage() {
     setZoneUsageState("loading");
@@ -80,6 +103,74 @@ export default function AdminDashboardPage() {
       })
       .catch(() => {
         setGcState("error");
+      });
+  }
+
+  // parseDeepGcThreshold/parseDeepGcExecCount 把输入框的原始字符串换算成
+  // 调用接口要用的整数,允许用户中途清空/输入非法值,只在真正发起请求时兜底
+  // 到合理默认值——受控 input 如果直接绑定校验后的数字,用户删空重新输入时
+  // 光标会被"卡"在自动补回的数字上。
+  function parseDeepGcThreshold(): number {
+    const n = parseInt(deepGcThresholdInput, 10);
+    if (!Number.isFinite(n)) return 50;
+    return Math.min(99, Math.max(1, n));
+  }
+
+  function parseDeepGcExecCount(maxCandidates: number): number {
+    const n = parseInt(deepGcExecCountInput, 10);
+    if (!Number.isFinite(n)) return Math.min(maxCandidates, 20);
+    return Math.min(maxCandidates, Math.max(1, n));
+  }
+
+  // handleDeepGcThresholdChange 对应 docs/slices/17-deep-gc.md §3.1:阈值
+  // 输入变更会把候选/执行两条状态机都拨回 idle——候选池随阈值变化,旧结果
+  // 不再可信,需要重新查询。
+  function handleDeepGcThresholdChange(value: string) {
+    setDeepGcThresholdInput(value);
+    setDeepGcCandidateState("idle");
+    setDeepGcCandidates(null);
+    setDeepGcRunState("idle");
+    setDeepGcResult(null);
+  }
+
+  function loadDeepGcCandidates() {
+    const threshold = parseDeepGcThreshold();
+    setDeepGcCandidateState("loading");
+    getDeepGCCandidates(threshold)
+      .then((data) => {
+        setDeepGcCandidates(data);
+        if (!data.available) {
+          // 没有唯一可写设备——原型确认的九个状态里没有单独覆盖这一种,复用
+          // "查询失败"的重试态,和浅 GC 遇到同样情况时的处理方式一致。
+          setDeepGcCandidateState("error");
+          return;
+        }
+        setDeepGcCandidateState(data.candidateZones > 0 ? "content" : "empty");
+        if (data.candidateZones > 0) {
+          setDeepGcExecCountInput(String(Math.min(data.candidateZones, 20)));
+        }
+      })
+      .catch(() => {
+        setDeepGcCandidateState("error");
+      });
+  }
+
+  function runDeepGcAction() {
+    if (!deepGcCandidates || !deepGcCandidates.available) return;
+    const threshold = parseDeepGcThreshold();
+    const count = parseDeepGcExecCount(deepGcCandidates.candidateZones);
+    setDeepGcRunState("running");
+    runDeepGC(threshold, count)
+      .then((result) => {
+        setDeepGcResult(result);
+        setDeepGcRunState(result.failed ? (result.reclaimed > 0 ? "partial" : "error") : "success");
+        // 和浅 GC 同一个理由(§2"回收后的联动"):执行完之后候选池和 zone
+        // 用量都变了,两处都重新拉一遍,避免停在执行前的旧数字。
+        loadDeepGcCandidates();
+        loadZoneUsage();
+      })
+      .catch(() => {
+        setDeepGcRunState("error");
       });
   }
 
@@ -336,6 +427,153 @@ export default function AdminDashboardPage() {
               <div className="alert danger">
                 <span className="dot" />
                 <div>回收失败，请检查网络后重试</div>
+              </div>
+            )}
+
+            <div className="deep-gc-divider" />
+
+            <div className="deep-gc-section-head">
+              <div className="deep-gc-section-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 9V5a1 1 0 0 1 1-1h4"></path>
+                  <path d="M20 9V5a1 1 0 0 1-1-1h-4"></path>
+                  <path d="M4 15v4a1 1 0 0 0 1 1h4"></path>
+                  <path d="M20 15v4a1 1 0 0 0-1 1h-4"></path>
+                  <path d="M9 9 4 4"></path>
+                  <path d="M15 9l5-5"></path>
+                  <path d="M9 15l-5 5"></path>
+                  <path d="M15 15l5 5"></path>
+                </svg>
+              </div>
+              <div>
+                <p className="deep-gc-section-title">深度回收（压缩）</p>
+                <p className="queue-hint">把存活率低于阈值的已写满 zone 里的存活内容搬到别处腾空后回收，比上面的一键回收更彻底，仅超级管理员可执行</p>
+              </div>
+            </div>
+
+            <div className="deep-gc-form-row">
+              <label className="deep-gc-field">
+                <span className="deep-gc-field-label">存活率阈值</span>
+                <span className="deep-gc-input-wrap">
+                  <input
+                    type="number"
+                    className="deep-gc-input"
+                    min={1}
+                    max={99}
+                    value={deepGcThresholdInput}
+                    onChange={(e) => handleDeepGcThresholdChange(e.target.value)}
+                  />
+                  <span className="deep-gc-input-suffix">%</span>
+                </span>
+              </label>
+              <button type="button" className="btn btn-secondary" disabled={deepGcCandidateState === "loading"} onClick={loadDeepGcCandidates}>
+                {deepGcCandidateState === "loading" ? (
+                  <span className="spinner" aria-hidden="true" />
+                ) : (
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7"></circle>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                  </svg>
+                )}
+                {deepGcCandidateState === "loading" ? "查询中…" : "查询候选"}
+              </button>
+            </div>
+            <p className="deep-gc-hint-inline">只扫描已写满的 zone，存活率＝现存存活字节 ÷ zone 容量；查询本身不修改任何数据</p>
+
+            <div className="deep-gc-candidate-area">
+              {deepGcCandidateState === "idle" && <p className="deep-gc-candidate-idle">填好阈值后点击“查询候选”，先看看有多少个 zone 符合条件</p>}
+
+              {deepGcCandidateState === "loading" && (
+                <div className="deep-gc-skel-row">
+                  <div className="skel" style={{ width: 150, height: 34, borderRadius: 8 }} />
+                  <div className="skel" style={{ width: 210, height: 34, borderRadius: 8 }} />
+                </div>
+              )}
+
+              {deepGcCandidateState === "error" && (
+                <button type="button" className="btn btn-secondary" onClick={loadDeepGcCandidates}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-3-6.7"></path>
+                    <polyline points="21 3 21 9 15 9"></polyline>
+                  </svg>
+                  重试
+                </button>
+              )}
+
+              {deepGcCandidateState === "empty" && (
+                <p className="deep-gc-candidate-empty">
+                  阈值 <b>{deepGcThresholdInput}</b>% 下没有符合条件的 zone——不是错误，调高阈值再试
+                </p>
+              )}
+
+              {deepGcCandidateState === "content" && deepGcCandidates && deepGcCandidates.available && (
+                <div className="deep-gc-candidate-content">
+                  <div className="deep-gc-candidate-summary">
+                    <div className="deep-gc-candidate-count">
+                      <span className="mono">{deepGcCandidates.candidateZones}</span> 个候选 zone
+                    </div>
+                    <div className="deep-gc-candidate-est">
+                      存活率低于 {deepGcThresholdInput}%，全部处理预计释放约 <b>{formatBytes(deepGcCandidates.estimatedBytes)}</b>
+                    </div>
+                  </div>
+                  <div className="deep-gc-exec-row">
+                    <label className="deep-gc-field">
+                      <span className="deep-gc-field-label">本次执行数量</span>
+                      <span className="deep-gc-input-wrap">
+                        <input
+                          type="number"
+                          className="deep-gc-input"
+                          min={1}
+                          max={deepGcCandidates.candidateZones}
+                          value={deepGcExecCountInput}
+                          onChange={(e) => setDeepGcExecCountInput(e.target.value)}
+                        />
+                      </span>
+                    </label>
+                    <button type="button" className="btn btn-secondary" disabled={deepGcRunState === "running"} onClick={runDeepGcAction}>
+                      {deepGcRunState === "running" ? (
+                        <span className="spinner" aria-hidden="true" />
+                      ) : (
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M4 9V5a1 1 0 0 1 1-1h4"></path>
+                          <path d="M20 9V5a1 1 0 0 1-1-1h-4"></path>
+                          <path d="M4 15v4a1 1 0 0 0 1 1h4"></path>
+                          <path d="M20 15v4a1 1 0 0 0-1 1h-4"></path>
+                          <path d="M9 9 4 4"></path>
+                          <path d="M15 9l5-5"></path>
+                          <path d="M9 15l-5 5"></path>
+                          <path d="M15 15l5 5"></path>
+                        </svg>
+                      )}
+                      {deepGcRunState === "running" ? "回收中…" : "执行深度回收"}
+                    </button>
+                  </div>
+                  {deepGcRunState === "running" && <p className="deep-gc-running-hint">正在搬移存活数据，请勿关闭页面…</p>}
+                </div>
+              )}
+            </div>
+
+            {deepGcRunState === "success" && deepGcResult && (
+              <div className="alert success">
+                <span className="dot" />
+                <div>
+                  处理了 <b>{deepGcResult.reclaimed}</b> 个候选，全部成功回收，释放约 <b>{formatBytes(deepGcResult.bytesReclaimed)}</b> 空间
+                </div>
+              </div>
+            )}
+            {deepGcRunState === "partial" && deepGcResult && (
+              <div className="alert warning">
+                <span className="dot" />
+                <div>
+                  处理到第 <b>{deepGcResult.failedAtIndex}</b> 个候选时失败，前面 <b>{deepGcResult.reclaimed}</b> 个已成功回收，释放约{" "}
+                  <b>{formatBytes(deepGcResult.bytesReclaimed)}</b> 空间——已完成的部分不会回滚，可以调小数量后重试剩余部分
+                </div>
+              </div>
+            )}
+            {deepGcRunState === "error" && (
+              <div className="alert danger">
+                <span className="dot" />
+                <div>深度回收失败，请检查网络后重试</div>
               </div>
             )}
           </div>

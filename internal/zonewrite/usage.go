@@ -41,7 +41,7 @@ func (s *Service) ZoneUsage(ctx context.Context) (result ZoneUsageResult, availa
 		return ZoneUsageResult{}, false, nil
 	}
 
-	idle, partial, full, err := scanZoneWriteProgress(mountPoint, device.ZoneSizeBytes)
+	idle, partial, fullZones, err := scanZoneWriteProgress(mountPoint, device.ZoneSizeBytes)
 	if err != nil {
 		return ZoneUsageResult{}, false, fmt.Errorf("zonewrite: scan zone usage: %w", err)
 	}
@@ -53,10 +53,10 @@ func (s *Service) ZoneUsage(ctx context.Context) (result ZoneUsageResult, availa
 
 	return ZoneUsageResult{
 		DevicePath:       device.DevicePath,
-		TotalZones:       idle + partial + full,
+		TotalZones:       idle + partial + len(fullZones),
 		IdleZones:        idle,
 		PartialZones:     partial,
-		FullZones:        full,
+		FullZones:        len(fullZones),
 		ReclaimableZones: reclaimableZones,
 		ReclaimableBytes: uint64(reclaimableZones) * device.ZoneSizeBytes,
 	}, true, nil
@@ -64,21 +64,25 @@ func (s *Service) ZoneUsage(ctx context.Context) (result ZoneUsageResult, availa
 
 // scanZoneWriteProgress 对齐 alloc.go AllocateSegments 的"不信任任何持久化
 // 字段,只信真实文件大小"原则:现场 os.Stat 每个 zone 文件,按大小分三类。
-func scanZoneWriteProgress(mountPoint string, zoneSizeBytes uint64) (idle, partial, full int, err error) {
+// fullZones 下发具体的 zone 编号(而不只是计数)——docs/slices/17-deep-gc.md
+// §5.3:深 GC 候选计算需要拿它和存活字节查询结果做交集,复用这一次扫描,
+// 不再为深 GC 单独重复一遍同样的 os.ReadDir/os.Stat 循环。
+func scanZoneWriteProgress(mountPoint string, zoneSizeBytes uint64) (idle, partial int, fullZones []uint64, err error) {
 	entries, err := os.ReadDir(filepath.Join(mountPoint, "seq"))
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("read seq dir: %w", err)
+		return 0, 0, nil, fmt.Errorf("read seq dir: %w", err)
 	}
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
 		}
-		if _, perr := strconv.ParseUint(e.Name(), 10, 64); perr != nil {
+		zone, perr := strconv.ParseUint(e.Name(), 10, 64)
+		if perr != nil {
 			continue // 非数字文件名不是 zone 文件,和 alloc.go numericZoneName 同一个过滤
 		}
 		info, ierr := e.Info()
 		if ierr != nil {
-			return 0, 0, 0, fmt.Errorf("stat zone file %s: %w", e.Name(), ierr)
+			return 0, 0, nil, fmt.Errorf("stat zone file %s: %w", e.Name(), ierr)
 		}
 		switch size := uint64(info.Size()); {
 		case size == 0:
@@ -86,10 +90,10 @@ func scanZoneWriteProgress(mountPoint string, zoneSizeBytes uint64) (idle, parti
 		case size < zoneSizeBytes:
 			partial++
 		default:
-			full++
+			fullZones = append(fullZones, zone)
 		}
 	}
-	return idle, partial, full, nil
+	return idle, partial, fullZones, nil
 }
 
 // reclaimableZoneCount 是 §3.2 第三步的只读预测:一个 zone 涉及的每一份
