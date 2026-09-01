@@ -24,6 +24,9 @@ const (
 	CodeInvalidCredentials    = "INVALID_CREDENTIALS"
 	CodeAccountLocked         = "ACCOUNT_LOCKED"
 	CodeAccountDisabled       = "ACCOUNT_DISABLED"
+	// CodePasswordResetRequired 在切片 19(docs/slices/19-web-change-password.md
+	// §4)之前只用在登录阶段;现在含义转移成"受保护接口的强制改密拦截"——
+	// 登录本身不再因为这个原因失败,改成受保护接口在会话校验通过之后才检查。
 	CodePasswordResetRequired = "PASSWORD_RESET_REQUIRED"
 	// CodeNotAuthenticated 是切片 03(docs/slices/03-session-restore.md)里
 	// CheckSession 的失败结果:没带 Cookie,或 Cookie 对应的会话不存在/已过期。
@@ -50,6 +53,10 @@ const (
 	// CodeInternal 不属于本切片设计好的状态机;它用来描述上面这些有限的登录
 	// 结果都无法覆盖的、意料之外的数据库/传输层故障。
 	CodeInternal = "INTERNAL_ERROR"
+	// CodeOldPasswordIncorrect 是切片 19(docs/slices/19-web-change-password.md
+	// §4)新增的错误码,专属 ChangePassword:currentPassword 与当前
+	// password_hash 不匹配。
+	CodeOldPasswordIncorrect = "OLD_PASSWORD_INCORRECT"
 )
 
 // 账号状态,存在 users.state 里。
@@ -97,6 +104,10 @@ type LoginResult struct {
 	ExpiresAt    time.Time
 	IsAdmin      bool // 对应 users.is_admin,决定 Web 端是否展示后台管理入口
 	IsSuperAdmin bool // 用户名是唯一超级管理员 admin;不新增角色字段
+	// MustChangePassword 对应 users.must_change_password(切片 19,
+	// docs/slices/19-web-change-password.md §1):为 true 时前端要强制跳转到
+	// 改密页,登录本身不再因为这个原因拒发会话。
+	MustChangePassword bool
 }
 
 // Service 实现 docs/slices/01-login.md 里描述的登录/登出业务逻辑。
@@ -275,14 +286,6 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 		committed = true
 		return nil, &LoginError{Code: CodeAccountDisabled}
 	}
-	if mustChange {
-		if err := tx.Commit(); err != nil {
-			return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("commit: %w", err)}
-		}
-		committed = true
-		return nil, &LoginError{Code: CodePasswordResetRequired}
-	}
-
 	token, tokenHash, err := newSessionToken()
 	if err != nil {
 		return nil, &LoginError{Code: CodeInternal, Err: err}
@@ -304,10 +307,11 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 	}
 	committed = true
 	return &LoginResult{
-		SessionToken: token,
-		ExpiresAt:    expiresAt,
-		IsAdmin:      isAdmin,
-		IsSuperAdmin: username == superAdminUsername,
+		SessionToken:       token,
+		ExpiresAt:          expiresAt,
+		IsAdmin:            isAdmin,
+		IsSuperAdmin:       username == superAdminUsername,
+		MustChangePassword: mustChange,
 	}, nil
 }
 
@@ -317,6 +321,9 @@ type SessionResult struct {
 	Username     string // 对应 users.username,登录响应本身不带,只有刷新场景需要
 	IsAdmin      bool
 	IsSuperAdmin bool // 由同一次查询得到的 username 与唯一超级管理员用户名比较得出
+	// MustChangePassword 见 LoginResult 同名字段;requireAuthenticated/
+	// requireAdmin 系列辅助函数(切片 19)靠这个字段决定要不要拦截。
+	MustChangePassword bool
 }
 
 // CheckSession 实现 docs/slices/03-session-restore.md §5 的
@@ -334,16 +341,17 @@ func (s *Service) CheckSession(ctx context.Context, token string) (*SessionResul
 	}
 
 	var (
-		userID    uint64
-		username  string
-		isAdmin   bool
-		expiresAt time.Time
+		userID     uint64
+		username   string
+		isAdmin    bool
+		mustChange bool
+		expiresAt  time.Time
 	)
 	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT u.id, u.username, u.is_admin, s.expires_at"+
+		"SELECT u.id, u.username, u.is_admin, u.must_change_password, s.expires_at"+
 			" FROM `%s` s JOIN `%s` u ON u.id = s.user_id WHERE s.token_hash = ?",
 		cfg.sessionsTable, cfg.usersTable), hashToken(token))
-	if err := row.Scan(&userID, &username, &isAdmin, &expiresAt); err != nil {
+	if err := row.Scan(&userID, &username, &isAdmin, &mustChange, &expiresAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, &LoginError{Code: CodeNotAuthenticated}
 		}
@@ -353,10 +361,11 @@ func (s *Service) CheckSession(ctx context.Context, token string) (*SessionResul
 		return nil, &LoginError{Code: CodeNotAuthenticated}
 	}
 	return &SessionResult{
-		UserID:       userID,
-		Username:     username,
-		IsAdmin:      isAdmin,
-		IsSuperAdmin: username == superAdminUsername,
+		UserID:             userID,
+		Username:           username,
+		IsAdmin:            isAdmin,
+		IsSuperAdmin:       username == superAdminUsername,
+		MustChangePassword: mustChange,
 	}, nil
 }
 
@@ -376,6 +385,64 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	if err != nil {
 		return fmt.Errorf("auth: logout: %w", err)
 	}
+	return nil
+}
+
+// ChangePassword 实现 docs/slices/19-web-change-password.md §4/§5 的
+// POST /api/v1/auth/change-password。currentToken 是发起这次请求的会话
+// token,改密成功后 DELETE 其它会话时要排除它,让当前这次请求继续有效。
+// 主动改密和强制改密(must_change_password=TRUE)走同一条 UPDATE 语句,不
+// 分支判断改密前的值——改密成功后统一置 FALSE。
+func (s *Service) ChangePassword(ctx context.Context, userID uint64, currentPassword, newPassword, currentToken string) *LoginError {
+	if currentPassword == "" || len(newPassword) < minPasswordLength {
+		return &LoginError{Code: CodeInvalidRequest}
+	}
+
+	cfg, err := s.resolve()
+	if err != nil {
+		return &LoginError{Code: CodeInternal, Err: err}
+	}
+
+	tx, err := cfg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return &LoginError{Code: CodeInternal, Err: fmt.Errorf("begin: %w", err)}
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			tx.Rollback()
+		}
+	}()
+
+	var passwordHash string
+	row := tx.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT password_hash FROM `%s` WHERE id = ? FOR UPDATE", cfg.usersTable), userID)
+	if err := row.Scan(&passwordHash); err != nil {
+		return &LoginError{Code: CodeInternal, Err: fmt.Errorf("look up user %d: %w", userID, err)}
+	}
+	if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(currentPassword)) != nil {
+		return &LoginError{Code: CodeOldPasswordIncorrect}
+	}
+
+	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return &LoginError{Code: CodeInternal, Err: fmt.Errorf("hash password: %w", err)}
+	}
+	now := cfg.now()
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+		"UPDATE `%s` SET password_hash = ?, must_change_password = FALSE, updated_at = ? WHERE id = ?",
+		cfg.usersTable), string(newHash), now, userID); err != nil {
+		return &LoginError{Code: CodeInternal, Err: fmt.Errorf("update password: %w", err)}
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+		"DELETE FROM `%s` WHERE user_id = ? AND token_hash != ?",
+		cfg.sessionsTable), userID, hashToken(currentToken)); err != nil {
+		return &LoginError{Code: CodeInternal, Err: fmt.Errorf("clear other sessions: %w", err)}
+	}
+	if err := tx.Commit(); err != nil {
+		return &LoginError{Code: CodeInternal, Err: fmt.Errorf("commit: %w", err)}
+	}
+	committed = true
 	return nil
 }
 

@@ -44,6 +44,10 @@ func (s *Server) requireAuthenticated(w http.ResponseWriter, r *http.Request) (u
 		writeError(w, status, sessErr.Code, message, time.Time{})
 		return 0, false
 	}
+	if result.MustChangePassword {
+		writePasswordResetRequired(w)
+		return 0, false
+	}
 	return result.UserID, true
 }
 

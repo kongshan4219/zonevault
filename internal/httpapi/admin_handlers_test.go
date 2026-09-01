@@ -251,13 +251,18 @@ func TestHandleCreateUserSucceeds(t *testing.T) {
 		t.Errorf("body = %+v, want username=lucy isAdmin=false state=ACTIVE", body)
 	}
 
-	// 用新账号真的能登录,且因为 mustChangePassword=true 返回改密要求。
+	// 用新账号真的能登录,登录成功但响应体标注 mustChangePassword=true
+	// (docs/slices/19-web-change-password.md §1:登录不再因为这个原因失败)。
 	loginRec := doLogin(t, s, `{"username":"lucy","password":"at-least-8-chars"}`)
-	if loginRec.Code != 403 {
+	if loginRec.Code != 200 {
 		t.Fatalf("login as new user: status = %d, body = %s", loginRec.Code, loginRec.Body.String())
 	}
-	if env := decodeError(t, loginRec); env.Error.Code != auth.CodePasswordResetRequired {
-		t.Errorf("login code = %s, want %s", env.Error.Code, auth.CodePasswordResetRequired)
+	var loginBody loginResponse
+	if err := json.Unmarshal(loginRec.Body.Bytes(), &loginBody); err != nil {
+		t.Fatalf("decode login body: %v", err)
+	}
+	if !loginBody.MustChangePassword {
+		t.Errorf("login body = %+v, want mustChangePassword=true", loginBody)
 	}
 }
 
@@ -570,13 +575,29 @@ func TestHandleResetPasswordReturnsAWorkingPassword(t *testing.T) {
 		t.Fatal("response password is empty")
 	}
 
-	// 用新密码登录应该要求先改密(mustChangePassword 被强制置 true)。
+	// 用新密码登录应该成功,但响应体标注 mustChangePassword=true——登录本身
+	// 不再因为这个原因失败(docs/slices/19-web-change-password.md §1,修复
+	// 此前"改完密码永久登不进去"的死锁)。
 	loginRec := doLogin(t, s, `{"username":"target","password":"`+body.Password+`"}`)
-	if loginRec.Code != 403 {
+	if loginRec.Code != 200 {
 		t.Fatalf("login with new password: status = %d, body = %s", loginRec.Code, loginRec.Body.String())
 	}
-	if env := decodeError(t, loginRec); env.Error.Code != auth.CodePasswordResetRequired {
-		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodePasswordResetRequired)
+	var loginBody loginResponse
+	json.Unmarshal(loginRec.Body.Bytes(), &loginBody)
+	if !loginBody.MustChangePassword {
+		t.Errorf("login body = %+v, want mustChangePassword=true", loginBody)
+	}
+	targetCookie := loginRec.Result().Cookies()[0]
+
+	// 在改密之前,受保护接口一律 403 PASSWORD_RESET_REQUIRED——即便 target
+	// 不是管理员,requireAdmin 也是先检查 MustChangePassword 才轮到
+	// is_admin,所以拿到的不是 FORBIDDEN(§4 确认的检查顺序)。
+	blockedRec := doAdminRequest(t, s, s.handleListUsers, "GET", "/api/v1/admin/users", targetCookie, "", "")
+	if blockedRec.Code != 403 {
+		t.Fatalf("blocked request: status = %d, body = %s", blockedRec.Code, blockedRec.Body.String())
+	}
+	if env := decodeError(t, blockedRec); env.Error.Code != auth.CodePasswordResetRequired {
+		t.Errorf("blocked code = %s, want %s", env.Error.Code, auth.CodePasswordResetRequired)
 	}
 
 	// 旧密码不再有效。

@@ -293,6 +293,12 @@ form {
   border-color: var(--danger);
 }
 
+.field-error {
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: 12.5px;
+}
+
 .submit-btn {
   display: flex;
   align-items: center;
@@ -387,6 +393,25 @@ form {
   height: 4px;
   border-radius: 50%;
   background: var(--border-strong);
+}
+
+.exit-link {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.exit-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.exit-link:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .placeholder-note {
@@ -1539,6 +1564,16 @@ form {
   background: var(--surface);
   border-color: var(--accent);
   outline: none;
+}
+
+.form-field input.is-invalid {
+  border-color: var(--danger);
+}
+
+.form-field-error {
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: 12.5px;
 }
 
 .form-hint {
