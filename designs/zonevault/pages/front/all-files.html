@@ -5,11 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>文件管理 · 我的文件 · ZoneVault 原型</title>
-    <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="../../styles.css" />
     <style>
-      /* ---- 外壳：与 front.html 相同的网盘式布局(切片 02 已确认)，
-         本页是它的下一个状态——把侧栏/顶栏里保持"即将开放"占位态的
-         上传、新建文件夹、文件列表换成本切片(08)的真实交互。 ---- */
+      /* 本页专属样式：只是 "/" 的内容区，侧栏/用户区域这套外壳已经搬到
+         index.html（本页只在 index.html 的 iframe 里被加载，不再单独包含外壳）。
+         上传按钮和"修改密码"入口在外壳里，通过 window.zvTriggerUpload /
+         window.zvOpenChangePassword 两个暴露的函数跨 iframe 触发本页的真实
+         逻辑（上传目标文件夹、改密表单校验都是内容层状态，外壳不需要关心）。 */
       .page-wrap {
         display: flex;
         min-height: 100vh;
@@ -20,151 +22,6 @@
         display: flex;
         flex: 1 1 auto;
         align-items: stretch;
-      }
-
-      .sidebar {
-        display: flex;
-        flex: 0 0 232px;
-        flex-direction: column;
-        padding: 20px 16px;
-        background: var(--surface);
-        border-right: 1px solid var(--border);
-      }
-
-      .sidebar-brand {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 2px 4px 20px;
-      }
-
-      .sidebar-brand .mark {
-        display: grid;
-        flex: 0 0 auto;
-        place-items: center;
-        width: 30px;
-        height: 30px;
-        border-radius: 9px;
-        background: var(--accent);
-        color: var(--accent-ink);
-        font-family: var(--font-mono);
-        font-size: 14px;
-        font-weight: 600;
-      }
-
-      .sidebar-brand .name {
-        font-family: var(--font-mono);
-        font-size: 14.5px;
-        font-weight: 600;
-        letter-spacing: 0.01em;
-      }
-
-      .upload-cta {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        width: 100%;
-        padding: 11px;
-        margin-bottom: 18px;
-        border: 0;
-        border-radius: 10px;
-        background: var(--accent);
-        color: var(--accent-ink);
-        font-size: 13.5px;
-        font-weight: 600;
-        cursor: pointer;
-        transition: background 120ms ease, opacity 120ms ease;
-      }
-
-      .upload-cta svg { width: 16px; height: 16px; }
-
-      .upload-cta:hover:not(:disabled) { background: var(--accent-strong); }
-
-      .upload-cta:disabled { cursor: not-allowed; opacity: 0.55; }
-
-      .side-nav {
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-      }
-
-      .side-nav-item {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        width: 100%;
-        padding: 9px 10px;
-        border: 0;
-        border-radius: 8px;
-        background: transparent;
-        color: var(--text-secondary);
-        font-size: 13px;
-        font-weight: 500;
-        text-align: left;
-        cursor: pointer;
-        transition: background 120ms ease, color 120ms ease;
-      }
-
-      .side-nav-item svg {
-        width: 17px;
-        height: 17px;
-        flex: 0 0 auto;
-      }
-
-      .side-nav-item:hover:not(:disabled) {
-        background: var(--bg-well);
-        color: var(--text);
-      }
-
-      .side-nav-item.is-active {
-        background: var(--accent-soft);
-        color: var(--accent);
-        font-weight: 600;
-      }
-
-      .side-nav-item:disabled {
-        cursor: not-allowed;
-        color: var(--text-muted);
-      }
-
-      .side-nav-item .badge {
-        margin-left: auto;
-        flex: 0 0 auto;
-        padding: 2px 7px;
-        border-radius: 999px;
-        background: var(--bg-well);
-        color: var(--text-muted);
-        font-size: 10px;
-        font-weight: 600;
-        white-space: nowrap;
-      }
-
-      .storage-meter {
-        margin-top: auto;
-        padding: 14px 10px 4px;
-        border-top: 1px solid var(--border);
-      }
-
-      .storage-bar {
-        height: 6px;
-        border-radius: 999px;
-        background: var(--bg-well);
-        overflow: hidden;
-      }
-
-      .storage-bar i {
-        display: block;
-        height: 100%;
-        width: var(--pct, 4%);
-        border-radius: 999px;
-        background: var(--accent);
-      }
-
-      .storage-text {
-        margin-top: 8px;
-        color: var(--text-muted);
-        font-size: 11.5px;
       }
 
       .main {
@@ -230,137 +87,6 @@
 
       .top-row-spacer { flex: 1 1 auto; }
 
-      .avatar {
-        display: grid;
-        flex: 0 0 auto;
-        place-items: center;
-        width: 28px;
-        height: 28px;
-        border-radius: 50%;
-        background: var(--accent-soft);
-        color: var(--accent);
-        font-family: var(--font-mono);
-        font-size: 12px;
-        font-weight: 600;
-      }
-
-      .username {
-        flex: 1 1 auto;
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        text-align: left;
-        font-size: 13px;
-        font-weight: 600;
-      }
-
-      /* 用户区域固定在侧栏左下角(brand/导航之下),不再是顶栏右上角的悬浮控件,
-         所以触发按钮做成占满侧栏宽度的矩形行,下拉菜单从底部向上展开、左对齐,
-         避免在页面底部被视口边缘裁切。 */
-      .user-menu {
-        position: relative;
-        margin-top: 10px;
-      }
-
-      .user-trigger {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        width: 100%;
-        padding: 7px 8px;
-        border: 1px solid transparent;
-        border-radius: 10px;
-        background: transparent;
-        cursor: pointer;
-        transition: background 120ms ease, border-color 120ms ease;
-      }
-
-      .user-trigger:hover { background: var(--bg-well); }
-
-      .user-trigger.is-open {
-        background: var(--bg-well);
-        border-color: var(--border);
-      }
-
-      .user-trigger .chevron {
-        width: 14px;
-        height: 14px;
-        flex: 0 0 auto;
-        margin-left: auto;
-        color: var(--text-muted);
-        transition: transform 150ms ease;
-      }
-
-      .user-trigger.is-open .chevron { transform: rotate(180deg); }
-
-      .user-dropdown {
-        position: absolute;
-        bottom: calc(100% + 8px);
-        left: 0;
-        z-index: 20;
-        display: none;
-        flex-direction: column;
-        width: 232px;
-        padding: 6px;
-        border: 1px solid var(--border);
-        border-radius: 12px;
-        background: var(--surface);
-        box-shadow: var(--shadow);
-      }
-
-      .user-dropdown.is-open { display: flex; }
-
-      .dropdown-header {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 8px 8px 10px;
-      }
-
-      .dropdown-username {
-        font-size: 13px;
-        font-weight: 600;
-      }
-
-      .dropdown-role {
-        margin-top: 1px;
-        color: var(--text-muted);
-        font-size: 11.5px;
-      }
-
-      .menu-divider {
-        height: 1px;
-        margin: 4px 6px;
-        background: var(--border);
-      }
-
-      .menu-item {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 9px 10px;
-        border: 0;
-        border-radius: 8px;
-        background: transparent;
-        color: var(--text);
-        font-size: 13px;
-        font-weight: 500;
-        text-align: left;
-        cursor: pointer;
-        transition: background 120ms ease, opacity 120ms ease;
-      }
-
-      .menu-item:hover:not(:disabled) { background: var(--bg-well); }
-
-      .menu-item svg {
-        width: 16px;
-        height: 16px;
-        flex: 0 0 auto;
-        color: var(--text-secondary);
-      }
-
-      .menu-item:disabled { cursor: not-allowed; opacity: 0.55; }
 
       .btn {
         display: flex;
@@ -895,25 +621,6 @@
       .upload-row-retry:hover { background: var(--danger-soft); }
 
       @media (max-width: 760px) {
-        .shell { flex-direction: column; }
-
-        .sidebar {
-          flex: 0 0 auto;
-          flex-direction: row;
-          align-items: center;
-          padding: 14px 16px;
-          border-right: 0;
-          border-bottom: 1px solid var(--border);
-        }
-
-        .sidebar-brand { padding: 0; }
-
-        .upload-cta, .side-nav, .storage-meter { display: none; }
-
-        .sidebar .user-menu { margin-top: 0; margin-left: auto; }
-
-        .sidebar .user-dropdown { top: calc(100% + 8px); right: 0; bottom: auto; left: auto; }
-
         .top-row { padding: 14px 18px; flex-wrap: wrap; }
 
         #alertSlot { padding: 14px 18px 0; }
@@ -933,107 +640,11 @@
       <div class="proto-scenarios" id="scenarios"></div>
     </div>
 
+    <!-- 上传选择器：外壳（index.html）的"上传"按钮找不到本页 DOM，只能跨 iframe
+         调用 window.zvTriggerUpload 间接触发这个隐藏 input 的选择框。 -->
+    <input type="file" id="uploadInput" multiple style="display: none" />
+
     <div class="shell">
-      <aside class="sidebar">
-        <div class="sidebar-brand">
-          <div class="mark">Z</div>
-          <div class="name">ZoneVault</div>
-        </div>
-
-        <button class="upload-cta" id="uploadBtn" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 16V4"></path>
-            <polyline points="6 10 12 4 18 10"></polyline>
-            <path d="M4 20h16"></path>
-          </svg>
-          上传
-        </button>
-        <input type="file" id="uploadInput" multiple style="display: none" />
-
-        <nav class="side-nav" aria-label="文件导航">
-          <button type="button" class="side-nav-item is-active" id="navAllFiles">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
-            </svg>
-            全部文件
-          </button>
-          <button type="button" class="side-nav-item" disabled title="将在后续切片开放">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9"></circle>
-              <polyline points="12 7 12 12 16 14"></polyline>
-            </svg>
-            最近使用
-            <span class="badge">即将开放</span>
-          </button>
-          <button type="button" class="side-nav-item" disabled title="将在后续切片开放">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="12 3 14.6 8.9 21 9.6 16.2 13.9 17.6 20.2 12 16.9 6.4 20.2 7.8 13.9 3 9.6 9.4 8.9 12 3"></polygon>
-            </svg>
-            收藏
-            <span class="badge">即将开放</span>
-          </button>
-          <button type="button" class="side-nav-item" disabled title="将在后续切片开放">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="4 6 20 6"></polyline>
-              <path d="M18 6l-1 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 6"></path>
-              <path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"></path>
-            </svg>
-            回收站
-            <span class="badge">即将开放</span>
-          </button>
-        </nav>
-
-        <div class="storage-meter">
-          <div class="storage-bar"><i style="--pct: 4%"></i></div>
-          <div class="storage-text">已使用 128 MB · 共 500 GB</div>
-        </div>
-
-        <div class="user-menu" id="userMenu">
-          <button class="user-trigger" id="userTrigger" type="button" aria-haspopup="true" aria-expanded="false">
-            <span class="avatar" id="avatarInitial">A</span>
-            <span class="username" id="usernameLabel">admin</span>
-            <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </button>
-
-          <div class="user-dropdown" id="userDropdown" role="menu">
-            <div class="dropdown-header">
-              <span class="avatar" id="dropdownAvatarInitial" aria-hidden="true">A</span>
-              <div>
-                <div class="dropdown-username" id="dropdownUsername">admin</div>
-                <div class="dropdown-role" id="dropdownRole">管理员</div>
-              </div>
-            </div>
-            <div class="menu-divider" id="menuDivider"></div>
-            <button class="menu-item" id="adminEntryItem" type="button" role="menuitem">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="3"></circle>
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-              </svg>
-              后台管理
-            </button>
-            <div class="menu-divider"></div>
-            <button class="menu-item" id="changePasswordItem" type="button" role="menuitem">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="5" y="11" width="14" height="9" rx="2"></rect>
-                <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
-              </svg>
-              修改密码
-            </button>
-            <div class="menu-divider"></div>
-            <button class="menu-item" id="logoutItem" type="button" role="menuitem">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-                <polyline points="16 17 21 12 16 7"></polyline>
-                <line x1="21" y1="12" x2="9" y2="12"></line>
-              </svg>
-              <span id="logoutLabel">登出</span>
-            </button>
-          </div>
-        </div>
-      </aside>
-
       <div class="main">
         <header class="top-row">
           <div class="breadcrumb" id="breadcrumb"></div>
@@ -1228,7 +839,7 @@
     </div>
     </div>
 
-    <script src="../js/prototype-kit.js"></script>
+    <script src="../../js/prototype-kit.js"></script>
     <script>
       (function () {
         // ---- 演示数据：内存里的一棵目录树，纯前端模拟，不代表真实接口返回结构 ----
@@ -1261,21 +872,9 @@
         var dragOverlay = document.getElementById("dragOverlay");
         var alertSlot = document.getElementById("alertSlot");
 
-        var userMenuEl = document.getElementById("userMenu");
-        var userTrigger = document.getElementById("userTrigger");
-        var userDropdown = document.getElementById("userDropdown");
-        var dropdownUsername = document.getElementById("dropdownUsername");
-        var dropdownRole = document.getElementById("dropdownRole");
-        var adminEntryItem = document.getElementById("adminEntryItem");
-        var menuDivider = document.getElementById("menuDivider");
-        var changePasswordItem = document.getElementById("changePasswordItem");
-        var logoutItem = document.getElementById("logoutItem");
-        var logoutLabel = document.getElementById("logoutLabel");
-
         var newFolderBtn = document.getElementById("newFolderBtn");
         var viewListBtn = document.getElementById("viewListBtn");
         var viewGridBtn = document.getElementById("viewGridBtn");
-        var uploadBtn = document.getElementById("uploadBtn");
         var uploadInput = document.getElementById("uploadInput");
         var uploadPanel = document.getElementById("uploadPanel");
         var uploadPanelBody = document.getElementById("uploadPanelBody");
@@ -1448,32 +1047,9 @@
           });
         }
 
-        function openMenu() {
-          userDropdown.classList.add("is-open");
-          userTrigger.classList.add("is-open");
-          userTrigger.setAttribute("aria-expanded", "true");
-        }
-        function closeMenu() {
-          userDropdown.classList.remove("is-open");
-          userTrigger.classList.remove("is-open");
-          userTrigger.setAttribute("aria-expanded", "false");
-        }
-
         function renderAlert(kind, html) {
           if (!kind) { alertSlot.innerHTML = ""; return; }
           alertSlot.innerHTML = '<div class="alert ' + kind + '"><span class="dot"></span><div>' + html + "</div></div>";
-        }
-
-        function setIdentity(username, initial) {
-          document.getElementById("usernameLabel").textContent = username;
-          document.getElementById("avatarInitial").textContent = initial;
-          document.getElementById("dropdownAvatarInitial").textContent = initial;
-          dropdownUsername.textContent = username;
-        }
-        function setRole(isAdmin) {
-          dropdownRole.textContent = isAdmin ? "管理员" : "普通用户";
-          adminEntryItem.style.display = isAdmin ? "" : "none";
-          menuDivider.style.display = isAdmin ? "" : "none";
         }
 
         // ---- 新建文件夹 ----
@@ -1668,10 +1244,9 @@
 
         document.getElementById("cpSuccessOkBtn").addEventListener("click", closeAllDialogs);
 
-        changePasswordItem.addEventListener("click", function () {
-          closeMenu();
-          openChangePasswordDialog();
-        });
+        // 外壳（index.html）的"修改密码"菜单项跨 iframe 调用这个函数——弹窗和表单
+        // 校验都是本页（内容层）状态，外壳不需要关心，只负责触发。
+        window.zvOpenChangePassword = openChangePasswordDialog;
 
         // ---- 上传 ----
         function humanSize(bytes) {
@@ -1724,7 +1299,9 @@
           });
         }
 
-        uploadBtn.addEventListener("click", function () { uploadInput.click(); });
+        // 外壳（index.html）的"上传"按钮跨 iframe 调用这个函数——目标文件夹是本页
+        // （内容层）的 currentDirId，外壳不知道当前在看哪个目录，只负责触发。
+        window.zvTriggerUpload = function () { uploadInput.click(); };
         uploadInput.addEventListener("change", function () {
           simulateUpload(this.files);
           this.value = "";
@@ -1798,40 +1375,23 @@
           var retryLoad = e.target.closest && e.target.closest("#retryLoadBtn");
           if (retryLoad) { forcedLoadError = false; renderDir(); return; }
 
-          if (!userMenuEl.contains(e.target)) closeMenu();
           if (e.target.classList && e.target.classList.contains("dialog-mask")) closeAllDialogs();
         });
 
         document.addEventListener("keydown", function (e) {
-          if (e.key === "Escape") { closeMenu(); closeAllDialogs(); }
+          if (e.key === "Escape") closeAllDialogs();
         });
 
         Array.prototype.forEach.call(document.querySelectorAll("[data-close-dialog]"), function (btn) {
           btn.addEventListener("click", closeAllDialogs);
         });
 
-        userTrigger.addEventListener("click", function (e) {
-          e.stopPropagation();
-          if (userDropdown.classList.contains("is-open")) closeMenu();
-          else openMenu();
-        });
-
-        adminEntryItem.addEventListener("click", function () {
-          // 原型演示：真实实现里点击后跳转到 /admin/users（切片 04）。
-        });
-        logoutItem.addEventListener("click", function () {
-          // 原型演示：真实实现里点击后调用 POST /api/v1/auth/logout。
-        });
-
         // ---- 原型场景 ----
         function resetAll() {
-          closeMenu();
           closeAllDialogs();
           forcedLoadError = false;
           uploadPanelBody.innerHTML = "";
           uploadPanel.classList.remove("is-open");
-          logoutItem.disabled = false;
-          logoutLabel.textContent = "登出";
           renderAlert(null, "");
         }
 
@@ -1839,23 +1399,23 @@
           {
             key: "root",
             label: "正常·根目录",
-            apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); viewMode = "list"; navigateTo("root"); },
+            apply: function () { resetAll(); viewMode = "list"; navigateTo("root"); },
           },
           {
             key: "subfolder",
             label: "正常·子目录",
-            apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); viewMode = "list"; navigateTo("projdocs"); },
+            apply: function () { resetAll(); viewMode = "list"; navigateTo("projdocs"); },
           },
           {
             key: "empty-folder",
             label: "空态·空文件夹",
-            apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("backup"); },
+            apply: function () { resetAll(); navigateTo("backup"); },
           },
           {
             key: "grid",
             label: "网格视图",
             apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true);
+              resetAll();
               viewMode = "grid";
               viewGridBtn.classList.add("is-active"); viewGridBtn.setAttribute("aria-pressed", "true");
               viewListBtn.classList.remove("is-active"); viewListBtn.setAttribute("aria-pressed", "false");
@@ -1866,7 +1426,7 @@
             key: "new-folder",
             label: "新建文件夹·弹窗",
             apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root");
+              resetAll(); navigateTo("root");
               document.getElementById("newFolderNameInput").value = "";
               document.getElementById("newFolderNameInput").classList.remove("is-invalid");
               document.getElementById("newFolderError").textContent = "";
@@ -1877,7 +1437,7 @@
             key: "new-folder-error",
             label: "新建文件夹·重名错误",
             apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root");
+              resetAll(); navigateTo("root");
               document.getElementById("newFolderNameInput").value = "项目文档";
               document.getElementById("newFolderNameInput").classList.add("is-invalid");
               document.getElementById("newFolderError").textContent = "该目录下已存在同名文件或文件夹";
@@ -1887,13 +1447,13 @@
           {
             key: "move",
             label: "移动/重命名·弹窗",
-            apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("projdocs"); openMoveDialog("f-minutes"); },
+            apply: function () { resetAll(); navigateTo("projdocs"); openMoveDialog("f-minutes"); },
           },
           {
             key: "move-error",
             label: "移动/重命名·错误",
             apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("projdocs");
+              resetAll(); navigateTo("projdocs");
               openMoveDialog("f-minutes");
               document.getElementById("moveNameInput").value = "架构图.png";
               document.getElementById("moveError").textContent = "目标位置已存在同名文件或文件夹";
@@ -1902,23 +1462,23 @@
           {
             key: "delete-file",
             label: "删除确认·文件",
-            apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openDeleteDialog("f-deploy"); },
+            apply: function () { resetAll(); navigateTo("root"); openDeleteDialog("f-deploy"); },
           },
           {
             key: "delete-folder",
             label: "删除确认·非空文件夹",
-            apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openDeleteDialog("projdocs"); },
+            apply: function () { resetAll(); navigateTo("root"); openDeleteDialog("projdocs"); },
           },
           {
             key: "change-password",
             label: "修改密码·弹窗",
-            apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openChangePasswordDialog(); },
+            apply: function () { resetAll(); navigateTo("root"); openChangePasswordDialog(); },
           },
           {
             key: "change-password-error-current",
             label: "修改密码·当前密码错误",
             apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openChangePasswordDialog();
+              resetAll(); navigateTo("root"); openChangePasswordDialog();
               cpCurrentInput.classList.add("is-invalid");
               cpCurrentError.textContent = "当前密码不正确，请重新输入。";
               cpNewInput.value = "NewSecret2026";
@@ -1930,7 +1490,7 @@
             key: "change-password-error-short",
             label: "修改密码·新密码过短",
             apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openChangePasswordDialog();
+              resetAll(); navigateTo("root"); openChangePasswordDialog();
               cpCurrentInput.value = CP_CORRECT_CURRENT_PASSWORD;
               cpNewInput.value = "abc123";
               cpConfirmInput.value = "abc123";
@@ -1943,7 +1503,7 @@
             key: "change-password-error-mismatch",
             label: "修改密码·两次不一致",
             apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openChangePasswordDialog();
+              resetAll(); navigateTo("root"); openChangePasswordDialog();
               cpCurrentInput.value = CP_CORRECT_CURRENT_PASSWORD;
               cpNewInput.value = "NewSecret2026";
               cpConfirmInput.value = "NewSecret2099";
@@ -1956,7 +1516,7 @@
             key: "change-password-success",
             label: "修改密码·成功",
             apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openChangePasswordDialog();
+              resetAll(); navigateTo("root"); openChangePasswordDialog();
               cpFormBody.style.display = "none";
               cpFormFoot.style.display = "none";
               cpSuccessBody.style.display = "";
@@ -1967,7 +1527,7 @@
             key: "uploading",
             label: "上传中",
             apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root");
+              resetAll(); navigateTo("root");
               uploadPanel.classList.add("is-open");
               uploadPanelBody.innerHTML =
                 '<div class="upload-row"><div class="upload-row-top"><span class="upload-row-name">季度总结.pptx</span><span class="upload-row-status">上传中…</span></div><div class="upload-progress-track"><span class="upload-progress-bar" style="width:62%"></span></div></div>' +
@@ -1979,7 +1539,7 @@
             key: "upload-error",
             label: "上传失败",
             apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root");
+              resetAll(); navigateTo("root");
               uploadPanel.classList.add("is-open");
               uploadPanelBody.innerHTML =
                 '<div class="upload-row is-error"><div class="upload-row-top"><span class="upload-row-name">超大文件.zip</span><span class="upload-row-status">上传失败</span></div><div class="upload-progress-track"><span class="upload-progress-bar" style="width:100%"></span></div><button type="button" class="upload-row-retry">重试</button></div>' +
@@ -1990,35 +1550,7 @@
           {
             key: "load-error",
             label: "错误·加载失败",
-            apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); forcedLoadError = true; navigateTo("root"); },
-          },
-          {
-            key: "menu-admin",
-            label: "用户菜单·管理员",
-            apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openMenu(); },
-          },
-          {
-            key: "menu-member",
-            label: "用户菜单·普通用户",
-            apply: function () { resetAll(); setIdentity("lucy", "L"); setRole(false); navigateTo("root"); openMenu(); },
-          },
-          {
-            key: "logging-out",
-            label: "登出中",
-            apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root");
-              logoutItem.disabled = true;
-              logoutLabel.innerHTML = '<span class="spinner" aria-hidden="true"></span>登出中…';
-              openMenu();
-            },
-          },
-          {
-            key: "logout-error",
-            label: "错误·登出失败",
-            apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root");
-              renderAlert("danger", "登出失败，请检查网络后重试。");
-            },
+            apply: function () { resetAll(); forcedLoadError = true; navigateTo("root"); },
           },
         ];
 
