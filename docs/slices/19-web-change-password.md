@@ -1,6 +1,6 @@
 # 切片 19：Web 端修改密码
 
-状态：接口已确认，进入数据
+状态：数据已确认，进入实现
 分支：`feature/slice-19-web-change-password`
 
 ## 1. 可行性
@@ -227,3 +227,24 @@
 的请求/响应结构。`POST /api/v1/auth/change-password`、`POST /api/v1/auth/logout`、
 `GET /api/v1/auth/session` 不经过这两个函数（各自直接读 Cookie 校验），天然不受这条新增判断
 影响，不需要额外的白名单列表。
+
+## 5. 数据
+
+**不新增表、不新增字段、不加 Migration。** 本切片只读写 `users`/`sessions` 两张已确认表里已经
+存在的列（`0001_users.up.sql`/`0003_sessions.up.sql`，见 `docs/slices/01-login.md` §6）：
+
+- `users.password_hash`：`ChangePassword` 先 `SELECT password_hash FROM users WHERE id = ?
+  FOR UPDATE`（`FOR UPDATE` 和 `Login` 的加锁读一致，防止同一账号并发改密时互相覆盖），
+  `bcrypt.CompareHashAndPassword` 校验 `currentPassword`，通过后 `UPDATE users SET
+  password_hash = ?, must_change_password = FALSE, updated_at = ? WHERE id = ?`。
+- `users.must_change_password`：只写不读——不需要先判断它当前是 `TRUE` 还是 `FALSE` 再决定要不要
+  改（主动改密时它本来就是 `FALSE`，强制改密时是 `TRUE`），改密成功后统一置 `FALSE`，两种入口
+  用同一条 `UPDATE` 语句，不分支。`CheckSession` 的 `SELECT` 新增读这一列（在原有
+  `id, username, is_admin, expires_at` 基础上加 `must_change_password`），填进
+  `SessionResult.MustChangePassword`；`Login` 已经在读这一列（既有代码），不需要改 `SELECT`
+  语句本身，只是不再让它提前 return。
+- `sessions`：改密成功的同一个事务里执行 `DELETE FROM sessions WHERE user_id = ? AND
+  token_hash != ?`（当前这次请求用的 `token_hash` 排除在外），复用已有表结构和索引
+  （`idx_sessions_user_id`），不需要新列。
+
+`docs/SCHEMA.md` 里超出以上范围的草稿字段（如果有）不在本切片范围内。
