@@ -1,6 +1,6 @@
 # 切片 17：深 GC
 
-状态：原型已确认，进入字段与状态
+状态：字段与状态已确认，进入接口
 分支：`feature/slice-17-deep-gc`
 
 ## 1. 可行性
@@ -92,3 +92,113 @@ GC 结果条下方加一条分割线，接一个小图标 + "深度回收（压�
   和执行数量/按钮拉到卡片两端造成割裂，改成上下堆叠。
 
 用户确认（"提交"），进入下一步（字段与状态）。
+
+## 3. 字段与状态
+
+**不新增任何表或字段**——和浅 GC/Zone 用量一样，只读写 `devices`/`files`/
+`zone_contents`/`zone_content_segments`（[SCHEMA.md §3.4/3.6/3.7/3.8](../SCHEMA.md)）
+四张表现有列，外加对真实 zone 文件的 `os.Stat`（判定"已写满"，复用
+[usage.go](../../internal/zonewrite/usage.go) 已有技术）。
+
+### 3.1 前端状态机
+
+两条独立状态机，命名比照切片 13/14 已有的 `GcState`/`ZoneUsageState` 风格：
+
+```ts
+type DeepGcCandidateState = "idle" | "loading" | "content" | "empty" | "error";
+type DeepGcRunState = "idle" | "running" | "success" | "partial" | "error";
+```
+
+| 状态 | 触发 | 表现（对齐 §2 已确认的九态） |
+| :-- | :--- | :--- |
+| `DeepGcCandidateState=idle` | 页面挂载 / 阈值输入变更 | 候选区提示"填好阈值后点击…" |
+| `=loading` | 点击"查询候选" | 候选区骨架屏，查询按钮禁用+转圈 |
+| `=content` | 查询成功且 `candidateZones>0` | 展示候选数/预计释放字节 + 执行数量输入 + 执行按钮 |
+| `=empty` | 查询成功且 `candidateZones=0` | muted 提示，不是错误 |
+| `=error` | 查询失败 | 候选区替换为"重试"按钮 |
+| `DeepGcRunState=idle` | 初始 / 阈值变更 / 结果已清空 | 不显示执行结果条 |
+| `=running` | 点击"执行深度回收" | 执行按钮禁用+转圈，显示"正在搬移存活数据，请勿关闭页面…" |
+| `=success` | 执行成功且 `failed=false` | `.alert.success` |
+| `=partial` | 执行成功但 `failed=true` 且 `reclaimed>0` | `.alert.warning` |
+| `=error` | 执行成功但 `failed=true` 且 `reclaimed=0`，或请求本身失败（400/401/403/409/500） | `.alert.danger` |
+
+阈值输入变更会把两条状态机都拨回 `idle`（§2 已确认的联动：候选池随阈值变化，旧
+结果不再可信）。结果只存在当前页面会话内存，不跨刷新持久化，和 `gcResult`/
+`zoneUsage` 一致。
+
+### 3.2 存活率计算（只读；相对 §1 决策 3 的一处修正）
+
+§1 决策 3 原本写"先跑一遍浅 GC 第一步（账本清理）再算存活率"，这一步其实不必要：
+判断一份内容是否存活，直接用 `EXISTS(files 引用)` 过滤就够了，不需要先物理删除死
+内容账本——这正是 [usage.go](../../internal/zonewrite/usage.go)
+`reclaimableZoneCount` 已经在用的只读判断方式。改成纯只读之后，**查询候选阶段维持
+零副作用、不获取 `Service.mu`**，和 §1 决策 7 一致；真正的账本清理挪到"执行"阶段
+第一步（§3.4）。
+
+```sql
+SELECT s.zone, SUM(s.length) AS live_bytes
+FROM zone_content_segments s
+JOIN zone_contents c ON c.id = s.content_id
+WHERE c.device_id = ? AND c.status = 'committed'
+  AND EXISTS (SELECT 1 FROM files f WHERE f.content_id = c.id)
+GROUP BY s.zone
+```
+
+候选 = 这个查询结果里，zone 属于"已写满"集合（真实文件大小 ≥
+`zone_size_bytes`，复用 [usage.go](../../internal/zonewrite/usage.go)
+`scanZoneWriteProgress` 同一个 `os.Stat` 判定）、且 `live_bytes / zoneSizeBytes <
+threshold` 的行，按 `live_bytes` 升序排列（决策 3：搬移成本最低的优先）。
+
+### 3.3 候选查询结果字段
+
+| 字段 | 说明 |
+| :--- | :--- |
+| `available` | 复用 Zone 用量同一个"唯一 `status=ok` 设备"判定（[10-zone-write.md §1 决策 2](10-zone-write.md)）；`false` 时其余字段不下发 |
+| `candidateZones` | §3.2 查询结果中满足阈值条件的行数 |
+| `estimatedBytes` | `candidateZones × zoneSizeBytes`——和浅 GC `bytesReclaimed`/Zone 用量 `reclaimableBytes` 同一个口径：回收拿回的是整个 zone 的容量 |
+
+### 3.4 执行算法（三步，同步执行完）
+
+1. **账本清理。** 复用 `gc.go` 现成的 `reclaimDeadContentLedger`（浅 GC 第一步，
+   [13-shallow-gc.md §3.2](13-shallow-gc.md)），对目标设备做一次全量死内容账本清理
+   ——保证接下来选中的 zone 里现存的段都是确实存活的，不会把死内容的字节也当成
+   "存活"一起搬走。
+2. **重新计算候选池。** 复用 §3.2 同一条只读 SQL 重新计算（不复用查询候选阶段的旧
+   结果——两次请求之间候选池可能已经变化），按 `live_bytes` 升序排列，取
+   `min(count, 实际候选数)` 个。实际候选数为 0（阈值下已经没有候选，或候选在两次
+   请求之间被处理/消失）不是错误，`reclaimed=0`、`failed=false`。
+3. **逐个执行迁移。** 对选中的每个 zone，按 §1 决策 4 已确认的方式逐段搬迁：读旧
+   字节 → 用现有分配器整段写入新位置（不跨 zone 拆分单段）→ 原子 `UPDATE`
+   `zone_content_segments` 的 `(zone, offset)` → 全部段搬完后若这个 zone 已经没有
+   剩余段，执行 Reset（复用 `gc.go` `resetZone`）。任一步失败即停止，不再处理后续
+   候选；已经成功回收的 zone 保留，不回滚（§1 决策 5）。
+
+### 3.5 执行结果字段（相对浅 GC §4 决策 2 的一处不同选择）
+
+浅 GC 的先例是"失败就整体报 `500 GC_FAILED`，不下发中间数字"（[13-shallow-gc.md
+§4 决策 2](13-shallow-gc.md)）。深 GC 不沿用这个先例：执行是管理员主动指定
+`count` 的批量操作，他需要知道"这批任务进度如何"，所以**只要请求本身合法（鉴权
+通过、有可写设备、参数合法），不管中途处理到第几个候选失败都返回 200**，用响应体
+字段表达结果：
+
+| 字段 | 说明 |
+| :--- | :--- |
+| `reclaimed` | 完整搬完 + 确认清空 + Reset 成功的 zone 数——一旦某个 zone 中途失败就停止，不存在"跳过失败的继续处理下一个"，所以不需要额外的 `attempted` 字段 |
+| `bytesReclaimed` | `reclaimed × zoneSizeBytes` |
+| `failed` | `true` 表示处理到某个候选时失败、未能处理完 `count` 个；`false` 表示 `count` 个（或实际候选数，取较小值）全部处理完 |
+| `failedAtIndex` | 仅 `failed=true` 时有意义：候选池排序后第几个（1-based，不是 zone 编号） |
+| `errorMessage` | 仅 `failed=true` 时有值，截断到 2000 字节，对齐 §6.7 格式化接口 `FORMAT_FAILED` 的先例 |
+
+400/401/403/409/500 这类真正的 HTTP 错误，只用在"还没真正开始处理任何候选 zone"
+之前的失败（参数校验、鉴权、无可写设备、候选查询阶段的数据库错误）——一旦进入
+第 3 步的处理循环，不管处理了几个都是 200。
+
+### 3.6 目标设备解析
+
+候选查询和执行都复用 `findSingleActiveDevice`（[10-zone-write.md §1 决策
+2](10-zone-write.md)），零个或多个 `status=ok` 设备时：候选查询按 Zone 用量的
+"查看"语义返回 `available=false`（§3.3）；执行按浅 GC 的"动作"语义返回
+`409 NO_WRITABLE_DEVICE`（§1 决策 7 已确认这处不对称，两者判定逻辑相同，只是
+响应形状不同）。
+
+用户确认（"可以"），进入下一步（接口）。
