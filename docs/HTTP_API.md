@@ -639,7 +639,10 @@ GC 用的全局锁。无请求体,无查询参数。
 
 深 GC 弥补浅 GC"zone 里只要还剩一份存活内容就永远回收不了"的局限:管理员先按存活率
 阈值查询有多少个已写满(`full`)的 zone 低于这个阈值(候选),再指定本次执行数量,同步
-把选中 zone 里仍然存活的段搬到别处腾空后 Reset。
+把选中 zone 里仍然存活的段搬到别处腾空后 Reset。切片
+[18-orphan-zone-reclaim](slices/18-orphan-zone-reclaim.md)起,候选池还包含任何存在
+"孤儿字节"(zone 真实物理大小超过 DB 已知最高水位,不管是否已写满)的 zone,不受
+`threshold` 限制、无条件候选——管理员对此无感,查询/执行接口的请求响应形状不变。
 
 ### 11.1 `GET /api/v1/admin/gc/deep/candidates`
 
@@ -650,7 +653,7 @@ GC 用的全局锁。无请求体,无查询参数。
 
 | 参数 | 说明 |
 | :--- | :--- |
-| `threshold` | 必填,1–99 之间的整数百分比。候选 = 已写满且"现存存活字节 ÷ zone 容量"严格低于这个阈值的 zone |
+| `threshold` | 必填,1–99 之间的整数百分比。候选 = 已写满且"现存存活字节 ÷ zone 容量"严格低于这个阈值的 zone,**并集**任何存在孤儿字节的 zone(不受这个阈值限制,见 [18-orphan-zone-reclaim](slices/18-orphan-zone-reclaim.md)) |
 
 成功响应 `200`,两种形状:
 
@@ -701,7 +704,9 @@ GC 用的全局锁。无请求体,无查询参数。
 { "reclaimed": 12, "bytesReclaimed": 3221225472, "failed": true, "failedAtIndex": 13, "errorMessage": "…" }
 ```
 
-`failedAtIndex`(候选池按存活字节升序排序后第几个,1-based)/`errorMessage` 只在
+`failedAtIndex`(候选池排序后第几个,1-based——孤儿 zone 分组排最前面,组内以及非孤儿候选
+内部都按存活字节升序,见 [18-orphan-zone-reclaim](slices/18-orphan-zone-reclaim.md)
+§3.1)/`errorMessage` 只在
 `failed=true` 时下发(`omitempty`);`errorMessage` 截断到 2000 字节,和 §6.7 格式化接口
 `FORMAT_FAILED` 同一个先例。
 
