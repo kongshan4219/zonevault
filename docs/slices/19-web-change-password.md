@@ -78,21 +78,24 @@
 ## 2. 原型
 
 高保真原型（`/design`，2026-09-01 确认；随后按 `designs/zonevault/README.md` 的既有约定
-补齐成本仓库的持续演进原型，唯一源码见下方两个文件，`claude.ai/design` 项目 ZoneVault 是其
-只读镜像）：
+补齐成本仓库的持续演进原型，唯一源码见下方两处，`claude.ai/design` 项目 ZoneVault 是其只读
+镜像）：
 
-- [designs/zonevault/pages/change-password.html](../../designs/zonevault/pages/change-password.html)
-- [designs/zonevault/pages/forced-change-password.html](../../designs/zonevault/pages/forced-change-password.html)
-
-两个页面：
-
-1. **主动改密弹窗**：背景是简化的文件浏览器外壳，用户下拉菜单新增"修改密码"项，弹窗复用现有
-   `dialog-mask`/`dialog-panel`/`form-field` 样式。顶部场景条覆盖：空态、正常态·可提交、提交中、
-   错误·当前密码不正确、错误·新密码过短、错误·两次不一致、错误·服务不可用、成功。
-2. **强制改密全屏页**：视觉沿用 `LoginPage` 的卡片布局（品牌区 + zone-rail 装饰），文案说明
-   "管理员刚刚重置了你的密码，请设置一个只有你自己知道的新密码后继续"，保留"登出切换账号"
-   出口；同样八个场景，成功态展示自动跳转文案（"正在进入系统…"），不是可点击的按钮——这一步
-   不需要用户再操作。
+- **主动改密弹窗**：不单独建页——它挂在已有的
+  [designs/zonevault/pages/file-browser.html](../../designs/zonevault/pages/file-browser.html)
+  里（用户下拉菜单新增"修改密码"项，`?scenario=change-password` 系列场景直达），因为它在真实
+  产品里就是文件浏览器页面弹出的一个对话框，不是独立页面；和该文件里"新建文件夹"/"移动"/
+  "删除"三个既有弹窗同一个模式（复用 `dialog-mask`/`dialog-panel`/`form-field` 样式，场景条
+  按钮直达每个状态）。覆盖场景：空态、正常态·可提交、提交中、错误·当前密码不正确、错误·新密码
+  过短、错误·两次不一致、成功；当前密码的正确值在原型里固定为 `correctpass`，用于演示真实点击
+  提交后的校验路径，不止是预设好的静态错误态。
+- **强制改密全屏页**：这是独立路由（`must_change_password=true` 时整页替换，不是任何页面的
+  子状态），单独建页：
+  [designs/zonevault/pages/forced-change-password.html](../../designs/zonevault/pages/forced-change-password.html)。
+  视觉沿用 `LoginPage` 的卡片布局（品牌区 + zone-rail 装饰），文案说明
+  "管理员刚刚重置了你的密码，请设置一个只有你自己知道的新密码后继续"，保留"登出切换账号"
+  出口；同样八个场景，成功态展示自动跳转文案（"正在进入系统…"），不是可点击的按钮——这一步
+  不需要用户再操作。
 
 确认的文案要点：
 - 强制改密页说明"在设置新密码之前，除了登出，其它任何功能都无法使用"，向用户交代第 1 节的

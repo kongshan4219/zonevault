@@ -1032,6 +1032,14 @@
                 后台管理
               </button>
               <div class="menu-divider"></div>
+              <button class="menu-item" id="changePasswordItem" type="button" role="menuitem">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="5" y="11" width="14" height="9" rx="2"></rect>
+                  <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
+                </svg>
+                修改密码
+              </button>
+              <div class="menu-divider"></div>
               <button class="menu-item" id="logoutItem" type="button" role="menuitem">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
@@ -1156,6 +1164,49 @@
         </div>
       </div>
     </div>
+
+    <!-- 修改密码（切片 19） -->
+    <div class="dialog-mask" id="changePasswordDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">修改密码</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+
+        <div class="dialog-body" id="cpSuccessBody" style="display: none">
+          <div class="alert success">
+            <span class="dot"></span>
+            <div>密码已修改，你在其它设备/浏览器上的登录已经退出，只保留当前这次登录。</div>
+          </div>
+        </div>
+        <div class="dialog-foot" id="cpSuccessFoot" style="display: none">
+          <button type="button" class="btn btn-primary" id="cpSuccessOkBtn">好的</button>
+        </div>
+
+        <div class="dialog-body" id="cpFormBody">
+          <div id="cpTopAlertSlot"></div>
+          <div class="form-field">
+            <label for="cpCurrentInput">当前密码</label>
+            <input type="password" id="cpCurrentInput" placeholder="请输入当前使用的密码" autocomplete="current-password" />
+            <div class="field-error" id="cpCurrentError"></div>
+          </div>
+          <div class="form-field">
+            <label for="cpNewInput">新密码</label>
+            <input type="password" id="cpNewInput" placeholder="至少 8 位" autocomplete="new-password" />
+            <div class="field-error" id="cpNewError"></div>
+          </div>
+          <div class="form-field">
+            <label for="cpConfirmInput">确认新密码</label>
+            <input type="password" id="cpConfirmInput" placeholder="再次输入新密码" autocomplete="new-password" />
+            <div class="field-error" id="cpConfirmError"></div>
+          </div>
+        </div>
+        <div class="dialog-foot" id="cpFormFoot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-primary" id="confirmChangePasswordBtn">保存修改</button>
+        </div>
+      </div>
+    </div>
     </div>
 
     <script src="../js/prototype-kit.js"></script>
@@ -1198,6 +1249,7 @@
         var dropdownRole = document.getElementById("dropdownRole");
         var adminEntryItem = document.getElementById("adminEntryItem");
         var menuDivider = document.getElementById("menuDivider");
+        var changePasswordItem = document.getElementById("changePasswordItem");
         var logoutItem = document.getElementById("logoutItem");
         var logoutLabel = document.getElementById("logoutLabel");
 
@@ -1372,7 +1424,7 @@
         // ---- 弹窗开关 ----
         function openDialog(id) { document.getElementById(id).classList.add("is-open"); }
         function closeAllDialogs() {
-          ["newFolderDialog", "moveDialog", "deleteDialog"].forEach(function (id) {
+          ["newFolderDialog", "moveDialog", "deleteDialog", "changePasswordDialog"].forEach(function (id) {
             document.getElementById(id).classList.remove("is-open");
           });
         }
@@ -1500,6 +1552,106 @@
           collectDescendants(deleteTargetId, []).forEach(function (id) { delete tree[id]; });
           closeAllDialogs();
           renderDir();
+        });
+
+        // ---- 修改密码（切片 19）----
+        // 原型里的"当前密码"约定为固定值 correctpass，用来演示 OLD_PASSWORD_INCORRECT；
+        // 真实实现由服务端校验，见 docs/slices/19-web-change-password.md §4。
+        var CP_CORRECT_CURRENT_PASSWORD = "correctpass";
+        var cpCurrentInput = document.getElementById("cpCurrentInput");
+        var cpNewInput = document.getElementById("cpNewInput");
+        var cpConfirmInput = document.getElementById("cpConfirmInput");
+        var cpCurrentError = document.getElementById("cpCurrentError");
+        var cpNewError = document.getElementById("cpNewError");
+        var cpConfirmError = document.getElementById("cpConfirmError");
+        var cpTopAlertSlot = document.getElementById("cpTopAlertSlot");
+        var cpFormBody = document.getElementById("cpFormBody");
+        var cpFormFoot = document.getElementById("cpFormFoot");
+        var cpSuccessBody = document.getElementById("cpSuccessBody");
+        var cpSuccessFoot = document.getElementById("cpSuccessFoot");
+        var confirmChangePasswordBtn = document.getElementById("confirmChangePasswordBtn");
+
+        function cpRenderTopAlert(text) {
+          cpTopAlertSlot.innerHTML = text
+            ? '<div class="alert danger"><span class="dot"></span><div>' + text + "</div></div>"
+            : "";
+        }
+
+        function openChangePasswordDialog() {
+          [cpCurrentInput, cpNewInput, cpConfirmInput].forEach(function (el) {
+            el.value = "";
+            el.disabled = false;
+            el.classList.remove("is-invalid");
+          });
+          cpCurrentError.textContent = "";
+          cpNewError.textContent = "";
+          cpConfirmError.textContent = "";
+          cpRenderTopAlert(null);
+          cpFormBody.style.display = "";
+          cpFormFoot.style.display = "";
+          cpSuccessBody.style.display = "none";
+          cpSuccessFoot.style.display = "none";
+          confirmChangePasswordBtn.disabled = true;
+          confirmChangePasswordBtn.textContent = "保存修改";
+          openDialog("changePasswordDialog");
+        }
+
+        function cpSyncSubmitEnabled() {
+          if (confirmChangePasswordBtn.textContent.indexOf("保存中") !== -1) return;
+          confirmChangePasswordBtn.disabled = !(cpCurrentInput.value.trim() && cpNewInput.value && cpConfirmInput.value);
+        }
+        [cpCurrentInput, cpNewInput, cpConfirmInput].forEach(function (el) {
+          el.addEventListener("input", cpSyncSubmitEnabled);
+        });
+
+        confirmChangePasswordBtn.addEventListener("click", function () {
+          [cpCurrentInput, cpNewInput, cpConfirmInput].forEach(function (el) { el.classList.remove("is-invalid"); });
+          cpCurrentError.textContent = "";
+          cpNewError.textContent = "";
+          cpConfirmError.textContent = "";
+          cpRenderTopAlert(null);
+
+          // 校验顺序和真实实现一致：先本地比对两次新密码，再"提交"（docs/slices/19-web-change-password.md §3）。
+          if (cpNewInput.value !== cpConfirmInput.value) {
+            cpConfirmInput.classList.add("is-invalid");
+            cpConfirmError.textContent = "两次输入的新密码不一致。";
+            return;
+          }
+
+          [cpCurrentInput, cpNewInput, cpConfirmInput].forEach(function (el) { el.disabled = true; });
+          confirmChangePasswordBtn.disabled = true;
+          confirmChangePasswordBtn.innerHTML = '<span class="spinner" aria-hidden="true"></span>保存中…';
+
+          window.setTimeout(function () {
+            if (cpCurrentInput.value !== CP_CORRECT_CURRENT_PASSWORD) {
+              [cpCurrentInput, cpNewInput, cpConfirmInput].forEach(function (el) { el.disabled = false; });
+              confirmChangePasswordBtn.textContent = "保存修改";
+              cpCurrentInput.value = "";
+              cpCurrentInput.classList.add("is-invalid");
+              cpCurrentError.textContent = "当前密码不正确，请重新输入。";
+              cpSyncSubmitEnabled();
+              return;
+            }
+            if (cpNewInput.value.length < 8) {
+              [cpCurrentInput, cpNewInput, cpConfirmInput].forEach(function (el) { el.disabled = false; });
+              confirmChangePasswordBtn.textContent = "保存修改";
+              cpNewInput.classList.add("is-invalid");
+              cpNewError.textContent = "新密码至少需要 8 位。";
+              cpSyncSubmitEnabled();
+              return;
+            }
+            cpFormBody.style.display = "none";
+            cpFormFoot.style.display = "none";
+            cpSuccessBody.style.display = "";
+            cpSuccessFoot.style.display = "";
+          }, 500);
+        });
+
+        document.getElementById("cpSuccessOkBtn").addEventListener("click", closeAllDialogs);
+
+        changePasswordItem.addEventListener("click", function () {
+          closeMenu();
+          openChangePasswordDialog();
         });
 
         // ---- 上传 ----
@@ -1737,6 +1889,60 @@
             key: "delete-folder",
             label: "删除确认·非空文件夹",
             apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openDeleteDialog("projdocs"); },
+          },
+          {
+            key: "change-password",
+            label: "修改密码·弹窗",
+            apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openChangePasswordDialog(); },
+          },
+          {
+            key: "change-password-error-current",
+            label: "修改密码·当前密码错误",
+            apply: function () {
+              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openChangePasswordDialog();
+              cpCurrentInput.classList.add("is-invalid");
+              cpCurrentError.textContent = "当前密码不正确，请重新输入。";
+              cpNewInput.value = "NewSecret2026";
+              cpConfirmInput.value = "NewSecret2026";
+              cpSyncSubmitEnabled();
+            },
+          },
+          {
+            key: "change-password-error-short",
+            label: "修改密码·新密码过短",
+            apply: function () {
+              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openChangePasswordDialog();
+              cpCurrentInput.value = CP_CORRECT_CURRENT_PASSWORD;
+              cpNewInput.value = "abc123";
+              cpConfirmInput.value = "abc123";
+              cpNewInput.classList.add("is-invalid");
+              cpNewError.textContent = "新密码至少需要 8 位。";
+              cpSyncSubmitEnabled();
+            },
+          },
+          {
+            key: "change-password-error-mismatch",
+            label: "修改密码·两次不一致",
+            apply: function () {
+              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openChangePasswordDialog();
+              cpCurrentInput.value = CP_CORRECT_CURRENT_PASSWORD;
+              cpNewInput.value = "NewSecret2026";
+              cpConfirmInput.value = "NewSecret2099";
+              cpConfirmInput.classList.add("is-invalid");
+              cpConfirmError.textContent = "两次输入的新密码不一致。";
+              cpSyncSubmitEnabled();
+            },
+          },
+          {
+            key: "change-password-success",
+            label: "修改密码·成功",
+            apply: function () {
+              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root"); openChangePasswordDialog();
+              cpFormBody.style.display = "none";
+              cpFormFoot.style.display = "none";
+              cpSuccessBody.style.display = "";
+              cpSuccessFoot.style.display = "";
+            },
           },
           {
             key: "uploading",
