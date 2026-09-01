@@ -1,6 +1,6 @@
 # 切片 19：Web 端修改密码
 
-状态：实现完成，自验证通过，等待用户黑盒验收
+状态：验收通过
 分支：`feature/slice-19-web-change-password`
 
 ## 1. 可行性
