@@ -1,6 +1,6 @@
 # 切片 17：深 GC
 
-状态：接口已确认，进入数据
+状态：数据已确认，进入实现
 分支：`feature/slice-17-deep-gc`
 
 ## 1. 可行性
@@ -285,3 +285,118 @@ threshold` 的行，按 `live_bytes` 升序排列（决策 3：搬移成本最�
 按 CLAUDE.md §3 的约定，这处回写留到本切片验收通过时统一做，本节先记录结论。
 
 用户确认（"可以"），进入下一步（数据）。
+
+## 5. 数据
+
+**零 schema 改动**，确认同 §3：复用 [SCHEMA.md §3.4/3.6/3.7/3.8](../SCHEMA.md)
+`devices`/`files`/`zone_contents`/`zone_content_segments` 四张表现有列，不新增列、
+不新增表、不写 migration 文件。
+
+### 5.1 新增 `internal/zonewrite/deepgc.go`
+
+和 `gc.go`（浅 GC）、`usage.go`（Zone 用量）平级的第三个文件，两个方法对应 §4 的
+两个接口，共用同一个候选池计算，保证"查询候选"和"执行"口径一致：
+
+```go
+type DeepGCCandidatesResult struct {
+    CandidateZones int
+    EstimatedBytes uint64
+}
+
+func (s *Service) DeepGCCandidates(ctx context.Context, thresholdPercent int) (
+    result DeepGCCandidatesResult, available bool, err error)
+
+type DeepGCResult struct {
+    Reclaimed      int
+    BytesReclaimed uint64
+    Failed         bool
+    FailedAtIndex  int
+    ErrorMessage   string
+}
+
+func (s *Service) RunDeepGC(ctx context.Context, thresholdPercent, count int) (DeepGCResult, error)
+
+// deepGCCandidateZones 是 §3.2 候选池计算的唯一实现，DeepGCCandidates（只读）
+// 和 RunDeepGC 第 2 步（执行时重新计算）都调用它，避免两处口径漂移。返回按
+// 存活字节升序排列的 zone 编号和它们各自的存活字节数。
+func (cfg *resolved) deepGCCandidateZones(ctx context.Context, deviceRowID uint64,
+    fullZones map[uint64]struct{}, thresholdPercent int) (zones []uint64, liveBytes map[uint64]uint64, err error)
+```
+
+`DeepGCCandidates` 不获取 `s.mu`（§3.6 已确认的只读语义）；`RunDeepGC` 整个方法在
+`s.mu` 里执行（和 `RunShallowGC`/`ConsumeOne` 共用同一把全局锁，§1 决策 7）。
+
+`RunDeepGC` 内部三步（对应 §3.4）：
+
+1. `cfg.reclaimDeadContentLedger(ctx, device.ID)`——直接复用 `gc.go` 已有方法，
+   丢弃它返回的 `touched` 集合（深 GC 不需要，第 2 步会重新扫描）。
+2. `cfg.deepGCCandidateZones(...)` 重新计算，取前 `min(count, len(zones))` 个。
+3. 对选中的每个 zone 逐段搬迁（新增 `migrateZoneSegments` 私有方法，见 §5.2），
+   失败即停止并返回 `Failed=true`/`FailedAtIndex`/`ErrorMessage`（截断到 2000
+   字节）；成功则 `zoneIsEmpty` 复用 `gc.go` 已有方法确认清空后 `resetZone`
+   （同样复用 `gc.go`），`Reclaimed++`。
+
+### 5.2 新增 `internal/zonewrite/alloc.go` 里的迁移专用分配函数
+
+`AllocateSegments` 允许把一份内容拆到多个 zone；深 GC 迁移单个已有 segment 时
+**不允许**拆分（§1 决策 4：避免重新编号 `segment_order`），需要一个变体：
+
+```go
+// allocateContiguousSegment 和 AllocateSegments 同一套扫描逻辑，但只接受
+// "被单个 zone 完整装下"的分配——深 GC 迁移一个已有 segment 时不能把它拆到
+// 多个新 zone 里。找不到足够大的连续空间时返回 error（此时 RunDeepGC 视为
+// 这个 zone 迁移失败，按 §3.4 第 3 步的失败语义处理，不重试）。
+func allocateContiguousSegment(mountPoint string, length, zoneSize uint64) (Segment, error)
+```
+
+迁移单个段的完整步骤（`deepgc.go` 里的 `migrateOneSegment`，被 `migrateZoneSegments`
+逐段调用）：`allocateContiguousSegment` 分配新位置 → `os.Open` 旧 zone 文件、
+`io.NewSectionReader(f, offset, length)` 读旧字节（普通缓冲读即可，`alloc.go`
+`writeOneSegment` 的 `O_DIRECT` 限制只对写生效，见该文件已有注释）→ 复用已有的
+`writeOneSegment` 写入新位置 → 单条 `UPDATE zone_content_segments SET zone = ?,
+offset = ? WHERE id = ?` 原子切换指向。任一步失败直接返回 error，不做部分回滚
+（这一个 segment 还没切换成功，旧位置原样保留，读取不受影响，同 §1 决策 5）。
+
+### 5.3 `internal/zonewrite/usage.go` 的一处小扩展（复用而非重复扫描）
+
+`scanZoneWriteProgress` 目前只返回 `full int`（计数）；深 GC 候选计算需要知道
+具体是**哪些** zone 编号已写满，才能和 §3.2 的存活字节查询结果做交集。改成返回
+`fullZones []uint64`（实际编号），`ZoneUsage()` 唯一的调用点相应改成
+`FullZones: len(fullZones)`——纯签名扩展，不改变 `GET /api/v1/admin/zones/usage`
+的响应行为，避免为深 GC 再写一遍一模一样的 `os.ReadDir`/`os.Stat` 扫描循环。
+
+### 5.4 HTTP 层
+
+- `internal/httpapi/admin_handlers.go`：新增 `handleDeepGCCandidates`（解析
+  `threshold` 查询参数，调 `s.ZoneWrite.DeepGCCandidates`，按 §4.1 编码响应/错误）
+  和 `handleRunDeepGC`（解析请求体 `{threshold, count}`，调
+  `s.ZoneWrite.RunDeepGC`，按 §4.2 编码响应/错误，`errors.Is(err,
+  zonewrite.ErrNoWritableDevice)` 映射 `409`）。既有的 `handleRunGC`
+  （浅 GC）鉴权从 `s.requireAdmin` 改成 `s.requireSuperAdmin`（§4.3 连带影响）。
+- `internal/httpapi/server.go`：路由表新增 `GET /api/v1/admin/gc/deep/candidates`
+  和 `POST /api/v1/admin/gc/deep/run`，均挂 `requireSuperAdmin`。
+
+### 5.5 前端
+
+- `web-ui/src/api.ts`：新增判别联合类型 `DeepGCCandidates = { available: false } |
+  { available: true; candidateZones: number; estimatedBytes: number }` 和
+  `DeepGCResult = { reclaimed: number; bytesReclaimed: number; failed: boolean;
+  failedAtIndex?: number; errorMessage?: string }`；`getDeepGCCandidates(threshold:
+  number): Promise<DeepGCCandidates>`、`runDeepGC(threshold: number, count:
+  number): Promise<DeepGCResult>`。
+- `web-ui/src/AdminDashboardPage.tsx`：按 §2/§3.1 已确认的原型和状态机接入真实
+  数据——`DeepGcCandidateState`/`DeepGcRunState` 两个 `useState`，合并进已有的
+  Zone 用量卡片（§2 已确认不单独成卡），阈值输入变更时把两条状态机都拨回
+  `idle`。
+
+### 5.6 测试
+
+新增 `internal/zonewrite/deepgc_test.go`（直接构造合成 `zone_contents`/
+`zone_content_segments` 行，和 `gc_test.go`/`usage_test.go` 同一个思路，覆盖候选
+筛选边界、部分失败语义、"查询候选"和"执行"结果口径一致这几点）；
+`internal/httpapi/admin_handlers_test.go` 新增鉴权（超级管理员 vs 普通管理员）和
+端到端链路（upload → drainQueue → 深 GC 候选查询/执行）用例，含 `handleRunGC`
+鉴权提升后的回归用例。
+
+用户确认（"提交"），进入下一步（实现与验收）。
+
