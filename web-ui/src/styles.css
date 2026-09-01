@@ -2461,6 +2461,170 @@ button.grid-name:hover {
   line-height: 1.55;
 }
 
+/* ---- 深度回收（压缩），docs/slices/17-deep-gc.md §2:并进了 .zone-usage-card
+   内部（用户要求合并，不再单独成卡），这条分割线+小节头把它和上面的浅
+   GC/Zone 用量区分开。 */
+.deep-gc-divider {
+  height: 1px;
+  margin: 2px 0;
+  background: var(--border);
+}
+
+.deep-gc-section-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.deep-gc-section-icon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.deep-gc-section-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.deep-gc-section-title {
+  margin: 0 0 2px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.deep-gc-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.deep-gc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deep-gc-field-label {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.deep-gc-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  transition: border-color 120ms ease;
+}
+
+.deep-gc-input-wrap:focus-within {
+  border-color: var(--accent);
+}
+
+.deep-gc-input {
+  width: 48px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+}
+
+.deep-gc-input:focus {
+  outline: none;
+}
+
+.deep-gc-input-suffix {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.deep-gc-hint-inline {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.deep-gc-candidate-area {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-well);
+}
+
+/* 骨架屏默认底色和这个容器背景同色（都是 --bg-well），单独在这个容器里换成
+   --surface，否则加载态在这张"卡片里的卡片"上会完全看不见。 */
+.deep-gc-candidate-area .skel {
+  background: var(--surface);
+}
+
+.deep-gc-candidate-idle,
+.deep-gc-candidate-empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.deep-gc-skel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.deep-gc-candidate-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.deep-gc-candidate-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.deep-gc-candidate-count {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.deep-gc-candidate-est {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.deep-gc-exec-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.deep-gc-running-hint {
+  margin: 0;
+  color: var(--accent);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
 .skel {
   border-radius: 6px;
   background: var(--bg-well);

@@ -296,10 +296,12 @@ const (
 const maxGCErrorMessageBytes = 2000
 
 // handleRunGC 实现 docs/slices/13-shallow-gc.md §4 POST
-// /api/v1/admin/gc/run:普通管理员权限即可,无请求体,同步执行完浅 GC 并
-// 直接返回这次的回收结果。
+// /api/v1/admin/gc/run:无请求体,同步执行完浅 GC 并直接返回这次的回收结果。
+// 鉴权按 docs/slices/17-deep-gc.md §1 决策 6 从 requireAdmin 提升到
+// requireSuperAdmin——浅 GC 和深 GC 都是真实设备写入/擦除类操作,统一到同一
+// 档权限,对已验收切片 13 行为的一次修订。
 func (s *Server) handleRunGC(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r); !ok {
+	if _, ok := s.requireSuperAdmin(w, r); !ok {
 		return
 	}
 	result, err := s.ZoneWrite.RunShallowGC(r.Context())
@@ -376,6 +378,113 @@ type zoneUsageResponse struct {
 	FullZones        int    `json:"fullZones"`
 	ReclaimableZones int    `json:"reclaimableZones"`
 	ReclaimableBytes uint64 `json:"reclaimableBytes"`
+}
+
+const (
+	codeInvalidThreshold = "INVALID_THRESHOLD"
+	codeInvalidCount     = "INVALID_COUNT"
+)
+
+// parseThresholdParam 解析 ?threshold= 查询参数,docs/slices/17-deep-gc.md
+// §4.1/§4.2 要求的存活率阈值:必须是 1-99 之间的整数百分比。
+func parseThresholdParam(r *http.Request) (int, bool) {
+	v, err := strconv.Atoi(r.URL.Query().Get("threshold"))
+	if err != nil || v < 1 || v > 99 {
+		return 0, false
+	}
+	return v, true
+}
+
+// handleDeepGCCandidates 实现 docs/slices/17-deep-gc.md §4.1 GET
+// /api/v1/admin/gc/deep/candidates:只读查询,requireSuperAdmin(§1 决策 6)。
+// available=false 语义和 handleZoneUsage 一样(§3.6:候选查询按"查看"语义)。
+func (s *Server) handleDeepGCCandidates(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireSuperAdmin(w, r); !ok {
+		return
+	}
+	threshold, ok := parseThresholdParam(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, codeInvalidThreshold, "threshold 必须是 1-99 之间的整数", time.Time{})
+		return
+	}
+	result, available, err := s.ZoneWrite.DeepGCCandidates(r.Context(), threshold)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "服务器内部错误，请稍后重试", time.Time{})
+		return
+	}
+	if !available {
+		writeJSON(w, http.StatusOK, deepGCCandidatesUnavailableResponse{Available: false})
+		return
+	}
+	writeJSON(w, http.StatusOK, deepGCCandidatesResponse{
+		Available:      true,
+		CandidateZones: result.CandidateZones,
+		EstimatedBytes: result.EstimatedBytes,
+	})
+}
+
+type deepGCCandidatesUnavailableResponse struct {
+	Available bool `json:"available"`
+}
+
+type deepGCCandidatesResponse struct {
+	Available      bool   `json:"available"`
+	CandidateZones int    `json:"candidateZones"`
+	EstimatedBytes uint64 `json:"estimatedBytes"`
+}
+
+type runDeepGCRequest struct {
+	Threshold int `json:"threshold"`
+	Count     int `json:"count"`
+}
+
+type deepGCRunResponse struct {
+	Reclaimed      int    `json:"reclaimed"`
+	BytesReclaimed uint64 `json:"bytesReclaimed"`
+	Failed         bool   `json:"failed"`
+	FailedAtIndex  int    `json:"failedAtIndex,omitempty"`
+	ErrorMessage   string `json:"errorMessage,omitempty"`
+}
+
+// handleRunDeepGC 实现 docs/slices/17-deep-gc.md §4.2 POST
+// /api/v1/admin/gc/deep/run:requireSuperAdmin(§1 决策 6)。一旦真实开始处理
+// 候选 zone(RunDeepGC 内部第 3 步),不管处理了几个都返回 200,用响应体的
+// failed/failedAtIndex/errorMessage 表达结果(§3.5,刻意不沿用浅 GC"失败报
+// 500"的先例);409/500 只出现在这之前的前置检查失败。
+func (s *Server) handleRunDeepGC(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireSuperAdmin(w, r); !ok {
+		return
+	}
+	var req runDeepGCRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, auth.CodeInvalidRequest, "请求格式不正确", time.Time{})
+		return
+	}
+	if req.Threshold < 1 || req.Threshold > 99 {
+		writeError(w, http.StatusBadRequest, codeInvalidThreshold, "threshold 必须是 1-99 之间的整数", time.Time{})
+		return
+	}
+	if req.Count < 1 {
+		writeError(w, http.StatusBadRequest, codeInvalidCount, "count 必须是大于等于 1 的整数", time.Time{})
+		return
+	}
+	result, err := s.ZoneWrite.RunDeepGC(r.Context(), req.Threshold, req.Count)
+	if err != nil {
+		if errors.Is(err, zonewrite.ErrNoWritableDevice) {
+			writeError(w, http.StatusConflict, codeNoWritableDevice, "没有找到唯一可写设备，请检查设备登记状态", time.Time{})
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "服务器内部错误，请稍后重试", time.Time{})
+		return
+	}
+	writeJSON(w, http.StatusOK, deepGCRunResponse{
+		Reclaimed:      result.Reclaimed,
+		BytesReclaimed: result.BytesReclaimed,
+		Failed:         result.Failed,
+		FailedAtIndex:  result.FailedAtIndex,
+		ErrorMessage:   result.ErrorMessage,
+	})
 }
 
 func mapAdminError(e *auth.AdminError) (status int, message string) {

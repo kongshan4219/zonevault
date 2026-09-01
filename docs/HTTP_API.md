@@ -559,8 +559,10 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 ## 9. 浅 GC 接口(`/api/v1/admin/gc/run`)
 
 切片 [13-shallow-gc](slices/13-shallow-gc.md)。前缀延续 §5 的 `/api/v1/admin/` 分组,
-鉴权是普通管理员即可的 `requireAdmin`(401 `NOT_AUTHENTICATED`/403 `FORBIDDEN`),不要求
-超级管理员——浅 GC 按设计只处理已确认没有任何存活引用的内容,不会摧毁用户还需要的数据。
+鉴权是 `requireSuperAdmin`(401 `NOT_AUTHENTICATED`/403 `FORBIDDEN`)——切片
+[17-deep-gc](slices/17-deep-gc.md) §1 决策 6 把浅 GC 和深 GC 统一收紧到唯一超级管理员
+才能执行:两者都是真实设备写入/擦除类操作,不再按"浅 GC 只处理已确认没有存活引用的内容,
+风险更低"区分鉴权档位(切片 13 验收时的原始结论,本次修订)。
 
 ### 9.1 `POST /api/v1/admin/gc/run`
 
@@ -628,3 +630,89 @@ GC 用的全局锁。无请求体,无查询参数。
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 500 | `INTERNAL_ERROR` | `<mountPoint>/seq/` 扫描失败(设备在两次检查之间被拔出/卸载等竞态)、数据库查询失败等服务端内部错误 |
+
+## 11. 深 GC 接口(`/api/v1/admin/gc/deep/*`)
+
+切片 [17-deep-gc](slices/17-deep-gc.md)。前缀延续 §5 的 `/api/v1/admin/` 分组,和 §9
+浅 GC 同一个 `/gc/` 命名空间下新增两个接口。**两者都要求 `requireSuperAdmin`**(401
+`NOT_AUTHENTICATED`/403 `FORBIDDEN`,消息统一为"只有超级管理员能执行此操作")。
+
+深 GC 弥补浅 GC"zone 里只要还剩一份存活内容就永远回收不了"的局限:管理员先按存活率
+阈值查询有多少个已写满(`full`)的 zone 低于这个阈值(候选),再指定本次执行数量,同步
+把选中 zone 里仍然存活的段搬到别处腾空后 Reset。
+
+### 11.1 `GET /api/v1/admin/gc/deep/candidates`
+
+只读查询:给定存活率阈值,返回符合条件的候选 zone 数量和预计释放空间。不获取写入/GC
+用的全局锁(和 §10 Zone 用量同一个"纯展示,不值得排队等一次真实写入"的理由)。
+
+查询参数:
+
+| 参数 | 说明 |
+| :--- | :--- |
+| `threshold` | 必填,1–99 之间的整数百分比。候选 = 已写满且"现存存活字节 ÷ zone 容量"严格低于这个阈值的 zone |
+
+成功响应 `200`,两种形状:
+
+```json
+{ "available": true, "candidateZones": 340, "estimatedBytes": 91268055040 }
+```
+
+```json
+{ "available": false }
+```
+
+`available=false` 对应零个或多个 `status=ok` 已登记设备,是正常空态(和 §10 同一个语义),
+不是错误,响应体只有这一个字段。`estimatedBytes = candidateZones × devices.zone_size_bytes`,
+和 §9.1 `bytesReclaimed`/§10.1 `reclaimableBytes` 同一个口径:回收拿回的是整个 zone 的
+容量。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_THRESHOLD` | `threshold` 缺失、不是整数,或不在 1–99 范围内 |
+| 401 | `NOT_AUTHENTICATED` | 未登录/会话失效 |
+| 403 | `FORBIDDEN` | 已登录但不是超级管理员 |
+| 500 | `INTERNAL_ERROR` | 设备扫描或数据库查询失败 |
+
+### 11.2 `POST /api/v1/admin/gc/deep/run`
+
+执行一次深度回收:给定存活率阈值和本次执行数量,同步跑完账本清理→重新计算候选池→
+逐个迁移的三步算法,返回执行结果。
+
+请求体:
+
+```json
+{ "threshold": 50, "count": 20 }
+```
+
+`threshold` 规则同 §11.1;`count` 必填,≥1 的整数,不设上限——耗时由管理员通过这个数字
+自己控制,超过实际候选数不是错误,按实际候选数处理。
+
+成功响应恒为 `200`(下同,和 §9.1"失败整体报 500"是刻意不同的选择——执行是管理员主动
+指定数量的批量操作,需要能看到批次进度):
+
+```json
+{ "reclaimed": 20, "bytesReclaimed": 5368709120, "failed": false }
+```
+
+中途失败时(`reclaimed`/`bytesReclaimed` 是已经成功的部分,不整体回滚):
+
+```json
+{ "reclaimed": 12, "bytesReclaimed": 3221225472, "failed": true, "failedAtIndex": 13, "errorMessage": "…" }
+```
+
+`failedAtIndex`(候选池按存活字节升序排序后第几个,1-based)/`errorMessage` 只在
+`failed=true` 时下发(`omitempty`);`errorMessage` 截断到 2000 字节,和 §6.7 格式化接口
+`FORMAT_FAILED` 同一个先例。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_THRESHOLD` | 同 §11.1 |
+| 400 | `INVALID_COUNT` | `count` 缺失、不是整数,或小于 1 |
+| 401 | `NOT_AUTHENTICATED` | 未登录/会话失效 |
+| 403 | `FORBIDDEN` | 已登录但不是超级管理员 |
+| 409 | `NO_WRITABLE_DEVICE` | 零个或多个 `status=ok` 已登记设备——这一步之前(还没开始处理任何候选 zone)的前置检查 |
+| 500 | `INTERNAL_ERROR` | 账本清理或候选池计算阶段的数据库错误,同样发生在真实处理任何候选 zone 之前 |
+
+**一旦进入真实处理候选 zone 的循环,不管处理了几个候选、成功还是失败,响应恒为 `200`**
+——只有在这之前的失败才会体现为 400/401/403/409/500。

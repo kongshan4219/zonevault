@@ -1041,3 +1041,207 @@ func TestHandleZoneUsageUnavailableWhenNoWritableDevice(t *testing.T) {
 		t.Errorf("body = %q, want exactly {\"available\":false} (no other fields)", got)
 	}
 }
+
+// TestHandleRunGCNowRequiresSuperAdmin 是 docs/slices/17-deep-gc.md §1 决策 6
+// 的回归用例:浅 GC 鉴权从 requireAdmin 提升到 requireSuperAdmin 之后,一个
+// is_admin=true 但不是唯一超级管理员(用户名不是 admin)的普通管理员不应该
+// 再能执行浅 GC——这一点在切片 13 验收时是允许的,本切片刻意改变了它。
+func TestHandleRunGCNowRequiresSuperAdmin(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "other-admin", "correct horse", withAdmin())
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "other-admin", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleRunGC, "POST", "/api/v1/admin/gc/run", cookie, "", "")
+	if rec.Code != 403 {
+		t.Fatalf("status = %d, want 403, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeForbidden {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeForbidden)
+	}
+}
+
+func TestHandleDeepGCCandidatesRequiresSuperAdmin(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "other-admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "other-admin", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleDeepGCCandidates, "GET", "/api/v1/admin/gc/deep/candidates?threshold=50", cookie, "", "")
+	if rec.Code != 403 {
+		t.Fatalf("status = %d, want 403, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeForbidden {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeForbidden)
+	}
+}
+
+func TestHandleRunDeepGCRequiresSuperAdmin(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "other-admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "other-admin", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleRunDeepGC, "POST", "/api/v1/admin/gc/deep/run", cookie, `{"threshold":50,"count":1}`, "")
+	if rec.Code != 403 {
+		t.Fatalf("status = %d, want 403, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeForbidden {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeForbidden)
+	}
+}
+
+// TestHandleDeepGCCandidatesInvalidThreshold/TestHandleRunDeepGCInvalidThresholdAndCount
+// 用 newTestServer(ZoneWrite 是 nil)而不是 newFileTestServer:参数校验在
+// handler 里发生在触碰 s.ZoneWrite 之前,不需要真的起一台合成设备。
+func TestHandleDeepGCCandidatesInvalidThreshold(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	for _, threshold := range []string{"", "0", "100", "abc", "50.5"} {
+		rec := doAdminRequest(t, s, s.handleDeepGCCandidates, "GET", "/api/v1/admin/gc/deep/candidates?threshold="+threshold, cookie, "", "")
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("threshold=%q: status = %d, want 400, body = %s", threshold, rec.Code, rec.Body.String())
+			continue
+		}
+		if env := decodeError(t, rec); env.Error.Code != codeInvalidThreshold {
+			t.Errorf("threshold=%q: code = %s, want %s", threshold, env.Error.Code, codeInvalidThreshold)
+		}
+	}
+}
+
+func TestHandleRunDeepGCInvalidThresholdAndCount(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newTestServer(db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	cases := []struct {
+		body     string
+		wantCode string
+	}{
+		{`{"threshold":0,"count":1}`, codeInvalidThreshold},
+		{`{"threshold":100,"count":1}`, codeInvalidThreshold},
+		{`{"threshold":50,"count":0}`, codeInvalidCount},
+		{`{"threshold":50}`, codeInvalidCount},
+		{`{}`, codeInvalidThreshold},
+	}
+	for _, tc := range cases {
+		rec := doAdminRequest(t, s, s.handleRunDeepGC, "POST", "/api/v1/admin/gc/deep/run", cookie, tc.body, "")
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("body=%s: status = %d, want 400, body = %s", tc.body, rec.Code, rec.Body.String())
+			continue
+		}
+		if env := decodeError(t, rec); env.Error.Code != tc.wantCode {
+			t.Errorf("body=%s: code = %s, want %s", tc.body, env.Error.Code, tc.wantCode)
+		}
+	}
+}
+
+func TestHandleDeepGCCandidatesUnavailableWhenNoWritableDevice(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newFileTestServer(t, db, prefix, epoch)
+	if _, err := db.ExecContext(testCtx(t), "DELETE FROM `"+prefix+"devices`"); err != nil {
+		t.Fatalf("delete devices: %v", err)
+	}
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleDeepGCCandidates, "GET", "/api/v1/admin/gc/deep/candidates?threshold=50", cookie, "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (unavailable is not an error), body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Body.String(); got != `{"available":false}`+"\n" {
+		t.Errorf("body = %q, want exactly {\"available\":false}", got)
+	}
+}
+
+func TestHandleRunDeepGCNoWritableDevice(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newFileTestServer(t, db, prefix, epoch)
+	if _, err := db.ExecContext(testCtx(t), "DELETE FROM `"+prefix+"devices`"); err != nil {
+		t.Fatalf("delete devices: %v", err)
+	}
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleRunDeepGC, "POST", "/api/v1/admin/gc/deep/run", cookie, `{"threshold":50,"count":1}`, "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != codeNoWritableDevice {
+		t.Errorf("error.code = %s, want %s", env.Error.Code, codeNoWritableDevice)
+	}
+}
+
+// TestHandleDeepGCEndToEndMigratesLiveContentAndPreservesDownload 是端到端
+// 集成测试:真实走 POST /api/v1/files/upload → drainQueue → GET
+// .../gc/deep/candidates → POST .../gc/deep/run 这条完整链路。把设备
+// zone_size_bytes 改小到 4096(和页对齐大小相同),一次真实小文件上传后 zone
+// 的物理文件大小就正好等于 zoneSizeBytes(alignUp 补零撑满),不需要另外
+// 构造"已写满"。上传的内容全程存活(不删除),深 GC 应该把它迁移到另一个
+// zone 而不是删除,迁移后文件应该仍然能正常下载、内容不变——证明 HTTP 层
+// 把候选查询/执行这条链路和真实的迁移算法正确串起来了。
+func TestHandleDeepGCEndToEndMigratesLiveContentAndPreservesDownload(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newFileTestServer(t, db, prefix, epoch)
+	if _, err := db.ExecContext(testCtx(t), "UPDATE `"+prefix+"devices` SET zone_size_bytes = 4096"); err != nil {
+		t.Fatalf("shrink zone_size_bytes: %v", err)
+	}
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	const content = "深 GC 端到端测试内容"
+	uploadRec := doMultipartUpload(t, s, cookie, "", "deepgc.txt", content)
+	if uploadRec.Code != http.StatusAccepted {
+		t.Fatalf("upload: status = %d, body = %s", uploadRec.Code, uploadRec.Body.String())
+	}
+	drainQueue(t, s)
+	created := mustFindFileByName(t, s, cookie, "deepgc.txt")
+
+	candRec := doAdminRequest(t, s, s.handleDeepGCCandidates, "GET", "/api/v1/admin/gc/deep/candidates?threshold=99", cookie, "", "")
+	if candRec.Code != http.StatusOK {
+		t.Fatalf("candidates: status = %d, body = %s", candRec.Code, candRec.Body.String())
+	}
+	var cand deepGCCandidatesResponse
+	if err := json.Unmarshal(candRec.Body.Bytes(), &cand); err != nil {
+		t.Fatalf("decode candidates: %v, body = %s", err, candRec.Body.String())
+	}
+	if !cand.Available {
+		t.Fatalf("available = false, want true")
+	}
+	if cand.CandidateZones != 1 {
+		t.Fatalf("candidateZones = %d, want 1 (single small upload fills+dominates one 4096-byte zone)", cand.CandidateZones)
+	}
+	if cand.EstimatedBytes != 4096 {
+		t.Errorf("estimatedBytes = %d, want 4096", cand.EstimatedBytes)
+	}
+
+	runRec := doAdminRequest(t, s, s.handleRunDeepGC, "POST", "/api/v1/admin/gc/deep/run", cookie, `{"threshold":99,"count":10}`, "")
+	if runRec.Code != http.StatusOK {
+		t.Fatalf("run: status = %d, body = %s", runRec.Code, runRec.Body.String())
+	}
+	var run deepGCRunResponse
+	if err := json.Unmarshal(runRec.Body.Bytes(), &run); err != nil {
+		t.Fatalf("decode run: %v, body = %s", err, runRec.Body.String())
+	}
+	if run.Failed {
+		t.Fatalf("run.Failed = true, errorMessage = %s", run.ErrorMessage)
+	}
+	if run.Reclaimed != 1 {
+		t.Errorf("reclaimed = %d, want 1", run.Reclaimed)
+	}
+	if run.BytesReclaimed != 4096 {
+		t.Errorf("bytesReclaimed = %d, want 4096", run.BytesReclaimed)
+	}
+
+	downloadRec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", cookie, "", strconv.FormatUint(created.ID, 10))
+	if downloadRec.Code != http.StatusOK {
+		t.Fatalf("download after migration: status = %d, body = %s", downloadRec.Code, downloadRec.Body.String())
+	}
+	if got := downloadRec.Body.String(); got != content {
+		t.Errorf("downloaded content = %q, want %q (must survive migration byte-for-byte)", got, content)
+	}
+}

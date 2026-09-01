@@ -61,12 +61,18 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	mux.HandleFunc("GET /api/v1/admin/devices/{id}", s.handleGetDevice)
 	mux.HandleFunc("DELETE /api/v1/admin/devices/{id}", s.handleUnregisterDevice)
 	mux.HandleFunc("POST /api/v1/admin/devices/{id}/format", s.handleFormatDevice)
-	// docs/slices/13-shallow-gc.md §4:管理员手动触发浅 GC,requireAdmin
-	// 即可(不要求 requireSuperAdmin,理由见该文档 §4 决策 1)。
+	// docs/slices/13-shallow-gc.md §4:管理员手动触发浅 GC。鉴权按
+	// docs/slices/17-deep-gc.md §1 决策 6 从 requireAdmin 提升到
+	// requireSuperAdmin,和新增的深 GC 两个接口统一到同一档权限。
 	mux.HandleFunc("POST /api/v1/admin/gc/run", s.handleRunGC)
 	// docs/slices/14-zone-usage.md §4:唯一可写设备的 zone 用量只读快照,
-	// requireAdmin 即可,和浅 GC 同一档。
+	// requireAdmin 即可,不受深 GC 鉴权收紧影响(纯展示,不是真实设备写入/
+	// 擦除操作)。
 	mux.HandleFunc("GET /api/v1/admin/zones/usage", s.handleZoneUsage)
+	// docs/slices/17-deep-gc.md §4:深 GC 候选查询与执行,均
+	// requireSuperAdmin(§1 决策 6)。
+	mux.HandleFunc("GET /api/v1/admin/gc/deep/candidates", s.handleDeepGCCandidates)
+	mux.HandleFunc("POST /api/v1/admin/gc/deep/run", s.handleRunDeepGC)
 	// docs/slices/08-file-browser.md §4:文件管理占位后端,鉴权是
 	// requireAuthenticated(任意登录用户,不要求 is_admin)。"folders"/"upload"
 	// 和 "{id}" 通配符共存的道理与上面的 "scan"/"probe" 一致。

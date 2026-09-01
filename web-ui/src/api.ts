@@ -583,3 +583,32 @@ export async function getZoneUsage(): Promise<ZoneUsage> {
   if (!res.ok) throw await toApiError(res);
   return (await res.json()) as ZoneUsage;
 }
+
+// ---- docs/slices/17-deep-gc.md §4 的深度回收（压缩）接口,均要求超级管理员 ----
+
+export type DeepGCCandidates = { available: false } | { available: true; candidateZones: number; estimatedBytes: number };
+
+export async function getDeepGCCandidates(thresholdPercent: number): Promise<DeepGCCandidates> {
+  const res = await adminFetch(`/api/v1/admin/gc/deep/candidates?threshold=${thresholdPercent}`);
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as DeepGCCandidates;
+}
+
+// DeepGCResult 的 failedAtIndex/errorMessage 只在 failed=true 时有值(§3.5)。
+export interface DeepGCResult {
+  reclaimed: number;
+  bytesReclaimed: number;
+  failed: boolean;
+  failedAtIndex?: number;
+  errorMessage?: string;
+}
+
+export async function runDeepGC(thresholdPercent: number, count: number): Promise<DeepGCResult> {
+  const res = await adminFetch("/api/v1/admin/gc/deep/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ threshold: thresholdPercent, count }),
+  });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as DeepGCResult;
+}
