@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>后台管理 · 看板 · ZoneVault 原型</title>
-    <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="../../styles.css" />
     <style>
-      /* 本页专属样式：外壳骨架完全复用 admin-console.html 已确认的
+      /* 本页专属样式：外壳骨架完全复用 users.html 已确认的
          .admin-shell/.admin-sidebar/.admin-topbar/.admin-content（见
          docs/slices/04-admin-console.md §2），这里只新增看板内容区的样式
          （KPI 网格、上传队列卡、骨架屏），不重新定义外壳。 */
@@ -204,7 +204,7 @@
         flex: 1 1 auto;
       }
 
-      /* ---- 用户下拉：复用 admin-console.html 已确认的结构与取值 ---- */
+      /* ---- 用户下拉：复用 users.html 已确认的结构与取值 ---- */
       .avatar {
         display: grid;
         flex: 0 0 auto;
@@ -943,7 +943,7 @@
             </div>
             <div class="nav-group">
               <div class="nav-label">身份</div>
-              <a class="nav-item" href="admin-console.html">
+              <a class="nav-item" href="users.html">
                 <span class="nav-accent"></span>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="12" cy="8" r="3.2"></circle>
@@ -954,7 +954,7 @@
             </div>
             <div class="nav-group">
               <div class="nav-label">存储</div>
-              <a class="nav-item" href="device-console.html">
+              <a class="nav-item" href="devices.html">
                 <span class="nav-accent"></span>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <ellipse cx="12" cy="6" rx="8" ry="3"></ellipse>
@@ -967,13 +967,13 @@
           </nav>
 
           <div class="sidebar-foot">
-            <button type="button" class="back-link" id="backToFilesBtn">
+            <a class="back-link" href="../front.html">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="19" y1="12" x2="5" y2="12"></line>
                 <polyline points="12 19 5 12 12 5"></polyline>
               </svg>
               返回我的文件
-            </button>
+            </a>
           </div>
         </aside>
 
@@ -1272,7 +1272,7 @@
       </div>
     </div>
 
-    <script src="../js/prototype-kit.js"></script>
+    <script src="../../js/prototype-kit.js"></script>
     <script>
       (function () {
         var userMenuEl = document.getElementById("userMenu");

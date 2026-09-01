@@ -5,11 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>后台管理 · 用户管理 · ZoneVault 原型</title>
-    <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="../../styles.css" />
     <style>
       /* 本页专属样式：外壳骨架借鉴 smr-manager 的 AdminLayout（分组侧栏 + 定高顶栏 +
-         内容区），颜色/字体/圆角全部沿用 ../styles.css 的既有 token，不新增颜色。
-         用户下拉直接复用 home-shell.html 已确认的 .user-trigger/.user-dropdown 结构。 */
+         内容区），颜色/字体/圆角全部沿用 ../../styles.css 的既有 token，不新增颜色。
+         用户下拉直接复用 front.html 已确认的 .user-trigger/.user-dropdown 结构。 */
       .page-wrap {
         display: flex;
         min-height: 100vh;
@@ -218,7 +218,7 @@
         flex: 1 1 auto;
       }
 
-      /* ---- 用户下拉：复用 home-shell.html 已确认的结构与取值 ---- */
+      /* ---- 用户下拉：复用 front.html 已确认的结构与取值 ---- */
       .avatar {
         display: grid;
         flex: 0 0 auto;
@@ -344,7 +344,7 @@
         color: var(--text-secondary);
       }
 
-      /* ---- 通用按钮：沿用 home-shell.html 的 .btn/.btn-secondary，
+      /* ---- 通用按钮：沿用 front.html 的 .btn/.btn-secondary，
          另加本页需要的 .btn-primary/.btn-danger（accent 实心 / danger 描边，
          视觉语言与 login.html 的 .submit-btn 一致，不发明新配色） ---- */
       .btn {
@@ -714,7 +714,7 @@
         line-height: 1.6;
       }
 
-      /* ---- 设备与 Zone 占位视图（复用 home-shell.html 的 .drop-zone 意向：
+      /* ---- 设备与 Zone 占位视图（复用 front.html 的 .drop-zone 意向：
          真实可达但明确未完成，而不是死链接） ---- */
       .coming-soon {
         display: flex;
@@ -1013,13 +1013,13 @@
           </nav>
 
           <div class="sidebar-foot">
-            <button type="button" class="back-link" id="backToFilesBtn">
+            <a class="back-link" href="../front.html">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="19" y1="12" x2="5" y2="12"></line>
                 <polyline points="12 19 5 12 12 5"></polyline>
               </svg>
               返回我的文件
-            </button>
+            </a>
           </div>
         </aside>
 
@@ -1277,7 +1277,7 @@
       </div>
     </div>
 
-    <script src="../js/prototype-kit.js"></script>
+    <script src="../../js/prototype-kit.js"></script>
     <script>
       (function () {
         var userMenuEl = document.getElementById("userMenu");

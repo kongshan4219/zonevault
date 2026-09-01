@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>后台管理 · 设备与 Zone · ZoneVault 原型</title>
-    <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="../../styles.css" />
     <style>
-      /* 本页专属样式：外壳骨架与大部分组件类直接复用 admin-console.html 已确认的
+      /* 本页专属样式：外壳骨架与大部分组件类直接复用 users.html 已确认的
          结果（分组侧栏 + 定高顶栏 + 内容区 + 面板卡/表格/标签/弹窗），不重新发明。
          本页新增的只有：设备身份两行展示（路径 + WWN）、详情页的信息网格
          （.desc-grid）、实时校验清单（.check-list）、扫描弹窗的"列表→详情"
@@ -16,7 +16,7 @@
          切片 07（docs/slices/07-device-format.md）在本页详情视图基础上原地追加了
          格式化功能，没有另开新页——同一个设备详情页的下一个状态，不是新的功能区，
          拆成两个文件只会制造两份需要保持同步的外壳/校验清单副本。新增的只有格式化
-         表单（.form-field，从 admin-console.html 抄回）、命令行预览
+         表单（.form-field，从 users.html 抄回）、命令行预览
          （.command-preview）和详情页新增的"格式化"按钮。 */
       .page-wrap {
         display: flex;
@@ -212,7 +212,7 @@
         flex: 1 1 auto;
       }
 
-      /* ---- 用户下拉：复用 admin-console.html 已确认的结构与取值 ---- */
+      /* ---- 用户下拉：复用 users.html 已确认的结构与取值 ---- */
       .avatar {
         display: grid;
         flex: 0 0 auto;
@@ -746,7 +746,7 @@
         font-family: var(--font-mono);
       }
 
-      /* ---- 切片 07：格式化表单，复用 admin-console.html 已确认的 .form-field ---- */
+      /* ---- 切片 07：格式化表单，复用 users.html 已确认的 .form-field ---- */
       .form-field {
         display: flex;
         flex-direction: column;
@@ -974,7 +974,7 @@
           <nav aria-label="后台导航">
             <div class="nav-group">
               <div class="nav-label">身份</div>
-              <a class="nav-item" href="admin-console.html">
+              <a class="nav-item" href="users.html">
                 <span class="nav-accent"></span>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="12" cy="8" r="3.2"></circle>
@@ -998,7 +998,7 @@
           </nav>
 
           <div class="sidebar-foot">
-            <a class="back-link" href="home-shell.html">
+            <a class="back-link" href="../front.html">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="19" y1="12" x2="5" y2="12"></line>
                 <polyline points="12 19 5 12 12 5"></polyline>
@@ -1031,7 +1031,7 @@
                   </div>
                 </div>
                 <div class="menu-divider"></div>
-                <a class="menu-item" href="home-shell.html" role="menuitem">
+                <a class="menu-item" href="../front.html" role="menuitem">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <line x1="19" y1="12" x2="5" y2="12"></line>
                     <polyline points="12 19 5 12 12 5"></polyline>
@@ -1328,7 +1328,7 @@
       </div>
     </div>
 
-    <script src="../js/prototype-kit.js"></script>
+    <script src="../../js/prototype-kit.js"></script>
     <script>
       (function () {
         var userMenuEl = document.getElementById("userMenu");
@@ -1734,7 +1734,7 @@
 
         document.addEventListener("click", function (e) {
           // 事件委托：行内按钮由 renderXxxRows 动态渲染，绑在 document 上避免"渲染晚于
-          // 一次性 querySelectorAll"导致真实点击没反应（admin-console.html 已踩过这个坑）。
+          // 一次性 querySelectorAll"导致真实点击没反应（users.html 已踩过这个坑）。
           var detailTrigger = e.target.closest && e.target.closest("[data-open-detail]");
           if (detailTrigger) {
             showDetailView(detailTrigger.getAttribute("data-open-detail"));

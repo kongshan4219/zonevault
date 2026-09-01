@@ -4,18 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <title>zone 写入 · 我的文件 · ZoneVault 原型</title>
+    <title>上传缓存 · 我的文件 · ZoneVault 原型</title>
     <link rel="stylesheet" href="../styles.css" />
     <style>
-      /* ---- 外壳：与 upload-cache.html(切片 09 已确认)相同的网盘式布局。
-         本页原本演示切片 10 的设计——文件行新增 pending(处理中)/committed
-         (已写入)两态，上传请求同步插入一行 pending 记录，列表里能看到、但
-         下载会被拦下。切片 16（2026-08-31）推翻了这个设计：字节真正写进
-         zone 之前 files 表根本不落库，文件在列表里"要么不存在、要么已经
-         能下载"，不再有中间态。本页改为演示切片 16 的最终形态——"正在写入
-         zone"这件事从文件列表的徽标搬到了上传悬浮面板里，是一个和上传中/
-         校验中并列的面板行状态（is-writing / is-unknown），不是文件列表的
-         常驻标签。 ---- */
+      /* ---- 外壳：与 front.html(切片 08 已确认)相同的网盘式布局，
+         本页是它的下一个状态——上传队列新增"校验中/秒传完成/系统繁忙/
+         内容校验失败"四种状态(切片 09)，页面结构和列表/目录交互不变。 ---- */
       .page-wrap {
         display: flex;
         min-height: 100vh;
@@ -507,7 +501,7 @@
 
       .drop-zone.is-error .drop-icon-badge svg { color: var(--danger); }
 
-      /* ---- 文件/目录列表：列表视图沿用 device-console.html 已确认的表格组件 ---- */
+      /* ---- 文件/目录列表：列表视图沿用 devices.html 已确认的表格组件 ---- */
       .panel-card {
         background: var(--surface);
         border: 1px solid var(--border);
@@ -675,7 +669,7 @@
 
       .table-empty p { margin: 0; color: var(--text-muted); font-size: 13px; }
 
-      /* ---- 弹窗：与 device-console.html / admin-console.html 一致的组件 ---- */
+      /* ---- 弹窗：与 devices.html / users.html 一致的组件 ---- */
       .dialog-mask {
         position: fixed;
         inset: 0;
@@ -885,7 +879,7 @@
 
       .upload-row-retry:hover { background: var(--danger-soft); }
 
-      /* ---- 切片 09：校验中(前端算 sha256，尚未开始传字节)用不确定进度条，
+      /* ---- 切片 09 新增：校验中(前端算 sha256，尚未开始传字节)用不确定进度条，
          区别于"上传中"的确定进度条——用户看得出这一段和网络传输是两件事。 ---- */
       .upload-row.is-hashing .upload-row-status { color: var(--accent); }
 
@@ -1215,8 +1209,6 @@
     <script>
       (function () {
         // ---- 演示数据：内存里的一棵目录树，纯前端模拟，不代表真实接口返回结构 ----
-        // 切片 16：文件节点不再有 status 字段——能出现在这棵树里的文件必然
-        // 已经写完 zone，没有中间态需要区分。
         var autoId = 0;
         var tree = {
           root: { id: "root", type: "folder", name: "全部文件", parent: null, children: ["projdocs", "backup", "f-deploy", "f-devlist"] },
@@ -1373,8 +1365,6 @@
               var nameCell = isFolder
                 ? '<button type="button" class="entry-name is-folder" data-open-folder="' + node.id + '">' + icon + "<span>" + escapeHtml(node.name) + "</span></button>"
                 : '<span class="entry-name">' + icon + "<span>" + escapeHtml(node.name) + "</span></span>";
-              // 切片 16：能出现在这里的文件必然已经写完 zone，下载按钮不需要
-              // 再区分"内容还没到"这种中间态。
               var ops =
                 '<div class="row-ops">' +
                 (isFolder ? "" : '<button type="button" class="op-btn" data-download="' + node.id + '">下载</button>') +
@@ -1704,8 +1694,6 @@
           var download = e.target.closest && e.target.closest("[data-download]");
           if (download) {
             var node = tree[download.getAttribute("data-download")];
-            // 切片 16：能出现在列表里、能点下载的文件必然已经写完 zone，
-            // 不再需要区分"内容还没到"这种中间态提示。
             renderAlert("success", "已开始下载 “" + escapeHtml(node.name) + "”（原型演示，不会真的下载文件）。");
             window.setTimeout(function () { renderAlert(null, ""); }, 3000);
             return;
@@ -1769,29 +1757,6 @@
             apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); viewMode = "list"; navigateTo("projdocs"); },
           },
           {
-            key: "upload-writing",
-            label: "上传·写入 zone 中",
-            apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true); viewMode = "list"; navigateTo("root");
-              uploadPanel.classList.add("is-open");
-              uploadPanelBody.innerHTML =
-                '<div class="upload-row is-writing"><div class="upload-row-top"><span class="upload-row-name">季度报告.xlsx</span><span class="upload-row-status">写入 zone 中…</span></div><div class="upload-progress-track"><span class="upload-progress-bar"></span></div></div>' +
-                '<div class="upload-row is-done"><div class="upload-row-top"><span class="upload-row-name">部署手册.pdf</span><span class="upload-row-status">已完成</span></div><div class="upload-progress-track"><span class="upload-progress-bar"></span></div></div>';
-              refreshUploadCount();
-            },
-          },
-          {
-            key: "upload-writing-unknown",
-            label: "上传·写入耗时较长",
-            apply: function () {
-              resetAll(); setIdentity("admin", "A"); setRole(true); viewMode = "list"; navigateTo("root");
-              uploadPanel.classList.add("is-open");
-              uploadPanelBody.innerHTML =
-                '<div class="upload-row is-unknown"><div class="upload-row-top"><span class="upload-row-name">合同扫描件.pdf</span><span class="upload-row-status">写入耗时较长<span class="hint">请稍后手动刷新查看是否已完成</span></span></div><div class="upload-progress-track"><span class="upload-progress-bar"></span></div></div>';
-              refreshUploadCount();
-            },
-          },
-          {
             key: "empty-folder",
             label: "空态·空文件夹",
             apply: function () { resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("backup"); },
@@ -1804,7 +1769,7 @@
               viewMode = "grid";
               viewGridBtn.classList.add("is-active"); viewGridBtn.setAttribute("aria-pressed", "true");
               viewListBtn.classList.remove("is-active"); viewListBtn.setAttribute("aria-pressed", "false");
-              navigateTo("projdocs");
+              navigateTo("root");
             },
           },
           {
@@ -1880,6 +1845,29 @@
             },
           },
           {
+            key: "upload-writing",
+            label: "上传·写入 zone 中",
+            apply: function () {
+              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root");
+              uploadPanel.classList.add("is-open");
+              uploadPanelBody.innerHTML =
+                '<div class="upload-row is-writing"><div class="upload-row-top"><span class="upload-row-name">季度总结.pptx</span><span class="upload-row-status">写入 zone 中…</span></div><div class="upload-progress-track"><span class="upload-progress-bar"></span></div></div>' +
+                '<div class="upload-row is-done"><div class="upload-row-top"><span class="upload-row-name">截图.png</span><span class="upload-row-status">已完成</span></div><div class="upload-progress-track"><span class="upload-progress-bar"></span></div></div>';
+              refreshUploadCount();
+            },
+          },
+          {
+            key: "upload-writing-unknown",
+            label: "上传·写入耗时较长",
+            apply: function () {
+              resetAll(); setIdentity("admin", "A"); setRole(true); navigateTo("root");
+              uploadPanel.classList.add("is-open");
+              uploadPanelBody.innerHTML =
+                '<div class="upload-row is-unknown"><div class="upload-row-top"><span class="upload-row-name">超大文件.zip</span><span class="upload-row-status">写入耗时较长<span class="hint">请稍后手动刷新查看是否已完成</span></span></div><div class="upload-progress-track"><span class="upload-progress-bar"></span></div></div>';
+              refreshUploadCount();
+            },
+          },
+          {
             key: "upload-busy",
             label: "上传·系统繁忙",
             apply: function () {
@@ -1950,7 +1938,7 @@
         ];
 
         // 支持 ?scenario=<key> 直接定位到某个场景，方便验收时逐个截图核对。
-        var initialScenario = new URLSearchParams(location.search).get("scenario") || "upload-writing";
+        var initialScenario = new URLSearchParams(location.search).get("scenario") || "root";
         initScenarioBar(document.getElementById("scenarios"), scenarios, initialScenario);
       })();
     </script>
