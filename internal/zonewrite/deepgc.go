@@ -93,8 +93,31 @@ func (s *Service) RunDeepGC(ctx context.Context, thresholdPercent, count int) (D
 	}
 
 	// 第 1 步:账本清理,保证接下来选中的 zone 里现存的段都是确实存活的。
-	if _, err := cfg.reclaimDeadContentLedger(ctx, device.ID); err != nil {
+	// 账本清理不区分死内容原来落在哪种 zone——如果被清理的 zone 因此变空,
+	// 必须像浅 GC 一样立即物理 Reset(复用 gc.go 同一段 touched→zoneIsEmpty
+	// →resetZone 逻辑):这个 zone 很可能不是"已写满",不会进第 2 步的候选池,
+	// 一旦这里跳过,账本记录已经不在了,浅 GC 以后也发现不了它,这个 zone
+	// 会永久卡在"有真实字节但零 DB 记录"的孤儿状态,谁都回收不了。
+	touched, err := cfg.reclaimDeadContentLedger(ctx, device.ID)
+	if err != nil {
 		return DeepGCResult{}, fmt.Errorf("zonewrite: deep gc ledger cleanup: %w", err)
+	}
+	touchedZones := make([]uint64, 0, len(touched))
+	for zone := range touched {
+		touchedZones = append(touchedZones, zone)
+	}
+	sort.Slice(touchedZones, func(i, j int) bool { return touchedZones[i] < touchedZones[j] })
+	for _, zone := range touchedZones {
+		empty, err := cfg.zoneIsEmpty(ctx, device.ID, zone)
+		if err != nil {
+			return DeepGCResult{}, fmt.Errorf("zonewrite: deep gc check zone %d after ledger cleanup: %w", zone, err)
+		}
+		if !empty {
+			continue
+		}
+		if err := resetZone(mountPoint, zone); err != nil {
+			return DeepGCResult{}, &ZoneResetError{Zone: zone, Err: err}
+		}
 	}
 
 	// 第 2 步:重新计算候选池,不复用查询候选阶段的旧结果。

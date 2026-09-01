@@ -226,6 +226,43 @@ func TestRunDeepGCCleansDeadLedgerBeforeComputingCandidates(t *testing.T) {
 	assertZoneContentsCount(t, fx, live, 1)
 }
 
+// TestRunDeepGCResetsFullyDeadZoneEvenWhenNotACandidate 是真实设备上复现过
+// 的问题的回归用例:zone 不是"已写满"(partial),里面唯一的内容被删除后
+// 执行深度回收——账本清理(§3.4 第一步)会把这份死内容删掉,但这个 zone
+// 从来不会出现在"已写满"候选池里(决策 2)。如果第一步删完账本不立即检查
+// 是否已空并 Reset,这个 zone 就会永久变成"有真实字节、零 DB 记录"的孤儿:
+// 浅 GC 以后也发现不了它(账本已经不在了),深 GC 候选池也选不中它(不是
+// full zone),谁都回收不了。
+func TestRunDeepGCResetsFullyDeadZoneEvenWhenNotACandidate(t *testing.T) {
+	fx := newFixture(t)
+	setZoneSizeBytes(t, fx, 8192)
+
+	// zone 0 只写了一半,不满足"已写满",不会进入深 GC 候选池——不调用
+	// markZoneFull,真实字节 4096 < zoneSize 8192,保持 partial。
+	c0 := seedCommittedContent(t, fx, "half-written-then-deleted", [][3]uint64{{0, 0, 4096}})
+	fileID := seedLiveFileFor(t, fx, 1, "a.txt", c0)
+	if ferr := fx.files.Delete(testCtx(t), 1, fileID); ferr != nil {
+		t.Fatalf("Delete: %v", ferr)
+	}
+
+	result, err := fx.svc.RunDeepGC(testCtx(t), 50, 10)
+	if err != nil {
+		t.Fatalf("RunDeepGC: %v", err)
+	}
+	if result.Failed {
+		t.Fatalf("unexpected failure: %s", result.ErrorMessage)
+	}
+	// zone 0 从来不是候选(不是 full zone),Reclaimed 应该是 0——但它必须
+	// 被账本清理阶段的收尾逻辑物理 Reset,不能变成孤儿。
+	if result.Reclaimed != 0 {
+		t.Errorf("Reclaimed = %d, want 0 (zone 0 is not a full-zone candidate)", result.Reclaimed)
+	}
+	assertZoneContentsCount(t, fx, c0, 0)
+	if size := zoneFileSize(t, fx.mountPoint, 0); size != 0 {
+		t.Errorf("zone 0 size = %d, want 0 (must be reset even though it never became a deep-GC candidate)", size)
+	}
+}
+
 func TestRunDeepGCNoOpWhenNoCandidates(t *testing.T) {
 	fx := newFixture(t)
 	setZoneSizeBytes(t, fx, 8192)
