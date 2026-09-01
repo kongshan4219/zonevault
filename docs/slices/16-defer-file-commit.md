@@ -1,6 +1,6 @@
 # 切片 16：文件延迟落库（推翻切片 10 的 pending 节点设计）
 
-状态：设计确认，进入实现
+状态：验收通过
 分支：`feature/slice-16-defer-file-commit`
 
 ## 1. 可行性
