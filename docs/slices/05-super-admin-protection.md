@@ -1,6 +1,6 @@
 # 切片 05：管理员权限保护
 
-状态：实现完成，待用户黑盒验收
+状态：验收通过
 分支：`feature/slice-05-super-admin-protection`
 
 ## 1. 可行性

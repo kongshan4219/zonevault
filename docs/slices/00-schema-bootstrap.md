@@ -1,6 +1,6 @@
 # 切片 00:Schema 引导与启动校验
 
-状态:实现完成,待用户黑盒验收
+状态:验收通过
 分支:`feature/slice-00-schema-bootstrap`
 
 ## 1. 可行性
