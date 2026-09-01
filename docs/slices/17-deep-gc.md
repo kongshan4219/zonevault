@@ -1,6 +1,6 @@
 # 切片 17：深 GC
 
-状态：字段与状态已确认，进入接口
+状态：接口已确认，进入数据
 分支：`feature/slice-17-deep-gc`
 
 ## 1. 可行性
@@ -202,3 +202,86 @@ threshold` 的行，按 `live_bytes` 升序排列（决策 3：搬移成本最�
 响应形状不同）。
 
 用户确认（"可以"），进入下一步（接口）。
+
+## 4. 接口
+
+前缀延续 [HTTP_API.md §5](../HTTP_API.md) 的 `/api/v1/admin/` 分组，和已有的
+`/api/v1/admin/gc/run`（浅 GC，[HTTP_API.md §9](../HTTP_API.md)）同一个 `/gc/`
+命名空间下新增两个接口。**两者都要求 `requireSuperAdmin`**（`internal/httpapi`
+已有的函数，[device_handlers.go](../../internal/httpapi/device_handlers.go) 的
+格式化接口已经在用，403 消息统一为"只有超级管理员能执行此操作"，§1 决策 6）。
+
+### 4.1 `GET /api/v1/admin/gc/deep/candidates?threshold=50`
+
+只读查询：给定存活率阈值（百分比整数），返回符合条件的候选 zone 数量和预计释放
+空间（§3.2/§3.3）。查询参数：`threshold`（必填，1–99 之间的整数）。
+
+成功响应 `200`，两种形状：
+
+```json
+{ "available": true, "candidateZones": 340, "estimatedBytes": 91268055040 }
+```
+
+```json
+{ "available": false }
+```
+
+`available=false` 对应零个或多个 `status=ok` 已登记设备，是正常空态（复用 Zone
+用量 [HTTP_API.md §10](../HTTP_API.md) 同一个语义），不是错误，响应体只有这一个
+字段。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_THRESHOLD` | `threshold` 缺失、不是整数，或不在 1–99 范围内 |
+| 401 | `NOT_AUTHENTICATED` | 未登录/会话失效 |
+| 403 | `FORBIDDEN` | 已登录但不是超级管理员 |
+| 500 | `INTERNAL_ERROR` | 设备扫描（`os.Stat`）或数据库查询失败 |
+
+### 4.2 `POST /api/v1/admin/gc/deep/run`
+
+执行一次深度回收：给定存活率阈值和本次执行数量，同步跑完 §3.4 的三步算法，返回
+执行结果。请求体：
+
+```json
+{ "threshold": 50, "count": 20 }
+```
+
+`threshold` 规则同 §4.1；`count` 必填，≥1 的整数，不设上限（§1 决策 1：耗时由管理员
+自己通过这个数字控制）。`count` 超过实际候选数不是错误，按实际候选数处理（§3.4）。
+
+成功响应 `200`：
+
+```json
+{ "reclaimed": 20, "bytesReclaimed": 5368709120, "failed": false }
+```
+
+中途失败（`reclaimed`/`bytesReclaimed` 是已经成功的部分，不整体回滚，§1 决策 5）：
+
+```json
+{ "reclaimed": 12, "bytesReclaimed": 3221225472, "failed": true, "failedAtIndex": 13, "errorMessage": "…" }
+```
+
+`failedAtIndex`/`errorMessage` 仅 `failed=true` 时下发（`omitempty`）；`errorMessage`
+截断到 2000 字节，对齐 [HTTP_API.md §6.7](../HTTP_API.md) 格式化接口
+`FORMAT_FAILED` 的先例。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_THRESHOLD` | 同 §4.1 |
+| 400 | `INVALID_COUNT` | `count` 缺失、不是整数，或小于 1 |
+| 401 | `NOT_AUTHENTICATED` | 未登录/会话失效 |
+| 403 | `FORBIDDEN` | 已登录但不是超级管理员 |
+| 409 | `NO_WRITABLE_DEVICE` | 零个或多个 `status=ok` 已登记设备——§3.4 第 1/2 步（还没开始处理任何候选 zone）之前的前置检查 |
+| 500 | `INTERNAL_ERROR` | 账本清理（§3.4 第 1 步）或候选池计算（第 2 步）阶段的数据库错误，同样发生在真实处理任何候选 zone 之前 |
+
+**一旦进入 §3.4 第 3 步的真实处理循环，不管处理了几个候选、成功还是失败，响应恒为
+`200`**（§3.5 已确认，刻意不沿用浅 GC "失败报 500" 的先例）——只有在这之前的失败
+才会体现为 400/401/403/409/500。
+
+### 4.3 连带影响：浅 GC 接口鉴权提升（本节不改写 HTTP_API.md 正文）
+
+`POST /api/v1/admin/gc/run` 的 `requireAdmin` 改成 `requireSuperAdmin`（§1 决策 6，
+对已验收切片 13 行为的修订）。`HTTP_API.md` §9 的鉴权说明和错误表要同步更新，
+按 CLAUDE.md §3 的约定，这处回写留到本切片验收通过时统一做，本节先记录结论。
+
+用户确认（"可以"），进入下一步（数据）。
