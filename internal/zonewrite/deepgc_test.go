@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -25,12 +26,24 @@ func setZoneSizeBytes(t *testing.T, fx *fixture, size uint64) {
 	}
 }
 
-// markZoneFull 用 usage_test.go 同一个手法:在 zoneSize-1 处写 1 字节,把
-// 真实文件大小推到 zoneSize,让 os.Stat 判定这个 zone"已写满",和它里面实际
-// 记录了多少存活字节完全独立。
+// markZoneFull 把 zone 从当前真实物理大小推到 zoneSize,让 os.Stat 判定这个
+// zone"已写满",和它里面实际记录了多少存活字节完全独立——但不能像切片 17
+// 那样只在 zoneSize-1 处孤零零写 1 字节:docs/slices/18-orphan-zone-reclaim.md
+// §3.1 新增的孤儿检测会把"DB 完全不知情的物理字节"判定成孤儿,一个只有真实
+// 文件大小、背后没有任何 DB 记录的"填满标记"会被误判。改成插一段没有文件
+// 引用的 committed 内容(复用 seedCommittedContent,不跟 seedLiveFileFor)覆盖
+// 这段空隙:从一开始就是死内容,不计入存活字节(EXISTS 过滤天然排除),执行
+// 阶段会被 reclaimDeadContentLedger 当正常死内容删掉——不能用 pending 状态
+// 占位,pending 行会被 migrateZoneSegments(它不过滤 status)误当真实数据去
+// 搬迁,白白抢占目标 zone 空间甚至导致迁移失败。
 func markZoneFull(t *testing.T, fx *fixture, zone, zoneSize uint64) {
 	t.Helper()
-	writeZoneBytes(t, fx.mountPoint, zone, zoneSize-1, 1)
+	used := uint64(zoneFileSize(t, fx.mountPoint, zone))
+	if used >= zoneSize {
+		return
+	}
+	seedCommittedContent(t, fx, "filler-"+strconv.FormatUint(zone, 10)+"-"+strconv.FormatUint(used, 10),
+		[][3]uint64{{zone, used, zoneSize - used}})
 }
 
 func TestDeepGCCandidatesFiltersBySurvivalThresholdAndFullOnly(t *testing.T) {
@@ -361,6 +374,135 @@ func TestRunDeepGCErrNoWritableDeviceWhenMultipleActiveDevices(t *testing.T) {
 	_, err := fx.svc.RunDeepGC(testCtx(t), 50, 10)
 	if !errors.Is(err, ErrNoWritableDevice) {
 		t.Fatalf("err = %v, want ErrNoWritableDevice", err)
+	}
+}
+
+// TestDeepGCCandidatesIncludesOrphanZoneRegardlessOfThreshold 复现真实
+// zone 13 的孤儿状态(docs/slices/18-orphan-zone-reclaim.md §1):zone 里有
+// 真实物理字节,但 DB 从来没有任何 zone_content_segments 行引用过它——不管
+// 这个 zone 是不是"已写满"、也不管阈值设得多严格,都必须无条件出现在候选
+// 里(决策 4)。
+func TestDeepGCCandidatesIncludesOrphanZoneRegardlessOfThreshold(t *testing.T) {
+	fx := newFixture(t)
+	setZoneSizeBytes(t, fx, 8192)
+
+	// zone 3:真实物理字节 3000,DB 零记录——没有调用 seedCommittedContent,
+	// 直接写字节模拟"账本先被删、物理没被 Reset"的孤儿状态(fixture 只有
+	// zone 0-3 四个合成 zone)。
+	writeZoneBytes(t, fx.mountPoint, 3, 0, 3000)
+
+	// 阈值设成 1(最严格),孤儿候选依然出现,不受阈值限制。
+	result, available, err := fx.svc.DeepGCCandidates(testCtx(t), 1)
+	if err != nil {
+		t.Fatalf("DeepGCCandidates: %v", err)
+	}
+	if !available {
+		t.Fatalf("available = false, want true")
+	}
+	if result.CandidateZones != 1 {
+		t.Fatalf("CandidateZones = %d, want 1 (orphan zone 3)", result.CandidateZones)
+	}
+	if result.EstimatedBytes != 8192 {
+		t.Errorf("EstimatedBytes = %d, want 8192", result.EstimatedBytes)
+	}
+
+	runResult, err := fx.svc.RunDeepGC(testCtx(t), 1, 10)
+	if err != nil {
+		t.Fatalf("RunDeepGC: %v", err)
+	}
+	if runResult.Failed {
+		t.Fatalf("unexpected failure: %s", runResult.ErrorMessage)
+	}
+	if runResult.Reclaimed != 1 {
+		t.Fatalf("Reclaimed = %d, want 1", runResult.Reclaimed)
+	}
+	if size := zoneFileSize(t, fx.mountPoint, 3); size != 0 {
+		t.Errorf("zone 3 size = %d, want 0 (orphan zone reset)", size)
+	}
+}
+
+// TestRunDeepGCReclaimsMixedZoneMigratingLiveDataAndDiscardingOrphanTail
+// 覆盖"前段有活数据、尾部是孤儿字节"的混合情况(docs/slices/
+// 18-orphan-zone-reclaim.md §1 决策 3):执行阶段不需要任何专门代码——现有
+// migrateZoneSegments 只搬 DB 认识的活段,不管的孤儿尾部随整 zone Reset
+// 一起清零,活数据本身必须搬迁后依然可读。
+func TestRunDeepGCReclaimsMixedZoneMigratingLiveDataAndDiscardingOrphanTail(t *testing.T) {
+	fx := newFixture(t)
+	setZoneSizeBytes(t, fx, 8192)
+
+	// zone 2:DB 只记录 [0,2048) 是活内容,物理文件却被直接推到 6000 字节——
+	// [2048,6000) 是孤儿尾部,DB 对这段完全不知情。
+	c0 := seedCommittedContent(t, fx, "live-prefix", [][3]uint64{{2, 0, 2048}})
+	seedLiveFileFor(t, fx, 1, "keep.txt", c0)
+	writeZoneBytes(t, fx.mountPoint, 2, 2048, 6000-2048)
+
+	result, err := fx.svc.RunDeepGC(testCtx(t), 1, 10)
+	if err != nil {
+		t.Fatalf("RunDeepGC: %v", err)
+	}
+	if result.Failed {
+		t.Fatalf("unexpected failure: %s", result.ErrorMessage)
+	}
+	if result.Reclaimed != 1 {
+		t.Fatalf("Reclaimed = %d, want 1 (orphan tail makes the mixed zone a candidate)", result.Reclaimed)
+	}
+	if size := zoneFileSize(t, fx.mountPoint, 2); size != 0 {
+		t.Errorf("zone 2 size = %d, want 0 (reset after migrating live prefix, discarding orphan tail)", size)
+	}
+
+	assertZoneContentsCount(t, fx, c0, 1)
+	loc, found, ok, err := fx.svc.ResolveContent(testCtx(t), c0)
+	if err != nil {
+		t.Fatalf("ResolveContent: %v", err)
+	}
+	if !found || !ok {
+		t.Fatalf("ResolveContent: found=%v ok=%v, want true/true", found, ok)
+	}
+	var buf bytes.Buffer
+	if err := WriteContent(&buf, loc); err != nil {
+		t.Fatalf("WriteContent: %v", err)
+	}
+	if want := bytes.Repeat([]byte{0xAB}, 2048); !bytes.Equal(buf.Bytes(), want) {
+		t.Errorf("migrated content mismatch: got %d bytes, want %d bytes of 0xAB", buf.Len(), len(want))
+	}
+}
+
+// TestDeepGCSortsOrphanZonesBeforeThresholdCandidates 验证决策 5:孤儿 zone
+// 分组排最前面,哪怕它的存活字节数比一个普通"已写满低存活率"候选更多。
+func TestDeepGCSortsOrphanZonesBeforeThresholdCandidates(t *testing.T) {
+	fx := newFixture(t)
+	setZoneSizeBytes(t, fx, 8192)
+
+	// zone 0:混合孤儿,存活 2000 字节 + 孤儿尾部——存活字节比 zone 1 多,
+	// 按纯"存活字节从少到多"排序本该排在 zone 1 后面,但孤儿分组必须优先。
+	c0 := seedCommittedContent(t, fx, "mixed-orphan", [][3]uint64{{0, 0, 2000}})
+	seedLiveFileFor(t, fx, 1, "z0.txt", c0)
+	writeZoneBytes(t, fx.mountPoint, 0, 2000, 6000-2000)
+
+	// zone 1:普通已写满、低存活率候选(500 字节存活),没有孤儿字节——死内容
+	// 摆在前段(offset 0),存活内容摆在尾段直到 zone 末尾:账本清理删掉死内容
+	// 之后,剩下的存活段仍然是这个 zone 里 offset 最高的一段,DB 高水位精确
+	// 到 zoneSize,不会被误判成孤儿(不能用 markZoneFull——它把填充内容摆在
+	// 存活内容之后,账本清理后存活段不再是尾段,会被误判)。
+	seedCommittedContent(t, fx, "zone1-dead-filler", [][3]uint64{{1, 0, 8192 - 500}})
+	c1 := seedCommittedContent(t, fx, "cheap-threshold", [][3]uint64{{1, 8192 - 500, 500}})
+	seedLiveFileFor(t, fx, 1, "z1.txt", c1)
+
+	result, err := fx.svc.RunDeepGC(testCtx(t), 90, 1) // count=1,只处理排最前的候选
+	if err != nil {
+		t.Fatalf("RunDeepGC: %v", err)
+	}
+	if result.Failed {
+		t.Fatalf("unexpected failure: %s", result.ErrorMessage)
+	}
+	if result.Reclaimed != 1 {
+		t.Fatalf("Reclaimed = %d, want 1", result.Reclaimed)
+	}
+	if size := zoneFileSize(t, fx.mountPoint, 0); size != 0 {
+		t.Errorf("zone 0 size = %d, want 0 (orphan zone processed first despite higher live bytes)", size)
+	}
+	if size := zoneFileSize(t, fx.mountPoint, 1); size != 8192 {
+		t.Errorf("zone 1 size = %d, want unchanged 8192 (count=1 exhausted on orphan zone 0)", size)
 	}
 }
 
