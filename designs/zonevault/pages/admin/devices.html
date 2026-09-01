@@ -7,9 +7,10 @@
     <title>后台管理 · 设备与 Zone · ZoneVault 原型</title>
     <link rel="stylesheet" href="../../styles.css" />
     <style>
-      /* 本页专属样式：外壳骨架与大部分组件类直接复用 users.html 已确认的
-         结果（分组侧栏 + 定高顶栏 + 内容区 + 面板卡/表格/标签/弹窗），不重新发明。
-         本页新增的只有：设备身份两行展示（路径 + WWN）、详情页的信息网格
+      /* 本页专属样式：只是 /admin/devices 的内容区，侧栏/用户下拉这套外壳已经搬到
+         index.html（本页只在 index.html 的 iframe 里被加载，不再单独包含外壳）；
+         内容区大部分组件类（面板卡/表格/标签/弹窗）沿用 users.html 已确认的结果，
+         不重新发明。本页新增的只有：设备身份两行展示（路径 + WWN）、详情页的信息网格
          （.desc-grid）、实时校验清单（.check-list）、扫描弹窗的"列表→详情"
          主从切换（.scan-master/.scan-detail）和加宽弹窗（.dialog-panel.dialog-wide）。
 
@@ -28,159 +29,6 @@
         display: flex;
         flex: 1 1 auto;
         align-items: stretch;
-      }
-
-      /* ---- 侧栏 ---- */
-      .admin-sidebar {
-        display: flex;
-        flex: 0 0 232px;
-        flex-direction: column;
-        padding: 20px 16px;
-        background: var(--surface);
-        border-right: 1px solid var(--border);
-      }
-
-      .admin-brand {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 2px 4px 20px;
-      }
-
-      .admin-brand .mark {
-        display: grid;
-        flex: 0 0 auto;
-        place-items: center;
-        width: 30px;
-        height: 30px;
-        border-radius: 9px;
-        background: var(--accent);
-        color: var(--accent-ink);
-        font-family: var(--font-mono);
-        font-size: 14px;
-        font-weight: 600;
-      }
-
-      .admin-brand .names {
-        display: flex;
-        flex-direction: column;
-        gap: 1px;
-      }
-
-      .admin-brand .name {
-        font-family: var(--font-mono);
-        font-size: 14.5px;
-        font-weight: 600;
-        letter-spacing: 0.01em;
-      }
-
-      .admin-brand .sub {
-        font-size: 11.5px;
-        color: var(--text-muted);
-      }
-
-      .nav-group {
-        margin-bottom: 16px;
-      }
-
-      .nav-group:last-child {
-        margin-bottom: 0;
-      }
-
-      .nav-label {
-        padding: 4px 10px 6px;
-        color: var(--text-muted);
-        font-size: 11px;
-        font-weight: 600;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-      }
-
-      .nav-item {
-        position: relative;
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        width: 100%;
-        height: 34px;
-        padding: 0 10px 0 14px;
-        margin-top: 2px;
-        border: 0;
-        border-radius: 7px;
-        background: transparent;
-        color: var(--text-secondary);
-        font-size: 13px;
-        font-weight: 500;
-        text-align: left;
-        text-decoration: none;
-        cursor: pointer;
-        transition: background 120ms ease, color 120ms ease;
-      }
-
-      .nav-item svg {
-        width: 17px;
-        height: 17px;
-        flex: 0 0 auto;
-      }
-
-      .nav-item:hover {
-        background: var(--bg-well);
-        color: var(--text);
-      }
-
-      .nav-item.is-active {
-        background: var(--accent-soft);
-        color: var(--accent);
-        font-weight: 600;
-      }
-
-      .nav-accent {
-        position: absolute;
-        left: 0;
-        top: 8px;
-        bottom: 8px;
-        width: 3px;
-        border-radius: 2px;
-        background: transparent;
-      }
-
-      .nav-item.is-active .nav-accent {
-        background: var(--accent);
-      }
-
-      .sidebar-foot {
-        margin-top: auto;
-        padding-top: 14px;
-        border-top: 1px solid var(--border);
-      }
-
-      .back-link {
-        display: flex;
-        align-items: center;
-        gap: 9px;
-        width: 100%;
-        padding: 9px 10px;
-        border: 0;
-        border-radius: 8px;
-        background: transparent;
-        color: var(--text-secondary);
-        font-size: 13px;
-        font-weight: 500;
-        text-align: left;
-        text-decoration: none;
-        cursor: pointer;
-        transition: background 120ms ease, color 120ms ease;
-      }
-
-      .back-link svg {
-        width: 16px;
-        height: 16px;
-        flex: 0 0 auto;
-      }
-
-      .back-link:hover {
-        background: var(--bg-well);
-        color: var(--text);
       }
 
       /* ---- 主列 ---- */
@@ -210,133 +58,6 @@
 
       .admin-topbar-spacer {
         flex: 1 1 auto;
-      }
-
-      /* ---- 用户下拉：复用 users.html 已确认的结构与取值 ---- */
-      .avatar {
-        display: grid;
-        flex: 0 0 auto;
-        place-items: center;
-        width: 28px;
-        height: 28px;
-        border-radius: 50%;
-        background: var(--accent-soft);
-        color: var(--accent);
-        font-family: var(--font-mono);
-        font-size: 12px;
-        font-weight: 600;
-      }
-
-      .username {
-        font-size: 13px;
-        font-weight: 600;
-      }
-
-      .user-menu {
-        position: relative;
-      }
-
-      .user-trigger {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 5px 10px 5px 5px;
-        border: 1px solid transparent;
-        border-radius: 999px;
-        background: transparent;
-        cursor: pointer;
-        transition: background 120ms ease, border-color 120ms ease;
-      }
-
-      .user-trigger:hover {
-        background: var(--bg-well);
-      }
-
-      .user-trigger.is-open {
-        background: var(--bg-well);
-        border-color: var(--border);
-      }
-
-      .user-trigger .chevron {
-        width: 14px;
-        height: 14px;
-        color: var(--text-muted);
-        transition: transform 150ms ease;
-      }
-
-      .user-trigger.is-open .chevron {
-        transform: rotate(180deg);
-      }
-
-      .user-dropdown {
-        position: absolute;
-        top: calc(100% + 8px);
-        right: 0;
-        z-index: 20;
-        display: none;
-        flex-direction: column;
-        width: 232px;
-        padding: 6px;
-        border: 1px solid var(--border);
-        border-radius: 12px;
-        background: var(--surface);
-        box-shadow: var(--shadow);
-      }
-
-      .user-dropdown.is-open {
-        display: flex;
-      }
-
-      .dropdown-header {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 8px 8px 10px;
-      }
-
-      .dropdown-username {
-        font-size: 13px;
-        font-weight: 600;
-      }
-
-      .dropdown-role {
-        margin-top: 1px;
-        color: var(--text-muted);
-        font-size: 11.5px;
-      }
-
-      .menu-divider {
-        height: 1px;
-        margin: 4px 6px;
-        background: var(--border);
-      }
-
-      .menu-item {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 9px 10px;
-        border: 0;
-        border-radius: 8px;
-        background: transparent;
-        color: var(--text);
-        font-size: 13px;
-        font-weight: 500;
-        text-align: left;
-        text-decoration: none;
-        cursor: pointer;
-        transition: background 120ms ease, opacity 120ms ease;
-      }
-
-      .menu-item:hover:not(:disabled) {
-        background: var(--bg-well);
-      }
-
-      .menu-item svg {
-        width: 16px;
-        height: 16px;
-        flex: 0 0 auto;
-        color: var(--text-secondary);
       }
 
       /* ---- 通用按钮 ---- */
@@ -962,93 +683,10 @@
       </div>
 
       <div class="admin-shell">
-        <aside class="admin-sidebar">
-          <div class="admin-brand">
-            <div class="mark">Z</div>
-            <div class="names">
-              <div class="name">ZoneVault</div>
-              <div class="sub">管理控制台</div>
-            </div>
-          </div>
-
-          <nav aria-label="后台导航">
-            <div class="nav-group">
-              <div class="nav-label">身份</div>
-              <a class="nav-item" href="users.html">
-                <span class="nav-accent"></span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="8" r="3.2"></circle>
-                  <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"></path>
-                </svg>
-                用户管理
-              </a>
-            </div>
-            <div class="nav-group">
-              <div class="nav-label">存储</div>
-              <button type="button" class="nav-item is-active" id="navDevices">
-                <span class="nav-accent"></span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <ellipse cx="12" cy="6" rx="8" ry="3"></ellipse>
-                  <path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6"></path>
-                  <path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"></path>
-                </svg>
-                设备与 Zone
-              </button>
-            </div>
-          </nav>
-
-          <div class="sidebar-foot">
-            <a class="back-link" href="../front.html">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="19" y1="12" x2="5" y2="12"></line>
-                <polyline points="12 19 5 12 12 5"></polyline>
-              </svg>
-              返回我的文件
-            </a>
-          </div>
-        </aside>
-
         <div class="admin-main">
           <header class="admin-topbar">
             <div class="title" id="topbarTitle">设备与 Zone</div>
             <div class="admin-topbar-spacer"></div>
-
-            <div class="user-menu" id="userMenu">
-              <button class="user-trigger" id="userTrigger" type="button" aria-haspopup="true" aria-expanded="false">
-                <span class="avatar">A</span>
-                <span class="username">admin</span>
-                <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="6 9 12 15 18 9"></polyline>
-                </svg>
-              </button>
-
-              <div class="user-dropdown" id="userDropdown" role="menu">
-                <div class="dropdown-header">
-                  <span class="avatar" aria-hidden="true">A</span>
-                  <div>
-                    <div class="dropdown-username">admin</div>
-                    <div class="dropdown-role">管理员</div>
-                  </div>
-                </div>
-                <div class="menu-divider"></div>
-                <a class="menu-item" href="../front.html" role="menuitem">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <line x1="19" y1="12" x2="5" y2="12"></line>
-                    <polyline points="12 19 5 12 12 5"></polyline>
-                  </svg>
-                  返回我的文件
-                </a>
-                <div class="menu-divider"></div>
-                <button class="menu-item" type="button" role="menuitem">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-                    <polyline points="16 17 21 12 16 7"></polyline>
-                    <line x1="21" y1="12" x2="9" y2="12"></line>
-                  </svg>
-                  登出
-                </button>
-              </div>
-            </div>
           </header>
 
           <div id="adminAlertSlot"></div>
@@ -1331,9 +969,6 @@
     <script src="../../js/prototype-kit.js"></script>
     <script>
       (function () {
-        var userMenuEl = document.getElementById("userMenu");
-        var userTrigger = document.getElementById("userTrigger");
-        var userDropdown = document.getElementById("userDropdown");
         var topbarTitle = document.getElementById("topbarTitle");
         var adminAlertSlot = document.getElementById("adminAlertSlot");
 
@@ -1711,27 +1346,6 @@
           unregisterConfirmDialog.classList.remove("is-open");
         }
 
-        function openMenu() {
-          userDropdown.classList.add("is-open");
-          userTrigger.classList.add("is-open");
-          userTrigger.setAttribute("aria-expanded", "true");
-        }
-
-        function closeMenu() {
-          userDropdown.classList.remove("is-open");
-          userTrigger.classList.remove("is-open");
-          userTrigger.setAttribute("aria-expanded", "false");
-        }
-
-        userTrigger.addEventListener("click", function (e) {
-          e.stopPropagation();
-          if (userDropdown.classList.contains("is-open")) {
-            closeMenu();
-          } else {
-            openMenu();
-          }
-        });
-
         document.addEventListener("click", function (e) {
           // 事件委托：行内按钮由 renderXxxRows 动态渲染，绑在 document 上避免"渲染晚于
           // 一次性 querySelectorAll"导致真实点击没反应（users.html 已踩过这个坑）。
@@ -1754,13 +1368,11 @@
             return;
           }
 
-          if (!userMenuEl.contains(e.target)) closeMenu();
           if (e.target.classList && e.target.classList.contains("dialog-mask")) closeAllDialogs();
         });
 
         document.addEventListener("keydown", function (e) {
           if (e.key === "Escape") {
-            closeMenu();
             closeAllDialogs();
           }
         });
@@ -1856,7 +1468,6 @@
             key: "list",
             label: "正常态·设备列表",
             apply: function () {
-              closeMenu();
               closeAllDialogs();
               showListView();
               renderAdminAlert(null, "");
@@ -1867,7 +1478,6 @@
             key: "empty",
             label: "空态·未登记设备",
             apply: function () {
-              closeMenu();
               closeAllDialogs();
               showListView();
               renderAdminAlert(null, "");
@@ -1878,7 +1488,6 @@
             key: "loading",
             label: "加载中",
             apply: function () {
-              closeMenu();
               closeAllDialogs();
               showListView();
               renderAdminAlert(null, "");
@@ -1889,7 +1498,6 @@
             key: "error",
             label: "错误·加载失败",
             apply: function () {
-              closeMenu();
               closeAllDialogs();
               showListView();
               renderAdminAlert(null, "");
@@ -1900,7 +1508,6 @@
             key: "scan-list",
             label: "弹窗·扫描结果",
             apply: function () {
-              closeMenu();
               showListView();
               renderAdminAlert(null, "");
               setDevicesState("rows");
@@ -1913,7 +1520,6 @@
             key: "scan-loading",
             label: "弹窗·扫描中",
             apply: function () {
-              closeMenu();
               showListView();
               setDevicesState("rows");
               closeAllDialogs();
@@ -1925,7 +1531,6 @@
             key: "scan-empty",
             label: "弹窗·未发现块设备",
             apply: function () {
-              closeMenu();
               showListView();
               setDevicesState("rows");
               closeAllDialogs();
@@ -1937,7 +1542,6 @@
             key: "scan-detail-ok",
             label: "弹窗·详情可登记",
             apply: function () {
-              closeMenu();
               showListView();
               setDevicesState("rows");
               closeAllDialogs();
@@ -1949,7 +1553,6 @@
             key: "scan-detail-blocked",
             label: "弹窗·详情不可登记",
             apply: function () {
-              closeMenu();
               showListView();
               setDevicesState("rows");
               closeAllDialogs();
@@ -1961,7 +1564,6 @@
             key: "register-confirm",
             label: "弹窗·登记确认",
             apply: function () {
-              closeMenu();
               showListView();
               setDevicesState("rows");
               closeAllDialogs();
@@ -1977,7 +1579,6 @@
             key: "unregister-confirm",
             label: "弹窗·取消登记确认",
             apply: function () {
-              closeMenu();
               showListView();
               setDevicesState("rows");
               closeAllDialogs();
@@ -1989,7 +1590,6 @@
             key: "detail-ok",
             label: "详情·校验通过",
             apply: function () {
-              closeMenu();
               closeAllDialogs();
               showDetailView("/dev/sda");
             },
@@ -1998,7 +1598,6 @@
             key: "detail-warn",
             label: "详情·未挂载",
             apply: function () {
-              closeMenu();
               closeAllDialogs();
               currentUserIsSuperAdmin = true;
               showDetailView("/dev/sdc");
@@ -2008,7 +1607,6 @@
             key: "detail-fail",
             label: "详情·布局异常",
             apply: function () {
-              closeMenu();
               closeAllDialogs();
               showDetailView("/dev/sdd");
             },
@@ -2017,7 +1615,6 @@
             key: "detail-format-blocked",
             label: "详情·未挂载·非超级管理员",
             apply: function () {
-              closeMenu();
               closeAllDialogs();
               currentUserIsSuperAdmin = false;
               showDetailView("/dev/sdc");
@@ -2027,7 +1624,6 @@
             key: "format-dialog-empty",
             label: "弹窗·格式化表单·未填卷标",
             apply: function () {
-              closeMenu();
               currentUserIsSuperAdmin = true;
               showDetailView("/dev/sdc");
               closeAllDialogs();
@@ -2038,7 +1634,6 @@
             key: "format-dialog-filled",
             label: "弹窗·格式化表单·已填写",
             apply: function () {
-              closeMenu();
               currentUserIsSuperAdmin = true;
               showDetailView("/dev/sdc");
               closeAllDialogs();
@@ -2051,7 +1646,6 @@
             key: "format-dialog-error",
             label: "弹窗·格式化失败",
             apply: function () {
-              closeMenu();
               currentUserIsSuperAdmin = true;
               showDetailView("/dev/sdc");
               closeAllDialogs();
@@ -2065,7 +1659,6 @@
             key: "format-success",
             label: "详情·格式化成功提示",
             apply: function () {
-              closeMenu();
               closeAllDialogs();
               currentUserIsSuperAdmin = true;
               showDetailView("/dev/sdc");

@@ -7,9 +7,9 @@
     <title>后台管理 · 用户管理 · ZoneVault 原型</title>
     <link rel="stylesheet" href="../../styles.css" />
     <style>
-      /* 本页专属样式：外壳骨架借鉴 smr-manager 的 AdminLayout（分组侧栏 + 定高顶栏 +
-         内容区），颜色/字体/圆角全部沿用 ../../styles.css 的既有 token，不新增颜色。
-         用户下拉直接复用 front.html 已确认的 .user-trigger/.user-dropdown 结构。 */
+      /* 本页专属样式：只是 /admin/users 的内容区，侧栏/用户下拉这套外壳已经搬到
+         index.html（本页只在 index.html 的 iframe 里被加载，不再单独包含外壳），
+         这里只保留 .admin-main/.admin-topbar 内容区骨架和本页专属的表格/弹窗样式。 */
       .page-wrap {
         display: flex;
         min-height: 100vh;
@@ -20,173 +20,6 @@
         display: flex;
         flex: 1 1 auto;
         align-items: stretch;
-      }
-
-      /* ---- 侧栏 ---- */
-      .admin-sidebar {
-        display: flex;
-        flex: 0 0 232px;
-        flex-direction: column;
-        padding: 20px 16px;
-        background: var(--surface);
-        border-right: 1px solid var(--border);
-      }
-
-      .admin-brand {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 2px 4px 20px;
-      }
-
-      .admin-brand .mark {
-        display: grid;
-        flex: 0 0 auto;
-        place-items: center;
-        width: 30px;
-        height: 30px;
-        border-radius: 9px;
-        background: var(--accent);
-        color: var(--accent-ink);
-        font-family: var(--font-mono);
-        font-size: 14px;
-        font-weight: 600;
-      }
-
-      .admin-brand .names {
-        display: flex;
-        flex-direction: column;
-        gap: 1px;
-      }
-
-      .admin-brand .name {
-        font-family: var(--font-mono);
-        font-size: 14.5px;
-        font-weight: 600;
-        letter-spacing: 0.01em;
-      }
-
-      .admin-brand .sub {
-        font-size: 11.5px;
-        color: var(--text-muted);
-      }
-
-      .nav-group {
-        margin-bottom: 16px;
-      }
-
-      .nav-group:last-child {
-        margin-bottom: 0;
-      }
-
-      .nav-label {
-        padding: 4px 10px 6px;
-        color: var(--text-muted);
-        font-size: 11px;
-        font-weight: 600;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-      }
-
-      .nav-item {
-        position: relative;
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        width: 100%;
-        height: 34px;
-        padding: 0 10px 0 14px;
-        margin-top: 2px;
-        border: 0;
-        border-radius: 7px;
-        background: transparent;
-        color: var(--text-secondary);
-        font-size: 13px;
-        font-weight: 500;
-        text-align: left;
-        cursor: pointer;
-        transition: background 120ms ease, color 120ms ease;
-      }
-
-      .nav-item svg {
-        width: 17px;
-        height: 17px;
-        flex: 0 0 auto;
-      }
-
-      .nav-item:hover {
-        background: var(--bg-well);
-        color: var(--text);
-      }
-
-      .nav-item.is-active {
-        background: var(--accent-soft);
-        color: var(--accent);
-        font-weight: 600;
-      }
-
-      .nav-item .badge {
-        margin-left: auto;
-        flex: 0 0 auto;
-        padding: 2px 7px;
-        border-radius: 999px;
-        background: var(--bg-well);
-        color: var(--text-muted);
-        font-size: 10px;
-        font-weight: 600;
-        white-space: nowrap;
-      }
-
-      .nav-item.is-active .badge {
-        background: var(--surface);
-      }
-
-      .nav-accent {
-        position: absolute;
-        left: 0;
-        top: 8px;
-        bottom: 8px;
-        width: 3px;
-        border-radius: 2px;
-        background: transparent;
-      }
-
-      .nav-item.is-active .nav-accent {
-        background: var(--accent);
-      }
-
-      .sidebar-foot {
-        margin-top: auto;
-        padding-top: 14px;
-        border-top: 1px solid var(--border);
-      }
-
-      .back-link {
-        display: flex;
-        align-items: center;
-        gap: 9px;
-        width: 100%;
-        padding: 9px 10px;
-        border: 0;
-        border-radius: 8px;
-        background: transparent;
-        color: var(--text-secondary);
-        font-size: 13px;
-        font-weight: 500;
-        text-align: left;
-        cursor: pointer;
-        transition: background 120ms ease, color 120ms ease;
-      }
-
-      .back-link svg {
-        width: 16px;
-        height: 16px;
-        flex: 0 0 auto;
-      }
-
-      .back-link:hover {
-        background: var(--bg-well);
-        color: var(--text);
       }
 
       /* ---- 主列 ---- */
@@ -218,133 +51,7 @@
         flex: 1 1 auto;
       }
 
-      /* ---- 用户下拉：复用 front.html 已确认的结构与取值 ---- */
-      .avatar {
-        display: grid;
-        flex: 0 0 auto;
-        place-items: center;
-        width: 28px;
-        height: 28px;
-        border-radius: 50%;
-        background: var(--accent-soft);
-        color: var(--accent);
-        font-family: var(--font-mono);
-        font-size: 12px;
-        font-weight: 600;
-      }
-
-      .username {
-        font-size: 13px;
-        font-weight: 600;
-      }
-
-      .user-menu {
-        position: relative;
-      }
-
-      .user-trigger {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 5px 10px 5px 5px;
-        border: 1px solid transparent;
-        border-radius: 999px;
-        background: transparent;
-        cursor: pointer;
-        transition: background 120ms ease, border-color 120ms ease;
-      }
-
-      .user-trigger:hover {
-        background: var(--bg-well);
-      }
-
-      .user-trigger.is-open {
-        background: var(--bg-well);
-        border-color: var(--border);
-      }
-
-      .user-trigger .chevron {
-        width: 14px;
-        height: 14px;
-        color: var(--text-muted);
-        transition: transform 150ms ease;
-      }
-
-      .user-trigger.is-open .chevron {
-        transform: rotate(180deg);
-      }
-
-      .user-dropdown {
-        position: absolute;
-        top: calc(100% + 8px);
-        right: 0;
-        z-index: 20;
-        display: none;
-        flex-direction: column;
-        width: 232px;
-        padding: 6px;
-        border: 1px solid var(--border);
-        border-radius: 12px;
-        background: var(--surface);
-        box-shadow: var(--shadow);
-      }
-
-      .user-dropdown.is-open {
-        display: flex;
-      }
-
-      .dropdown-header {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 8px 8px 10px;
-      }
-
-      .dropdown-username {
-        font-size: 13px;
-        font-weight: 600;
-      }
-
-      .dropdown-role {
-        margin-top: 1px;
-        color: var(--text-muted);
-        font-size: 11.5px;
-      }
-
-      .menu-divider {
-        height: 1px;
-        margin: 4px 6px;
-        background: var(--border);
-      }
-
-      .menu-item {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 9px 10px;
-        border: 0;
-        border-radius: 8px;
-        background: transparent;
-        color: var(--text);
-        font-size: 13px;
-        font-weight: 500;
-        text-align: left;
-        cursor: pointer;
-        transition: background 120ms ease, opacity 120ms ease;
-      }
-
-      .menu-item:hover:not(:disabled) {
-        background: var(--bg-well);
-      }
-
-      .menu-item svg {
-        width: 16px;
-        height: 16px;
-        flex: 0 0 auto;
-        color: var(--text-secondary);
-      }
-
-      /* ---- 通用按钮：沿用 front.html 的 .btn/.btn-secondary，
+      /* ---- 通用按钮：沿用 front/all-files.html 的 .btn/.btn-secondary，
          另加本页需要的 .btn-primary/.btn-danger（accent 实心 / danger 描边，
          视觉语言与 login.html 的 .submit-btn 一致，不发明新配色） ---- */
       .btn {
@@ -714,50 +421,6 @@
         line-height: 1.6;
       }
 
-      /* ---- 设备与 Zone 占位视图（复用 front.html 的 .drop-zone 意向：
-         真实可达但明确未完成，而不是死链接） ---- */
-      .coming-soon {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 16px;
-        min-height: 360px;
-        padding: 48px 24px;
-        border: 2px dashed var(--border-strong);
-        border-radius: 20px;
-        text-align: center;
-      }
-
-      .coming-soon-badge {
-        display: grid;
-        place-items: center;
-        width: 80px;
-        height: 80px;
-        border-radius: 50%;
-        background: var(--accent-soft);
-      }
-
-      .coming-soon-badge svg {
-        width: 38px;
-        height: 38px;
-        color: var(--accent);
-      }
-
-      .coming-soon h3 {
-        margin: 0;
-        font-size: 15.5px;
-        font-weight: 600;
-      }
-
-      .coming-soon p {
-        margin: 0;
-        max-width: 340px;
-        color: var(--text-secondary);
-        font-size: 13px;
-        line-height: 1.6;
-      }
-
       /* ---- 弹窗 ---- */
       .dialog-mask {
         position: fixed;
@@ -976,213 +639,106 @@
       </div>
 
       <div class="admin-shell">
-        <aside class="admin-sidebar">
-          <div class="admin-brand">
-            <div class="mark">Z</div>
-            <div class="names">
-              <div class="name">ZoneVault</div>
-              <div class="sub">管理控制台</div>
-            </div>
-          </div>
-
-          <nav aria-label="后台导航">
-            <div class="nav-group">
-              <div class="nav-label">身份</div>
-              <button type="button" class="nav-item is-active" id="navUsers">
-                <span class="nav-accent"></span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="8" r="3.2"></circle>
-                  <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"></path>
-                </svg>
-                用户管理
-              </button>
-            </div>
-            <div class="nav-group">
-              <div class="nav-label">存储</div>
-              <button type="button" class="nav-item" id="navDevices">
-                <span class="nav-accent"></span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <ellipse cx="12" cy="6" rx="8" ry="3"></ellipse>
-                  <path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6"></path>
-                  <path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"></path>
-                </svg>
-                设备与 Zone
-                <span class="badge">即将开放</span>
-              </button>
-            </div>
-          </nav>
-
-          <div class="sidebar-foot">
-            <a class="back-link" href="../front.html">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="19" y1="12" x2="5" y2="12"></line>
-                <polyline points="12 19 5 12 12 5"></polyline>
-              </svg>
-              返回我的文件
-            </a>
-          </div>
-        </aside>
-
         <div class="admin-main">
           <header class="admin-topbar">
             <div class="title" id="topbarTitle">用户管理</div>
             <div class="admin-topbar-spacer"></div>
-
-            <div class="user-menu" id="userMenu">
-              <button class="user-trigger" id="userTrigger" type="button" aria-haspopup="true" aria-expanded="false">
-                <span class="avatar">A</span>
-                <span class="username">admin</span>
-                <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="6 9 12 15 18 9"></polyline>
-                </svg>
-              </button>
-
-              <div class="user-dropdown" id="userDropdown" role="menu">
-                <div class="dropdown-header">
-                  <span class="avatar" aria-hidden="true">A</span>
-                  <div>
-                    <div class="dropdown-username">admin</div>
-                    <div class="dropdown-role">管理员</div>
-                  </div>
-                </div>
-                <div class="menu-divider"></div>
-                <button class="menu-item" type="button" role="menuitem" id="backToFilesMenuItem">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <line x1="19" y1="12" x2="5" y2="12"></line>
-                    <polyline points="12 19 5 12 12 5"></polyline>
-                  </svg>
-                  返回我的文件
-                </button>
-                <div class="menu-divider"></div>
-                <button class="menu-item" type="button" role="menuitem">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-                    <polyline points="16 17 21 12 16 7"></polyline>
-                    <line x1="21" y1="12" x2="9" y2="12"></line>
-                  </svg>
-                  登出
-                </button>
-              </div>
-            </div>
           </header>
 
           <div id="adminAlertSlot"></div>
 
           <main class="admin-content">
-            <div id="usersView">
-              <div class="page-header">
-                <div>
-                  <h1 class="page-title">用户管理</h1>
-                  <p class="page-subtitle">管理登录账号、角色与锁定状态</p>
+            <div class="page-header">
+              <div>
+                <h1 class="page-title">用户管理</h1>
+                <p class="page-subtitle">管理登录账号、角色与锁定状态</p>
+              </div>
+              <div class="actions">
+                <button type="button" class="btn btn-primary" id="createUserBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="12" y1="5" x2="12" y2="19"></line>
+                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                  </svg>
+                  新建用户
+                </button>
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <div class="filter-bar">
+                <div class="filter-item">
+                  <label for="searchInput">用户名</label>
+                  <input type="text" id="searchInput" placeholder="搜索用户名" />
                 </div>
-                <div class="actions">
-                  <button type="button" class="btn btn-primary" id="createUserBtn">
+                <div class="filter-item">
+                  <label for="statusFilter">状态</label>
+                  <select id="statusFilter">
+                    <option>全部</option>
+                    <option>正常</option>
+                    <option>已停用</option>
+                    <option>锁定中</option>
+                  </select>
+                </div>
+                <div class="filter-ops">
+                  <button type="button" class="btn btn-secondary">查询</button>
+                  <button type="button" class="btn btn-secondary">重置</button>
+                </div>
+              </div>
+
+              <div class="data-table-wrap">
+                <table class="data-table" id="usersTable">
+                  <thead>
+                    <tr>
+                      <th>用户名</th>
+                      <th>角色</th>
+                      <th>状态</th>
+                      <th>最近登录</th>
+                      <th>创建时间</th>
+                      <th class="align-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="usersTableBody"></tbody>
+                </table>
+
+                <div class="table-loading" id="usersLoading" style="display: none">
+                  <span class="spinner" aria-hidden="true"></span>
+                  <p>正在加载用户列表…</p>
+                </div>
+
+                <div class="table-empty" id="usersEmpty" style="display: none">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="8" r="3.2"></circle>
+                    <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"></path>
+                  </svg>
+                  <p id="usersEmptyText">暂无匹配的账号</p>
+                </div>
+
+                <div class="table-error" id="usersError" style="display: none">
+                  <div class="alert danger">
+                    <span class="dot"></span>
+                    <div>加载用户列表失败，请检查网络后重试。</div>
+                  </div>
+                  <button type="button" class="btn btn-secondary" id="retryUsersBtn">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <line x1="12" y1="5" x2="12" y2="19"></line>
-                      <line x1="5" y1="12" x2="19" y2="12"></line>
+                      <path d="M21 12a9 9 0 1 1-3-6.7"></path>
+                      <polyline points="21 3 21 9 15 9"></polyline>
                     </svg>
-                    新建用户
+                    重试
                   </button>
                 </div>
               </div>
 
-              <div class="panel-card">
-                <div class="filter-bar">
-                  <div class="filter-item">
-                    <label for="searchInput">用户名</label>
-                    <input type="text" id="searchInput" placeholder="搜索用户名" />
-                  </div>
-                  <div class="filter-item">
-                    <label for="statusFilter">状态</label>
-                    <select id="statusFilter">
-                      <option>全部</option>
-                      <option>正常</option>
-                      <option>已停用</option>
-                      <option>锁定中</option>
-                    </select>
-                  </div>
-                  <div class="filter-ops">
-                    <button type="button" class="btn btn-secondary">查询</button>
-                    <button type="button" class="btn btn-secondary">重置</button>
-                  </div>
-                </div>
-
-                <div class="data-table-wrap">
-                  <table class="data-table" id="usersTable">
-                    <thead>
-                      <tr>
-                        <th>用户名</th>
-                        <th>角色</th>
-                        <th>状态</th>
-                        <th>最近登录</th>
-                        <th>创建时间</th>
-                        <th class="align-right">操作</th>
-                      </tr>
-                    </thead>
-                    <tbody id="usersTableBody"></tbody>
-                  </table>
-
-                  <div class="table-loading" id="usersLoading" style="display: none">
-                    <span class="spinner" aria-hidden="true"></span>
-                    <p>正在加载用户列表…</p>
-                  </div>
-
-                  <div class="table-empty" id="usersEmpty" style="display: none">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <circle cx="12" cy="8" r="3.2"></circle>
-                      <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"></path>
-                    </svg>
-                    <p id="usersEmptyText">暂无匹配的账号</p>
-                  </div>
-
-                  <div class="table-error" id="usersError" style="display: none">
-                    <div class="alert danger">
-                      <span class="dot"></span>
-                      <div>加载用户列表失败，请检查网络后重试。</div>
-                    </div>
-                    <button type="button" class="btn btn-secondary" id="retryUsersBtn">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M21 12a9 9 0 1 1-3-6.7"></path>
-                        <polyline points="21 3 21 9 15 9"></polyline>
-                      </svg>
-                      重试
-                    </button>
-                  </div>
-                </div>
-
-                <div class="pagination" id="usersPagination">
-                  <span id="paginationSummary">共 5 条</span>
-                  <div class="pager">
-                    <button type="button" class="page-btn" disabled>‹</button>
-                    <button type="button" class="page-btn is-active">1</button>
-                    <button type="button" class="page-btn" disabled>›</button>
-                  </div>
+              <div class="pagination" id="usersPagination">
+                <span id="paginationSummary">共 5 条</span>
+                <div class="pager">
+                  <button type="button" class="page-btn" disabled>‹</button>
+                  <button type="button" class="page-btn is-active">1</button>
+                  <button type="button" class="page-btn" disabled>›</button>
                 </div>
               </div>
-
-              <p class="footnote">连续登录失败 5 次自动锁定 15 分钟，到期自动解除，本轮不提供人工解锁；停用账号会立即拒绝其后续登录请求，不影响其已建立的会话在自然过期前继续有效；不能停用或取消当前登录账号的管理员身份，避免误操作把自己锁在后台外面。</p>
             </div>
 
-            <div id="comingSoonView" style="display: none">
-              <div class="page-header">
-                <div>
-                  <h1 class="page-title">设备与 Zone</h1>
-                  <p class="page-subtitle">Host-Managed SMR/ZBD 设备与 zonefs 挂载管理</p>
-                </div>
-              </div>
-
-              <div class="coming-soon">
-                <div class="coming-soon-badge">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <ellipse cx="12" cy="6" rx="8" ry="3"></ellipse>
-                    <path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6"></path>
-                    <path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"></path>
-                  </svg>
-                </div>
-                <h3>设备与 Zone 管理即将推出</h3>
-                <p>存储后端（Host-Managed SMR/ZBD、zonefs）还未实现，设备登记与 Zone 状态管理会在存储后端就绪之后单独确认原型和交互。</p>
-              </div>
-            </div>
+            <p class="footnote">连续登录失败 5 次自动锁定 15 分钟，到期自动解除，本轮不提供人工解锁；停用账号会立即拒绝其后续登录请求，不影响其已建立的会话在自然过期前继续有效；不能停用或取消当前登录账号的管理员身份，避免误操作把自己锁在后台外面。</p>
           </main>
         </div>
       </div>
@@ -1280,14 +836,6 @@
     <script src="../../js/prototype-kit.js"></script>
     <script>
       (function () {
-        var userMenuEl = document.getElementById("userMenu");
-        var userTrigger = document.getElementById("userTrigger");
-        var userDropdown = document.getElementById("userDropdown");
-        var navUsers = document.getElementById("navUsers");
-        var navDevices = document.getElementById("navDevices");
-        var usersView = document.getElementById("usersView");
-        var comingSoonView = document.getElementById("comingSoonView");
-        var topbarTitle = document.getElementById("topbarTitle");
         var adminAlertSlot = document.getElementById("adminAlertSlot");
         var usersTableBody = document.getElementById("usersTableBody");
         var usersTable = document.getElementById("usersTable");
@@ -1394,18 +942,6 @@
           adminAlertSlot.innerHTML = '<div class="alert ' + kind + '"><span class="dot"></span><div>' + html + "</div></div>";
         }
 
-        function openMenu() {
-          userDropdown.classList.add("is-open");
-          userTrigger.classList.add("is-open");
-          userTrigger.setAttribute("aria-expanded", "true");
-        }
-
-        function closeMenu() {
-          userDropdown.classList.remove("is-open");
-          userTrigger.classList.remove("is-open");
-          userTrigger.setAttribute("aria-expanded", "false");
-        }
-
         function openDialog(id) {
           document.getElementById(id).classList.add("is-open");
         }
@@ -1416,32 +952,6 @@
           resetPasswordConfirmDialog.classList.remove("is-open");
           resetPasswordResultDialog.classList.remove("is-open");
         }
-
-        function showUsersNav() {
-          navUsers.classList.add("is-active");
-          navDevices.classList.remove("is-active");
-          topbarTitle.textContent = "用户管理";
-          usersView.style.display = "";
-          comingSoonView.style.display = "none";
-        }
-
-        function showDevicesNav() {
-          navDevices.classList.add("is-active");
-          navUsers.classList.remove("is-active");
-          topbarTitle.textContent = "设备与 Zone";
-          usersView.style.display = "none";
-          comingSoonView.style.display = "";
-          renderAdminAlert(null, "");
-        }
-
-        userTrigger.addEventListener("click", function (e) {
-          e.stopPropagation();
-          if (userDropdown.classList.contains("is-open")) {
-            closeMenu();
-          } else {
-            openMenu();
-          }
-        });
 
         document.addEventListener("click", function (e) {
           // 事件委托：表格行是动态渲染的（renderRows 每次重建 tbody），行内"停用"/"重置密码"
@@ -1457,25 +967,13 @@
             openDialog(dialogId);
             return;
           }
-          if (!userMenuEl.contains(e.target)) closeMenu();
           if (e.target.classList && e.target.classList.contains("dialog-mask")) closeAllDialogs();
         });
 
         document.addEventListener("keydown", function (e) {
           if (e.key === "Escape") {
-            closeMenu();
             closeAllDialogs();
           }
-        });
-
-        navUsers.addEventListener("click", function () {
-          closeAllDialogs();
-          showUsersNav();
-        });
-
-        navDevices.addEventListener("click", function () {
-          closeAllDialogs();
-          showDevicesNav();
         });
 
         createUserBtn.addEventListener("click", function () {
@@ -1507,9 +1005,7 @@
             key: "list",
             label: "正常态·用户列表",
             apply: function () {
-              closeMenu();
               closeAllDialogs();
-              showUsersNav();
               renderAdminAlert(null, "");
               setUsersState("rows", { rows: allUsers });
             },
@@ -1518,9 +1014,7 @@
             key: "empty-fresh",
             label: "空态·仅内置管理员",
             apply: function () {
-              closeMenu();
               closeAllDialogs();
-              showUsersNav();
               renderAdminAlert(null, "");
               setUsersState("rows", { rows: [allUsers[0]] });
             },
@@ -1529,9 +1023,7 @@
             key: "empty-search",
             label: "空态·搜索无结果",
             apply: function () {
-              closeMenu();
               closeAllDialogs();
-              showUsersNav();
               renderAdminAlert(null, "");
               setUsersState("empty", { emptyText: '没有匹配 "zzz" 的账号', searchValue: "zzz" });
             },
@@ -1540,9 +1032,7 @@
             key: "loading",
             label: "加载中",
             apply: function () {
-              closeMenu();
               closeAllDialogs();
-              showUsersNav();
               renderAdminAlert(null, "");
               setUsersState("loading");
             },
@@ -1551,9 +1041,7 @@
             key: "load-error",
             label: "错误·加载失败",
             apply: function () {
-              closeMenu();
               closeAllDialogs();
-              showUsersNav();
               renderAdminAlert(null, "");
               setUsersState("error");
             },
@@ -1562,8 +1050,6 @@
             key: "dialog-create",
             label: "弹窗·新建用户",
             apply: function () {
-              closeMenu();
-              showUsersNav();
               renderAdminAlert(null, "");
               setUsersState("rows", { rows: allUsers });
               closeAllDialogs();
@@ -1574,8 +1060,6 @@
             key: "dialog-disable",
             label: "弹窗·停用确认",
             apply: function () {
-              closeMenu();
-              showUsersNav();
               renderAdminAlert(null, "");
               setUsersState("rows", { rows: allUsers });
               closeAllDialogs();
@@ -1587,8 +1071,6 @@
             key: "dialog-reset-confirm",
             label: "弹窗·重置密码确认",
             apply: function () {
-              closeMenu();
-              showUsersNav();
               renderAdminAlert(null, "");
               setUsersState("rows", { rows: allUsers });
               closeAllDialogs();
@@ -1600,23 +1082,12 @@
             key: "dialog-reset-result",
             label: "弹窗·重置密码结果",
             apply: function () {
-              closeMenu();
-              showUsersNav();
               renderAdminAlert(null, "");
               setUsersState("rows", { rows: allUsers });
               closeAllDialogs();
               document.getElementById("resetResultTarget").textContent = "intern";
               document.getElementById("generatedPasswordText").textContent = "k7Qm2xF9pR4t";
               openDialog("resetPasswordResultDialog");
-            },
-          },
-          {
-            key: "coming-soon",
-            label: "即将开放·设备与 Zone",
-            apply: function () {
-              closeMenu();
-              closeAllDialogs();
-              showDevicesNav();
             },
           },
         ];
