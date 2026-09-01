@@ -77,10 +77,14 @@
 
 ## 2. 原型
 
-高保真原型（`/design`，2026-09-01 确认）：
-<https://claude.ai/code/artifact/bb5222c6-4918-484f-a6ab-2eb1a618d29d>
+高保真原型（`/design`，2026-09-01 确认；随后按 `designs/zonevault/README.md` 的既有约定
+补齐成本仓库的持续演进原型，唯一源码见下方两个文件，`claude.ai/design` 项目 ZoneVault 是其
+只读镜像）：
 
-两个画板：
+- [designs/zonevault/pages/change-password.html](../../designs/zonevault/pages/change-password.html)
+- [designs/zonevault/pages/forced-change-password.html](../../designs/zonevault/pages/forced-change-password.html)
+
+两个页面：
 
 1. **主动改密弹窗**：背景是简化的文件浏览器外壳，用户下拉菜单新增"修改密码"项，弹窗复用现有
    `dialog-mask`/`dialog-panel`/`form-field` 样式。顶部场景条覆盖：空态、正常态·可提交、提交中、
