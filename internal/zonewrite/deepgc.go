@@ -2,7 +2,9 @@
 // 阈值和本次执行数量,把已写满、存活率低于阈值的 zone 里仍然存活的段搬到别处
 // 腾空后 Reset,弥补浅 GC(gc.go)"zone 里只要还剩一份存活内容就永远回收不了"
 // 的局限。候选查询(只读)和执行共用同一套候选池计算(deepGCCandidateZones),
-// 保证两次请求口径一致(§5.1)。
+// 保证两次请求口径一致(§5.1)。docs/slices/18-orphan-zone-reclaim.md 在此基础
+// 上把候选池扩大到"物理字节数超过 DB 已知最高水位"的孤儿 zone(不管是否已
+// 写满,不受阈值限制),管理员对这个扩展无感——同一套接口、同一套执行逻辑。
 package zonewrite
 
 import (
@@ -40,12 +42,12 @@ func (s *Service) DeepGCCandidates(ctx context.Context, thresholdPercent int) (r
 		return DeepGCCandidatesResult{}, false, nil
 	}
 
-	_, _, fullZones, err := scanZoneWriteProgress(mountPoint, device.ZoneSizeBytes)
+	_, _, fullZones, sizes, err := scanZoneWriteProgress(mountPoint, device.ZoneSizeBytes)
 	if err != nil {
 		return DeepGCCandidatesResult{}, false, fmt.Errorf("zonewrite: deep gc scan zones: %w", err)
 	}
 
-	zones, _, err := cfg.deepGCCandidateZones(ctx, device.ID, toZoneSet(fullZones), thresholdPercent, device.ZoneSizeBytes)
+	zones, _, err := cfg.deepGCCandidateZones(ctx, device.ID, sizes, toZoneSet(fullZones), thresholdPercent, device.ZoneSizeBytes)
 	if err != nil {
 		return DeepGCCandidatesResult{}, false, fmt.Errorf("zonewrite: deep gc candidate zones: %w", err)
 	}
@@ -121,11 +123,11 @@ func (s *Service) RunDeepGC(ctx context.Context, thresholdPercent, count int) (D
 	}
 
 	// 第 2 步:重新计算候选池,不复用查询候选阶段的旧结果。
-	_, _, fullZones, err := scanZoneWriteProgress(mountPoint, device.ZoneSizeBytes)
+	_, _, fullZones, sizes, err := scanZoneWriteProgress(mountPoint, device.ZoneSizeBytes)
 	if err != nil {
 		return DeepGCResult{}, fmt.Errorf("zonewrite: deep gc scan zones: %w", err)
 	}
-	zones, _, err := cfg.deepGCCandidateZones(ctx, device.ID, toZoneSet(fullZones), thresholdPercent, device.ZoneSizeBytes)
+	zones, _, err := cfg.deepGCCandidateZones(ctx, device.ID, sizes, toZoneSet(fullZones), thresholdPercent, device.ZoneSizeBytes)
 	if err != nil {
 		return DeepGCResult{}, fmt.Errorf("zonewrite: deep gc candidate zones: %w", err)
 	}
@@ -182,49 +184,86 @@ func toZoneSet(zones []uint64) map[uint64]struct{} {
 	return set
 }
 
-// deepGCCandidateZones 是 §3.2 候选池计算的唯一实现,DeepGCCandidates(只读)
-// 和 RunDeepGC 第 2 步(执行时重新计算)都调用它,避免两处口径漂移。返回按
-// 存活字节从少到多排序的 zone 编号(决策 3:搬移成本最低的优先)和它们各自
-// 的存活字节数。
+// deepGCCandidateZones 是 §3.1(docs/slices/18-orphan-zone-reclaim.md)候选池
+// 计算的唯一实现,DeepGCCandidates(只读)和 RunDeepGC 第 2 步(执行时重新
+// 计算)都调用它,避免两处口径漂移。sizes 覆盖设备上所有非空闲 zone(已写满
+// ∪ 部分写入)的真实物理字节数,fullZones 是其中"已写满"的子集(键集合是
+// sizes 的子集)。
+//
+// 候选分两类,取并集:
+//  1. 孤儿 zone——物理字节数超过 DB 已知的最高水位(不管已写满还是部分
+//     写入,不受阈值限制,决策 3/4):物理上确定存在 DB 完全不知情的字节,
+//     不是"值不值得搬"的经济权衡。
+//  2. 已写满、存活率低于阈值的 zone(切片 17 原有规则,决策 2 保留)。
+//
+// 返回顺序:孤儿 zone 分组排最前面,其后是第 2 类候选,组内都按存活字节从
+// 少到多排序(决策 5:搬移成本最低的优先)。
 func (cfg *resolved) deepGCCandidateZones(ctx context.Context, deviceRowID uint64,
-	fullZones map[uint64]struct{}, thresholdPercent int, zoneSizeBytes uint64) (zones []uint64, liveBytes map[uint64]uint64, err error) {
+	sizes map[uint64]uint64, fullZones map[uint64]struct{}, thresholdPercent int, zoneSizeBytes uint64) (zones []uint64, liveBytes map[uint64]uint64, err error) {
 
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT s.zone, SUM(s.length) AS live_bytes"+
+		"SELECT s.zone,"+
+			" SUM(CASE WHEN c.status = 'committed'"+
+			"       AND EXISTS (SELECT 1 FROM `%s` f WHERE f.content_id = c.id)"+
+			"      THEN s.length ELSE 0 END) AS live_bytes,"+
+			" MAX(s.`offset` + s.length) AS high_water"+
 			" FROM `%s` s JOIN `%s` c ON c.id = s.content_id"+
-			" WHERE c.device_id = ? AND c.status = 'committed'"+
-			"   AND EXISTS (SELECT 1 FROM `%s` f WHERE f.content_id = c.id)"+
+			" WHERE c.device_id = ?"+
 			" GROUP BY s.zone",
-		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable, cfg.filesTable), deviceRowID)
+		cfg.filesTable, cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), deviceRowID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("query live bytes per zone: %w", err)
+		return nil, nil, fmt.Errorf("query live bytes and high water per zone: %w", err)
 	}
 	defer rows.Close()
 
+	// high_water 刻意不按 status/存活性过滤:只要 DB 里存在任何一行 segment
+	// (哪怕是还没提交的 pending 行,哪怕对应内容已经逻辑死亡但账本还没
+	// 清理)落在这个偏移范围,这段物理空间就"被认领过",不算孤儿——真正的
+	// 孤儿判定标准是"DB 完全不知情",不是"DB 知情但内容已死"(那是 live_bytes
+	// 驱动的第 2 类候选在管)。
 	liveBytes = make(map[uint64]uint64)
+	highWater := make(map[uint64]uint64)
 	for rows.Next() {
-		var zone, bytes uint64
-		if err := rows.Scan(&zone, &bytes); err != nil {
-			return nil, nil, fmt.Errorf("scan live bytes row: %w", err)
+		var zone, live, water uint64
+		if err := rows.Scan(&zone, &live, &water); err != nil {
+			return nil, nil, fmt.Errorf("scan live bytes/high water row: %w", err)
 		}
-		liveBytes[zone] = bytes
+		liveBytes[zone] = live
+		highWater[zone] = water
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("iterate live bytes rows: %w", err)
+		return nil, nil, fmt.Errorf("iterate live bytes/high water rows: %w", err)
 	}
 
-	for zone := range fullZones {
+	alignment := seqWriteAlignment()
+	var orphanZones, thresholdZones []uint64
+	for zone, physical := range sizes {
+		expected := alignUp(highWater[zone], alignment) // 该 zone 没有任何 segment 行时 highWater=0
+		if physical > expected {
+			orphanZones = append(orphanZones, zone)
+			continue
+		}
+		if _, full := fullZones[zone]; !full {
+			continue
+		}
 		live := liveBytes[zone] // 已写满但完全没有存活段的 zone 在这条 SQL 里不会出现,视为 0
 		if live*100 < uint64(thresholdPercent)*zoneSizeBytes {
-			zones = append(zones, zone)
+			thresholdZones = append(thresholdZones, zone)
 		}
 	}
-	sort.Slice(zones, func(i, j int) bool {
-		if liveBytes[zones[i]] != liveBytes[zones[j]] {
-			return liveBytes[zones[i]] < liveBytes[zones[j]]
-		}
-		return zones[i] < zones[j] // 存活字节相同时按编号稳定排序
-	})
+
+	byLiveBytesAsc := func(list []uint64) {
+		sort.Slice(list, func(i, j int) bool {
+			if liveBytes[list[i]] != liveBytes[list[j]] {
+				return liveBytes[list[i]] < liveBytes[list[j]]
+			}
+			return list[i] < list[j] // 存活字节相同时按编号稳定排序
+		})
+	}
+	byLiveBytesAsc(orphanZones)
+	byLiveBytesAsc(thresholdZones)
+
+	zones = append(orphanZones, thresholdZones...)
 	return zones, liveBytes, nil
 }
 
