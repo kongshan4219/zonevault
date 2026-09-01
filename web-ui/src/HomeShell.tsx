@@ -542,6 +542,71 @@ export default function HomeShell() {
           </div>
           <div className="storage-text">存储用量统计 · 即将开放</div>
         </div>
+
+        <div className="user-menu" ref={menuRef}>
+          <button
+            className={"user-trigger" + (menuOpen ? " is-open" : "")}
+            type="button"
+            aria-haspopup="true"
+            aria-expanded={menuOpen}
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuOpen((v) => !v);
+            }}
+          >
+            <span className="avatar">{initial}</span>
+            <span className="username">{username}</span>
+            <svg className="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+
+          <div className={"user-dropdown" + (menuOpen ? " is-open" : "")} role="menu">
+            <div className="dropdown-header">
+              <span className="avatar" aria-hidden="true">{initial}</span>
+              <div>
+                <div className="dropdown-username">{username}</div>
+                <div className="dropdown-role">{isAdmin ? "管理员" : "普通用户"}</div>
+              </div>
+            </div>
+            {isAdmin && (
+              <>
+                <div className="menu-divider"></div>
+                <button className="menu-item" type="button" role="menuitem" onClick={handleOpenAdmin}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                  </svg>
+                  后台管理
+                </button>
+              </>
+            )}
+            <div className="menu-divider"></div>
+            <button className="menu-item" type="button" role="menuitem" onClick={handleOpenChangePassword}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="5" y="11" width="14" height="9" rx="2"></rect>
+                <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
+              </svg>
+              修改密码
+            </button>
+            <div className="menu-divider"></div>
+            <button className="menu-item" type="button" role="menuitem" disabled={loggingOut} onClick={handleLogout}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                <polyline points="16 17 21 12 16 7"></polyline>
+                <line x1="21" y1="12" x2="9" y2="12"></line>
+              </svg>
+              {loggingOut ? (
+                <>
+                  <span className="spinner" aria-hidden="true" />
+                  登出中…
+                </>
+              ) : (
+                "登出"
+              )}
+            </button>
+          </div>
+        </div>
       </aside>
 
       <div className="main">
@@ -607,71 +672,6 @@ export default function HomeShell() {
                 <rect x="3" y="14" width="7" height="7"></rect>
               </svg>
             </button>
-          </div>
-
-          <div className="user-menu" ref={menuRef}>
-            <button
-              className={"user-trigger" + (menuOpen ? " is-open" : "")}
-              type="button"
-              aria-haspopup="true"
-              aria-expanded={menuOpen}
-              onClick={(e) => {
-                e.stopPropagation();
-                setMenuOpen((v) => !v);
-              }}
-            >
-              <span className="avatar">{initial}</span>
-              <span className="username">{username}</span>
-              <svg className="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <polyline points="6 9 12 15 18 9"></polyline>
-              </svg>
-            </button>
-
-            <div className={"user-dropdown" + (menuOpen ? " is-open" : "")} role="menu">
-              <div className="dropdown-header">
-                <span className="avatar" aria-hidden="true">{initial}</span>
-                <div>
-                  <div className="dropdown-username">{username}</div>
-                  <div className="dropdown-role">{isAdmin ? "管理员" : "普通用户"}</div>
-                </div>
-              </div>
-              {isAdmin && (
-                <>
-                  <div className="menu-divider"></div>
-                  <button className="menu-item" type="button" role="menuitem" onClick={handleOpenAdmin}>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <circle cx="12" cy="12" r="3"></circle>
-                      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-                    </svg>
-                    后台管理
-                  </button>
-                </>
-              )}
-              <div className="menu-divider"></div>
-              <button className="menu-item" type="button" role="menuitem" onClick={handleOpenChangePassword}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="5" y="11" width="14" height="9" rx="2"></rect>
-                  <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
-                </svg>
-                修改密码
-              </button>
-              <div className="menu-divider"></div>
-              <button className="menu-item" type="button" role="menuitem" disabled={loggingOut} onClick={handleLogout}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-                  <polyline points="16 17 21 12 16 7"></polyline>
-                  <line x1="21" y1="12" x2="9" y2="12"></line>
-                </svg>
-                {loggingOut ? (
-                  <>
-                    <span className="spinner" aria-hidden="true" />
-                    登出中…
-                  </>
-                ) : (
-                  "登出"
-                )}
-              </button>
-            </div>
           </div>
         </header>
 
