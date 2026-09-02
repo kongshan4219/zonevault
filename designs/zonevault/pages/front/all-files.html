@@ -32,6 +32,9 @@
       }
 
       .top-row {
+        position: sticky;
+        top: 0;
+        z-index: 40;
         display: flex;
         align-items: center;
         gap: 10px;
@@ -158,6 +161,79 @@
       }
 
       .view-toggle svg { width: 16px; height: 16px; }
+
+      /* ---- 分页开关 + 每页条数：常驻顶部栏，不随目录条目数增减显隐
+         （docs/slices/20-file-list-pagination.md §2） ---- */
+      .paging-control {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .switch {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        user-select: none;
+      }
+
+      .switch-input {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+      }
+
+      .switch-track {
+        position: relative;
+        width: 34px;
+        height: 20px;
+        flex: 0 0 auto;
+        border-radius: 999px;
+        background: var(--border-strong);
+        transition: background 120ms ease;
+      }
+
+      .switch-track::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: var(--surface);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+        transition: transform 120ms ease;
+      }
+
+      .switch-input:checked + .switch-track { background: var(--accent); }
+      .switch-input:checked + .switch-track::after { transform: translateX(14px); }
+      .switch-input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+      .switch-label {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+
+      .page-size-select {
+        height: 32px;
+        padding: 0 8px;
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--text);
+        font-size: 12.5px;
+        font-weight: 600;
+        transition: border-color 120ms ease;
+      }
+
+      .page-size-select:focus { border-color: var(--accent); outline: none; }
 
       #alertSlot { padding: 16px 28px 0; }
       #alertSlot .alert { margin: 0; }
@@ -394,6 +470,84 @@
       }
 
       .grid-card .row-ops { justify-content: center; flex-wrap: wrap; }
+
+      /* ---- 分页 / 无限滚动切换（文件数量过多时才出现，
+         docs/slices/20-file-list-pagination.md） ---- */
+      .list-footer {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        padding: 18px 4px 4px;
+      }
+
+      .list-footer.is-visible { display: flex; }
+
+      .infinite-status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--text-muted);
+        font-size: 12.5px;
+      }
+
+      .load-more-btn {
+        padding: 6px 14px;
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--text-secondary);
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .load-more-btn:hover { border-color: var(--accent); color: var(--text); }
+
+      .pager {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+
+      .pager-btn {
+        min-width: 30px;
+        height: 30px;
+        padding: 0 8px;
+        border: 1px solid var(--border-strong);
+        border-radius: 7px;
+        background: var(--surface);
+        color: var(--text-secondary);
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .pager-btn:hover:not(:disabled):not(.is-active) { border-color: var(--accent); color: var(--text); }
+
+      .pager-btn.is-active {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+        color: var(--accent);
+        cursor: default;
+      }
+
+      .pager-btn:disabled { cursor: not-allowed; opacity: 0.4; }
+
+      .pager-ellipsis {
+        padding: 0 4px;
+        color: var(--text-muted);
+        font-size: 12.5px;
+      }
+
+      .pager-summary {
+        margin-left: 6px;
+        color: var(--text-muted);
+        font-size: 12px;
+        white-space: nowrap;
+      }
 
       /* ---- 表格空/加载/错误态 ---- */
       .table-empty, .table-error {
@@ -680,6 +834,24 @@
               </svg>
             </button>
           </div>
+
+          <!-- 分页开关 + 每页条数：常驻顶部栏，不随目录条目数增减显隐；开关关闭
+               = 无限滚动（自动分批加载，默认），开启 = 传统分页（页码条）。
+               docs/slices/20-file-list-pagination.md §2 -->
+          <div class="paging-control">
+            <label class="switch" id="pagingSwitch">
+              <input type="checkbox" class="switch-input" id="pagingSwitchInput" />
+              <span class="switch-track" aria-hidden="true"></span>
+              <span class="switch-label">分页</span>
+            </label>
+            <select class="page-size-select" id="pageSizeSelect" aria-label="每页 / 每批条数" title="每页 / 每批条数">
+              <option value="10">10 条/页</option>
+              <option value="20">20 条/页</option>
+              <option value="50" selected>50 条/页</option>
+              <option value="100">100 条/页</option>
+              <option value="200">200 条/页</option>
+            </select>
+          </div>
         </header>
 
         <div id="alertSlot"></div>
@@ -705,6 +877,12 @@
           </div>
 
           <div class="grid-wrap" id="gridPanel" style="display: none"></div>
+
+          <!-- 分页 / 无限滚动状态行：只在条目数超过一页时出现（renderDir 控制显示） -->
+          <div class="list-footer" id="listFooter">
+            <div class="infinite-status" id="infiniteStatus" style="display: none"></div>
+            <div class="pager" id="pager" style="display: none"></div>
+          </div>
 
           <div class="drop-zone" id="dropZone" style="display: none">
             <div class="drop-icon-badge">
@@ -855,9 +1033,44 @@
           "f-arch": { id: "f-arch", type: "file", name: "架构图.png", parent: "projdocs", size: "1.1 MB", modified: "2026-08-18 11:30" },
         };
 
+        // ---- 演示"文件数量过多"目录：126 个生成的归档日志文件，专门用来触发
+        // 分页 / 无限滚动（docs/slices/20-file-list-pagination.md §2）。其它目录
+        // 条目数都没到阈值，行为和切片 08/09/10/16/19 确认过的原样保持不变。
+        (function buildArchiveFolder() {
+          var exts = ["log", "log", "log", "gz", "csv"];
+          var ids = [];
+          var baseMs = Date.parse("2026-04-01T00:00:00Z");
+          for (var i = 1; i <= 126; i++) {
+            var id = "arc-" + String(i).padStart(4, "0");
+            var ext = exts[i % exts.length];
+            var d = new Date(baseMs + i * 6 * 3600 * 1000);
+            var dateStr = d.toISOString().slice(0, 10);
+            var sizeKb = 40 + ((i * 37) % 900);
+            tree[id] = {
+              id: id,
+              type: "file",
+              name: "access-" + dateStr + "-" + String(i).padStart(4, "0") + "." + ext,
+              parent: "archive",
+              size: sizeKb >= 1024 ? (sizeKb / 1024).toFixed(1) + " MB" : sizeKb + " KB",
+              modified: dateStr + " " + String(8 + (i % 12)).padStart(2, "0") + ":00",
+            };
+            ids.push(id);
+          }
+          tree.archive = { id: "archive", type: "folder", name: "归档日志", parent: "root", children: ids };
+          tree.root.children.push("archive");
+        })();
+
         var currentDirId = "root";
         var viewMode = "list";
         var forcedLoadError = false;
+
+        // ---- 分页 / 无限滚动状态（docs/slices/20-file-list-pagination.md §2） ----
+        var PAGE_SIZE = 50; // 顶部栏"每页/每批条数"下拉的当前值，10/20/50/100/200 之一
+        var browseMode = "infinite"; // "infinite" | "pages"，由顶部栏"分页"开关驱动；跨目录保留，切目录时只重置进度
+        var loadedCount = PAGE_SIZE; // 无限滚动模式下已加载到第几条
+        var currentPage = 1; // 分页模式下的当前页（从 1 开始）
+        var isLoadingMore = false;
+        var forcedInfiniteLoading = false; // 仅供原型场景强制定格在"加载中"态用于截图
 
         var breadcrumbEl = document.getElementById("breadcrumb");
         var listPanel = document.getElementById("listPanel");
@@ -875,6 +1088,11 @@
         var newFolderBtn = document.getElementById("newFolderBtn");
         var viewListBtn = document.getElementById("viewListBtn");
         var viewGridBtn = document.getElementById("viewGridBtn");
+        var pagingSwitchInput = document.getElementById("pagingSwitchInput");
+        var pageSizeSelect = document.getElementById("pageSizeSelect");
+        var listFooter = document.getElementById("listFooter");
+        var infiniteStatusEl = document.getElementById("infiniteStatus");
+        var pagerEl = document.getElementById("pager");
         var uploadInput = document.getElementById("uploadInput");
         var uploadPanel = document.getElementById("uploadPanel");
         var uploadPanelBody = document.getElementById("uploadPanelBody");
@@ -947,7 +1165,16 @@
 
         function navigateTo(id) {
           currentDirId = id;
+          // 切目录总是从第一页/第一批重新开始；无限滚动 vs 分页是用户的浏览方式
+          // 偏好，跨目录保留，不在这里重置（docs/slices/20-file-list-pagination.md §2）。
+          resetPagingState();
           renderDir();
+        }
+
+        function resetPagingState() {
+          loadedCount = PAGE_SIZE;
+          currentPage = 1;
+          isLoadingMore = false;
         }
 
         function showPanel(mode) {
@@ -1032,11 +1259,120 @@
 
         function renderDir() {
           renderBreadcrumb();
-          if (forcedLoadError) { showLoadError(); return; }
+          syncPagingControlUI();
+          if (forcedLoadError) { hideListControls(); showLoadError(); return; }
           var kids = childrenOf(currentDirId);
-          if (kids.length === 0) { showEmptyDir(); return; }
-          if (viewMode === "list") { renderTable(kids); showPanel("list"); }
-          else { renderGrid(kids); showPanel("grid"); }
+          if (kids.length === 0) { hideListControls(); showEmptyDir(); return; }
+
+          var visible = visibleSlice(kids);
+          if (viewMode === "list") { renderTable(visible); showPanel("list"); }
+          else { renderGrid(visible); showPanel("grid"); }
+
+          // 顶部栏的分页开关/每页条数下拉常驻显示；底部状态行（无限滚动进度条 /
+          // 页码条）只在条目数超过一页时才出现，不超过一页时和切片 08 的原有
+          // 行为一致（docs/slices/20-file-list-pagination.md §2）。
+          if (kids.length <= PAGE_SIZE) { listFooter.classList.remove("is-visible"); return; }
+          listFooter.classList.add("is-visible");
+          if (browseMode === "pages") {
+            infiniteStatusEl.style.display = "none";
+            pagerEl.style.display = "";
+            renderPager(kids.length);
+          } else {
+            pagerEl.style.display = "none";
+            infiniteStatusEl.style.display = "";
+            renderInfiniteStatus(kids);
+          }
+        }
+
+        function hideListControls() {
+          listFooter.classList.remove("is-visible");
+        }
+
+        function visibleSlice(kids) {
+          if (kids.length <= PAGE_SIZE) return kids;
+          if (browseMode === "pages") {
+            var totalPages = Math.max(1, Math.ceil(kids.length / PAGE_SIZE));
+            if (currentPage > totalPages) currentPage = totalPages;
+            var start = (currentPage - 1) * PAGE_SIZE;
+            return kids.slice(start, start + PAGE_SIZE);
+          }
+          return kids.slice(0, Math.min(loadedCount, kids.length));
+        }
+
+        function syncPagingControlUI() {
+          pagingSwitchInput.checked = browseMode === "pages";
+          pageSizeSelect.value = String(PAGE_SIZE);
+        }
+
+        // ---- 无限滚动：底部状态行 + 触底自动加载 ----
+        function renderInfiniteStatus(kids) {
+          var total = kids.length;
+          if (forcedInfiniteLoading || isLoadingMore) {
+            infiniteStatusEl.innerHTML = '<span class="spinner" aria-hidden="true"></span>正在加载更多…';
+            return;
+          }
+          if (loadedCount >= total) {
+            infiniteStatusEl.textContent = "已加载全部 " + total + " 项";
+            return;
+          }
+          infiniteStatusEl.innerHTML =
+            "向下滚动自动加载更多（已显示 " + Math.min(loadedCount, total) + " / " + total + " 项）" +
+            '<button type="button" class="load-more-btn" id="loadMoreBtn">加载更多</button>';
+        }
+
+        function triggerLoadMore() {
+          if (isLoadingMore) return;
+          var kids = childrenOf(currentDirId);
+          if (loadedCount >= kids.length) return;
+          isLoadingMore = true;
+          renderInfiniteStatus(kids);
+          // 模拟一次真实网络往返的延迟，原型里没有真实分页接口可打。
+          window.setTimeout(function () {
+            var latestKids = childrenOf(currentDirId);
+            loadedCount = Math.min(loadedCount + PAGE_SIZE, latestKids.length);
+            isLoadingMore = false;
+            renderDir();
+          }, 550);
+        }
+
+        window.addEventListener("scroll", function () {
+          if (browseMode !== "infinite" || isLoadingMore) return;
+          var kids = childrenOf(currentDirId);
+          if (kids.length <= PAGE_SIZE || loadedCount >= kids.length) return;
+          var nearBottom = window.innerHeight + window.scrollY >= document.body.offsetHeight - 160;
+          if (nearBottom) triggerLoadMore();
+        });
+
+        // ---- 传统分页：页码条 ----
+        function renderPager(total) {
+          var totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+          if (currentPage > totalPages) currentPage = totalPages;
+          var html = '<button type="button" class="pager-btn" id="pagerPrevBtn"' + (currentPage === 1 ? " disabled" : "") + ">上一页</button>";
+          pageWindow(currentPage, totalPages).forEach(function (p) {
+            if (p === "...") { html += '<span class="pager-ellipsis">…</span>'; return; }
+            html +=
+              '<button type="button" class="pager-btn' + (p === currentPage ? " is-active" : "") + '" data-page="' + p + '"' +
+              (p === currentPage ? " disabled" : "") + ">" + p + "</button>";
+          });
+          html += '<button type="button" class="pager-btn" id="pagerNextBtn"' + (currentPage === totalPages ? " disabled" : "") + ">下一页</button>";
+          html += '<span class="pager-summary">第 ' + currentPage + " / " + totalPages + " 页 · 共 " + total + " 项</span>";
+          pagerEl.innerHTML = html;
+        }
+
+        function pageWindow(cur, total) {
+          if (total <= 7) {
+            var all = [];
+            for (var i = 1; i <= total; i++) all.push(i);
+            return all;
+          }
+          var set = [1, total, cur - 1, cur, cur + 1].filter(function (n) { return n >= 1 && n <= total; });
+          set = Array.from(new Set(set)).sort(function (a, b) { return a - b; });
+          var result = [];
+          for (var j = 0; j < set.length; j++) {
+            if (j > 0 && set[j] - set[j - 1] > 1) result.push("...");
+            result.push(set[j]);
+          }
+          return result;
         }
 
         // ---- 弹窗开关 ----
@@ -1350,6 +1686,18 @@
           renderDir();
         });
 
+        // ---- 分页开关 / 每页条数：改变后都从第一页/第一批重新开始 ----
+        pagingSwitchInput.addEventListener("change", function () {
+          browseMode = pagingSwitchInput.checked ? "pages" : "infinite";
+          resetPagingState();
+          renderDir();
+        });
+        pageSizeSelect.addEventListener("change", function () {
+          PAGE_SIZE = parseInt(pageSizeSelect.value, 10);
+          resetPagingState();
+          renderDir();
+        });
+
         // ---- 事件委托：动态渲染出来的行内按钮/面包屑都绑在 document 上 ----
         document.addEventListener("click", function (e) {
           var crumb = e.target.closest && e.target.closest("[data-crumb]");
@@ -1375,6 +1723,18 @@
           var retryLoad = e.target.closest && e.target.closest("#retryLoadBtn");
           if (retryLoad) { forcedLoadError = false; renderDir(); return; }
 
+          var loadMoreBtn = e.target.closest && e.target.closest("#loadMoreBtn");
+          if (loadMoreBtn) { triggerLoadMore(); return; }
+
+          var pagerNum = e.target.closest && e.target.closest(".pager-btn[data-page]");
+          if (pagerNum) { currentPage = parseInt(pagerNum.getAttribute("data-page"), 10); renderDir(); window.scrollTo(0, 0); return; }
+
+          var pagerPrev = e.target.closest && e.target.closest("#pagerPrevBtn");
+          if (pagerPrev && !pagerPrev.disabled) { currentPage -= 1; renderDir(); window.scrollTo(0, 0); return; }
+
+          var pagerNext = e.target.closest && e.target.closest("#pagerNextBtn");
+          if (pagerNext && !pagerNext.disabled) { currentPage += 1; renderDir(); window.scrollTo(0, 0); return; }
+
           if (e.target.classList && e.target.classList.contains("dialog-mask")) closeAllDialogs();
         });
 
@@ -1390,6 +1750,10 @@
         function resetAll() {
           closeAllDialogs();
           forcedLoadError = false;
+          forcedInfiniteLoading = false;
+          browseMode = "infinite";
+          PAGE_SIZE = 50;
+          resetPagingState();
           uploadPanelBody.innerHTML = "";
           uploadPanel.classList.remove("is-open");
           renderAlert(null, "");
@@ -1420,6 +1784,68 @@
               viewGridBtn.classList.add("is-active"); viewGridBtn.setAttribute("aria-pressed", "true");
               viewListBtn.classList.remove("is-active"); viewListBtn.setAttribute("aria-pressed", "false");
               navigateTo("root");
+            },
+          },
+          {
+            key: "many-files-infinite",
+            label: "大量文件·无限滚动",
+            apply: function () {
+              resetAll();
+              browseMode = "infinite";
+              navigateTo("archive");
+            },
+          },
+          {
+            key: "many-files-loading",
+            label: "大量文件·无限滚动·加载中",
+            apply: function () {
+              resetAll();
+              browseMode = "infinite";
+              navigateTo("archive");
+              forcedInfiniteLoading = true;
+              renderDir();
+            },
+          },
+          {
+            key: "many-files-done",
+            label: "大量文件·无限滚动·已加载全部",
+            apply: function () {
+              resetAll();
+              browseMode = "infinite";
+              navigateTo("archive");
+              loadedCount = childrenOf("archive").length;
+              renderDir();
+            },
+          },
+          {
+            key: "many-files-pages-first",
+            label: "大量文件·分页·首页",
+            apply: function () {
+              resetAll();
+              browseMode = "pages";
+              navigateTo("archive");
+            },
+          },
+          {
+            key: "many-files-pages-mid",
+            label: "大量文件·分页·中间页",
+            apply: function () {
+              resetAll();
+              browseMode = "pages";
+              navigateTo("archive");
+              currentPage = 2;
+              renderDir();
+            },
+          },
+          {
+            key: "many-files-pages-last",
+            label: "大量文件·分页·末页",
+            apply: function () {
+              resetAll();
+              browseMode = "pages";
+              navigateTo("archive");
+              currentPage = 3;
+              renderDir();
             },
           },
           {

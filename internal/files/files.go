@@ -367,9 +367,22 @@ func (s *Service) ContentIDsInUse() map[uint64]struct{} {
 	return inUse
 }
 
+// maxChildrenPageSize 是 docs/slices/20-file-list-pagination.md §4 确认的
+// pageSize 上限,和前端下拉框的最大档位一致,超出静默截断,不报错。
+const maxChildrenPageSize = 200
+
+// ListChildrenParams 是 §4 确认的分页参数。PageSize <= 0 表示不分页,原样
+// 返回目录下全部条目(和分页功能上线前的行为完全一致)——这是
+// uploadLanded()/既有调用点零改动兼容的关键,不能改成"省略时套用默认值"。
+type ListChildrenParams struct {
+	Page     int // <= 0 按 1 处理
+	PageSize int // <= 0 表示不分页;> maxChildrenPageSize 截断
+}
+
 // ListChildren 实现 §4.1 GET /api/v1/files。parentID 为 nil 时列出根目录,
-// folder 返回值随之为 nil。
-func (s *Service) ListChildren(_ context.Context, ownerID uint64, parentID *uint64) (folder *Node, items []Node, ferr *Error) {
+// folder 返回值随之为 nil。total 是该目录下条目总数,不分页时等于
+// len(items)。
+func (s *Service) ListChildren(_ context.Context, ownerID uint64, parentID *uint64, params ListChildrenParams) (folder *Node, items []Node, total int, ferr *Error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureInit()
@@ -377,11 +390,35 @@ func (s *Service) ListChildren(_ context.Context, ownerID uint64, parentID *uint
 	if parentID != nil {
 		n, ok := s.findOwned(ownerID, *parentID)
 		if !ok || n.Type != TypeFolder {
-			return nil, nil, &Error{Code: CodeNotFound}
+			return nil, nil, 0, &Error{Code: CodeNotFound}
 		}
 		folder = &n
 	}
-	return folder, s.childrenOf(ownerID, parentID), nil
+
+	all := s.childrenOf(ownerID, parentID)
+	total = len(all)
+	if params.PageSize <= 0 {
+		return folder, all, total, nil
+	}
+
+	pageSize := params.PageSize
+	if pageSize > maxChildrenPageSize {
+		pageSize = maxChildrenPageSize
+	}
+	page := params.Page
+	if page <= 0 {
+		page = 1
+	}
+
+	start := (page - 1) * pageSize
+	if start >= total {
+		return folder, []Node{}, total, nil
+	}
+	end := start + pageSize
+	if end > total {
+		end = total
+	}
+	return folder, all[start:end], total, nil
 }
 
 // CreateFolder 实现 §4.2 POST /api/v1/files/folders。

@@ -202,7 +202,7 @@ func mustFile(t *testing.T, s *Service, ownerID uint64, parentID *uint64, name s
 
 func TestListChildrenRootStartsEmpty(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	folder, items, err := s.ListChildren(context.Background(), 1, nil)
+	folder, items, _, err := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
 	if err != nil {
 		t.Fatalf("ListChildren: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestCreateFolderThenListsUnderRoot(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	created := mustFolder(t, s, 1, nil, "项目文档")
 
-	_, items, err := s.ListChildren(context.Background(), 1, nil)
+	_, items, _, err := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
 	if err != nil {
 		t.Fatalf("ListChildren: %v", err)
 	}
@@ -341,7 +341,7 @@ func TestMoveIntoAnotherFolder(t *testing.T) {
 	if updated.ParentID == nil || *updated.ParentID != dest.ID {
 		t.Fatalf("parentId = %v, want %d", updated.ParentID, dest.ID)
 	}
-	_, items, _ := s.ListChildren(context.Background(), 1, &dest.ID)
+	_, items, _, _ := s.ListChildren(context.Background(), 1, &dest.ID, ListChildrenParams{})
 	if len(items) != 1 || items[0].ID != f.ID {
 		t.Fatalf("items under dest = %+v, want just the moved file", items)
 	}
@@ -428,7 +428,7 @@ func TestDeleteFileRemovesIt(t *testing.T) {
 	if err := s.Delete(context.Background(), 1, f.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	_, items, _ := s.ListChildren(context.Background(), 1, nil)
+	_, items, _, _ := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
 	if len(items) != 0 {
 		t.Fatalf("items = %v, want empty after delete", items)
 	}
@@ -448,7 +448,7 @@ func TestDeleteFolderRecursivelyRemovesDescendants(t *testing.T) {
 			t.Errorf("node %d still gettable as file after recursive delete", id)
 		}
 	}
-	_, rootItems, _ := s.ListChildren(context.Background(), 1, nil)
+	_, rootItems, _, _ := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
 	if len(rootItems) != 0 {
 		t.Fatalf("root items = %v, want empty after deleting the only folder", rootItems)
 	}
@@ -486,14 +486,14 @@ func TestLoadAllRebuildsTreeAcrossServiceInstances(t *testing.T) {
 	if err == nil {
 		t.Fatalf("Get(folder) via Get() unexpectedly succeeded: %+v (Get only returns files)", gotFolder)
 	}
-	_, items, ferr := s2.ListChildren(context.Background(), 1, &folder.ID)
+	_, items, _, ferr := s2.ListChildren(context.Background(), 1, &folder.ID, ListChildrenParams{})
 	if ferr != nil {
 		t.Fatalf("ListChildren after LoadAll: %v", ferr)
 	}
 	if len(items) != 1 || items[0].ID != leaf.ID || items[0].ContentID == nil || *items[0].ContentID != 7 {
 		t.Fatalf("items = %+v, want the leaf with contentID=7", items)
 	}
-	_, rootItems, ferr := s2.ListChildren(context.Background(), 1, nil)
+	_, rootItems, _, ferr := s2.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
 	if ferr != nil {
 		t.Fatalf("ListChildren(root) after LoadAll: %v", ferr)
 	}
@@ -615,5 +615,95 @@ func TestStatsOnEmptyService(t *testing.T) {
 	st := s.Stats(context.Background())
 	if st.Total != 0 || st.LogicalBytes != 0 {
 		t.Fatalf("Stats on empty service = %+v, want all zero", st)
+	}
+}
+
+// ---- docs/slices/20-file-list-pagination.md §4/§5:ListChildren 分页 ----
+
+func TestListChildrenNoPageSizeReturnsAllUnpaginated(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	for i := 0; i < 5; i++ {
+		mustFile(t, s, 1, nil, fmt.Sprintf("文件-%02d.txt", i), 1)
+	}
+
+	_, items, total, ferr := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if len(items) != 5 || total != 5 {
+		t.Fatalf("items = %d, total = %d, want 5/5", len(items), total)
+	}
+
+	// Page 单独传、PageSize 仍然缺省(<=0)时也不分页——只有显式传了
+	// PageSize 才会分页,这是 uploadLanded 等零改动调用点的兼容前提。
+	_, items, total, ferr = s.ListChildren(context.Background(), 1, nil, ListChildrenParams{Page: 3})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if len(items) != 5 || total != 5 {
+		t.Fatalf("items = %d, total = %d, want 5/5 even with Page=3 set", len(items), total)
+	}
+}
+
+func TestListChildrenPaginatesAndClampsPageSize(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	for i := 0; i < 5; i++ {
+		mustFile(t, s, 1, nil, fmt.Sprintf("文件-%02d.txt", i), 1)
+	}
+
+	_, page1, total, ferr := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{Page: 1, PageSize: 2})
+	if ferr != nil {
+		t.Fatalf("ListChildren page1: %v", ferr)
+	}
+	if total != 5 || len(page1) != 2 || page1[0].Name != "文件-00.txt" || page1[1].Name != "文件-01.txt" {
+		t.Fatalf("page1 = %+v, total = %d, want [文件-00.txt 文件-01.txt]/5", page1, total)
+	}
+
+	_, page3, total, ferr := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{Page: 3, PageSize: 2})
+	if ferr != nil {
+		t.Fatalf("ListChildren page3: %v", ferr)
+	}
+	if total != 5 || len(page3) != 1 || page3[0].Name != "文件-04.txt" {
+		t.Fatalf("page3(最后一页,不满) = %+v, total = %d, want [文件-04.txt]/5", page3, total)
+	}
+
+	_, page4, total, ferr := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{Page: 4, PageSize: 2})
+	if ferr != nil {
+		t.Fatalf("ListChildren page4: %v", ferr)
+	}
+	if total != 5 || len(page4) != 0 {
+		t.Fatalf("page4(超出末页) = %+v, total = %d, want []/5", page4, total)
+	}
+
+	// Page <= 0 按 1 处理。
+	_, pageZero, _, ferr := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{Page: 0, PageSize: 2})
+	if ferr != nil {
+		t.Fatalf("ListChildren page0: %v", ferr)
+	}
+	if len(pageZero) != 2 || pageZero[0].Name != "文件-00.txt" {
+		t.Fatalf("page0 = %+v, want same as page1", pageZero)
+	}
+
+	// PageSize 超过上限时静默截断到 maxChildrenPageSize,不报错。
+	_, allByHugePageSize, total, ferr := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{Page: 1, PageSize: 10_000})
+	if ferr != nil {
+		t.Fatalf("ListChildren huge pageSize: %v", ferr)
+	}
+	if total != 5 || len(allByHugePageSize) != 5 {
+		t.Fatalf("huge pageSize = %d items, total = %d, want 5/5 (只有 5 条,截断到 200 之后仍然全拿到)", len(allByHugePageSize), total)
+	}
+}
+
+func TestListChildrenPaginationSortsFoldersFirst(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFile(t, s, 1, nil, "a-文件.txt", 1)
+	mustFolder(t, s, 1, nil, "z-文件夹")
+
+	_, page1, total, ferr := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{Page: 1, PageSize: 1})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if total != 2 || len(page1) != 1 || page1[0].Type != TypeFolder {
+		t.Fatalf("page1 = %+v, total = %d, want 文件夹在前", page1, total)
 	}
 }

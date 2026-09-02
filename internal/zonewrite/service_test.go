@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 
+	"zonevault/internal/files"
 	"zonevault/internal/uploadcache"
 )
 
@@ -277,7 +278,7 @@ func TestConsumeOneDropsTaskWhenTargetFolderMissing(t *testing.T) {
 		t.Errorf("zone_contents rows = %d, want 0 (failed landing should roll back the fresh write)", contentRows)
 	}
 
-	_, items, ferr := fx.files.ListChildren(testCtx(t), 1, nil)
+	_, items, _, ferr := fx.files.ListChildren(testCtx(t), 1, nil, files.ListChildrenParams{})
 	if ferr != nil {
 		t.Fatalf("ListChildren: %v", ferr)
 	}

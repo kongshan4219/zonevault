@@ -345,7 +345,7 @@ func uploadOne(t *testing.T, fx *fixture, name, content string) {
 // 之后取回真正创建出的文件行(创建前没有可预知的 id,见 uploadOne)。
 func mustGetByName(t *testing.T, fx *fixture, ownerID uint64, name string) files.Node {
 	t.Helper()
-	_, items, ferr := fx.files.ListChildren(testCtx(t), ownerID, nil)
+	_, items, _, ferr := fx.files.ListChildren(testCtx(t), ownerID, nil, files.ListChildrenParams{})
 	if ferr != nil {
 		t.Fatalf("ListChildren: %v", ferr)
 	}
