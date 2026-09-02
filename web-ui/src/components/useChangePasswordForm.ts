@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError, changePassword } from "./api";
+import { ApiError, changePassword } from "../api";
 
 // 主动改密弹窗(ChangePasswordDialog)和强制改密全屏页(ForcedChangePassword)
 // 共用同一套字段、校验顺序和状态机(docs/slices/19-web-change-password.md

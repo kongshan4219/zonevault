@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useOutletContext } from "react-router-dom";
-import type { AuthOutletContext } from "./App";
+import type { AuthOutletContext } from "../../App";
 import {
   ApiError,
   createUser,
@@ -11,7 +11,7 @@ import {
   unlockUser,
   type AdminUser,
   type UserStatusFilter,
-} from "./api";
+} from "../../api";
 
 // 用户管理页(docs/slices/04-admin-console.md §4/§5),对应
 // designs/zonevault/pages/admin-console.html 确认过的原型:页头 + 筛选条 +
