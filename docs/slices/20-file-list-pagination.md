@@ -177,3 +177,10 @@ func (s *Service) ListChildren(_ context.Context, ownerID uint64, parentID *uint
 - `uploadLanded` 和既有 `internal/files`/`internal/httpapi` 测试不因这次改动失败。
 
 确认以上字段/接口/数据设计后进入"实现与验收"步骤。
+
+## 后续调整（2026-09-02）
+
+默认值由"无限滚动"改为"传统分页"（`paged` 初始值 `false` → `true`，顶部栏"分页"
+开关默认打开）。本节之前"默认无限滚动"的表述是当时的确认结论，作为决策记录保留不
+改写；此处仅记录后续变更，本切片其余设计（开关语义、两种模式的行为、阈值触发的底部
+状态行、接口/数据不变）不受影响。

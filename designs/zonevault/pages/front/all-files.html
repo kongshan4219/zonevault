@@ -879,11 +879,11 @@
           </div>
 
           <!-- 分页开关 + 每页条数：常驻顶部栏，不随目录条目数增减显隐；开关关闭
-               = 无限滚动（自动分批加载，默认），开启 = 传统分页（页码条）。
+               = 无限滚动，开启 = 传统分页（页码条，默认）。
                docs/slices/20-file-list-pagination.md §2 -->
           <div class="paging-control">
             <label class="switch" id="pagingSwitch">
-              <input type="checkbox" class="switch-input" id="pagingSwitchInput" />
+              <input type="checkbox" class="switch-input" id="pagingSwitchInput" checked />
               <span class="switch-track" aria-hidden="true"></span>
               <span class="switch-label">分页</span>
             </label>
@@ -1113,7 +1113,7 @@
 
         // ---- 分页 / 无限滚动状态（docs/slices/20-file-list-pagination.md §2） ----
         var PAGE_SIZE = 50; // 顶部栏"每页/每批条数"下拉的当前值，10/20/50/100/200 之一
-        var browseMode = "infinite"; // "infinite" | "pages"，由顶部栏"分页"开关驱动；跨目录保留，切目录时只重置进度
+        var browseMode = "pages"; // "infinite" | "pages"（默认），由顶部栏"分页"开关驱动；跨目录保留，切目录时只重置进度
         var loadedCount = PAGE_SIZE; // 无限滚动模式下已加载到第几条
         var currentPage = 1; // 分页模式下的当前页（从 1 开始）
         var isLoadingMore = false;
@@ -2030,7 +2030,7 @@
           closeAllDialogs();
           forcedLoadError = false;
           forcedInfiniteLoading = false;
-          browseMode = "infinite";
+          browseMode = "pages";
           PAGE_SIZE = 50;
           resetPagingState();
           resetUploadPanel();
