@@ -9,9 +9,10 @@
     <style>
       /* 前台外壳：侧栏（品牌/上传/导航/存储用量/用户区域）是 "/" 下所有内容视图
          共用的部件，只在这一个文件里定义一次。"全部文件"（all-files.html）是
-         目前唯一实现的内容片段，通过下面的 iframe 加载；"最近使用"/"收藏"/
-         "回收站"还是禁用占位——真正实现时新增一个内容片段文件、在这里的侧栏
-         加一个 <a data-view="..."> 就行，不用再复制一份外壳。 */
+         目前唯一实现的内容片段，通过下面的 iframe 加载；"回收站"还是禁用占位
+         ——真正实现时新增一个内容片段文件、在这里的侧栏加一个
+         <a data-view="..."> 就行，不用再复制一份外壳。"最近使用"/"收藏"两项
+         本项目暂不做，已从侧栏移除。 */
       html,
       body {
         height: 100%;
@@ -411,21 +412,6 @@
               </svg>
               全部文件
             </a>
-            <button type="button" class="side-nav-item" disabled title="将在后续切片开放">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="9"></circle>
-                <polyline points="12 7 12 12 16 14"></polyline>
-              </svg>
-              最近使用
-              <span class="badge">即将开放</span>
-            </button>
-            <button type="button" class="side-nav-item" disabled title="将在后续切片开放">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="12 3 14.6 8.9 21 9.6 16.2 13.9 17.6 20.2 12 16.9 6.4 20.2 7.8 13.9 3 9.6 9.4 8.9 12 3"></polygon>
-              </svg>
-              收藏
-              <span class="badge">即将开放</span>
-            </button>
             <button type="button" class="side-nav-item" disabled title="将在后续切片开放">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="4 6 20 6"></polyline>
