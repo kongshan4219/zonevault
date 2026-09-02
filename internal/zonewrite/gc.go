@@ -90,29 +90,45 @@ func (s *Service) RunShallowGC(ctx context.Context) (ShallowGCResult, error) {
 	return result, nil
 }
 
-// deadContentIDs 返回 deviceRowID 上已经没有任何 files 行引用的
+// deadContentIDs 返回 deviceRowID 上已经没有任何文件节点引用的
 // zone_contents(status='committed')行 id。docs/slices/16-defer-file-commit.md
-// §3.5:files 表不再有 status 列——任何存在的 files 行本就等价于旧版的
-// status='committed',直接判断"存在"即可。
+// §3.5:files 表不再有 status 列——任何存在的文件节点本就等价于旧版的
+// status='committed',判断"被引用"即可。
+//
+// 引用关系问 internal/files 要(ContentIDsInUse),不再 JOIN files 表:本包
+// 只查自己的账本,活文件是谁说了算由 files 包自己回答。
+//
+// 快照刻意在账本查询之后才取:万一将来 GC 不再和写入消费共用同一把全局锁,
+// 这个顺序下"查询之后新出现的引用"会落进快照被判为存活(这一轮跳过,下一轮
+// 再说),反过来则会把刚被引用的内容误判成死内容删掉。取快照几乎不花钱,
+// 顺序选安全的那一边。
 func (cfg *resolved) deadContentIDs(ctx context.Context, deviceRowID uint64) ([]uint64, error) {
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT zc.id FROM `%s` zc WHERE zc.status = 'committed' AND zc.device_id = ?"+
-			" AND NOT EXISTS (SELECT 1 FROM `%s` f WHERE f.content_id = zc.id)",
-		cfg.zoneContentsTable, cfg.filesTable), deviceRowID)
+		"SELECT id FROM `%s` WHERE status = 'committed' AND device_id = ?",
+		cfg.zoneContentsTable), deviceRowID)
 	if err != nil {
-		return nil, fmt.Errorf("list dead content: %w", err)
+		return nil, fmt.Errorf("list committed content: %w", err)
 	}
 	defer rows.Close()
-	var ids []uint64
+	var committed []uint64
 	for rows.Next() {
 		var id uint64
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan dead content id: %w", err)
+			return nil, fmt.Errorf("scan committed content id: %w", err)
 		}
-		ids = append(ids, id)
+		committed = append(committed, id)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate dead content: %w", err)
+		return nil, fmt.Errorf("iterate committed content: %w", err)
+	}
+
+	inUse := cfg.files.ContentIDsInUse()
+	var ids []uint64
+	for _, id := range committed {
+		if _, live := inUse[id]; live {
+			continue
+		}
+		ids = append(ids, id)
 	}
 	return ids, nil
 }

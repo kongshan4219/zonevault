@@ -104,33 +104,47 @@ func scanZoneWriteProgress(mountPoint string, zoneSizeBytes uint64) (idle int, p
 }
 
 // reclaimableZoneCount 是 §3.2 第三步的只读预测:一个 zone 涉及的每一份
-// 内容都已经没有存活 files 引用,就是"如果现在跑一次浅 GC 会回收它"——和
+// 内容都已经没有存活文件引用,就是"如果现在跑一次浅 GC 会回收它"——和
 // gc.go 两步算法最终会产生的效果等价,但不做任何删除/Reset。docs/slices/
-// 16-defer-file-commit.md §3.5:files 表不再有 status 列,任何存在的行本就
-// 等价于旧版的 status='committed',直接判断"存在"即可。
+// 16-defer-file-commit.md §3.5:files 表不再有 status 列,任何存在的文件节点
+// 本就等价于旧版的 status='committed',判断"被引用"即可。
+//
+// 只查本包自己的两张账本表,存活判定问 internal/files 要(理由见 gc.go
+// deadContentIDs)。只统计 committed 内容:一个 zone 里若只有 pending 段,
+// 它压根不该被算成"可回收",和 gc.go 的实际行为保持一致。
 func (cfg *resolved) reclaimableZoneCount(ctx context.Context, deviceRowID uint64) (int, error) {
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT s.zone FROM `%s` s JOIN `%s` c ON c.id = s.content_id"+
-			" WHERE c.device_id = ? AND c.status = 'committed'"+
-			" GROUP BY s.zone"+
-			" HAVING SUM(CASE WHEN EXISTS ("+
-			"   SELECT 1 FROM `%s` f WHERE f.content_id = c.id"+
-			" ) THEN 1 ELSE 0 END) = 0",
-		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable, cfg.filesTable), deviceRowID)
+		"SELECT s.zone, c.id FROM `%s` s JOIN `%s` c ON c.id = s.content_id"+
+			" WHERE c.device_id = ? AND c.status = 'committed'",
+		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), deviceRowID)
 	if err != nil {
-		return 0, fmt.Errorf("query reclaimable zones: %w", err)
+		return 0, fmt.Errorf("query committed zone segments: %w", err)
 	}
 	defer rows.Close()
-	count := 0
+	type zoneContent struct{ zone, contentID uint64 }
+	var pairs []zoneContent
 	for rows.Next() {
-		var zone uint64
-		if err := rows.Scan(&zone); err != nil {
-			return 0, fmt.Errorf("scan reclaimable zone: %w", err)
+		var p zoneContent
+		if err := rows.Scan(&p.zone, &p.contentID); err != nil {
+			return 0, fmt.Errorf("scan zone segment: %w", err)
 		}
-		count++
+		pairs = append(pairs, p)
 	}
 	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("iterate reclaimable zones: %w", err)
+		return 0, fmt.Errorf("iterate zone segments: %w", err)
+	}
+
+	inUse := cfg.files.ContentIDsInUse()
+	hasLive := make(map[uint64]bool)
+	for _, p := range pairs {
+		_, live := inUse[p.contentID]
+		hasLive[p.zone] = hasLive[p.zone] || live // 键不存在时零值 false,正好是"还没见过存活内容"
+	}
+	count := 0
+	for _, live := range hasLive {
+		if !live {
+			count++
+		}
 	}
 	return count, nil
 }

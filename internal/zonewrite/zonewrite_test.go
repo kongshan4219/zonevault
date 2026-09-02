@@ -28,6 +28,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 
 	"zonevault/internal/config"
+	"zonevault/internal/devices"
 	"zonevault/internal/files"
 	"zonevault/internal/migrate"
 	"zonevault/internal/storage"
@@ -199,15 +200,13 @@ func newFixture(t *testing.T) *fixture {
 	deviceRowID := insertDevice(t, db, prefix, deviceID, devicePath, nowFn())
 
 	svc := &Service{
-		DB: db,
-		DevicesTable:             prefix + "devices",
-		FilesTable:               prefix + "files",
+		DB:                       db,
 		UploadTasksTable:         prefix + "upload_tasks",
 		ZoneContentsTable:        prefix + "zone_contents",
 		ZoneContentSegmentsTable: prefix + "zone_content_segments",
-		Storage:                  scanner,
 		UploadCache:              ucSvc,
 		Files:                    filesSvc,
+		Devices:                  &devices.Service{DB: db, DevicesTable: prefix + "devices", Storage: scanner, Now: nowFn},
 		Now:                      nowFn,
 	}
 	return &fixture{

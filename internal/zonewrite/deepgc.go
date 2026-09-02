@@ -201,38 +201,52 @@ func toZoneSet(zones []uint64) map[uint64]struct{} {
 func (cfg *resolved) deepGCCandidateZones(ctx context.Context, deviceRowID uint64,
 	sizes map[uint64]uint64, fullZones map[uint64]struct{}, thresholdPercent int, zoneSizeBytes uint64) (zones []uint64, liveBytes map[uint64]uint64, err error) {
 
+	// 只查本包自己的两张账本表,存活判定问 internal/files 要(理由见 gc.go
+	// deadContentIDs),per-zone 的聚合改在 Go 里折叠。
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT s.zone,"+
-			" SUM(CASE WHEN c.status = 'committed'"+
-			"       AND EXISTS (SELECT 1 FROM `%s` f WHERE f.content_id = c.id)"+
-			"      THEN s.length ELSE 0 END) AS live_bytes,"+
-			" MAX(s.`offset` + s.length) AS high_water"+
+		"SELECT s.zone, s.`offset`, s.length, c.id, c.status"+
 			" FROM `%s` s JOIN `%s` c ON c.id = s.content_id"+
-			" WHERE c.device_id = ?"+
-			" GROUP BY s.zone",
-		cfg.filesTable, cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), deviceRowID)
+			" WHERE c.device_id = ?",
+		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), deviceRowID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("query live bytes and high water per zone: %w", err)
+		return nil, nil, fmt.Errorf("query zone segments: %w", err)
 	}
 	defer rows.Close()
+
+	type segRow struct {
+		zone, offset, length, contentID uint64
+		status                          string
+	}
+	var segs []segRow
+	for rows.Next() {
+		var r segRow
+		if err := rows.Scan(&r.zone, &r.offset, &r.length, &r.contentID, &r.status); err != nil {
+			return nil, nil, fmt.Errorf("scan zone segment row: %w", err)
+		}
+		segs = append(segs, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("iterate zone segment rows: %w", err)
+	}
 
 	// high_water 刻意不按 status/存活性过滤:只要 DB 里存在任何一行 segment
 	// (哪怕是还没提交的 pending 行,哪怕对应内容已经逻辑死亡但账本还没
 	// 清理)落在这个偏移范围,这段物理空间就"被认领过",不算孤儿——真正的
-	// 孤儿判定标准是"DB 完全不知情",不是"DB 知情但内容已死"(那是 live_bytes
+	// 孤儿判定标准是"DB 完全不知情",不是"DB 知情但内容已死"(那是 liveBytes
 	// 驱动的第 2 类候选在管)。
+	inUse := cfg.files.ContentIDsInUse()
 	liveBytes = make(map[uint64]uint64)
 	highWater := make(map[uint64]uint64)
-	for rows.Next() {
-		var zone, live, water uint64
-		if err := rows.Scan(&zone, &live, &water); err != nil {
-			return nil, nil, fmt.Errorf("scan live bytes/high water row: %w", err)
+	for _, r := range segs {
+		if _, ok := liveBytes[r.zone]; !ok {
+			liveBytes[r.zone] = 0 // 只有 pending/已死段的 zone 也要成键,和原 GROUP BY 口径一致
 		}
-		liveBytes[zone] = live
-		highWater[zone] = water
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("iterate live bytes/high water rows: %w", err)
+		if _, live := inUse[r.contentID]; live && r.status == "committed" {
+			liveBytes[r.zone] += r.length
+		}
+		if water := r.offset + r.length; water > highWater[r.zone] {
+			highWater[r.zone] = water
+		}
 	}
 
 	alignment := seqWriteAlignment()
@@ -246,7 +260,7 @@ func (cfg *resolved) deepGCCandidateZones(ctx context.Context, deviceRowID uint6
 		if _, full := fullZones[zone]; !full {
 			continue
 		}
-		live := liveBytes[zone] // 已写满但完全没有存活段的 zone 在这条 SQL 里不会出现,视为 0
+		live := liveBytes[zone] // 该 zone 在账本里一行 segment 都没有时缺键,视为 0
 		if live*100 < uint64(thresholdPercent)*zoneSizeBytes {
 			thresholdZones = append(thresholdZones, zone)
 		}

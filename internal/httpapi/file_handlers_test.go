@@ -242,16 +242,18 @@ func newFileTestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *
 	scanner, deviceID, devicePath, _ := newRegisterableDevice(t, 4)
 	insertRegisteredDevice(t, db, prefix, deviceID, devicePath, now)
 
+	// 这个合成设备只有指向它那棵合成 sysfs/mounts 树的 scanner 才能探测成
+	// status=ok,所以 s.Devices 和 ZoneWrite.Devices 必须是同一个实例,不能
+	// 有一个留空默认成真实的 /sys/class/block。和 cmd/zonevaultd 的接线一致。
+	s.Devices = &devices.Service{DB: db, DevicesTable: prefix + "devices", Storage: scanner, Now: func() time.Time { return now }}
 	s.ZoneWrite = &zonewrite.Service{
 		DB:                       db,
-		DevicesTable:             prefix + "devices",
-		FilesTable:               prefix + "files",
 		UploadTasksTable:         prefix + "upload_tasks",
 		ZoneContentsTable:        prefix + "zone_contents",
 		ZoneContentSegmentsTable: prefix + "zone_content_segments",
-		Storage:                  scanner,
 		UploadCache:              s.UploadCache,
 		Files:                    s.Files,
+		Devices:                  s.Devices,
 		Now:                      func() time.Time { return now },
 	}
 	return s
@@ -830,13 +832,14 @@ func TestFileRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", Now: func() time.Time { return epoch }}
 	scanner, deviceID, devicePath, _ := newRegisterableDevice(t, 4)
 	insertRegisteredDevice(t, db, prefix, deviceID, devicePath, epoch)
+	devicesSvc := &devices.Service{DB: db, DevicesTable: prefix + "devices", Storage: scanner}
 	zoneWriteSvc := &zonewrite.Service{
-		DB: db, DevicesTable: prefix + "devices", FilesTable: prefix + "files",
+		DB:               db,
 		UploadTasksTable: prefix + "upload_tasks", ZoneContentsTable: prefix + "zone_contents",
 		ZoneContentSegmentsTable: prefix + "zone_content_segments",
-		Storage:                  scanner, UploadCache: uploadCacheSvc, Files: filesSvc, Now: func() time.Time { return epoch },
+		UploadCache:              uploadCacheSvc, Files: filesSvc, Devices: devicesSvc, Now: func() time.Time { return epoch },
 	}
-	mux := NewMux(authSvc, &devices.Service{DB: db, DevicesTable: prefix + "devices"}, filesSvc, uploadCacheSvc, zoneWriteSvc)
+	mux := NewMux(authSvc, devicesSvc, filesSvc, uploadCacheSvc, zoneWriteSvc)
 
 	loginReq := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"username":"member","password":"correct horse"}`))
 	loginRec := httptest.NewRecorder()

@@ -345,6 +345,28 @@ func (s *Service) Stats(_ context.Context) FileStats {
 	return st
 }
 
+// ContentIDsInUse 返回当前文件树里被至少一个节点引用的 content_id 集合,供
+// internal/zonewrite 的浅/深 GC 做引用计数——"这份内容还有没有活文件指着"。
+// 和 Stats 同一个道理:内存镜像本就是文件树的唯一真相来源,GC 不需要(也不该)
+// 自己去 JOIN files 表,那会让 files 表的列名变成两个包共同的秘密。
+//
+// 返回的是一份快照拷贝,调用方可以在不持有本包锁的情况下慢慢用。GC 与写入
+// 消费共用 zonewrite 那把全局锁,拿到快照之后不会有新内容被去重命中,
+// 所以快照过期不会导致误删存活内容。
+func (s *Service) ContentIDsInUse() map[uint64]struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	inUse := make(map[uint64]struct{})
+	for _, n := range s.nodes {
+		if n.ContentID != nil {
+			inUse[*n.ContentID] = struct{}{}
+		}
+	}
+	return inUse
+}
+
 // ListChildren 实现 §4.1 GET /api/v1/files。parentID 为 nil 时列出根目录,
 // folder 返回值随之为 nil。
 func (s *Service) ListChildren(_ context.Context, ownerID uint64, parentID *uint64) (folder *Node, items []Node, ferr *Error) {

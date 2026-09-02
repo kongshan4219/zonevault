@@ -1,8 +1,7 @@
 // 本文件测试 docs/slices/11-admin-dashboard.md §4 的 GET /api/v1/admin/overview。
-// 复用 file_handlers_test.go 的 newFileTestServer(已经挂好 Files/UploadCache/
-// ZoneWrite 和一台登记好、status=ok 的合成设备),只额外补上 s.Devices——
-// newFileTestServer 本来就不需要它(那边的测试都不打 /admin/devices*/overview
-// 接口)。
+// 复用 file_handlers_test.go 的 newFileTestServer,它已经挂好 Files/UploadCache/
+// ZoneWrite/Devices 和一台登记好、status=ok 的合成设备——ZoneWrite 现在把
+// "哪个设备可写"问 Devices,两者本来就共用同一个 devices.Service 实例。
 package httpapi
 
 import (
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"zonevault/internal/auth"
-	"zonevault/internal/devices"
 )
 
 func setLockedUntil(t *testing.T, db *sql.DB, prefix, username string, until time.Time) {
@@ -70,10 +68,6 @@ func TestHandleAdminOverviewAggregatesAcrossServices(t *testing.T) {
 	setLockedUntil(t, db, prefix, "locked-user", epoch.Add(time.Hour))
 
 	s := newFileTestServer(t, db, prefix, epoch)
-	// newFileTestServer 登记的合成设备只有指向它的合成 sysfs/mounts 树的
-	// scanner(挂在 s.ZoneWrite.Storage 上)才能探测成 status=ok;s.Devices
-	// 必须复用同一个 scanner,不能留空默认成真实的 /sys/class/block。
-	s.Devices = &devices.Service{DB: db, DevicesTable: prefix + "devices", Storage: s.ZoneWrite.Storage}
 	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
 
 	committed := "aaaaaaaaaa" // 10 字节,会被 drainQueue 真正写入

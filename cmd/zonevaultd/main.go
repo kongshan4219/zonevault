@@ -136,7 +136,10 @@ func serve(cfg *config.Config, out io.Writer) error {
 	}
 
 	filesService := &files.Service{DB: db}
-	zoneWrite := &zonewrite.Service{DB: db, UploadCache: uploadCache, Files: filesService}
+	// devicesService 既服务 /api/v1/admin/devices,也是 zonewrite 问"哪个设备
+	// 可写、挂在哪"的唯一出口——设备表的列名只有 internal/devices 知道。
+	devicesService := &devices.Service{DB: db}
+	zoneWrite := &zonewrite.Service{DB: db, UploadCache: uploadCache, Files: filesService, Devices: devicesService}
 	// docs/slices/10-zone-write.md §3.5:zonewrite.Reconcile 在 files.LoadAll
 	// 之前跑(顺序不严格要求,但和文档记录的顺序保持一致)——它只碰
 	// zone_contents/zone_content_segments/upload_tasks,不改 files 表。
@@ -153,7 +156,7 @@ func serve(cfg *config.Config, out io.Writer) error {
 	go zoneWrite.Run(context.Background(), time.Second)
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}, &devices.Service{DB: db}, filesService, uploadCache, zoneWrite))
+	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}, devicesService, filesService, uploadCache, zoneWrite))
 	mux.Handle("/", ui)
 
 	fmt.Fprintf(out, "listening on %s\n", cfg.ListenAddr)
