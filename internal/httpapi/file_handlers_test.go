@@ -117,14 +117,16 @@ func applyPrefixedMigration(t *testing.T, db *sql.DB, prefix, migrationName, tab
 
 var checkConstraintNamePattern = regexp.MustCompile("`(chk_[a-zA-Z0-9_]+)`")
 
-// setupFilesTable 依次重放 files 表真实经历过的两次迁移(0009 建表 → 0011
-// 删 status 列,docs/slices/16-defer-file-commit.md §5.2),保证这个包的
+// setupFilesTable 依次重放 files 表真实经历过的三次迁移(0009 建表 → 0011
+// 删 status 列(docs/slices/16-defer-file-commit.md §5.2)→ 0013 加
+// deleted_at/active_name(docs/slices/23-recycle-bin.md §4)),保证这个包的
 // fixture 表形状和正式表完全一致。
 func setupFilesTable(t *testing.T, prefix string) {
 	t.Helper()
 	db := testDB(t)
 	applyPrefixedMigration(t, db, prefix, "files", "files")
 	applyPrefixedMigration(t, db, prefix, "files_drop_status", "files")
+	applyPrefixedMigration(t, db, prefix, "files_add_deleted_at", "files")
 }
 
 func setupZoneContentsTables(t *testing.T, prefix string) {
@@ -324,6 +326,15 @@ func decodeListFiles(t *testing.T, rec *httptest.ResponseRecorder) listFilesResp
 	var l listFilesResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &l); err != nil {
 		t.Fatalf("decode list response: %v, body = %s", err, rec.Body.String())
+	}
+	return l
+}
+
+func decodeListTrash(t *testing.T, rec *httptest.ResponseRecorder) listTrashResponse {
+	t.Helper()
+	var l listTrashResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &l); err != nil {
+		t.Fatalf("decode trash list response: %v, body = %s", err, rec.Body.String())
 	}
 	return l
 }
@@ -1090,5 +1101,261 @@ func TestFileRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	mux.ServeHTTP(batchDeleteRec, batchDeleteReq)
 	if batchDeleteRec.Code != 204 {
 		t.Fatalf("batch delete via real mux: status = %d, body = %s", batchDeleteRec.Code, batchDeleteRec.Body.String())
+	}
+}
+
+// ---- docs/slices/23-recycle-bin.md §4 ----
+
+func TestListTrashReturnsTopLevelSoftDeletedItems(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	folder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"待删除文件夹"}`, ""))
+	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(folder.ID, 10))
+
+	rec := doAdminRequest(t, s, s.handleListTrash, "GET", "/api/v1/files/trash", cookie, "", "")
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	list := decodeListTrash(t, rec)
+	if list.Total != 1 || len(list.Items) != 1 {
+		t.Fatalf("list = %+v, want 1 item", list)
+	}
+	item := list.Items[0]
+	if item.ID != folder.ID || item.Name != "待删除文件夹" || item.ParentPath != "/" || item.DeletedAt == "" {
+		t.Fatalf("item = %+v, unexpected shape", item)
+	}
+
+	// 已删除的节点不再出现在正常的文件列表里。
+	normalList := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", cookie, "", ""))
+	if len(normalList.Items) != 0 {
+		t.Fatalf("normal list = %+v, want empty after delete", normalList.Items)
+	}
+}
+
+func TestRestoreFilesBringsBackNode(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	folder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"待恢复"}`, ""))
+	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(folder.ID, 10))
+
+	rec := doAdminRequest(t, s, s.handleRestoreFiles, "POST", "/api/v1/files/trash/restore", cookie,
+		fmt.Sprintf(`{"ids":[%d]}`, folder.ID), "")
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var nodes []fileNodeResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &nodes); err != nil {
+		t.Fatalf("decode: %v, body = %s", err, rec.Body.String())
+	}
+	if len(nodes) != 1 || nodes[0].ID != folder.ID {
+		t.Fatalf("nodes = %+v, want the restored folder", nodes)
+	}
+
+	list := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", cookie, "", ""))
+	if len(list.Items) != 1 {
+		t.Fatalf("items = %+v, want the restored folder back", list.Items)
+	}
+	trash := decodeListTrash(t, doAdminRequest(t, s, s.handleListTrash, "GET", "/api/v1/files/trash", cookie, "", ""))
+	if len(trash.Items) != 0 {
+		t.Fatalf("trash = %+v, want empty after restore", trash.Items)
+	}
+}
+
+// TestRestoreFilesReportsConflictingName 验证还原接口复用批量移动那套携带
+// 具体文件名的冲突文案(handleBatchMoveFiles 同款):原位置已经被一个同名的
+// 新节点占用时,拒绝还原并点名冲突的文件。
+func TestRestoreFilesReportsConflictingName(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	original := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"冲突名"}`, ""))
+	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(original.ID, 10))
+	// 删除之后名字立刻可以重新使用(docs/slices/23-recycle-bin.md §4)。
+	doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"冲突名"}`, "")
+
+	rec := doAdminRequest(t, s, s.handleRestoreFiles, "POST", "/api/v1/files/trash/restore", cookie,
+		fmt.Sprintf(`{"ids":[%d]}`, original.ID), "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "冲突名") {
+		t.Fatalf("body = %s, want it to name the conflicting file", rec.Body.String())
+	}
+}
+
+func TestRestoreFilesRejectsEmptyIDs(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleRestoreFiles, "POST", "/api/v1/files/trash/restore", cookie, `{"ids":[]}`, "")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPurgeFilesRemovesPermanently(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	folder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"彻底删除"}`, ""))
+	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(folder.ID, 10))
+
+	rec := doAdminRequest(t, s, s.handlePurgeFiles, "POST", "/api/v1/files/trash/purge", cookie,
+		fmt.Sprintf(`{"ids":[%d]}`, folder.ID), "")
+	if rec.Code != 204 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	trash := decodeListTrash(t, doAdminRequest(t, s, s.handleListTrash, "GET", "/api/v1/files/trash", cookie, "", ""))
+	if len(trash.Items) != 0 {
+		t.Fatalf("trash = %+v, want empty after purge", trash.Items)
+	}
+
+	// 再次还原应该找不到——物理行已经没了。
+	restoreRec := doAdminRequest(t, s, s.handleRestoreFiles, "POST", "/api/v1/files/trash/restore", cookie,
+		fmt.Sprintf(`{"ids":[%d]}`, folder.ID), "")
+	if restoreRec.Code != http.StatusNotFound {
+		t.Fatalf("restore after purge: status = %d, want 404", restoreRec.Code)
+	}
+}
+
+func TestEmptyTrashClearsAllForOwner(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	a := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"甲"}`, ""))
+	b := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"乙"}`, ""))
+	doAdminRequest(t, s, s.handleBatchDeleteFiles, "POST", "/api/v1/files/batch/delete", cookie,
+		fmt.Sprintf(`{"ids":[%d,%d]}`, a.ID, b.ID), "")
+
+	rec := doAdminRequest(t, s, s.handleEmptyTrash, "POST", "/api/v1/files/trash/empty", cookie, "", "")
+	if rec.Code != 204 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	trash := decodeListTrash(t, doAdminRequest(t, s, s.handleListTrash, "GET", "/api/v1/files/trash", cookie, "", ""))
+	if len(trash.Items) != 0 {
+		t.Fatalf("trash = %+v, want empty after emptying", trash.Items)
+	}
+
+	// 回收站本来就是空的时候再清空一次也应该成功(幂等)。
+	rec2 := doAdminRequest(t, s, s.handleEmptyTrash, "POST", "/api/v1/files/trash/empty", cookie, "", "")
+	if rec2.Code != 204 {
+		t.Fatalf("empty again: status = %d, body = %s", rec2.Code, rec2.Body.String())
+	}
+}
+
+func TestTrashEndpointsRejectMissingSession(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+
+	listRec := doAdminRequest(t, s, s.handleListTrash, "GET", "/api/v1/files/trash", nil, "", "")
+	if listRec.Code != http.StatusUnauthorized {
+		t.Fatalf("list trash status = %d, want 401", listRec.Code)
+	}
+	restoreRec := doAdminRequest(t, s, s.handleRestoreFiles, "POST", "/api/v1/files/trash/restore", nil, `{"ids":[1]}`, "")
+	if restoreRec.Code != http.StatusUnauthorized {
+		t.Fatalf("restore status = %d, want 401", restoreRec.Code)
+	}
+	purgeRec := doAdminRequest(t, s, s.handlePurgeFiles, "POST", "/api/v1/files/trash/purge", nil, `{"ids":[1]}`, "")
+	if purgeRec.Code != http.StatusUnauthorized {
+		t.Fatalf("purge status = %d, want 401", purgeRec.Code)
+	}
+	emptyRec := doAdminRequest(t, s, s.handleEmptyTrash, "POST", "/api/v1/files/trash/empty", nil, "", "")
+	if emptyRec.Code != http.StatusUnauthorized {
+		t.Fatalf("empty status = %d, want 401", emptyRec.Code)
+	}
+}
+
+// TestTrashRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision 和
+// TestFileRoutesAreRegisteredOnTheRealMux 是同一个思路:确认 "trash"、
+// "trash/restore"、"trash/purge"、"trash/empty" 这几个字面量路径不会被
+// "GET/POST .../files/{id}..." 的通配符抢先匹配。
+func TestTrashRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	mux := NewMux(s.Auth, s.Devices, s.Files, s.UploadCache, s.ZoneWrite)
+
+	loginReq := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"username":"member","password":"correct horse"}`))
+	loginRec := httptest.NewRecorder()
+	mux.ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != 200 {
+		t.Fatalf("login: status = %d, body = %s", loginRec.Code, loginRec.Body.String())
+	}
+	cookie := loginRec.Result().Cookies()[0]
+
+	createReq := httptest.NewRequest("POST", "/api/v1/files/folders", strings.NewReader(`{"name":"待删除"}`))
+	createReq.AddCookie(cookie)
+	createRec := httptest.NewRecorder()
+	mux.ServeHTTP(createRec, createReq)
+	if createRec.Code != 201 {
+		t.Fatalf("create via real mux: status = %d, body = %s", createRec.Code, createRec.Body.String())
+	}
+	created := decodeFileNode(t, createRec)
+
+	deleteReq := httptest.NewRequest("DELETE", fmt.Sprintf("/api/v1/files/%d", created.ID), nil)
+	deleteReq.AddCookie(cookie)
+	deleteRec := httptest.NewRecorder()
+	mux.ServeHTTP(deleteRec, deleteReq)
+	if deleteRec.Code != 204 {
+		t.Fatalf("delete via real mux: status = %d, body = %s", deleteRec.Code, deleteRec.Body.String())
+	}
+
+	trashReq := httptest.NewRequest("GET", "/api/v1/files/trash", nil)
+	trashReq.AddCookie(cookie)
+	trashRec := httptest.NewRecorder()
+	mux.ServeHTTP(trashRec, trashReq)
+	if trashRec.Code != 200 {
+		t.Fatalf("list trash via real mux: status = %d, body = %s", trashRec.Code, trashRec.Body.String())
+	}
+	trash := decodeListTrash(t, trashRec)
+	if len(trash.Items) != 1 || trash.Items[0].ID != created.ID {
+		t.Fatalf("trash = %+v, want the deleted folder", trash.Items)
+	}
+
+	restoreReq := httptest.NewRequest("POST", "/api/v1/files/trash/restore", strings.NewReader(fmt.Sprintf(`{"ids":[%d]}`, created.ID)))
+	restoreReq.AddCookie(cookie)
+	restoreRec := httptest.NewRecorder()
+	mux.ServeHTTP(restoreRec, restoreReq)
+	if restoreRec.Code != 200 {
+		t.Fatalf("restore via real mux: status = %d, body = %s", restoreRec.Code, restoreRec.Body.String())
+	}
+
+	deleteReq2 := httptest.NewRequest("DELETE", fmt.Sprintf("/api/v1/files/%d", created.ID), nil)
+	deleteReq2.AddCookie(cookie)
+	deleteRec2 := httptest.NewRecorder()
+	mux.ServeHTTP(deleteRec2, deleteReq2)
+	if deleteRec2.Code != 204 {
+		t.Fatalf("re-delete via real mux: status = %d, body = %s", deleteRec2.Code, deleteRec2.Body.String())
+	}
+
+	purgeReq := httptest.NewRequest("POST", "/api/v1/files/trash/purge", strings.NewReader(fmt.Sprintf(`{"ids":[%d]}`, created.ID)))
+	purgeReq.AddCookie(cookie)
+	purgeRec := httptest.NewRecorder()
+	mux.ServeHTTP(purgeRec, purgeReq)
+	if purgeRec.Code != 204 {
+		t.Fatalf("purge via real mux: status = %d, body = %s", purgeRec.Code, purgeRec.Body.String())
+	}
+
+	emptyReq := httptest.NewRequest("POST", "/api/v1/files/trash/empty", nil)
+	emptyReq.AddCookie(cookie)
+	emptyRec := httptest.NewRecorder()
+	mux.ServeHTTP(emptyRec, emptyReq)
+	if emptyRec.Code != 204 {
+		t.Fatalf("empty via real mux: status = %d, body = %s", emptyRec.Code, emptyRec.Body.String())
 	}
 }

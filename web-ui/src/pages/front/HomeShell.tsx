@@ -782,14 +782,13 @@ export default function HomeShell() {
             <FolderIcon />
             全部文件
           </button>
-          <button type="button" className="side-nav-item" disabled title="将在后续切片开放">
+          <button type="button" className="side-nav-item" onClick={() => navigate("/trash")}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <polyline points="4 6 20 6"></polyline>
               <path d="M18 6l-1 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 6"></path>
               <path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"></path>
             </svg>
             回收站
-            <span className="badge">即将开放</span>
           </button>
         </nav>
 
@@ -1414,8 +1413,9 @@ export default function HomeShell() {
                 确定要删除 <span className="target-path">{deleteTarget.name}</span> 吗？
               </p>
               {deleteTarget.type === "folder" && (
-                <p style={{ color: "var(--danger)" }}>这是一个文件夹，其中的所有文件和子文件夹都会被一并删除。</p>
+                <p style={{ color: "var(--danger)" }}>这是一个文件夹，其中的所有文件和子文件夹都会一并移入回收站。</p>
               )}
+              <p style={{ color: "var(--text-muted)", fontSize: 12.5 }}>删除后会移入回收站，可在回收站找回或彻底删除。</p>
             </div>
             <div className="dialog-foot">
               <button type="button" className="btn btn-secondary" disabled={deleteSubmitting} onClick={() => setDeleteTarget(null)}>
@@ -1519,8 +1519,9 @@ export default function HomeShell() {
                 ))}
               </div>
               {selectedItems.some((it) => it.type === "folder") && (
-                <p style={{ color: "var(--danger)" }}>其中包含文件夹，里面的所有文件和子文件夹都会被一并删除。</p>
+                <p style={{ color: "var(--danger)" }}>其中包含非空文件夹，里面的所有文件和子文件夹都会一并移入回收站。</p>
               )}
+              <p style={{ color: "var(--text-muted)", fontSize: 12.5 }}>删除后会移入回收站，可在回收站找回或彻底删除。</p>
             </div>
             <div className="dialog-foot">
               <button type="button" className="btn btn-secondary" disabled={batchDeleteSubmitting} onClick={() => setBatchDeleteOpen(false)}>

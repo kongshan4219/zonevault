@@ -90,6 +90,13 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	// "batch/move"/"batch/delete" 字面量路径先于 "{id}" 通配符匹配。
 	mux.HandleFunc("POST /api/v1/files/batch/move", s.handleBatchMoveFiles)
 	mux.HandleFunc("POST /api/v1/files/batch/delete", s.handleBatchDeleteFiles)
+	// docs/slices/23-recycle-bin.md §4:回收站——"trash"、"trash/restore" 等
+	// 同样是比 "{id}" 更长的字面量路径,共存道理不变。DELETE /api/v1/files/{id}
+	// 与批量删除的 Service 行为已经改成软删除,HTTP 路由和响应形状不变。
+	mux.HandleFunc("GET /api/v1/files/trash", s.handleListTrash)
+	mux.HandleFunc("POST /api/v1/files/trash/restore", s.handleRestoreFiles)
+	mux.HandleFunc("POST /api/v1/files/trash/purge", s.handlePurgeFiles)
+	mux.HandleFunc("POST /api/v1/files/trash/empty", s.handleEmptyTrash)
 	return mux
 }
 

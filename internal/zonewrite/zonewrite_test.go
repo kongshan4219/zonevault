@@ -185,6 +185,7 @@ func newFixture(t *testing.T) *fixture {
 	applyMigration(t, db, prefix, "devices", "devices")
 	applyMigration(t, db, prefix, "files", "files")
 	applyMigration(t, db, prefix, "files_drop_status", "files")
+	applyMigration(t, db, prefix, "files_add_deleted_at", "files")
 	applyMigration(t, db, prefix, "upload_tasks", "upload_tasks")
 	applyMigration(t, db, prefix, "upload_tasks_add_target_file_id", "upload_tasks")
 	applyMigration(t, db, prefix, "upload_tasks_drop_target_file_id", "upload_tasks")

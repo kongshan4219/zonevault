@@ -164,30 +164,40 @@
 [16-defer-file-commit](slices/16-defer-file-commit.md))——**文件节点不再有"写入中"的
 中间态**:上传只往 `upload_tasks` 插一行,`files` 行只在字节真正写完 zone(或命中跨用户
 去重)之后才由后台 worker 创建,创建时 `content_id` 就已知,不需要再有一个字段区分"还没
-写完"和"写完了"。
+写完"和"写完了"。`0013_files_add_deleted_at.up.sql` 加了 `deleted_at`/`active_name`
+(切片 [23-recycle-bin](slices/23-recycle-bin.md))——删除改成软删除,物理行不删除。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
 | `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 节点主键,跨重启稳定,即 `internal/files.Node.ID`,对外 API 直接暴露 |
 | `owner_id` | `BIGINT UNSIGNED NOT NULL` | 所属用户,对应 `users.id`,应用层维护,无外键约束 |
-| `parent_id` | `BIGINT UNSIGNED NOT NULL DEFAULT 0` | 所属目录的 `files.id`;`0` 是根目录哨兵值(`id` 从 1 自增,`0` 不会是真实节点)。不用 `NULL` 是因为 MySQL 唯一索引里 `NULL` 互不相等,`NULL` 拦不住根目录下的重名 |
-| `name` | `VARCHAR(255) NOT NULL` | 文件/文件夹名,同目录下唯一 |
+| `parent_id` | `BIGINT UNSIGNED NOT NULL DEFAULT 0` | 所属目录的 `files.id`;`0` 是根目录哨兵值(`id` 从 1 自增,`0` 不会是真实节点)。不用 `NULL` 是因为 MySQL 唯一索引里 `NULL` 互不相等,`NULL` 拦不住根目录下的重名。软删除不改变这个字段——回收站里的节点原样保留它在树里的位置,方便还原 |
+| `name` | `VARCHAR(255) NOT NULL` | 文件/文件夹名,同目录下唯一(仅对存活节点;见下面 `active_name`) |
 | `type` | `VARCHAR(16) NOT NULL` | `folder` 或 `file`(`CHECK` 约束) |
 | `size_bytes` | `BIGINT UNSIGNED NOT NULL DEFAULT 0` | 文件夹恒为 `0`;文件是创建时已知的真实字节数 |
 | `content_id` | `BIGINT UNSIGNED NULL` | 仅 `type=file` 有值,对应 `zone_contents.id`,应用层维护,无外键约束;文件行创建时必然已知(不落 DB 层 `NOT NULL`/`CHECK` 约束,由应用层保证) |
 | `created_at` | `DATETIME(3) NOT NULL` | 创建时间(UTC) |
-| `modified_at` | `DATETIME(3) NOT NULL` | 最近一次改名或移动的时间(UTC) |
+| `modified_at` | `DATETIME(3) NOT NULL` | 最近一次改名、移动、软删除或还原的时间(UTC) |
+| `deleted_at` | `DATETIME(3) NULL` | 软删除时间(UTC),`NULL` 表示存活。删除文件夹时连同全部子孙一起打上标记(如果某个子孙之前已经被单独删除过,保留它原来的时间戳,不覆盖) |
+| `active_name` | `VARCHAR(255) GENERATED ALWAYS AS (CASE WHEN deleted_at IS NULL THEN name ELSE NULL END) STORED` | 存活时等于 `name`,已删除时恒为 `NULL`,只服务于下面的唯一键——不单独查询 |
 
-主键 `(id)`,唯一键 `uq_files_owner_parent_name (owner_id, parent_id, name)`。
+主键 `(id)`,唯一键 `uq_files_owner_parent_active_name (owner_id, parent_id, active_name)`
+(切片 23 之前是 `uq_files_owner_parent_name (owner_id, parent_id, name)`,直接约束
+`name`)。改用生成列 `active_name` 是为了绕开"回收站占着同名位置"的问题:MySQL 唯一索引里
+多个 `NULL` 互不判重,已删除节点的 `active_name` 恒为 `NULL`,所以回收站里的项不会挡住
+原位置立刻创建/上传同名的新节点,也不会互相冲突。
 
 `zonevaultd` 启动时用 `LoadAll` 把这张表整个读进内存重建 `internal/files.Service` 的树
-(id→节点、`(owner_id,parent_id,name)`→id 两张索引),此后读写都走内存、同步写穿透回这张
-表——和 `devices` 表"实时探测不落库"的路数不同,这张表是浏览树的唯一真相来源。删除文件
-夹递归删除全部子孙,只删除这张表的节点,不同步联动 `zone_contents`/缓存文件(见
-[09-upload-cache.md §1 决策 10](slices/09-upload-cache.md)和 §3.5)——被删文件真正失去
-存活引用后,由管理员手动触发的浅 GC(切片 [13-shallow-gc](slices/13-shallow-gc.md))
+(id→节点、`(owner_id,parent_id,name)`→id 两张索引,均只覆盖存活节点),此后读写都走内存、
+同步写穿透回这张表——和 `devices` 表"实时探测不落库"的路数不同,这张表是浏览树的唯一
+真相来源。`DELETE /api/v1/files/{id}` 及其批量版本(§7.7/§7.9,切片 23)只是给 `deleted_at`
+赋值,不删除物理行;文件夹递归软删除全部子孙。彻底释放存储需要先调用 `trash/purge` 或
+`trash/empty`(§7.12/§7.13)物理删除这张表的行,不联动 `zone_contents`/缓存文件(见
+[09-upload-cache.md §1 决策 10](slices/09-upload-cache.md)和 §3.5)——物理删除后底层内容
+真正失去存活引用,由管理员手动触发的浅 GC(切片 [13-shallow-gc](slices/13-shallow-gc.md))
 负责清理 `zone_contents`/`zone_content_segments` 账本,并在一个 zone 彻底没有存活内容
-时物理回收该 zone。
+时物理回收该 zone。**回收站里的节点(`deleted_at` 非 `NULL`)仍然引用着 `content_id`,GC
+引用计数把它们当作"存活"处理**,不会提前回收——只有物理删除之后才真正失去引用。
 
 ### 3.7 `zone_contents`
 

@@ -43,12 +43,20 @@ type overviewUploadQueueResponse struct {
 	PendingBytes uint64 `json:"pendingBytes"`
 }
 
+// docs/slices/23-recycle-bin.md §4:回收站占用单独展示,不计入上面的
+// files/storage(那两个口径已经改成"只算存活文件",见 Files.Stats)。
+type overviewTrashResponse struct {
+	ItemCount int    `json:"itemCount"`
+	Bytes     uint64 `json:"bytes"`
+}
+
 type overviewResponse struct {
 	Devices     overviewDevicesResponse     `json:"devices"`
 	Users       overviewUsersResponse       `json:"users"`
 	Files       overviewFilesResponse       `json:"files"`
 	Storage     overviewStorageResponse     `json:"storage"`
 	UploadQueue overviewUploadQueueResponse `json:"uploadQueue"`
+	Trash       overviewTrashResponse       `json:"trash"`
 }
 
 // handleAdminOverview 实现 §4 GET .../admin/overview。
@@ -101,6 +109,7 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 
 	fileStats := s.Files.Stats(ctx)
 	filesResp := overviewFilesResponse{Total: fileStats.Total}
+	trashStats := s.Files.TrashStats(ctx)
 
 	// 内容行数(去重后有多少份不同内容)不直接展示,这里只用它的 PhysicalBytes。
 	_, physicalBytes, err := s.ZoneWrite.ContentStats(ctx)
@@ -126,6 +135,10 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		UploadQueue: overviewUploadQueueResponse{
 			TaskCount:    taskCount,
 			PendingBytes: pendingBytes,
+		},
+		Trash: overviewTrashResponse{
+			ItemCount: trashStats.Total,
+			Bytes:     trashStats.LogicalBytes,
 		},
 	})
 }

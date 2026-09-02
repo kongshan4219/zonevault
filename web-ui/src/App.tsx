@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Outlet, Routes, Route } from "react-router-dom";
 import LoginPage from "./pages/LoginPage";
 import HomeShell from "./pages/front/HomeShell";
+import TrashPage from "./pages/front/TrashPage";
 import AdminLayout from "./pages/admin/AdminLayout";
 import AdminDashboardPage from "./pages/admin/AdminDashboardPage";
 import UserManagementPage from "./pages/admin/UserManagementPage";
@@ -118,6 +119,7 @@ export default function App() {
         />
         <Route element={authContext ? <Outlet context={authContext} /> : <Navigate to="/login" replace />}>
           <Route path="/" element={<HomeShell />} />
+          <Route path="/trash" element={<TrashPage />} />
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<AdminDashboardPage />} />
             <Route path="users" element={<UserManagementPage />} />
