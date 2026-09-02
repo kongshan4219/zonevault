@@ -201,3 +201,31 @@ export async function deleteFile(id: number): Promise<void> {
   const res = await adminFetch(`/api/v1/files/${id}`, { method: "DELETE" });
   if (!res.ok) throw await toApiError(res);
 }
+
+// ---- docs/slices/22-batch-file-operations.md §4 的批量操作 ----
+// 只有移动和删除:下载在批量工具条里永远禁用,真正的批量下载执行留到后续
+// "目录下载"切片,这里不新增任何下载相关函数。
+
+export interface BatchMoveParams {
+  ids: number[];
+  parentId: number | null;
+}
+
+export async function batchMoveFiles(params: BatchMoveParams): Promise<FileNode[]> {
+  const res = await adminFetch("/api/v1/files/batch/move", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as FileNode[];
+}
+
+export async function batchDeleteFiles(ids: number[]): Promise<void> {
+  const res = await adminFetch("/api/v1/files/batch/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  if (!res.ok) throw await toApiError(res);
+}

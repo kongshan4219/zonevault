@@ -465,6 +465,131 @@ func TestDeleteRejectsMissingOrOtherOwnerNode(t *testing.T) {
 	}
 }
 
+func TestBatchMoveRejectsEmptyIDs(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	if _, err := s.BatchMove(context.Background(), 1, nil, nil); err == nil || err.Code != CodeInvalidRequest {
+		t.Fatalf("err = %v, want CodeInvalidRequest", err)
+	}
+}
+
+func TestBatchMoveMovesAllIntoSameTarget(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	dest := mustFolder(t, s, 1, nil, "备份")
+	a := mustFile(t, s, 1, nil, "笔记A.txt", 10)
+	b := mustFile(t, s, 1, nil, "笔记B.txt", 20)
+	moved := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return moved }
+
+	nodes, err := s.BatchMove(context.Background(), 1, []uint64{a.ID, b.ID}, &dest.ID)
+	if err != nil {
+		t.Fatalf("BatchMove: %v", err)
+	}
+	if len(nodes) != 2 {
+		t.Fatalf("nodes = %+v, want 2", nodes)
+	}
+	for _, n := range nodes {
+		if n.ParentID == nil || *n.ParentID != dest.ID || !n.ModifiedAt.Equal(moved) {
+			t.Fatalf("node = %+v, want parentId=%d modifiedAt=%v", n, dest.ID, moved)
+		}
+	}
+	_, items, _, _ := s.ListChildren(context.Background(), 1, &dest.ID, ListChildrenParams{})
+	if len(items) != 2 {
+		t.Fatalf("items under dest = %+v, want 2", items)
+	}
+}
+
+// TestBatchMoveIsAllOrNothing 验证 §4.1 的"全部合法才生效"承诺:批次里一项
+// 因为重名失败,已经检查通过的其它项也不应该被移动。
+func TestBatchMoveIsAllOrNothingOnDuplicateName(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	dest := mustFolder(t, s, 1, nil, "备份")
+	mustFile(t, s, 1, &dest.ID, "笔记B.txt", 5)
+	a := mustFile(t, s, 1, nil, "笔记A.txt", 10)
+	b := mustFile(t, s, 1, nil, "笔记B.txt", 20)
+
+	_, err := s.BatchMove(context.Background(), 1, []uint64{a.ID, b.ID}, &dest.ID)
+	if err == nil || err.Code != CodeDuplicateName {
+		t.Fatalf("err = %v, want CodeDuplicateName", err)
+	}
+	if err.ConflictName != "笔记B.txt" {
+		t.Fatalf("ConflictName = %q, want 笔记B.txt", err.ConflictName)
+	}
+	got, getErr := s.Get(context.Background(), 1, a.ID)
+	if getErr != nil {
+		t.Fatalf("Get a after failed batch move: %v", getErr)
+	}
+	if got.ParentID != nil {
+		t.Fatalf("a.ParentID = %v, want unchanged nil (batch move must not partially apply)", got.ParentID)
+	}
+}
+
+func TestBatchMoveRejectsIntoOwnDescendant(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	parent := mustFolder(t, s, 1, nil, "项目文档")
+	child := mustFolder(t, s, 1, &parent.ID, "2026-Q3")
+	if _, err := s.BatchMove(context.Background(), 1, []uint64{parent.ID}, &child.ID); err == nil || err.Code != CodeCannotMoveIntoDescendant {
+		t.Fatalf("err = %v, want CodeCannotMoveIntoDescendant", err)
+	}
+}
+
+func TestBatchMoveRejectsMissingNode(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
+	if _, err := s.BatchMove(context.Background(), 1, []uint64{f.ID, 999}, nil); err == nil || err.Code != CodeNotFound {
+		t.Fatalf("err = %v, want CodeNotFound", err)
+	}
+}
+
+func TestBatchMoveRejectsMissingTargetParent(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
+	bogus := uint64(999)
+	if _, err := s.BatchMove(context.Background(), 1, []uint64{f.ID}, &bogus); err == nil || err.Code != CodeNotFound {
+		t.Fatalf("err = %v, want CodeNotFound", err)
+	}
+}
+
+func TestBatchDeleteRejectsEmptyIDs(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	if err := s.BatchDelete(context.Background(), 1, nil); err == nil || err.Code != CodeInvalidRequest {
+		t.Fatalf("err = %v, want CodeInvalidRequest", err)
+	}
+}
+
+func TestBatchDeleteRemovesEachTargetRecursively(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	parent := mustFolder(t, s, 1, nil, "项目文档")
+	child := mustFile(t, s, 1, &parent.ID, "会议纪要.docx", 88)
+	lone := mustFile(t, s, 1, nil, "笔记.txt", 10)
+
+	if err := s.BatchDelete(context.Background(), 1, []uint64{parent.ID, lone.ID}); err != nil {
+		t.Fatalf("BatchDelete: %v", err)
+	}
+	for _, id := range []uint64{parent.ID, child.ID, lone.ID} {
+		if _, err := s.Get(context.Background(), 1, id); err == nil {
+			t.Errorf("node %d still gettable as file after batch delete", id)
+		}
+	}
+}
+
+// TestBatchDeleteIgnoresMissingAndForeignIDs 验证 §4.2 的幂等承诺:不存在
+// 或不属于当前用户的 id 静默跳过,不影响其余合法项被删除。
+func TestBatchDeleteIgnoresMissingAndForeignIDs(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mine := mustFile(t, s, 1, nil, "笔记.txt", 10)
+	other := mustFile(t, s, 2, nil, "别人的.txt", 5)
+
+	if err := s.BatchDelete(context.Background(), 1, []uint64{mine.ID, other.ID, 999}); err != nil {
+		t.Fatalf("BatchDelete: %v", err)
+	}
+	if _, err := s.Get(context.Background(), 1, mine.ID); err == nil {
+		t.Fatalf("mine still gettable after batch delete")
+	}
+	if _, err := s.Get(context.Background(), 2, other.ID); err != nil {
+		t.Fatalf("other owner's file should be untouched: %v", err)
+	}
+}
+
 // TestLoadAllRebuildsTreeAcrossServiceInstances 验证节点表的核心承诺:
 // 一个全新的 Service(模拟重启后的新进程)对同一张 files 表跑 LoadAll,能
 // 拿回完全一致的树,包括文件夹(docs/slices/10-zone-write.md §3.1)。

@@ -478,6 +478,69 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+type batchMoveRequest struct {
+	IDs      []uint64 `json:"ids"`
+	ParentID *uint64  `json:"parentId"`
+}
+
+// handleBatchMoveFiles 实现 docs/slices/22-batch-file-operations.md §4.1
+// POST /api/v1/files/batch/move。DUPLICATE_NAME 这一支不走 mapFilesError 的
+// 通用文案——批量场景下"该目录下已存在同名文件或文件夹"不足以让用户知道是
+// 哪一项冲突,这里用 files.Error.ConflictName 拼出具体文件名,是批量接口
+// 独有的行为,不改动单条目 Move 的既有文案。
+func (s *Server) handleBatchMoveFiles(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.requireAuthenticated(w, r)
+	if !ok {
+		return
+	}
+	var req batchMoveRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求格式不正确", time.Time{})
+		return
+	}
+	nodes, ferr := s.Files.BatchMove(r.Context(), userID, req.IDs, req.ParentID)
+	if ferr != nil {
+		if ferr.Code == files.CodeDuplicateName && ferr.ConflictName != "" {
+			writeError(w, http.StatusConflict, ferr.Code,
+				fmt.Sprintf("目标位置已存在同名文件或文件夹（%s）", ferr.ConflictName), time.Time{})
+			return
+		}
+		status, message := mapFilesError(ferr)
+		writeError(w, status, ferr.Code, message, time.Time{})
+		return
+	}
+	resp := make([]fileNodeResponse, len(nodes))
+	for i, n := range nodes {
+		resp[i] = toFileNodeResponse(n)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+type batchDeleteRequest struct {
+	IDs []uint64 `json:"ids"`
+}
+
+// handleBatchDeleteFiles 实现 §4.2 POST /api/v1/files/batch/delete。
+func (s *Server) handleBatchDeleteFiles(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.requireAuthenticated(w, r)
+	if !ok {
+		return
+	}
+	var req batchDeleteRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求格式不正确", time.Time{})
+		return
+	}
+	if ferr := s.Files.BatchDelete(r.Context(), userID, req.IDs); ferr != nil {
+		status, message := mapFilesError(ferr)
+		writeError(w, status, ferr.Code, message, time.Time{})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func mapFilesError(e *files.Error) (status int, message string) {
 	switch e.Code {
 	case files.CodeInvalidRequest:

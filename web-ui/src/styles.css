@@ -657,6 +657,58 @@ form {
   color: var(--text-muted);
 }
 
+/* ---- 多选批量操作:选中后顶部面包屑替换为操作栏(切片 22) ---- */
+.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.selection-count {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.selection-link {
+  border: 0;
+  background: transparent;
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.selection-link:hover {
+  background: var(--accent-soft);
+}
+
+.selection-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 120px;
+  overflow-y: auto;
+  margin-bottom: 14px;
+}
+
+.selection-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px 3px 7px;
+  border-radius: 999px;
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
 .top-row-spacer {
   flex: 1 1 auto;
 }
@@ -1519,6 +1571,25 @@ form {
   color: var(--text-secondary);
 }
 
+.data-table th.col-check,
+.data-table td.col-check {
+  width: 34px;
+  padding-left: 14px;
+  padding-right: 2px;
+}
+
+.row-check,
+.grid-check {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.data-table tbody tr.is-selected {
+  background: var(--accent-soft);
+}
+
 .muted-cell {
   color: var(--text-muted);
 }
@@ -2179,6 +2250,7 @@ button.entry-name:hover span {
 }
 
 .grid-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2188,6 +2260,17 @@ button.entry-name:hover span {
   border-radius: 14px;
   background: var(--surface);
   text-align: center;
+}
+
+.grid-card.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.grid-check {
+  position: absolute;
+  top: 10px;
+  left: 10px;
 }
 
 .grid-card .grid-icon {
