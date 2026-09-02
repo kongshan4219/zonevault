@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { ApiError, login, type LoginResult } from "../api";
+import { ApiError } from "../api/client";
+import { login, type LoginResult } from "../api/auth";
 
 // 和已确认原型里那条装饰性侧栏保持一致
 // (docs/slices/01-login.md §2,已发布的 Artifact c076beec-...)。

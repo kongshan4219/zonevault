@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
+import { ApiError } from "../../api/client";
 import {
-  ApiError,
   formatDevice,
   getDeviceDetail,
   listDevices,
@@ -15,7 +15,7 @@ import {
   type DeviceType,
   type ProbeResult,
   type ScanItem,
-} from "../../api";
+} from "../../api/devices";
 import type { AuthOutletContext } from "../../App";
 
 // 设备与 Zone 控制台(docs/slices/06-device-discovery.md §2/§3/§4),对应

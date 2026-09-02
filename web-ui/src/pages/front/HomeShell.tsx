@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
+import { ApiError } from "../../api/client";
+import { logout } from "../../api/auth";
 import {
-  ApiError,
   createFolder,
   deleteFile,
   downloadFile,
   listFiles,
-  logout,
   moveFile,
   uploadFile,
   uploadLanded,
   type FileNode,
   type FolderRef,
-} from "../../api";
+} from "../../api/files";
 import type { AuthOutletContext } from "../../App";
 import ChangePasswordDialog from "../../components/ChangePasswordDialog";
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Navigate, Outlet, useLocation, useNavigate, useOutletContext } from "react-router-dom";
-import { logout } from "../../api";
+import { logout } from "../../api/auth";
 import type { AuthOutletContext } from "../../App";
 
 // 后台管理外壳(docs/slices/04-admin-console.md §2),对应
