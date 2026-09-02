@@ -774,6 +774,47 @@
 
       .upload-row-retry:hover { background: var(--danger-soft); }
 
+      /* 目录上传：聚合行可点击下钻，面板头在"上传"标题和返回上一级之间切换 */
+      .upload-row.is-dir:not(.is-error) { cursor: pointer; }
+
+      .upload-row.is-dir:not(.is-error):hover { background: var(--bg-well); }
+
+      .upload-row-name-dir { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+
+      .upload-row-name-dir svg { width: 14px; height: 14px; color: var(--accent); flex: 0 0 auto; }
+
+      .upload-row-name-dir span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+      .upload-row-status svg { width: 12px; height: 12px; margin-left: 3px; vertical-align: -1px; color: var(--text-muted); }
+
+      .upload-panel-back {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 6px 2px 2px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text);
+        font: inherit;
+        font-weight: 600;
+        font-size: 13px;
+        cursor: pointer;
+      }
+
+      .upload-panel-back svg { width: 14px; height: 14px; flex: 0 0 auto; }
+
+      .upload-panel-back span {
+        display: inline-block;
+        max-width: 170px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        vertical-align: middle;
+      }
+
+      .upload-panel-back:hover { background: var(--bg-well); }
+
       @media (max-width: 760px) {
         .top-row { padding: 14px 18px; flex-wrap: wrap; }
 
@@ -795,8 +836,10 @@
     </div>
 
     <!-- 上传选择器：外壳（index.html）的"上传"按钮找不到本页 DOM，只能跨 iframe
-         调用 window.zvTriggerUpload 间接触发这个隐藏 input 的选择框。 -->
+         调用 window.zvTriggerUpload / window.zvTriggerDirectoryUpload 间接触发这两个
+         隐藏 input 的选择框。 -->
     <input type="file" id="uploadInput" multiple style="display: none" />
+    <input type="file" id="uploadDirInput" webkitdirectory multiple style="display: none" />
 
     <div class="shell">
       <div class="main">
@@ -900,8 +943,12 @@
     <!-- 上传队列悬浮面板 -->
     <div class="upload-panel" id="uploadPanel">
       <div class="upload-panel-head">
-        <span>上传</span>
+        <span id="uploadPanelDefaultLabel">上传</span>
         <span class="count" id="uploadPanelCount"></span>
+        <button type="button" class="upload-panel-back" id="uploadPanelBackBtn" style="display: none">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 6 9 12 15 18"></polyline></svg>
+          <span id="uploadPanelBackName"></span>
+        </button>
         <span class="spacer"></span>
         <button type="button" id="dismissUploadBtn" aria-label="关闭">×</button>
       </div>
@@ -1094,9 +1141,13 @@
         var infiniteStatusEl = document.getElementById("infiniteStatus");
         var pagerEl = document.getElementById("pager");
         var uploadInput = document.getElementById("uploadInput");
+        var uploadDirInput = document.getElementById("uploadDirInput");
         var uploadPanel = document.getElementById("uploadPanel");
         var uploadPanelBody = document.getElementById("uploadPanelBody");
         var uploadPanelCount = document.getElementById("uploadPanelCount");
+        var uploadPanelDefaultLabel = document.getElementById("uploadPanelDefaultLabel");
+        var uploadPanelBackBtn = document.getElementById("uploadPanelBackBtn");
+        var uploadPanelBackName = document.getElementById("uploadPanelBackName");
 
         var emptyIconPath = '<path d="M3 8v-1a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8z"></path>';
         var errorIconPath =
@@ -1105,6 +1156,7 @@
           '<circle cx="12" cy="16.7" r="0.4" fill="currentColor"></circle>';
         var folderIconPath = '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>';
         var fileIconPath = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><polyline points="14 3 14 8 19 8"></polyline>';
+        var chevronRightPath = '<polyline points="9 6 15 12 9 18"></polyline>';
 
         function escapeHtml(s) {
           return String(s).replace(/[&<>"']/g, function (c) {
@@ -1635,6 +1687,164 @@
           });
         }
 
+        // ---- 目录上传：聚合行 + 逐层下钻（普通单文件上传的 simulateUpload 完全不动，
+        // 这里是并行的一套函数，只服务于带目录结构的上传项） ----
+
+        function countLeaf(node) {
+          if (node.type === "file") return { total: 1, done: node.status === "done" ? 1 : 0 };
+          var total = 0, done = 0;
+          node.children.forEach(function (c) {
+            var r = countLeaf(c);
+            total += r.total;
+            done += r.done;
+          });
+          return { total: total, done: done };
+        }
+
+        function refreshDirRow(node) {
+          if (!node.el) return;
+          var agg = countLeaf(node);
+          var isError = node.status === "error";
+          var isDone = !isError && agg.total > 0 && agg.done === agg.total;
+          node.el.className = "upload-row is-dir" + (isError ? " is-error" : isDone ? " is-done" : "");
+          var pct = isError ? 100 : agg.total > 0 ? Math.round((agg.done / agg.total) * 100) : 0;
+          node.barEl.style.width = pct + "%";
+          if (isError) {
+            node.statusEl.textContent = node.errorText || "该目录下已存在同名文件或文件夹";
+          } else if (isDone) {
+            node.statusEl.textContent = "已完成";
+          } else {
+            node.statusEl.innerHTML = escapeHtml(agg.done + "/" + agg.total + " 项") + svg(chevronRightPath);
+          }
+          if (node.parentDirNode) refreshDirRow(node.parentDirNode);
+        }
+
+        function buildFileRowEl(node) {
+          var row = document.createElement("div");
+          row.className = "upload-row" + (node.status === "done" ? " is-done" : node.status === "error" ? " is-error" : "");
+          var statusText = node.status === "done" ? "已完成" : node.status === "error" ? (node.errorText || "上传失败") : "上传中…";
+          var width = node.status === "uploading" ? (node.pct || 0) : 100;
+          row.innerHTML =
+            '<div class="upload-row-top"><span class="upload-row-name">' + escapeHtml(node.name) + '</span><span class="upload-row-status">' + statusText + "</span></div>" +
+            '<div class="upload-progress-track"><span class="upload-progress-bar" style="width:' + width + '%"></span></div>' +
+            (node.status === "error" ? '<button type="button" class="upload-row-retry">重试</button>' : "");
+          node.el = row;
+          node.statusEl = row.querySelector(".upload-row-status");
+          node.barEl = row.querySelector(".upload-progress-bar");
+          return row;
+        }
+
+        function buildDirRowEl(node) {
+          var row = document.createElement("div");
+          row.setAttribute("data-dir-row", "1");
+          row.innerHTML =
+            '<div class="upload-row-top"><span class="upload-row-name upload-row-name-dir">' + svg(folderIconPath) + "<span>" + escapeHtml(node.name) + '</span></span><span class="upload-row-status"></span></div>' +
+            '<div class="upload-progress-track"><span class="upload-progress-bar"></span></div>';
+          node.el = row;
+          node.statusEl = row.querySelector(".upload-row-status");
+          node.barEl = row.querySelector(".upload-progress-bar");
+          row._uploadNode = node;
+          if (node.status === "error") {
+            var retryBtn = document.createElement("button");
+            retryBtn.type = "button";
+            retryBtn.className = "upload-row-retry";
+            retryBtn.textContent = "重试";
+            row.appendChild(retryBtn);
+          }
+          refreshDirRow(node);
+          return row;
+        }
+
+        // 自底向上构造整棵目录树对应的 DOM：叶子文件行先建好，父目录行才能算出
+        // 聚合进度；建完把 parentDirNode 挂上，refreshDirRow 冒泡刷新祖先要用。
+        function materializeNode(node, parentDirNode) {
+          node.parentDirNode = parentDirNode || null;
+          if (node.type === "file") {
+            buildFileRowEl(node);
+            return;
+          }
+          node.children.forEach(function (child) { materializeNode(child, node); });
+          buildDirRowEl(node);
+        }
+
+        // 下钻导航：每层目录对应一个独立的 .upload-panel-body 容器，和顶层
+        // uploadPanelBody 同级挂在面板下，切层时只切换 display，不重新渲染。
+        var allUploadLevels = [uploadPanelBody];
+        var uploadNavStack = [];
+
+        function ensureDirContainer(node) {
+          if (node.drillContainer) return node.drillContainer;
+          var container = document.createElement("div");
+          container.className = "upload-panel-body";
+          container.style.display = "none";
+          node.children.forEach(function (child) { container.appendChild(child.el); });
+          uploadPanel.appendChild(container);
+          allUploadLevels.push(container);
+          node.drillContainer = container;
+          return container;
+        }
+
+        function showCurrentUploadLevel() {
+          var target = uploadNavStack.length === 0 ? uploadPanelBody : ensureDirContainer(uploadNavStack[uploadNavStack.length - 1]);
+          allUploadLevels.forEach(function (c) { c.style.display = c === target ? "" : "none"; });
+          renderUploadPanelHead();
+        }
+
+        function drillInto(node) {
+          uploadNavStack.push(node);
+          showCurrentUploadLevel();
+        }
+
+        function navigateUploadBack() {
+          uploadNavStack.pop();
+          showCurrentUploadLevel();
+        }
+
+        function renderUploadPanelHead() {
+          var depth = uploadNavStack.length;
+          uploadPanelDefaultLabel.style.display = depth === 0 ? "" : "none";
+          uploadPanelCount.style.display = depth === 0 ? "" : "none";
+          uploadPanelBackBtn.style.display = depth === 0 ? "none" : "inline-flex";
+          if (depth > 0) uploadPanelBackName.textContent = uploadNavStack[depth - 1].name;
+        }
+
+        function resetUploadPanel() {
+          allUploadLevels.forEach(function (c) { if (c !== uploadPanelBody) c.remove(); });
+          allUploadLevels = [uploadPanelBody];
+          uploadPanelBody.innerHTML = "";
+          uploadNavStack = [];
+          renderUploadPanelHead();
+        }
+
+        uploadPanel.addEventListener("click", function (e) {
+          if (e.target.closest && e.target.closest("#uploadPanelBackBtn")) { navigateUploadBack(); return; }
+          if (e.target.closest && e.target.closest(".upload-row-retry")) return; // 原型里仅展示，不接行为
+          var dirRow = e.target.closest && e.target.closest("[data-dir-row]");
+          if (dirRow && dirRow._uploadNode && dirRow._uploadNode.status !== "error") drillInto(dirRow._uploadNode);
+        });
+
+        // 单个文件的上传动画，节奏和 simulateUpload 完全一致，只是落点换成目录
+        // 上传重建出的子文件夹，并在完成后把聚合进度冒泡给祖先目录行。
+        function runDirFileUpload(node) {
+          var pct = 0;
+          var timer = window.setInterval(function () {
+            pct += 10 + Math.random() * 20;
+            if (pct >= 100) {
+              pct = 100;
+              window.clearInterval(timer);
+              node.status = "done";
+              node.el.classList.add("is-done");
+              node.statusEl.textContent = "已完成";
+              var id = "up-file-" + ++autoId;
+              tree[id] = { id: id, type: "file", name: node.name, parent: node.targetFolderId, size: humanSize((node.fileRef && node.fileRef.size) || 51200), modified: "刚刚" };
+              tree[node.targetFolderId].children.push(id);
+              if (node.targetFolderId === currentDirId) renderDir();
+              refreshDirRow(node.parentDirNode);
+            }
+            node.barEl.style.width = pct + "%";
+          }, 180);
+        }
+
         // 外壳（index.html）的"上传"按钮跨 iframe 调用这个函数——目标文件夹是本页
         // （内容层）的 currentDirId，外壳不知道当前在看哪个目录，只负责触发。
         window.zvTriggerUpload = function () { uploadInput.click(); };
@@ -1643,8 +1853,77 @@
           this.value = "";
         });
 
+        window.zvTriggerDirectoryUpload = function () { uploadDirInput.click(); };
+        uploadDirInput.addEventListener("change", function () {
+          var files = Array.prototype.slice.call(this.files || []);
+          this.value = "";
+          if (files.length === 0) return;
+
+          var rootName = files[0].webkitRelativePath.split("/")[0];
+          uploadPanel.classList.add("is-open");
+
+          var collision = childrenOf(currentDirId).some(function (n) { return n.name === rootName; });
+          if (collision) {
+            var errNode = { type: "dir", name: rootName, status: "error", errorText: "该目录下已存在同名文件或文件夹", children: [] };
+            materializeNode(errNode, null);
+            uploadPanelBody.appendChild(errNode.el);
+            refreshUploadCount();
+            return;
+          }
+
+          var rootFolderId = "upd-" + ++autoId;
+          tree[rootFolderId] = { id: rootFolderId, type: "folder", name: rootName, parent: currentDirId, children: [] };
+          tree[currentDirId].children.push(rootFolderId);
+          var landedInCurrentDir = currentDirId;
+
+          var rootNode = { type: "dir", name: rootName, status: "uploading", children: [], targetFolderId: rootFolderId };
+          var folderIdByPath = { "": rootFolderId };
+          var dirNodeByPath = { "": rootNode };
+
+          // 按 webkitRelativePath 的中间目录段逐级重建子文件夹（在 tree 里落地，
+          // 和"新建文件夹"走一样的 id 分配方式），并同步建出对应的目录聚合节点。
+          function ensureDirNode(pathParts) {
+            var pathKey = "";
+            var parentId = rootFolderId;
+            var parentNode = rootNode;
+            pathParts.forEach(function (seg) {
+              var newKey = pathKey ? pathKey + "/" + seg : seg;
+              if (!dirNodeByPath[newKey]) {
+                var fid = "upd-" + ++autoId;
+                tree[fid] = { id: fid, type: "folder", name: seg, parent: parentId, children: [] };
+                tree[parentId].children.push(fid);
+                var dn = { type: "dir", name: seg, status: "uploading", children: [], targetFolderId: fid };
+                parentNode.children.push(dn);
+                dirNodeByPath[newKey] = dn;
+                folderIdByPath[newKey] = fid;
+              }
+              pathKey = newKey;
+              parentId = folderIdByPath[newKey];
+              parentNode = dirNodeByPath[newKey];
+            });
+            return parentNode;
+          }
+
+          var fileNodes = files.map(function (file) {
+            var relParts = file.webkitRelativePath.split("/");
+            var fileName = relParts[relParts.length - 1];
+            var dirParts = relParts.slice(1, -1);
+            var targetDirNode = ensureDirNode(dirParts);
+            var fnode = { type: "file", name: fileName, status: "uploading", pct: 0, fileRef: file, targetFolderId: targetDirNode.targetFolderId };
+            targetDirNode.children.push(fnode);
+            return fnode;
+          });
+
+          materializeNode(rootNode, null);
+          uploadPanelBody.appendChild(rootNode.el);
+          if (landedInCurrentDir === currentDirId) renderDir();
+          refreshUploadCount();
+
+          fileNodes.forEach(function (fnode) { runDirFileUpload(fnode); });
+        });
+
         document.getElementById("dismissUploadBtn").addEventListener("click", function () {
-          uploadPanelBody.innerHTML = "";
+          resetUploadPanel();
           uploadPanel.classList.remove("is-open");
         });
 
@@ -1754,7 +2033,7 @@
           browseMode = "infinite";
           PAGE_SIZE = 50;
           resetPagingState();
-          uploadPanelBody.innerHTML = "";
+          resetUploadPanel();
           uploadPanel.classList.remove("is-open");
           renderAlert(null, "");
         }
@@ -1970,6 +2249,86 @@
               uploadPanelBody.innerHTML =
                 '<div class="upload-row is-error"><div class="upload-row-top"><span class="upload-row-name">超大文件.zip</span><span class="upload-row-status">上传失败</span></div><div class="upload-progress-track"><span class="upload-progress-bar" style="width:100%"></span></div><button type="button" class="upload-row-retry">重试</button></div>' +
                 '<div class="upload-row is-done"><div class="upload-row-top"><span class="upload-row-name">截图.png</span><span class="upload-row-status">已完成</span></div><div class="upload-progress-track"><span class="upload-progress-bar"></span></div></div>';
+              refreshUploadCount();
+            },
+          },
+          {
+            key: "upload-dir-mixed",
+            label: "目录上传·聚合视图",
+            apply: function () {
+              resetAll(); navigateTo("root");
+              uploadPanel.classList.add("is-open");
+              var doneFile = { type: "file", name: "文档报告.pdf", status: "done" };
+              var upFile = { type: "file", name: "sales-data.xlsx", status: "uploading", pct: 62 };
+              var quarterly = {
+                type: "dir", name: "季度总结", status: "uploading",
+                children: [
+                  { type: "file", name: "cover.png", status: "done" },
+                  { type: "file", name: "notes.txt", status: "uploading", pct: 30 },
+                  {
+                    type: "dir", name: "子部门", status: "uploading",
+                    children: [
+                      { type: "file", name: "销售汇总.xlsx", status: "done" },
+                      { type: "file", name: "客户名单.csv", status: "uploading", pct: 15 },
+                      { type: "file", name: "备注.txt", status: "uploading", pct: 5 },
+                    ],
+                  },
+                ],
+              };
+              var archive = {
+                type: "dir", name: "旧照片存档", status: "uploading",
+                children: [
+                  { type: "file", name: "IMG_0001.jpg", status: "done" },
+                  { type: "file", name: "IMG_0002.jpg", status: "done" },
+                ],
+              };
+              var failed = { type: "dir", name: "废弃素材", status: "error", errorText: "该目录下已存在同名文件或文件夹", children: [] };
+              [doneFile, upFile, quarterly, archive, failed].forEach(function (n) {
+                materializeNode(n, null);
+                uploadPanelBody.appendChild(n.el);
+              });
+              refreshUploadCount();
+            },
+          },
+          {
+            key: "upload-dir-drill",
+            label: "目录上传·下钻子目录",
+            apply: function () {
+              resetAll(); navigateTo("root");
+              uploadPanel.classList.add("is-open");
+              var quarterly = {
+                type: "dir", name: "季度总结", status: "uploading",
+                children: [
+                  { type: "file", name: "cover.png", status: "done" },
+                  { type: "file", name: "notes.txt", status: "uploading", pct: 30 },
+                  {
+                    type: "dir", name: "子部门", status: "uploading",
+                    children: [
+                      { type: "file", name: "销售汇总.xlsx", status: "done" },
+                      { type: "file", name: "客户名单.csv", status: "uploading", pct: 15 },
+                      { type: "file", name: "备注.txt", status: "uploading", pct: 5 },
+                    ],
+                  },
+                ],
+              };
+              materializeNode(quarterly, null);
+              uploadPanelBody.appendChild(quarterly.el);
+              refreshUploadCount();
+              drillInto(quarterly);
+            },
+          },
+          {
+            key: "upload-dir-root-collision",
+            label: "目录上传·根目录重名失败",
+            apply: function () {
+              resetAll(); navigateTo("root");
+              uploadPanel.classList.add("is-open");
+              var failed = { type: "dir", name: "项目文档", status: "error", errorText: "该目录下已存在同名文件或文件夹", children: [] };
+              var doneFile = { type: "file", name: "截图.png", status: "done" };
+              [failed, doneFile].forEach(function (n) {
+                materializeNode(n, null);
+                uploadPanelBody.appendChild(n.el);
+              });
               refreshUploadCount();
             },
           },

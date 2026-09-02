@@ -475,6 +475,14 @@ form {
   letter-spacing: 0.01em;
 }
 
+/* 切片 21:上传按钮悬浮出下拉菜单("上传文件"/"上传目录")；下拉面板紧贴
+   按钮下沿(无间隙)展开,避免鼠标从按钮移到菜单途中穿过空隙导致 :hover 提前
+   丢失而闪烁关闭。点击按钮本体不等悬浮出菜单,直接触发默认的"上传文件"。 */
+.upload-menu {
+  position: relative;
+  margin-bottom: 18px;
+}
+
 .upload-cta {
   display: flex;
   align-items: center;
@@ -482,7 +490,6 @@ form {
   gap: 8px;
   width: 100%;
   padding: 11px;
-  margin-bottom: 18px;
   border: 0;
   border-radius: 10px;
   background: var(--accent);
@@ -505,6 +512,27 @@ form {
 .upload-cta:disabled {
   cursor: not-allowed;
   opacity: 0.55;
+}
+
+.upload-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: none;
+  flex-direction: column;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 12px 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.upload-menu:hover .upload-dropdown,
+.upload-menu:focus-within .upload-dropdown {
+  display: flex;
 }
 
 .side-nav {
@@ -1081,7 +1109,7 @@ form {
     padding: 0;
   }
 
-  .upload-cta,
+  .upload-menu,
   .side-nav,
   .storage-meter {
     display: none;
@@ -2430,6 +2458,78 @@ button.grid-name:hover {
   color: var(--text-muted);
   font-size: 10.5px;
   font-weight: 400;
+}
+
+/* 切片 21:目录上传——聚合行可点击下钻,面板头在"上传"标题和返回上一级之间
+   切换。*/
+.upload-row.is-dir:not(.is-error) {
+  cursor: pointer;
+}
+
+.upload-row.is-dir:not(.is-error):hover {
+  background: var(--bg-well);
+}
+
+.upload-row-name-dir {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.upload-row-name-dir svg {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.upload-row-name-dir span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-row-status svg {
+  width: 12px;
+  height: 12px;
+  margin-left: 3px;
+  vertical-align: -1px;
+  color: var(--text-muted);
+}
+
+.upload-panel-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.upload-panel-back svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.upload-panel-back span {
+  display: inline-block;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.upload-panel-back:hover {
+  background: var(--bg-well);
 }
 
 /* 移动/重命名弹窗里的迷你目录选择器——只用 §4.1 已有的 GET /api/v1/files

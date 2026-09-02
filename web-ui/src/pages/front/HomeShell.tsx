@@ -13,7 +13,7 @@ import {
 } from "../../api/files";
 import type { AuthOutletContext } from "../../App";
 import ChangePasswordDialog from "../../components/ChangePasswordDialog";
-import { useUpload } from "./useUpload";
+import { useUpload, type DirUploadNode, type UploadItem } from "./useUpload";
 
 // 真实实现,对应 docs/slices/08-file-browser.md 确认过的设计和
 // designs/zonevault/pages/file-browser.html 原型:目录导航、列表/网格视图、
@@ -186,6 +186,168 @@ function FolderPicker({
   );
 }
 
+// docs/slices/21-directory-upload.md §3:递归数一个目录节点下的叶子文件总数,
+// 及其中已完成(done/instant)的数量——不单独存字段,每次渲染现算。
+function countDirLeaf(node: DirUploadNode, uploads: UploadItem[]): { total: number; done: number } {
+  if (node.type === "file") {
+    const uploadKey = node.uploadKey;
+    if (!uploadKey) return { total: 1, done: 0 };
+    const item = uploads.find((u) => u.key === uploadKey);
+    const done = !!item && (item.status === "done" || item.status === "instant");
+    return { total: 1, done: done ? 1 : 0 };
+  }
+  let total = 0;
+  let done = 0;
+  node.children.forEach((c) => {
+    const r = countDirLeaf(c, uploads);
+    total += r.total;
+    done += r.done;
+  });
+  return { total, done };
+}
+
+// 单个文件的上传行——普通多文件上传和目录树里的文件叶子节点共用同一套状态机
+// 文案/进度条(docs/slices/21-directory-upload.md §3),重试都直接落到 retryUpload。
+function UploadFileRow({ item, onRetry }: { item: UploadItem; onRetry: () => void }) {
+  const pct = Math.min(100, Math.round((item.loaded / item.total) * 100));
+  const statusClass =
+    item.status === "hashing"
+      ? " is-hashing"
+      : item.status === "instant"
+        ? " is-instant"
+        : item.status === "writing"
+          ? " is-writing"
+          : item.status === "done"
+            ? " is-done"
+            : item.status === "error"
+              ? " is-error"
+              : item.status === "unknown"
+                ? " is-unknown"
+                : "";
+  return (
+    <div className={"upload-row" + statusClass}>
+      <div className="upload-row-top">
+        <span className="upload-row-name">{item.name}</span>
+        <span className="upload-row-status">
+          {item.status === "hashing" && "校验中…"}
+          {item.status === "uploading" && `上传中… ${pct}%`}
+          {item.status === "instant" && (
+            <>
+              秒传完成
+              <span className="hint">内容与你之前传过的一致</span>
+            </>
+          )}
+          {item.status === "writing" && "写入 zone 中…"}
+          {item.status === "done" && "已完成"}
+          {item.status === "error" && (item.errorMessage || "上传失败")}
+          {item.status === "unknown" && (
+            <>
+              写入耗时较长
+              <span className="hint">请稍后手动刷新查看是否已完成</span>
+            </>
+          )}
+        </span>
+      </div>
+      <div className="upload-progress-track">
+        <span className="upload-progress-bar" style={{ width: item.status === "uploading" ? `${pct}%` : undefined }}></span>
+      </div>
+      {item.status === "error" && (
+        <button type="button" className="upload-row-retry" onClick={onRetry}>
+          重试
+        </button>
+      )}
+    </div>
+  );
+}
+
+// 目录树里的一个节点:文件叶子复用 UploadFileRow(建目录还没轮到它时 file 已经
+// 有、uploadKey 还没有,渲染成等待态);目录节点展示递归聚合的完成度,未失败时
+// 整行可点击下钻,失败时整行标红并给出重试,不展示其内部结构
+// (docs/slices/21-directory-upload.md §1 决策 2/§3)。
+function DirUploadTreeNode({
+  node,
+  uploads,
+  onRetryFile,
+  onDrill,
+  onRetryDir,
+}: {
+  node: DirUploadNode;
+  uploads: UploadItem[];
+  onRetryFile: (item: UploadItem) => void;
+  onDrill: (node: DirUploadNode) => void;
+  onRetryDir: (node: DirUploadNode) => void;
+}) {
+  if (node.type === "file") {
+    const uploadKey = node.uploadKey;
+    if (!uploadKey) {
+      return (
+        <div className="upload-row">
+          <div className="upload-row-top">
+            <span className="upload-row-name">{node.name}</span>
+            <span className="upload-row-status">等待目录创建…</span>
+          </div>
+          <div className="upload-progress-track">
+            <span className="upload-progress-bar"></span>
+          </div>
+        </div>
+      );
+    }
+    const item = uploads.find((u) => u.key === uploadKey);
+    if (!item) return null;
+    return <UploadFileRow item={item} onRetry={() => onRetryFile(item)} />;
+  }
+
+  const isError = node.status === "error";
+  const agg = countDirLeaf(node, uploads);
+  const isDone = !isError && agg.total > 0 && agg.done === agg.total;
+  const pct = isError ? 100 : agg.total > 0 ? Math.round((agg.done / agg.total) * 100) : 0;
+
+  return (
+    <div
+      className={"upload-row is-dir" + (isError ? " is-error" : isDone ? " is-done" : "")}
+      onClick={() => {
+        if (!isError) onDrill(node);
+      }}
+    >
+      <div className="upload-row-top">
+        <span className="upload-row-name-dir">
+          <FolderIcon />
+          <span>{node.name}</span>
+        </span>
+        <span className="upload-row-status">
+          {isError ? (
+            node.errorMessage || "该目录下已存在同名文件或文件夹"
+          ) : isDone ? (
+            "已完成"
+          ) : (
+            <>
+              {agg.done}/{agg.total} 项
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="9 6 15 12 9 18"></polyline>
+              </svg>
+            </>
+          )}
+        </span>
+      </div>
+      <div className="upload-progress-track">
+        <span className="upload-progress-bar" style={{ width: `${pct}%` }}></span>
+      </div>
+      {isError && (
+        <button
+          type="button"
+          className="upload-row-retry"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRetryDir(node);
+          }}
+        >
+          重试
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function HomeShell() {
   const { username, isAdmin, onLoggedOut } = useOutletContext<AuthOutletContext>();
   const navigate = useNavigate();
@@ -196,6 +358,7 @@ export default function HomeShell() {
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const menuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dirInputRef = useRef<HTMLInputElement>(null);
 
   const [breadcrumb, setBreadcrumb] = useState<FolderRef[]>([]);
   const currentFolderId = breadcrumb.length ? breadcrumb[breadcrumb.length - 1].id : null;
@@ -215,7 +378,13 @@ export default function HomeShell() {
   const [dragActive, setDragActive] = useState(false);
   const dragCounter = useRef(0);
 
-  const { uploads, startUploads, retryUpload, dismissAll } = useUpload(currentFolderId, load);
+  const { uploads, startUploads, retryUpload, dirUploads, startDirectoryUpload, retryDirNode, dismissAll } = useUpload(
+    currentFolderId,
+    load,
+  );
+  // docs/slices/21-directory-upload.md §3:目录树的下钻导航——一个栈,栈顶是
+  // 当前正在查看的目录节点;为空表示在顶层(和普通文件上传行混排展示)。
+  const [drillStack, setDrillStack] = useState<DirUploadNode[]>([]);
 
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
@@ -445,6 +614,16 @@ export default function HomeShell() {
     e.target.value = "";
   }
 
+  function handleDirInputChange(e: React.ChangeEvent<HTMLInputElement>) {
+    if (e.target.files) startDirectoryUpload(e.target.files);
+    e.target.value = "";
+  }
+
+  function handleDismissAllUploads() {
+    setDrillStack([]);
+    dismissAll();
+  }
+
   function handleDragEnter(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
     dragCounter.current += 1;
@@ -475,15 +654,35 @@ export default function HomeShell() {
           <div className="name">ZoneVault</div>
         </div>
 
-        <button className="upload-cta" type="button" onClick={() => fileInputRef.current?.click()}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M12 16V4"></path>
-            <polyline points="6 10 12 4 18 10"></polyline>
-            <path d="M4 20h16"></path>
-          </svg>
-          上传
-        </button>
+        <div className="upload-menu">
+          <button className="upload-cta" type="button" onClick={() => fileInputRef.current?.click()}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 16V4"></path>
+              <polyline points="6 10 12 4 18 10"></polyline>
+              <path d="M4 20h16"></path>
+            </svg>
+            上传
+          </button>
+          <div className="upload-dropdown" role="menu">
+            <button className="menu-item" type="button" role="menuitem" onClick={() => fileInputRef.current?.click()}>
+              <FileIcon />
+              上传文件
+            </button>
+            <button className="menu-item" type="button" role="menuitem" onClick={() => dirInputRef.current?.click()}>
+              <FolderIcon />
+              上传目录
+            </button>
+          </div>
+        </div>
         <input ref={fileInputRef} type="file" multiple style={{ display: "none" }} onChange={handleFileInputChange} />
+        <input
+          ref={dirInputRef}
+          type="file"
+          multiple
+          style={{ display: "none" }}
+          onChange={handleDirInputChange}
+          {...({ webkitdirectory: "" } as Record<string, string>)}
+        />
 
         <nav className="side-nav" aria-label="文件导航">
           <button type="button" className="side-nav-item is-active" onClick={goToRoot}>
@@ -875,72 +1074,58 @@ export default function HomeShell() {
         </div>
       </div>
 
-      {uploads.length > 0 && (
+      {(uploads.length > 0 || dirUploads.length > 0) && (
         <div className="upload-panel is-open">
           <div className="upload-panel-head">
-            <span>上传</span>
-            <span className="count">{uploads.length} 项</span>
+            {drillStack.length === 0 ? (
+              <>
+                <span>上传</span>
+                <span className="count">{uploads.filter((u) => !u.origin).length + dirUploads.length} 项</span>
+              </>
+            ) : (
+              <button type="button" className="upload-panel-back" onClick={() => setDrillStack((s) => s.slice(0, -1))}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polyline points="15 6 9 12 15 18"></polyline>
+                </svg>
+                <span>{drillStack[drillStack.length - 1].name}</span>
+              </button>
+            )}
             <span className="spacer"></span>
-            <button
-              type="button"
-              aria-label="关闭"
-              onClick={dismissAll}
-            >
+            <button type="button" aria-label="关闭" onClick={handleDismissAllUploads}>
               ×
             </button>
           </div>
           <div className="upload-panel-body">
-            {uploads.map((u) => {
-              const pct = Math.min(100, Math.round((u.loaded / u.total) * 100));
-              const statusClass =
-                u.status === "hashing"
-                  ? " is-hashing"
-                  : u.status === "instant"
-                    ? " is-instant"
-                    : u.status === "writing"
-                      ? " is-writing"
-                      : u.status === "done"
-                        ? " is-done"
-                        : u.status === "error"
-                          ? " is-error"
-                          : u.status === "unknown"
-                            ? " is-unknown"
-                            : "";
-              return (
-                <div key={u.key} className={"upload-row" + statusClass}>
-                  <div className="upload-row-top">
-                    <span className="upload-row-name">{u.name}</span>
-                    <span className="upload-row-status">
-                      {u.status === "hashing" && "校验中…"}
-                      {u.status === "uploading" && `上传中… ${pct}%`}
-                      {u.status === "instant" && (
-                        <>
-                          秒传完成
-                          <span className="hint">内容与你之前传过的一致</span>
-                        </>
-                      )}
-                      {u.status === "writing" && "写入 zone 中…"}
-                      {u.status === "done" && "已完成"}
-                      {u.status === "error" && (u.errorMessage || "上传失败")}
-                      {u.status === "unknown" && (
-                        <>
-                          写入耗时较长
-                          <span className="hint">请稍后手动刷新查看是否已完成</span>
-                        </>
-                      )}
-                    </span>
-                  </div>
-                  <div className="upload-progress-track">
-                    <span className="upload-progress-bar" style={{ width: u.status === "uploading" ? `${pct}%` : undefined }}></span>
-                  </div>
-                  {u.status === "error" && (
-                    <button type="button" className="upload-row-retry" onClick={() => retryUpload(u)}>
-                      重试
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+            {drillStack.length === 0 ? (
+              <>
+                {uploads
+                  .filter((u) => !u.origin)
+                  .map((u) => (
+                    <UploadFileRow key={u.key} item={u} onRetry={() => retryUpload(u)} />
+                  ))}
+                {dirUploads.map((n) => (
+                  <DirUploadTreeNode
+                    key={n.key}
+                    node={n}
+                    uploads={uploads}
+                    onRetryFile={retryUpload}
+                    onDrill={(node) => setDrillStack((s) => [...s, node])}
+                    onRetryDir={(node) => retryDirNode(node, node)}
+                  />
+                ))}
+              </>
+            ) : (
+              drillStack[drillStack.length - 1].children.map((c) => (
+                <DirUploadTreeNode
+                  key={c.key}
+                  node={c}
+                  uploads={uploads}
+                  onRetryFile={retryUpload}
+                  onDrill={(node) => setDrillStack((s) => [...s, node])}
+                  onRetryDir={(node) => retryDirNode(drillStack[0], node)}
+                />
+              ))
+            )}
           </div>
         </div>
       )}
