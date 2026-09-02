@@ -8,9 +8,8 @@ package zonewrite
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strconv"
+
+	"zonevault/internal/storage"
 )
 
 // ZoneUsageResult 是 ZoneUsage 的成功结果,直接对应
@@ -63,41 +62,30 @@ func (s *Service) ZoneUsage(ctx context.Context) (result ZoneUsageResult, availa
 }
 
 // scanZoneWriteProgress 对齐 alloc.go AllocateSegments 的"不信任任何持久化
-// 字段,只信真实文件大小"原则:现场 os.Stat 每个 zone 文件,按大小分三类。
-// fullZones/partialZones 都下发具体的 zone 编号(而不只是计数)——
+// 字段,只信真实文件大小"原则:拿 storage.ZoneFS.List 的现场快照按大小分
+// 三类。fullZones/partialZones 都下发具体的 zone 编号(而不只是计数)——
 // docs/slices/17-deep-gc.md §5.3:深 GC 候选计算需要拿 fullZones 和存活字节
 // 查询结果做交集;docs/slices/18-orphan-zone-reclaim.md §5.1:孤儿检测还需要
 // 遍历"已写满 ∪ 部分写入"的全部 zone(孤儿 zone 不一定已写满,如真实
 // zone 13)、并且需要每个非空闲 zone 的真实物理字节数(sizes,键覆盖
 // partialZones ∪ fullZones)去和 DB 高水位比较,一并下发,复用这一次扫描,
-// 不再单独重复一遍同样的 os.ReadDir/os.Stat 循环。
+// 不再单独重复一遍同样的目录遍历。
 func scanZoneWriteProgress(mountPoint string, zoneSizeBytes uint64) (idle int, partialZones, fullZones []uint64, sizes map[uint64]uint64, err error) {
-	entries, err := os.ReadDir(filepath.Join(mountPoint, "seq"))
+	zones, err := storage.NewZoneFS(mountPoint).List()
 	if err != nil {
-		return 0, nil, nil, nil, fmt.Errorf("read seq dir: %w", err)
+		return 0, nil, nil, nil, err
 	}
 	sizes = make(map[uint64]uint64)
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		zone, perr := strconv.ParseUint(e.Name(), 10, 64)
-		if perr != nil {
-			continue // 非数字文件名不是 zone 文件,和 alloc.go numericZoneName 同一个过滤
-		}
-		info, ierr := e.Info()
-		if ierr != nil {
-			return 0, nil, nil, nil, fmt.Errorf("stat zone file %s: %w", e.Name(), ierr)
-		}
-		switch size := uint64(info.Size()); {
+	for _, z := range zones {
+		switch size := z.WrittenBytes; {
 		case size == 0:
 			idle++
 		case size < zoneSizeBytes:
-			partialZones = append(partialZones, zone)
-			sizes[zone] = size
+			partialZones = append(partialZones, z.Number)
+			sizes[z.Number] = size
 		default:
-			fullZones = append(fullZones, zone)
-			sizes[zone] = size
+			fullZones = append(fullZones, z.Number)
+			sizes[z.Number] = size
 		}
 	}
 	return idle, partialZones, fullZones, sizes, nil

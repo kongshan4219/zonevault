@@ -9,10 +9,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
-	"strconv"
+
+	"zonevault/internal/storage"
 )
 
 // ErrNoWritableDevice 对应 docs/slices/13-shallow-gc.md §4 的
@@ -173,12 +172,8 @@ func (cfg *resolved) zoneIsEmpty(ctx context.Context, deviceRowID, zone uint64) 
 	return count == 0, nil
 }
 
-// resetZone 对齐决策 5:zonefs 对 seq/N 文件 truncate 到 0 即触发内核层面的
-// Zone Reset,标准 os.Truncate,不引入外部工具。
+// resetZone 对齐决策 5:zonefs 对 zone 文件 truncate 到 0 即触发内核层面的
+// Zone Reset。怎么做由 storage.ZoneFS 说了算,不引入外部工具。
 func resetZone(mountPoint string, zone uint64) error {
-	path := filepath.Join(mountPoint, "seq", strconv.FormatUint(zone, 10))
-	if err := os.Truncate(path, 0); err != nil {
-		return err
-	}
-	return nil
+	return storage.NewZoneFS(mountPoint).Truncate(zone, 0)
 }
