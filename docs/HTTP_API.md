@@ -540,6 +540,44 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 | :--- | :--- | :--- |
 | 404 | `NOT_FOUND` | `{id}` 不存在或不属于当前用户 |
 
+### 7.8 `POST /api/v1/files/batch/move`(批量移动)
+
+切片 [22-batch-file-operations](slices/22-batch-file-operations.md)。把 `ids` 里的每一项
+移动到同一个目标目录下,不改名(和 §7.6 单条目移动不同,批量移动没有 `name` 字段)。全部合法
+才生效——`ids` 中任一项不存在/不属于当前用户/会形成自我嵌套/与目标目录下现有项重名,整批
+都不生效,不做部分成功。
+
+```json
+{ "ids": [12, 13], "parentId": 8 }
+```
+
+`parentId` 为 `null` 或省略表示移到根目录。成功 `200`,响应体是节点数组,每个元素形状同
+§7.1 `items[]` 元素,顺序对应请求 `ids` 去重后的顺序。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `ids` 为空数组,或请求体不是合法 JSON |
+| 404 | `NOT_FOUND` | `ids` 中任一项或 `parentId` 不存在,或不属于当前用户 |
+| 409 | `DUPLICATE_NAME` | 目标目录下已存在同名文件或文件夹;`error.message` 点名具体冲突的文件/文件夹名(和 §7.6 的通用文案不同,这是批量接口独有的行为) |
+| 409 | `CANNOT_MOVE_INTO_DESCENDANT` | `ids` 中某一项指向文件夹,且 `parentId` 是它自己或自己的子孙 |
+
+### 7.9 `POST /api/v1/files/batch/delete`(批量删除)
+
+递归删除 `ids` 里的每一项;文件夹连同其中全部子孙一并删除。批量删除天然幂等——`ids` 中
+已被同批次其它项(作为其祖先文件夹)级联删除的 id、以及不存在/不属于当前用户的 id,都视为
+已完成,不报错,不影响其余项继续删除。和 §7.7 单条目删除一样,不联动缓存文件或
+`upload_tasks` 行。
+
+```json
+{ "ids": [12, 13] }
+```
+
+无响应体,成功 `204`。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `ids` 为空数组,或请求体不是合法 JSON |
+
 ## 8. 后台看板接口(`/api/v1/admin/overview`)
 
 切片 [11-admin-dashboard](slices/11-admin-dashboard.md)。前缀延续 §5 的 `/api/v1/admin/`

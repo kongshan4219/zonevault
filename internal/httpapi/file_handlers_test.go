@@ -830,6 +830,130 @@ func TestDeleteRemovesNodeButNotUnrelatedQueuedTask(t *testing.T) {
 	}
 }
 
+func TestBatchMoveFilesMovesAllIntoTarget(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	dest := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"备份"}`, ""))
+	a := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"子目录A"}`, ""))
+	b := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"子目录B"}`, ""))
+
+	rec := doAdminRequest(t, s, s.handleBatchMoveFiles, "POST", "/api/v1/files/batch/move", cookie,
+		fmt.Sprintf(`{"ids":[%d,%d],"parentId":%d}`, a.ID, b.ID, dest.ID), "")
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var nodes []fileNodeResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &nodes); err != nil {
+		t.Fatalf("decode: %v, body = %s", err, rec.Body.String())
+	}
+	if len(nodes) != 2 {
+		t.Fatalf("nodes = %+v, want 2", nodes)
+	}
+
+	destList := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files?parentId="+strconv.FormatUint(dest.ID, 10), cookie, "", ""))
+	if len(destList.Items) != 2 {
+		t.Fatalf("items under dest = %+v, want 2", destList.Items)
+	}
+}
+
+// TestBatchMoveFilesReportsConflictingName 验证 §4.1 的批量专属行为:
+// DUPLICATE_NAME 的错误文案要点名具体冲突的文件名,不是 mapFilesError 的
+// 通用文案(和单条目 Move 的既有行为区分开)。
+func TestBatchMoveFilesReportsConflictingName(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	dest := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"备份"}`, ""))
+	doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, fmt.Sprintf(`{"name":"冲突名","parentId":%d}`, dest.ID), "")
+	moving := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"冲突名"}`, ""))
+
+	rec := doAdminRequest(t, s, s.handleBatchMoveFiles, "POST", "/api/v1/files/batch/move", cookie,
+		fmt.Sprintf(`{"ids":[%d],"parentId":%d}`, moving.ID, dest.ID), "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "冲突名") {
+		t.Fatalf("body = %s, want it to name the conflicting file", rec.Body.String())
+	}
+}
+
+func TestBatchMoveFilesRejectsEmptyIDs(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	rec := doAdminRequest(t, s, s.handleBatchMoveFiles, "POST", "/api/v1/files/batch/move", cookie, `{"ids":[]}`, "")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestBatchDeleteFilesRemovesEachTarget(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	a := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"文件夹A"}`, ""))
+	b := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"文件夹B"}`, ""))
+
+	rec := doAdminRequest(t, s, s.handleBatchDeleteFiles, "POST", "/api/v1/files/batch/delete", cookie,
+		fmt.Sprintf(`{"ids":[%d,%d]}`, a.ID, b.ID), "")
+	if rec.Code != 204 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	list := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", cookie, "", ""))
+	if len(list.Items) != 0 {
+		t.Fatalf("items = %+v, want empty after batch delete", list.Items)
+	}
+}
+
+// TestBatchDeleteFilesIgnoresForeignAndMissingIDs 验证批量删除的幂等承诺
+// 在 HTTP 层同样成立:混入不存在/不属于当前用户的 id 不报错,仍然 204。
+func TestBatchDeleteFilesIgnoresForeignAndMissingIDs(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "alice", "correct horse")
+	insertUser(t, db, prefix, "bob", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	aliceCookie := loginAndGetCookie(t, s, "alice", "correct horse")
+	bobCookie := loginAndGetCookie(t, s, "bob", "correct horse")
+
+	bobFolder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", bobCookie, `{"name":"Bob的文件夹"}`, ""))
+
+	rec := doAdminRequest(t, s, s.handleBatchDeleteFiles, "POST", "/api/v1/files/batch/delete", aliceCookie,
+		fmt.Sprintf(`{"ids":[%d,999]}`, bobFolder.ID), "")
+	if rec.Code != 204 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	bobList := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", bobCookie, "", ""))
+	if len(bobList.Items) != 1 {
+		t.Fatalf("bob's items = %+v, want untouched (owner isolation)", bobList.Items)
+	}
+}
+
+func TestBatchEndpointsRejectMissingSession(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+
+	moveRec := doAdminRequest(t, s, s.handleBatchMoveFiles, "POST", "/api/v1/files/batch/move", nil, `{"ids":[1]}`, "")
+	if moveRec.Code != http.StatusUnauthorized {
+		t.Fatalf("batch move status = %d, want 401", moveRec.Code)
+	}
+	deleteRec := doAdminRequest(t, s, s.handleBatchDeleteFiles, "POST", "/api/v1/files/batch/delete", nil, `{"ids":[1]}`, "")
+	if deleteRec.Code != http.StatusUnauthorized {
+		t.Fatalf("batch delete status = %d, want 401", deleteRec.Code)
+	}
+}
+
 func TestFilesAreIsolatedPerOwner(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "alice", "correct horse")
@@ -933,5 +1057,38 @@ func TestFileRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	list := decodeListFiles(t, listRec)
 	if len(list.Items) != 3 {
 		t.Fatalf("items = %+v, want the folder and the two uploaded files", list.Items)
+	}
+
+	// docs/slices/22-batch-file-operations.md §4:确认 "batch/move"/"batch/delete"
+	// 这两个字面量路径同样不会被 "POST .../files/{id}/move" 通配符抢先匹配。
+	var folderID uint64
+	var fileIDs []uint64
+	for _, it := range list.Items {
+		if it.Type == "folder" {
+			folderID = it.ID
+		} else {
+			fileIDs = append(fileIDs, it.ID)
+		}
+	}
+	if folderID == 0 || len(fileIDs) != 2 {
+		t.Fatalf("unexpected list = %+v", list.Items)
+	}
+
+	batchMoveReq := httptest.NewRequest("POST", "/api/v1/files/batch/move", strings.NewReader(
+		fmt.Sprintf(`{"ids":[%d,%d],"parentId":%d}`, fileIDs[0], fileIDs[1], folderID)))
+	batchMoveReq.AddCookie(cookie)
+	batchMoveRec := httptest.NewRecorder()
+	mux.ServeHTTP(batchMoveRec, batchMoveReq)
+	if batchMoveRec.Code != 200 {
+		t.Fatalf("batch move via real mux: status = %d, body = %s", batchMoveRec.Code, batchMoveRec.Body.String())
+	}
+
+	batchDeleteReq := httptest.NewRequest("POST", "/api/v1/files/batch/delete", strings.NewReader(
+		fmt.Sprintf(`{"ids":[%d]}`, folderID)))
+	batchDeleteReq.AddCookie(cookie)
+	batchDeleteRec := httptest.NewRecorder()
+	mux.ServeHTTP(batchDeleteRec, batchDeleteReq)
+	if batchDeleteRec.Code != 204 {
+		t.Fatalf("batch delete via real mux: status = %d, body = %s", batchDeleteRec.Code, batchDeleteRec.Body.String())
 	}
 }

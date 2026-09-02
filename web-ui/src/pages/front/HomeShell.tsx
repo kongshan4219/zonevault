@@ -3,6 +3,8 @@ import { useNavigate, useOutletContext } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import { logout } from "../../api/auth";
 import {
+  batchDeleteFiles,
+  batchMoveFiles,
   createFolder,
   deleteFile,
   downloadFile,
@@ -400,6 +402,24 @@ export default function HomeShell() {
   const [deleteTarget, setDeleteTarget] = useState<FileNode | null>(null);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
 
+  // docs/slices/22-batch-file-operations.md §3.1:不做跨页多选，选中集合只
+  // 存 id，随时对着当前 items 解出名称/类型，不需要单独的快照结构。
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const selectedItems = items.filter((it) => selectedIds.has(it.id));
+
+  const [batchMoveOpen, setBatchMoveOpen] = useState(false);
+  const [batchMoveTargetFolderId, setBatchMoveTargetFolderId] = useState<number | null>(null);
+  const [batchMoveError, setBatchMoveError] = useState<string | null>(null);
+  const [batchMoveSubmitting, setBatchMoveSubmitting] = useState(false);
+
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchDeleteSubmitting, setBatchDeleteSubmitting] = useState(false);
+
+  // load 本身不碰 selectedIds——docs/slices/22-batch-file-operations.md §3.2
+  // 要求"切目录/翻页/切每页条数/切分页模式"清空选中,但"单条目操作成功"只应该
+  // 从选中集合里摘掉那一项,不能整体清空,而两类调用都会走到这个函数,所以清空
+  // 逻辑放在各自的调用处(下面的 currentFolderId 副作用、handleTogglePaged、
+  // handlePageSizeChange),不放在这里。
   function load(folderId: number | null, opts?: { pageSize?: number }) {
     const size = opts?.pageSize ?? pageSize;
     setLoadState("loading");
@@ -434,6 +454,7 @@ export default function HomeShell() {
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const clamped = Math.max(1, Math.min(target, totalPages));
     setLoadState("loading");
+    setSelectedIds(new Set());
     listFiles(currentFolderId, clamped, pageSize)
       .then((res) => {
         setItems(res.items);
@@ -446,12 +467,14 @@ export default function HomeShell() {
 
   function handleTogglePaged() {
     setPaged((v) => !v);
+    setSelectedIds(new Set());
     load(currentFolderId);
   }
 
   function handlePageSizeChange(e: React.ChangeEvent<HTMLSelectElement>) {
     const next = Number(e.target.value);
     setPageSize(next);
+    setSelectedIds(new Set());
     load(currentFolderId, { pageSize: next });
   }
 
@@ -462,6 +485,7 @@ export default function HomeShell() {
   loadMoreRef.current = loadMore;
 
   useEffect(() => {
+    setSelectedIds(new Set());
     load(currentFolderId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentFolderId]);
@@ -572,7 +596,14 @@ export default function HomeShell() {
     setMoveError(null);
     try {
       await moveFile(moveTarget.id, { name: moveName, parentId: moveTargetFolderId });
+      const movedId = moveTarget.id;
       setMoveTarget(null);
+      setSelectedIds((prev) => {
+        if (!prev.has(movedId)) return prev;
+        const next = new Set(prev);
+        next.delete(movedId);
+        return next;
+      });
       load(currentFolderId);
     } catch (err) {
       setMoveError(errorMessage(err));
@@ -596,13 +627,75 @@ export default function HomeShell() {
     setDeleteSubmitting(true);
     try {
       await deleteFile(deleteTarget.id);
+      const deletedId = deleteTarget.id;
       setDeleteTarget(null);
+      setSelectedIds((prev) => {
+        if (!prev.has(deletedId)) return prev;
+        const next = new Set(prev);
+        next.delete(deletedId);
+        return next;
+      });
       load(currentFolderId);
     } catch (err) {
       setDeleteTarget(null);
       setPageAlert({ kind: "danger", text: errorMessage(err) });
     } finally {
       setDeleteSubmitting(false);
+    }
+  }
+
+  // ---- 批量操作(docs/slices/22-batch-file-operations.md) ----
+
+  function toggleSelect(id: number) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAll() {
+    setSelectedIds((prev) => (prev.size === items.length ? new Set() : new Set(items.map((it) => it.id))));
+  }
+
+  function closeSelection() {
+    setSelectedIds(new Set());
+  }
+
+  function openBatchMoveDialog() {
+    setBatchMoveTargetFolderId(currentFolderId);
+    setBatchMoveError(null);
+    setBatchMoveOpen(true);
+  }
+
+  async function handleConfirmBatchMove() {
+    setBatchMoveSubmitting(true);
+    setBatchMoveError(null);
+    try {
+      await batchMoveFiles({ ids: Array.from(selectedIds), parentId: batchMoveTargetFolderId });
+      setBatchMoveOpen(false);
+      setSelectedIds(new Set());
+      load(currentFolderId);
+    } catch (err) {
+      setBatchMoveError(errorMessage(err));
+    } finally {
+      setBatchMoveSubmitting(false);
+    }
+  }
+
+  async function handleConfirmBatchDelete() {
+    setBatchDeleteSubmitting(true);
+    try {
+      await batchDeleteFiles(Array.from(selectedIds));
+      setBatchDeleteOpen(false);
+      setSelectedIds(new Set());
+      load(currentFolderId);
+    } catch (err) {
+      setBatchDeleteOpen(false);
+      setPageAlert({ kind: "danger", text: errorMessage(err) });
+    } finally {
+      setBatchDeleteSubmitting(false);
     }
   }
 
@@ -790,35 +883,75 @@ export default function HomeShell() {
 
       <div className="main">
         <header className="top-row">
-          <div className="breadcrumb">
-            <FolderIcon />
-            <button type="button" className={"crumb" + (breadcrumb.length === 0 ? " is-current" : "")} onClick={goToRoot}>
-              全部文件
-            </button>
-            {breadcrumb.map((c, i) => (
-              <span key={c.id}>
-                <span className="crumb-sep">/</span>
-                <button
-                  type="button"
-                  className={"crumb" + (i === breadcrumb.length - 1 ? " is-current" : "")}
-                  onClick={() => goToBreadcrumbIndex(i)}
-                >
-                  {c.name}
-                </button>
-              </span>
-            ))}
-          </div>
+          {selectedIds.size > 0 ? (
+            <div className="selection-bar is-open">
+              <button type="button" className="dialog-close" aria-label="退出多选" onClick={closeSelection}>
+                ×
+              </button>
+              <span className="selection-count">已选择 {selectedIds.size} 项</span>
+              <button type="button" className="selection-link" onClick={toggleSelectAll}>
+                {selectedIds.size === items.length ? "取消全选" : "全选"}
+              </button>
+              <button type="button" className="btn btn-secondary" disabled title="批量下载功能开发中，请使用每行的下载按钮">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 3v12"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <path d="M5 19h14"></path>
+                </svg>
+                下载
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={openBatchMoveDialog}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
+                  <polyline points="9.5 13.5 12 11 14.5 13.5"></polyline>
+                  <line x1="12" y1="11" x2="12" y2="17"></line>
+                </svg>
+                移动
+              </button>
+              <button type="button" className="btn btn-danger" onClick={() => setBatchDeleteOpen(true)}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polyline points="4 7 20 7"></polyline>
+                  <path d="M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13"></path>
+                  <path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+                  <line x1="10" y1="11" x2="10" y2="17"></line>
+                  <line x1="14" y1="11" x2="14" y2="17"></line>
+                </svg>
+                删除
+              </button>
+            </div>
+          ) : (
+            <div className="breadcrumb">
+              <FolderIcon />
+              <button type="button" className={"crumb" + (breadcrumb.length === 0 ? " is-current" : "")} onClick={goToRoot}>
+                全部文件
+              </button>
+              {breadcrumb.map((c, i) => (
+                <span key={c.id}>
+                  <span className="crumb-sep">/</span>
+                  <button
+                    type="button"
+                    className={"crumb" + (i === breadcrumb.length - 1 ? " is-current" : "")}
+                    onClick={() => goToBreadcrumbIndex(i)}
+                  >
+                    {c.name}
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
 
           <div className="top-row-spacer"></div>
 
-          <button className="btn btn-secondary" type="button" onClick={openNewFolderDialog}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d={FOLDER_ICON_PATH}></path>
-              <line x1="12" y1="10.5" x2="12" y2="14.5"></line>
-              <line x1="10" y1="12.5" x2="14" y2="12.5"></line>
-            </svg>
-            新建文件夹
-          </button>
+          {selectedIds.size === 0 && (
+            <button className="btn btn-secondary" type="button" onClick={openNewFolderDialog}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={FOLDER_ICON_PATH}></path>
+                <line x1="12" y1="10.5" x2="12" y2="14.5"></line>
+                <line x1="10" y1="12.5" x2="14" y2="12.5"></line>
+              </svg>
+              新建文件夹
+            </button>
+          )}
 
           <div className="view-toggle" role="group" aria-label="视图切换">
             <button
@@ -928,6 +1061,18 @@ export default function HomeShell() {
                 <table className="data-table">
                   <thead>
                     <tr>
+                      <th className="col-check">
+                        <input
+                          type="checkbox"
+                          className="row-check"
+                          aria-label="全选"
+                          checked={items.length > 0 && selectedIds.size === items.length}
+                          ref={(el) => {
+                            if (el) el.indeterminate = selectedIds.size > 0 && selectedIds.size < items.length;
+                          }}
+                          onChange={toggleSelectAll}
+                        />
+                      </th>
                       <th>名称</th>
                       <th>类型</th>
                       <th>大小</th>
@@ -937,7 +1082,16 @@ export default function HomeShell() {
                   </thead>
                   <tbody>
                     {items.map((it) => (
-                      <tr key={it.id}>
+                      <tr key={it.id} className={selectedIds.has(it.id) ? "is-selected" : undefined}>
+                        <td className="col-check">
+                          <input
+                            type="checkbox"
+                            className="row-check"
+                            aria-label={`选择 ${it.name}`}
+                            checked={selectedIds.has(it.id)}
+                            onChange={() => toggleSelect(it.id)}
+                          />
+                        </td>
                         <td>
                           {it.type === "folder" ? (
                             <button type="button" className="entry-name is-folder" onClick={() => openFolder(it)}>
@@ -986,7 +1140,17 @@ export default function HomeShell() {
           {loadState === "loaded" && items.length > 0 && viewMode === "grid" && (
             <div className="grid-wrap">
               {items.map((it) => (
-                <div key={it.id} className={"grid-card" + (it.type === "folder" ? " is-folder" : "")}>
+                <div
+                  key={it.id}
+                  className={"grid-card" + (it.type === "folder" ? " is-folder" : "") + (selectedIds.has(it.id) ? " is-selected" : "")}
+                >
+                  <input
+                    type="checkbox"
+                    className="grid-check"
+                    aria-label={`选择 ${it.name}`}
+                    checked={selectedIds.has(it.id)}
+                    onChange={() => toggleSelect(it.id)}
+                  />
                   <div className="grid-icon">{it.type === "folder" ? <FolderIcon /> : <FileIcon />}</div>
                   {it.type === "folder" ? (
                     <button type="button" className="grid-name" onClick={() => openFolder(it)}>
@@ -1274,6 +1438,111 @@ export default function HomeShell() {
               </button>
               <button type="button" className="btn btn-danger" disabled={deleteSubmitting} onClick={handleConfirmDelete}>
                 {deleteSubmitting ? (
+                  <>
+                    <span className="spinner" aria-hidden="true" />
+                    删除中…
+                  </>
+                ) : (
+                  "确认删除"
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {batchMoveOpen && (
+        <div
+          className="dialog-mask is-open"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !batchMoveSubmitting) setBatchMoveOpen(false);
+          }}
+        >
+          <div className="dialog-panel">
+            <div className="dialog-head">
+              <h2 className="dialog-title">批量移动</h2>
+              <button type="button" className="dialog-close" aria-label="关闭" disabled={batchMoveSubmitting} onClick={() => setBatchMoveOpen(false)}>
+                ×
+              </button>
+            </div>
+            <div className="dialog-body">
+              <p>
+                将选中的 <b>{selectedItems.length}</b> 项移动到：
+              </p>
+              <div className="selection-chip-list">
+                {selectedItems.map((it) => (
+                  <span key={it.id} className="selection-chip">
+                    {it.type === "folder" ? <FolderIcon /> : <FileIcon />}
+                    {it.name}
+                  </span>
+                ))}
+              </div>
+              <div className="form-field">
+                <label>移动到</label>
+                <FolderPicker initialFolderId={currentFolderId} initialBreadcrumb={breadcrumb} onChange={setBatchMoveTargetFolderId} />
+              </div>
+              {batchMoveError && (
+                <div className="alert danger">
+                  <span className="dot" />
+                  <div>{batchMoveError}</div>
+                </div>
+              )}
+            </div>
+            <div className="dialog-foot">
+              <button type="button" className="btn btn-secondary" disabled={batchMoveSubmitting} onClick={() => setBatchMoveOpen(false)}>
+                取消
+              </button>
+              <button type="button" className="btn btn-primary" disabled={batchMoveSubmitting} onClick={handleConfirmBatchMove}>
+                {batchMoveSubmitting ? (
+                  <>
+                    <span className="spinner" aria-hidden="true" />
+                    移动中…
+                  </>
+                ) : (
+                  "确认移动"
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {batchDeleteOpen && (
+        <div
+          className="dialog-mask is-open"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !batchDeleteSubmitting) setBatchDeleteOpen(false);
+          }}
+        >
+          <div className="dialog-panel">
+            <div className="dialog-head">
+              <h2 className="dialog-title">批量删除</h2>
+              <button type="button" className="dialog-close" aria-label="关闭" disabled={batchDeleteSubmitting} onClick={() => setBatchDeleteOpen(false)}>
+                ×
+              </button>
+            </div>
+            <div className="dialog-body">
+              <p>
+                确定要删除选中的 <b>{selectedItems.length}</b> 项吗？
+              </p>
+              <div className="selection-chip-list">
+                {selectedItems.map((it) => (
+                  <span key={it.id} className="selection-chip">
+                    {it.type === "folder" ? <FolderIcon /> : <FileIcon />}
+                    {it.name}
+                  </span>
+                ))}
+              </div>
+              {selectedItems.some((it) => it.type === "folder") && (
+                <p style={{ color: "var(--danger)" }}>其中包含文件夹，里面的所有文件和子文件夹都会被一并删除。</p>
+              )}
+            </div>
+            <div className="dialog-foot">
+              <button type="button" className="btn btn-secondary" disabled={batchDeleteSubmitting} onClick={() => setBatchDeleteOpen(false)}>
+                取消
+              </button>
+              <button type="button" className="btn btn-danger" disabled={batchDeleteSubmitting} onClick={handleConfirmBatchDelete}>
+                {batchDeleteSubmitting ? (
                   <>
                     <span className="spinner" aria-hidden="true" />
                     删除中…

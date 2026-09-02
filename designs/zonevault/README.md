@@ -34,8 +34,8 @@ zonevault/
                                   下面的内容片段，默认 all-files；"最近使用"/"收藏"/
                                   "回收站"三个侧栏项还是禁用占位，尚未实现
       all-files.html           "/" 目前唯一实现的内容片段（我的文件，累计切片
-                                  02·08·09·10·16·19），只在 index.html 的 iframe 里
-                                  加载，不含侧栏/用户区域
+                                  02·08·09·10·16·19·20·21），只在 index.html 的 iframe
+                                  里加载，不含侧栏/用户区域
     admin/
       index.html               /admin、/admin/users、/admin/devices 三条路由共用的外壳
                                   （品牌/侧栏导航/返回我的文件/用户区域，对应真实实现的

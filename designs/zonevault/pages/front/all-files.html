@@ -815,6 +815,81 @@
 
       .upload-panel-back:hover { background: var(--bg-well); }
 
+      /* ---- 多选批量操作：勾选框 + 顶部栏面包屑替换为操作菜单（切片 22） ---- */
+      .data-table th.col-check, .data-table td.col-check { width: 34px; padding-left: 14px; padding-right: 2px; }
+
+      .row-check, #selectAllCheckbox, .grid-check {
+        width: 16px;
+        height: 16px;
+        accent-color: var(--accent);
+        cursor: pointer;
+      }
+
+      .data-table tbody tr.is-selected { background: var(--accent-soft); }
+
+      .grid-card { position: relative; }
+
+      .grid-check {
+        position: absolute;
+        top: 10px;
+        left: 10px;
+      }
+
+      .grid-card.is-selected { border-color: var(--accent); background: var(--accent-soft); }
+
+      .selection-bar {
+        display: none;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+
+      .selection-bar.is-open { display: flex; }
+
+      .selection-count {
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--text);
+        white-space: nowrap;
+      }
+
+      .selection-link {
+        border: 0;
+        background: transparent;
+        padding: 3px 6px;
+        border-radius: 6px;
+        color: var(--accent);
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+
+      .selection-link:hover { background: var(--accent-soft); }
+
+      .selection-chip-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        max-height: 120px;
+        overflow-y: auto;
+        margin-bottom: 14px;
+      }
+
+      .selection-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 9px 3px 7px;
+        border-radius: 999px;
+        background: var(--bg-well);
+        color: var(--text-secondary);
+        font-size: 11.5px;
+      }
+
+      .selection-chip svg { width: 12px; height: 12px; color: var(--text-muted); }
+
       @media (max-width: 760px) {
         .top-row { padding: 14px 18px; flex-wrap: wrap; }
 
@@ -845,6 +920,40 @@
       <div class="main">
         <header class="top-row">
           <div class="breadcrumb" id="breadcrumb"></div>
+
+          <!-- 批量操作菜单：勾选任意一项后替换面包屑（切片 22），同一 flex 槽位，
+               和 renderDir 已有的 listPanel/gridPanel 显隐切换是同一套模式。 -->
+          <div class="selection-bar" id="selectionBar">
+            <button type="button" class="dialog-close" id="selectionCloseBtn" aria-label="退出多选">×</button>
+            <span class="selection-count" id="selectionCount">已选择 0 项</span>
+            <button type="button" class="selection-link" id="selectionSelectAllBtn">全选</button>
+            <button type="button" class="btn btn-secondary" id="batchDownloadBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <path d="M5 19h14"></path>
+              </svg>
+              下载
+            </button>
+            <button type="button" class="btn btn-secondary" id="batchMoveBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
+                <polyline points="9.5 13.5 12 11 14.5 13.5"></polyline>
+                <line x1="12" y1="11" x2="12" y2="17"></line>
+              </svg>
+              移动
+            </button>
+            <button type="button" class="btn btn-danger" id="batchDeleteBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="4 7 20 7"></polyline>
+                <path d="M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13"></path>
+                <path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+                <line x1="10" y1="11" x2="10" y2="17"></line>
+                <line x1="14" y1="11" x2="14" y2="17"></line>
+              </svg>
+              删除
+            </button>
+          </div>
 
           <div class="top-row-spacer"></div>
 
@@ -907,6 +1016,7 @@
               <table class="data-table">
                 <thead>
                   <tr>
+                    <th class="col-check"><input type="checkbox" id="selectAllCheckbox" aria-label="全选本页" /></th>
                     <th>名称</th>
                     <th>类型</th>
                     <th>大小</th>
@@ -1020,6 +1130,48 @@
       </div>
     </div>
 
+    <!-- 批量移动（切片 22） -->
+    <div class="dialog-mask" id="batchMoveDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">批量移动</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <p>将选中的 <b id="batchMoveCount">0</b> 项移动到：</p>
+          <div class="selection-chip-list" id="batchMoveItemList"></div>
+          <div class="form-field">
+            <label for="batchMoveTargetFolder">移动到</label>
+            <select id="batchMoveTargetFolder"></select>
+          </div>
+          <div class="field-error" id="batchMoveError"></div>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-primary" id="confirmBatchMoveBtn">确认移动</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 批量删除（切片 22） -->
+    <div class="dialog-mask" id="batchDeleteDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">批量删除</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <p>确定要删除选中的 <b id="batchDeleteCount">0</b> 项吗？</p>
+          <div class="selection-chip-list" id="batchDeleteItemList"></div>
+          <p id="batchDeleteFolderWarning" style="display: none; color: var(--danger)">其中包含非空文件夹，里面的所有文件和子文件夹都会被一并删除。</p>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-danger" id="confirmBatchDeleteBtn">确认删除</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 修改密码（切片 19） -->
     <div class="dialog-mask" id="changePasswordDialog">
       <div class="dialog-panel">
@@ -1119,6 +1271,10 @@
         var isLoadingMore = false;
         var forcedInfiniteLoading = false; // 仅供原型场景强制定格在"加载中"态用于截图
 
+        // ---- 多选批量操作（切片 22）：id 集合而不是勾选框引用，
+        // 这样切页/切列表-网格视图重新渲染 DOM 后选中状态不丢 ----
+        var selectedIds = new Set();
+
         var breadcrumbEl = document.getElementById("breadcrumb");
         var listPanel = document.getElementById("listPanel");
         var gridPanel = document.getElementById("gridPanel");
@@ -1131,6 +1287,15 @@
         var contentArea = document.getElementById("contentArea");
         var dragOverlay = document.getElementById("dragOverlay");
         var alertSlot = document.getElementById("alertSlot");
+
+        var selectionBar = document.getElementById("selectionBar");
+        var selectionCloseBtn = document.getElementById("selectionCloseBtn");
+        var selectionCountEl = document.getElementById("selectionCount");
+        var selectionSelectAllBtn = document.getElementById("selectionSelectAllBtn");
+        var batchDownloadBtn = document.getElementById("batchDownloadBtn");
+        var batchMoveBtn = document.getElementById("batchMoveBtn");
+        var batchDeleteBtn = document.getElementById("batchDeleteBtn");
+        var selectAllCheckboxEl = document.getElementById("selectAllCheckbox");
 
         var newFolderBtn = document.getElementById("newFolderBtn");
         var viewListBtn = document.getElementById("viewListBtn");
@@ -1220,6 +1385,10 @@
           // 切目录总是从第一页/第一批重新开始；无限滚动 vs 分页是用户的浏览方式
           // 偏好，跨目录保留，不在这里重置（docs/slices/20-file-list-pagination.md §2）。
           resetPagingState();
+          // 切目录清空多选：选中项属于旧目录的可见列表，换目录后失去意义
+          // （docs/slices/22-batch-file-operations.md §2）。切换列表/网格视图、
+          // 翻页/切每页条数都不在这里清空，选中状态在同一目录内跨这些操作保留。
+          selectedIds.clear();
           renderDir();
         }
 
@@ -1262,6 +1431,7 @@
           fileTableBody.innerHTML = kids
             .map(function (node) {
               var isFolder = node.type === "folder";
+              var isSelected = selectedIds.has(node.id);
               var typeTag = isFolder ? '<span class="tag tag-accent">文件夹</span>' : '<span class="tag tag-neutral">' + extOf(node.name) + "</span>";
               var icon = svg(isFolder ? folderIconPath : fileIconPath);
               var nameCell = isFolder
@@ -1273,8 +1443,11 @@
                 '<button type="button" class="op-btn" data-open-move="' + node.id + '">重命名/移动</button>' +
                 '<button type="button" class="op-btn danger" data-open-delete="' + node.id + '">删除</button>' +
                 "</div>";
+              var checkCell =
+                '<td class="col-check"><input type="checkbox" class="row-check" data-select="' + node.id + '"' +
+                (isSelected ? " checked" : "") + ' aria-label="选择 ' + escapeHtml(node.name) + '" /></td>';
               return (
-                "<tr><td>" + nameCell + "</td><td>" + typeTag + "</td>" +
+                "<tr" + (isSelected ? ' class="is-selected"' : "") + ">" + checkCell + "<td>" + nameCell + "</td><td>" + typeTag + "</td>" +
                 '<td class="muted-cell">' + (isFolder ? "—" : node.size) + "</td>" +
                 '<td class="muted-cell">' + (isFolder ? "—" : node.modified) + "</td>" +
                 '<td class="align-right">' + ops + "</td></tr>"
@@ -1287,6 +1460,7 @@
           gridWrap.innerHTML = kids
             .map(function (node) {
               var isFolder = node.type === "folder";
+              var isSelected = selectedIds.has(node.id);
               var icon = svg(isFolder ? folderIconPath : fileIconPath);
               var nameHtml = isFolder
                 ? '<button type="button" class="grid-name entry-name is-folder" data-open-folder="' + node.id + '" style="justify-content:center">' + escapeHtml(node.name) + "</button>"
@@ -1297,8 +1471,12 @@
                 '<button type="button" class="op-btn" data-open-move="' + node.id + '">重命名</button>' +
                 '<button type="button" class="op-btn danger" data-open-delete="' + node.id + '">删除</button>' +
                 "</div>";
+              var checkInput =
+                '<input type="checkbox" class="grid-check" data-select="' + node.id + '"' +
+                (isSelected ? " checked" : "") + ' aria-label="选择 ' + escapeHtml(node.name) + '" />';
               return (
-                '<div class="grid-card' + (isFolder ? " is-folder" : "") + '">' +
+                '<div class="grid-card' + (isFolder ? " is-folder" : "") + (isSelected ? " is-selected" : "") + '">' +
+                checkInput +
                 '<div class="grid-icon">' + icon + "</div>" +
                 nameHtml +
                 '<div class="grid-meta">' + (isFolder ? "文件夹" : node.size) + "</div>" +
@@ -1312,13 +1490,14 @@
         function renderDir() {
           renderBreadcrumb();
           syncPagingControlUI();
-          if (forcedLoadError) { hideListControls(); showLoadError(); return; }
+          if (forcedLoadError) { hideListControls(); showLoadError(); syncSelectionUI([]); return; }
           var kids = childrenOf(currentDirId);
-          if (kids.length === 0) { hideListControls(); showEmptyDir(); return; }
+          if (kids.length === 0) { hideListControls(); showEmptyDir(); syncSelectionUI([]); return; }
 
           var visible = visibleSlice(kids);
           if (viewMode === "list") { renderTable(visible); showPanel("list"); }
           else { renderGrid(visible); showPanel("grid"); }
+          syncSelectionUI(visible);
 
           // 顶部栏的分页开关/每页条数下拉常驻显示；底部状态行（无限滚动进度条 /
           // 页码条）只在条目数超过一页时才出现，不超过一页时和切片 08 的原有
@@ -1354,6 +1533,49 @@
         function syncPagingControlUI() {
           pagingSwitchInput.checked = browseMode === "pages";
           pageSizeSelect.value = String(PAGE_SIZE);
+        }
+
+        // ---- 多选批量操作：勾选框状态 → 顶部栏切换（切片 22） ----
+        function isFolderNode(id) { return !!tree[id] && tree[id].type === "folder"; }
+
+        // visible 是当前这一屏渲染出来的条目（分页/无限滚动切片之后），"全选"只
+        // 作用于这一屏，不跨页——和已确认的"分页只切当前已排序结果"是同一个范围
+        // 假设（docs/slices/22-batch-file-operations.md §2）。
+        function syncSelectionUI(visible) {
+          var count = selectedIds.size;
+          if (count === 0) {
+            breadcrumbEl.style.display = "";
+            selectionBar.classList.remove("is-open");
+            newFolderBtn.style.display = "";
+            if (selectAllCheckboxEl) { selectAllCheckboxEl.checked = false; selectAllCheckboxEl.indeterminate = false; }
+            return;
+          }
+          breadcrumbEl.style.display = "none";
+          newFolderBtn.style.display = "none";
+          selectionBar.classList.add("is-open");
+          selectionCountEl.textContent = "已选择 " + count + " 项";
+          var visibleList = visible || [];
+          var visibleSelectedCount = visibleList.filter(function (n) { return selectedIds.has(n.id); }).length;
+          var allVisibleSelected = visibleList.length > 0 && visibleSelectedCount === visibleList.length;
+          selectionSelectAllBtn.textContent = allVisibleSelected ? "取消全选" : "全选";
+          if (selectAllCheckboxEl) {
+            selectAllCheckboxEl.checked = allVisibleSelected;
+            selectAllCheckboxEl.indeterminate = visibleSelectedCount > 0 && !allVisibleSelected;
+          }
+          // 下载：本轮始终禁用，不论选中的是文件还是文件夹——批量下载的真实执行
+          // 留到后续和"目录下载"一起设计的切片（docs/slices/22-batch-file-operations.md §2）。
+          batchDownloadBtn.disabled = true;
+          batchDownloadBtn.title = "批量下载功能开发中，请使用每行的下载按钮";
+        }
+
+        function selectionChipsHtml() {
+          return Array.from(selectedIds)
+            .map(function (id) {
+              var n = tree[id];
+              if (!n) return "";
+              return '<span class="selection-chip">' + svg(n.type === "folder" ? folderIconPath : fileIconPath) + escapeHtml(n.name) + "</span>";
+            })
+            .join("");
         }
 
         // ---- 无限滚动：底部状态行 + 触底自动加载 ----
@@ -1430,7 +1652,7 @@
         // ---- 弹窗开关 ----
         function openDialog(id) { document.getElementById(id).classList.add("is-open"); }
         function closeAllDialogs() {
-          ["newFolderDialog", "moveDialog", "deleteDialog", "changePasswordDialog"].forEach(function (id) {
+          ["newFolderDialog", "moveDialog", "deleteDialog", "batchMoveDialog", "batchDeleteDialog", "changePasswordDialog"].forEach(function (id) {
             document.getElementById(id).classList.remove("is-open");
           });
         }
@@ -1533,6 +1755,76 @@
           var parent = tree[node.parent];
           parent.children = parent.children.filter(function (cid) { return cid !== deleteTargetId; });
           collectDescendants(deleteTargetId, []).forEach(function (id) { delete tree[id]; });
+          closeAllDialogs();
+          renderDir();
+        });
+
+        // ---- 批量移动（切片 22）----
+        // 目标目录候选：对每个被选中的文件夹，都不能移进它自己或它的子孙；
+        // 多个候选文件夹的约束取交集，保证选中的每一项都合法。
+        function batchFolderOptionsHtml() {
+          var selectedFolderIds = Array.from(selectedIds).filter(isFolderNode);
+          return Object.keys(tree)
+            .map(function (id) { return tree[id]; })
+            .filter(function (n) {
+              if (n.type !== "folder") return false;
+              return !selectedFolderIds.some(function (fid) { return n.id === fid || isDescendant(fid, n.id); });
+            })
+            .map(function (n) { return '<option value="' + n.id + '">' + escapeHtml(fullPath(n.id)) + "</option>"; })
+            .join("");
+        }
+
+        function openBatchMoveDialog() {
+          document.getElementById("batchMoveCount").textContent = selectedIds.size;
+          document.getElementById("batchMoveItemList").innerHTML = selectionChipsHtml();
+          var select = document.getElementById("batchMoveTargetFolder");
+          select.innerHTML = batchFolderOptionsHtml();
+          select.value = "root";
+          document.getElementById("batchMoveError").textContent = "";
+          openDialog("batchMoveDialog");
+        }
+
+        document.getElementById("confirmBatchMoveBtn").addEventListener("click", function () {
+          var errEl = document.getElementById("batchMoveError");
+          var targetParent = document.getElementById("batchMoveTargetFolder").value;
+          var movingIds = Array.from(selectedIds);
+          var existingNames = childrenOf(targetParent)
+            .filter(function (n) { return movingIds.indexOf(n.id) === -1; })
+            .map(function (n) { return n.name; });
+          var dupName = movingIds.map(function (id) { return tree[id].name; }).find(function (name) { return existingNames.indexOf(name) !== -1; });
+          if (dupName) { errEl.textContent = "目标位置已存在同名文件或文件夹（" + escapeHtml(dupName) + "）"; return; }
+          movingIds.forEach(function (id) {
+            var node = tree[id];
+            var oldParent = tree[node.parent];
+            oldParent.children = oldParent.children.filter(function (cid) { return cid !== id; });
+            node.parent = targetParent;
+            tree[targetParent].children.push(id);
+          });
+          selectedIds.clear();
+          closeAllDialogs();
+          renderDir();
+        });
+
+        // ---- 批量删除（切片 22）----
+        function openBatchDeleteDialog() {
+          document.getElementById("batchDeleteCount").textContent = selectedIds.size;
+          document.getElementById("batchDeleteItemList").innerHTML = selectionChipsHtml();
+          var hasNonEmptyFolder = Array.from(selectedIds).some(function (id) { return isFolderNode(id) && tree[id].children.length > 0; });
+          document.getElementById("batchDeleteFolderWarning").style.display = hasNonEmptyFolder ? "" : "none";
+          openDialog("batchDeleteDialog");
+        }
+
+        document.getElementById("confirmBatchDeleteBtn").addEventListener("click", function () {
+          Array.from(selectedIds).forEach(function (id) {
+            // 选中项之间可能存在父子关系（选了一个文件夹又选了它里面的文件），
+            // 父级先被删除时子级已经被 collectDescendants 一并清掉，这里跳过即可。
+            if (!tree[id]) return;
+            var node = tree[id];
+            var parent = tree[node.parent];
+            parent.children = parent.children.filter(function (cid) { return cid !== id; });
+            collectDescendants(id, []).forEach(function (did) { delete tree[did]; });
+          });
+          selectedIds.clear();
           closeAllDialogs();
           renderDir();
         });
@@ -1965,16 +2257,60 @@
           renderDir();
         });
 
-        // ---- 分页开关 / 每页条数：改变后都从第一页/第一批重新开始 ----
+        // ---- 分页开关 / 每页条数：改变后都从第一页/第一批重新开始，可见条目
+        // 整体换了一批，多选状态一并清空（不做跨页多选，docs/slices/
+        // 22-batch-file-operations.md §3.2） ----
         pagingSwitchInput.addEventListener("change", function () {
           browseMode = pagingSwitchInput.checked ? "pages" : "infinite";
           resetPagingState();
+          selectedIds.clear();
           renderDir();
         });
         pageSizeSelect.addEventListener("change", function () {
           PAGE_SIZE = parseInt(pageSizeSelect.value, 10);
           resetPagingState();
+          selectedIds.clear();
           renderDir();
+        });
+
+        // ---- 多选批量操作顶部栏（切片 22）----
+        selectionCloseBtn.addEventListener("click", function () {
+          selectedIds.clear();
+          renderDir();
+        });
+
+        selectionSelectAllBtn.addEventListener("click", function () {
+          var visible = visibleSlice(childrenOf(currentDirId));
+          var allSelected = visible.length > 0 && visible.every(function (n) { return selectedIds.has(n.id); });
+          visible.forEach(function (n) {
+            if (allSelected) selectedIds.delete(n.id); else selectedIds.add(n.id);
+          });
+          renderDir();
+        });
+
+        // 批量下载本轮始终禁用（syncSelectionUI），不需要点击处理逻辑——
+        // 留到后续和"目录下载"一起设计的切片再接上。
+
+        batchMoveBtn.addEventListener("click", openBatchMoveDialog);
+        batchDeleteBtn.addEventListener("click", openBatchDeleteDialog);
+
+        // ---- 事件委托：动态渲染出来的勾选框（列表/网格）和表头"全选"都绑在
+        // document 上，change 事件比 click 更准确地反映勾选后的最终状态 ----
+        document.addEventListener("change", function (e) {
+          var check = e.target.closest && e.target.closest("[data-select]");
+          if (check) {
+            var id = check.getAttribute("data-select");
+            if (check.checked) selectedIds.add(id); else selectedIds.delete(id);
+            renderDir();
+            return;
+          }
+          if (e.target === selectAllCheckboxEl) {
+            var visible = visibleSlice(childrenOf(currentDirId));
+            visible.forEach(function (n) {
+              if (selectAllCheckboxEl.checked) selectedIds.add(n.id); else selectedIds.delete(n.id);
+            });
+            renderDir();
+          }
         });
 
         // ---- 事件委托：动态渲染出来的行内按钮/面包屑都绑在 document 上 ----
@@ -2005,14 +2341,16 @@
           var loadMoreBtn = e.target.closest && e.target.closest("#loadMoreBtn");
           if (loadMoreBtn) { triggerLoadMore(); return; }
 
+          // 翻页会把可见条目整体换成另一页，多选状态一并清空（不做跨页多选，
+          // docs/slices/22-batch-file-operations.md §3.2）。
           var pagerNum = e.target.closest && e.target.closest(".pager-btn[data-page]");
-          if (pagerNum) { currentPage = parseInt(pagerNum.getAttribute("data-page"), 10); renderDir(); window.scrollTo(0, 0); return; }
+          if (pagerNum) { currentPage = parseInt(pagerNum.getAttribute("data-page"), 10); selectedIds.clear(); renderDir(); window.scrollTo(0, 0); return; }
 
           var pagerPrev = e.target.closest && e.target.closest("#pagerPrevBtn");
-          if (pagerPrev && !pagerPrev.disabled) { currentPage -= 1; renderDir(); window.scrollTo(0, 0); return; }
+          if (pagerPrev && !pagerPrev.disabled) { currentPage -= 1; selectedIds.clear(); renderDir(); window.scrollTo(0, 0); return; }
 
           var pagerNext = e.target.closest && e.target.closest("#pagerNextBtn");
-          if (pagerNext && !pagerNext.disabled) { currentPage += 1; renderDir(); window.scrollTo(0, 0); return; }
+          if (pagerNext && !pagerNext.disabled) { currentPage += 1; selectedIds.clear(); renderDir(); window.scrollTo(0, 0); return; }
 
           if (e.target.classList && e.target.classList.contains("dialog-mask")) closeAllDialogs();
         });
@@ -2033,6 +2371,7 @@
           browseMode = "pages";
           PAGE_SIZE = 50;
           resetPagingState();
+          selectedIds.clear();
           resetUploadPanel();
           uploadPanel.classList.remove("is-open");
           renderAlert(null, "");
@@ -2063,6 +2402,101 @@
               viewGridBtn.classList.add("is-active"); viewGridBtn.setAttribute("aria-pressed", "true");
               viewListBtn.classList.remove("is-active"); viewListBtn.setAttribute("aria-pressed", "false");
               navigateTo("root");
+            },
+          },
+          {
+            key: "batch-select-mixed",
+            label: "批量选择·混合已选(文件+文件夹)",
+            apply: function () {
+              resetAll();
+              navigateTo("root");
+              selectedIds.add("projdocs");
+              selectedIds.add("f-deploy");
+              renderDir();
+            },
+          },
+          {
+            key: "batch-select-files-only",
+            label: "批量选择·仅文件",
+            apply: function () {
+              resetAll();
+              navigateTo("root");
+              selectedIds.add("f-deploy");
+              selectedIds.add("f-devlist");
+              renderDir();
+            },
+          },
+          {
+            key: "batch-select-grid",
+            label: "批量选择·网格视图",
+            apply: function () {
+              resetAll();
+              viewMode = "grid";
+              viewGridBtn.classList.add("is-active"); viewGridBtn.setAttribute("aria-pressed", "true");
+              viewListBtn.classList.remove("is-active"); viewListBtn.setAttribute("aria-pressed", "false");
+              navigateTo("root");
+              selectedIds.add("f-deploy");
+              selectedIds.add("f-devlist");
+              renderDir();
+            },
+          },
+          {
+            key: "batch-select-all",
+            label: "批量选择·全选本页",
+            apply: function () {
+              resetAll();
+              navigateTo("root");
+              childrenOf("root").forEach(function (n) { selectedIds.add(n.id); });
+              renderDir();
+            },
+          },
+          {
+            key: "batch-move",
+            label: "批量移动·弹窗",
+            apply: function () {
+              resetAll();
+              navigateTo("projdocs");
+              selectedIds.add("f-minutes");
+              selectedIds.add("f-arch");
+              renderDir();
+              openBatchMoveDialog();
+            },
+          },
+          {
+            key: "batch-move-error",
+            label: "批量移动·重名错误",
+            apply: function () {
+              resetAll();
+              navigateTo("root");
+              selectedIds.add("f-deploy");
+              renderDir();
+              openBatchMoveDialog();
+              document.getElementById("batchMoveTargetFolder").value = "projdocs";
+              document.getElementById("batchMoveError").textContent = "目标位置已存在同名文件或文件夹（部署手册.pdf）";
+            },
+          },
+          {
+            key: "batch-delete-files",
+            label: "批量删除·确认(仅文件)",
+            apply: function () {
+              resetAll();
+              navigateTo("root");
+              selectedIds.add("f-deploy");
+              selectedIds.add("f-devlist");
+              renderDir();
+              openBatchDeleteDialog();
+            },
+          },
+          {
+            key: "batch-delete-with-folder",
+            label: "批量删除·确认(含非空文件夹)",
+            apply: function () {
+              resetAll();
+              navigateTo("root");
+              selectedIds.add("projdocs");
+              selectedIds.add("f-deploy");
+              renderDir();
+              openBatchDeleteDialog();
             },
           },
           {

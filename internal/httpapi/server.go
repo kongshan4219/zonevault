@@ -86,6 +86,10 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	mux.HandleFunc("GET /api/v1/files/{id}/content", s.handleDownloadFile)
 	mux.HandleFunc("POST /api/v1/files/{id}/move", s.handleMoveFile)
 	mux.HandleFunc("DELETE /api/v1/files/{id}", s.handleDeleteFile)
+	// docs/slices/22-batch-file-operations.md §4:批量移动/删除,同样是
+	// "batch/move"/"batch/delete" 字面量路径先于 "{id}" 通配符匹配。
+	mux.HandleFunc("POST /api/v1/files/batch/move", s.handleBatchMoveFiles)
+	mux.HandleFunc("POST /api/v1/files/batch/delete", s.handleBatchDeleteFiles)
 	return mux
 }
 

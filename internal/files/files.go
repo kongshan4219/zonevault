@@ -83,6 +83,12 @@ type Node struct {
 type Error struct {
 	Code string
 	Err  error
+	// ConflictName 只在 BatchMove 产生 CodeDuplicateName 时填充,携带具体冲突
+	// 的文件/文件夹名,供 HTTP 层拼出"目标位置已存在同名文件或文件夹（<name>）"
+	// 这类更精确的错误文案(docs/slices/22-batch-file-operations.md §4.1)。
+	// 单条目 Move 不使用这个字段,继续走 mapFilesError 的通用文案,不改变
+	// 既有行为/既有测试预期。
+	ConflictName string
 }
 
 func (e *Error) Error() string {
@@ -673,6 +679,126 @@ func (s *Service) Delete(ctx context.Context, ownerID, id uint64) *Error {
 	}
 	for _, doomedID := range doomed {
 		delete(s.nodes, doomedID)
+	}
+	return nil
+}
+
+// BatchMove 实现 docs/slices/22-batch-file-operations.md §4.1
+// POST /api/v1/files/batch/move:把 ids 里的每一项移动到同一个目标目录下,
+// 不改名。全部合法才生效——任一 id 不存在/不属于当前用户/会形成自我嵌套/
+// 与目标目录下现有项重名,整批都不生效,不做部分成功。和单条目 Move 不同,
+// 批量移动本身不支持改名,重名只能算失败,不会静默让调用方二选一。
+func (s *Service) BatchMove(ctx context.Context, ownerID uint64, ids []uint64, parentID *uint64) ([]Node, *Error) {
+	if len(ids) == 0 {
+		return nil, invalidRequest("ids 不能为空")
+	}
+	cfg, err := s.resolve()
+	if err != nil {
+		return nil, &Error{Code: CodeInternal, Err: err}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	if parentID != nil {
+		parent, ok := s.findOwned(ownerID, *parentID)
+		if !ok || parent.Type != TypeFolder {
+			return nil, &Error{Code: CodeNotFound}
+		}
+	}
+
+	targets := make([]Node, 0, len(ids))
+	seen := make(map[uint64]struct{}, len(ids))
+	for _, id := range ids {
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		node, ok := s.findOwned(ownerID, id)
+		if !ok {
+			return nil, &Error{Code: CodeNotFound}
+		}
+		if parentID != nil && node.Type == TypeFolder && s.isSelfOrDescendant(ownerID, id, *parentID) {
+			return nil, &Error{Code: CodeCannotMoveIntoDescendant}
+		}
+		if s.nameTaken(ownerID, parentID, node.Name, id) {
+			return nil, &Error{Code: CodeDuplicateName, ConflictName: node.Name}
+		}
+		targets = append(targets, node)
+	}
+
+	now := s.now()
+	placeholders := make([]string, len(targets))
+	args := make([]any, 0, len(targets)+2)
+	args = append(args, parentIDValue(parentID), now)
+	for i, n := range targets {
+		placeholders[i] = "?"
+		args = append(args, n.ID)
+	}
+	query := fmt.Sprintf("UPDATE `%s` SET parent_id = ?, modified_at = ? WHERE id IN (%s)",
+		cfg.filesTable, strings.Join(placeholders, ","))
+	if _, err := cfg.db.ExecContext(ctx, query, args...); err != nil {
+		if isDuplicateKeyErr(err) {
+			return nil, &Error{Code: CodeDuplicateName}
+		}
+		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("batch move: %w", err)}
+	}
+
+	for i := range targets {
+		targets[i].ParentID = parentID
+		targets[i].ModifiedAt = now
+		s.nodes[targets[i].ID] = targets[i]
+	}
+	return targets, nil
+}
+
+// BatchDelete 实现 §4.2 POST /api/v1/files/batch/delete:递归删除 ids 里的
+// 每一项。批量删除天然幂等——ids 中已被同批次其它项(作为其祖先文件夹)级联
+// 删除的 id、以及不存在/不属于当前用户的 id,都视为已完成,不报错,不影响
+// 其余项继续删除。
+func (s *Service) BatchDelete(ctx context.Context, ownerID uint64, ids []uint64) *Error {
+	if len(ids) == 0 {
+		return invalidRequest("ids 不能为空")
+	}
+	cfg, err := s.resolve()
+	if err != nil {
+		return &Error{Code: CodeInternal, Err: err}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	doomedSet := make(map[uint64]struct{})
+	var doomed []uint64
+	for _, id := range ids {
+		if _, ok := s.findOwned(ownerID, id); !ok {
+			continue
+		}
+		for _, sub := range s.collectSubtree(ownerID, id) {
+			if _, exists := doomedSet[sub]; !exists {
+				doomedSet[sub] = struct{}{}
+				doomed = append(doomed, sub)
+			}
+		}
+	}
+	if len(doomed) == 0 {
+		return nil
+	}
+
+	placeholders := make([]string, len(doomed))
+	args := make([]any, len(doomed))
+	for i, id := range doomed {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	query := fmt.Sprintf("DELETE FROM `%s` WHERE id IN (%s)", cfg.filesTable, strings.Join(placeholders, ","))
+	if _, err := cfg.db.ExecContext(ctx, query, args...); err != nil {
+		return &Error{Code: CodeInternal, Err: fmt.Errorf("batch delete: %w", err)}
+	}
+	for _, id := range doomed {
+		delete(s.nodes, id)
 	}
 	return nil
 }
