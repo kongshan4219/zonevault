@@ -7,7 +7,7 @@
     <title>上传缓存 · 我的文件 · ZoneVault 原型</title>
     <link rel="stylesheet" href="../styles.css" />
     <style>
-      /* ---- 外壳：与 file-browser.html(切片 08 已确认)相同的网盘式布局，
+      /* ---- 外壳：与 front/all-files.html(切片 08 已确认)相同的网盘式布局，
          本页是它的下一个状态——上传队列新增"校验中/秒传完成/系统繁忙/
          内容校验失败"四种状态(切片 09)，页面结构和列表/目录交互不变。 ---- */
       .page-wrap {
@@ -501,7 +501,7 @@
 
       .drop-zone.is-error .drop-icon-badge svg { color: var(--danger); }
 
-      /* ---- 文件/目录列表：列表视图沿用 device-console.html 已确认的表格组件 ---- */
+      /* ---- 文件/目录列表：列表视图沿用 devices.html 已确认的表格组件 ---- */
       .panel-card {
         background: var(--surface);
         border: 1px solid var(--border);
@@ -669,7 +669,7 @@
 
       .table-empty p { margin: 0; color: var(--text-muted); font-size: 13px; }
 
-      /* ---- 弹窗：与 device-console.html / admin-console.html 一致的组件 ---- */
+      /* ---- 弹窗：与 devices.html / users.html 一致的组件 ---- */
       .dialog-mask {
         position: fixed;
         inset: 0;

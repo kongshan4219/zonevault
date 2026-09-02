@@ -16,9 +16,14 @@
       .hub .brand-row { margin-bottom: 36px; }
 
       .hub h2 {
-        margin: 0 0 6px;
-        font-size: 19px;
+        margin: 32px 0 6px;
+        font-size: 13px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--text-muted);
       }
+
+      .hub h2:first-of-type { margin-top: 0; }
 
       .hub > p.lead {
         margin: 0 0 32px;
@@ -60,6 +65,12 @@
         font-weight: 600;
       }
 
+      .slice-card .slices {
+        margin-top: 3px;
+        font-size: 11.5px;
+        color: var(--text-muted);
+      }
+
       .slice-card .status {
         flex: 0 0 auto;
         padding: 3px 10px;
@@ -82,94 +93,96 @@
         </div>
       </div>
 
-      <h2>切片原型</h2>
       <p class="lead">
-        每个条目对应一个 <code class="mono">docs/slices/&lt;编号&gt;-&lt;名称&gt;.md</code>
-        切片文档的"原型"步骤产出；确认状态以对应切片文档为准。
+        每个条目对应真实前端的一个路由页面或非路由组件，只展示最终确认态——不为已被后续
+        切片取代的历史稿保留单独条目。"对应切片"标出这个条目是由哪些切片累积修订出来的，
+        确认结论以对应的 <code class="mono">docs/slices/&lt;编号&gt;-&lt;名称&gt;.md</code>
+        为准。
       </p>
 
+      <h2>登录</h2>
       <div class="slice-list">
         <a class="slice-card" href="pages/login.html">
           <div>
-            <div class="no mono">01</div>
+            <div class="no mono">/login</div>
             <div class="name">登录</div>
-          </div>
-          <span class="status pending">待确认</span>
-        </a>
-        <a class="slice-card" href="pages/home-shell.html">
-          <div>
-            <div class="no mono">02</div>
-            <div class="name">默认首页 · 我的文件</div>
-          </div>
-          <span class="status pending">待确认</span>
-        </a>
-        <a class="slice-card" href="pages/session-check.html">
-          <div>
-            <div class="no mono">03</div>
-            <div class="name">会话恢复 · 启动校验态</div>
-          </div>
-          <span class="status pending">待确认</span>
-        </a>
-        <a class="slice-card" href="pages/admin-console.html">
-          <div>
-            <div class="no mono">04</div>
-            <div class="name">后台管理 · 控制台与用户管理</div>
-          </div>
-          <span class="status pending">待确认</span>
-        </a>
-        <a class="slice-card" href="pages/device-console.html">
-          <div>
-            <div class="no mono">06</div>
-            <div class="name">设备与 Zone · 设备发现与登记</div>
-          </div>
-          <span class="status pending">待确认</span>
-        </a>
-        <a class="slice-card" href="pages/device-console.html">
-          <div>
-            <div class="no mono">07</div>
-            <div class="name">设备与 Zone · 设备格式化</div>
-          </div>
-          <span class="status pending">待确认</span>
-        </a>
-        <a class="slice-card" href="pages/file-browser.html">
-          <div>
-            <div class="no mono">08</div>
-            <div class="name">我的文件 · 文件管理（占位后端）</div>
-          </div>
-          <span class="status pending">待确认</span>
-        </a>
-        <a class="slice-card" href="pages/upload-cache.html">
-          <div>
-            <div class="no mono">09</div>
-            <div class="name">我的文件 · 上传缓存（真实存储引擎接入·一期）</div>
-          </div>
-          <span class="status pending">待确认</span>
-        </a>
-        <a class="slice-card" href="pages/zone-write.html">
-          <div>
-            <div class="no mono">10</div>
-            <div class="name">我的文件 · zone 写入（异步完成，随切片 16 修订）</div>
-          </div>
-          <span class="status pending">待确认</span>
-        </a>
-        <a class="slice-card" href="pages/admin-dashboard.html">
-          <div>
-            <div class="no mono">11</div>
-            <div class="name">后台管理 · 看板</div>
-          </div>
-          <span class="status pending">待确认</span>
-        </a>
-        <a class="slice-card" href="pages/file-browser.html?scenario=change-password">
-          <div>
-            <div class="no mono">19</div>
-            <div class="name">Web 修改密码 · 主动改密弹窗（文件浏览器内新增弹窗）</div>
+            <div class="slices">对应切片 01</div>
           </div>
           <span class="status confirmed">已确认</span>
         </a>
-        <a class="slice-card" href="pages/forced-change-password.html">
+      </div>
+
+      <h2>前台 · 路由 "/"</h2>
+      <div class="slice-list">
+        <a class="slice-card" href="pages/front/index.html">
           <div>
-            <div class="no mono">19</div>
-            <div class="name">Web 修改密码 · 强制改密全屏页</div>
+            <div class="no mono">/</div>
+            <div class="name">我的文件</div>
+            <div class="slices">对应切片 02 · 08 · 09 · 10 · 16 · 19（累计修订，本条目为当前确认态）</div>
+          </div>
+          <span class="status confirmed">已确认</span>
+        </a>
+        <a class="slice-card" href="pages/front/index.html?scenario=change-password">
+          <div>
+            <div class="no mono">/</div>
+            <div class="name">我的文件 · 主动改密弹窗</div>
+            <div class="slices">对应切片 19</div>
+          </div>
+          <span class="status confirmed">已确认</span>
+        </a>
+      </div>
+
+      <h2>后台 · 路由 "/admin"</h2>
+      <div class="slice-list">
+        <a class="slice-card" href="pages/admin/index.html?view=dashboard">
+          <div>
+            <div class="no mono">/admin</div>
+            <div class="name">看板</div>
+            <div class="slices">对应切片 11 · 13 · 14 · 17（累计修订，本条目为当前确认态）</div>
+          </div>
+          <span class="status confirmed">已确认</span>
+        </a>
+        <a class="slice-card" href="pages/admin/index.html?view=users">
+          <div>
+            <div class="no mono">/admin/users</div>
+            <div class="name">用户管理</div>
+            <div class="slices">对应切片 04 · 05 · 12 · 15（累计修订，本条目为当前确认态）</div>
+          </div>
+          <span class="status confirmed">已确认</span>
+        </a>
+        <a class="slice-card" href="pages/admin/index.html?view=devices">
+          <div>
+            <div class="no mono">/admin/devices</div>
+            <div class="name">设备与 Zone</div>
+            <div class="slices">对应切片 06 · 07</div>
+          </div>
+          <span class="status confirmed">已确认</span>
+        </a>
+      </div>
+
+      <h2>组件 · 非路由</h2>
+      <div class="slice-list">
+        <a class="slice-card" href="components/upload-panel.html">
+          <div>
+            <div class="no mono">悬浮组件</div>
+            <div class="name">上传面板</div>
+            <div class="slices">对应切片 09 · 10 · 16——叠加在前台任意页面之上，不是独立路由</div>
+          </div>
+          <span class="status confirmed">已确认</span>
+        </a>
+        <a class="slice-card" href="components/session-check.html">
+          <div>
+            <div class="no mono">全屏态</div>
+            <div class="name">会话校验</div>
+            <div class="slices">对应切片 03——路由挂载前渲染，和页面互斥</div>
+          </div>
+          <span class="status confirmed">已确认</span>
+        </a>
+        <a class="slice-card" href="components/forced-change-password.html">
+          <div>
+            <div class="no mono">全屏态</div>
+            <div class="name">强制改密</div>
+            <div class="slices">对应切片 19——与"未登录→登录页"同级分支，和页面互斥</div>
           </div>
           <span class="status confirmed">已确认</span>
         </a>
