@@ -175,7 +175,7 @@
       /* ---- KPI 网格 ---- */
       .kpi-grid {
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
         gap: 16px;
         margin-bottom: 16px;
       }
@@ -686,6 +686,11 @@
                   <div class="skel skel-value"></div>
                   <div class="skel skel-sub"></div>
                 </div>
+                <div class="panel-card kpi-card">
+                  <div class="skel skel-label"></div>
+                  <div class="skel skel-value"></div>
+                  <div class="skel skel-sub"></div>
+                </div>
               </div>
               <div class="panel-card queue-card">
                 <div class="skel" style="width: 44px; height: 44px; border-radius: 12px"></div>
@@ -738,6 +743,11 @@
                   <div class="kpi-label">存储去重</div>
                   <div class="kpi-value mono accent" id="dedupRatio">1.42×</div>
                   <div class="kpi-sub muted" id="dedupSub">逻辑 128.4 GB · 物理 90.3 GB</div>
+                </div>
+                <div class="panel-card kpi-card">
+                  <div class="kpi-label">回收站占用</div>
+                  <div class="kpi-value mono" id="trashUsage">2.1 GB</div>
+                  <div class="kpi-sub muted" id="trashSub">共 37 项</div>
                 </div>
               </div>
 
@@ -917,6 +927,8 @@
         var fileSub = document.getElementById("fileSub");
         var dedupRatio = document.getElementById("dedupRatio");
         var dedupSub = document.getElementById("dedupSub");
+        var trashUsage = document.getElementById("trashUsage");
+        var trashSub = document.getElementById("trashSub");
         var queueValue = document.getElementById("queueValue");
         var gcRunBtn = document.getElementById("gcRunBtn");
         var gcRunIcon = document.getElementById("gcRunIcon");
@@ -977,6 +989,8 @@
           fileSub.innerHTML = '<span class="tag tag-success">已写入 114</span><span class="tag tag-warning">待写入 6</span>';
           dedupRatio.textContent = "1.42×";
           dedupSub.textContent = "逻辑 128.4 GB · 物理 90.3 GB";
+          trashUsage.textContent = "2.1 GB";
+          trashSub.textContent = "共 37 项";
           queueValue.innerHTML = '<div><span class="n">3</span> 个任务待处理</div><div class="bytes">共 128.4 MB</div>';
         }
 
@@ -1217,6 +1231,8 @@
           fileSub.textContent = "暂无文件对象";
           dedupRatio.textContent = "-";
           dedupSub.textContent = "暂无已写入内容";
+          trashUsage.textContent = "0 B";
+          trashSub.textContent = "回收站是空的";
           queueValue.innerHTML = '<div class="queue-value empty">当前没有待处理的上传任务</div>';
         }
 

@@ -8,11 +8,10 @@
     <link rel="stylesheet" href="../../styles.css" />
     <style>
       /* 前台外壳：侧栏（品牌/上传/导航/存储用量/用户区域）是 "/" 下所有内容视图
-         共用的部件，只在这一个文件里定义一次。"全部文件"（all-files.html）是
-         目前唯一实现的内容片段，通过下面的 iframe 加载；"回收站"还是禁用占位
-         ——真正实现时新增一个内容片段文件、在这里的侧栏加一个
-         <a data-view="..."> 就行，不用再复制一份外壳。"最近使用"/"收藏"两项
-         本项目暂不做，已从侧栏移除。 */
+         共用的部件，只在这一个文件里定义一次。"全部文件"（all-files.html）和
+         "回收站"（trash.html）都通过下面的 iframe 加载，新增内容视图时新建一个
+         内容片段文件、在这里的侧栏加一个 <a data-view="..."> 就行，不用再复制一份
+         外壳。"最近使用"/"收藏"两项本项目暂不做，已从侧栏移除。 */
       html,
       body {
         height: 100%;
@@ -412,15 +411,14 @@
               </svg>
               全部文件
             </a>
-            <button type="button" class="side-nav-item" disabled title="将在后续切片开放">
+            <a class="side-nav-item" href="trash.html" target="content-frame" data-view="trash">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="4 6 20 6"></polyline>
                 <path d="M18 6l-1 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 6"></path>
                 <path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"></path>
               </svg>
               回收站
-              <span class="badge">即将开放</span>
-            </button>
+            </a>
           </nav>
 
           <div class="storage-meter">
@@ -481,8 +479,7 @@
     <script>
       (function () {
         // ---- 导航：<a target="content-frame"> 原生负责跳转，这里只维护
-        // is-active 高亮；?view= 决定刷新页面时默认打开哪个内容片段。目前只有
-        // all-files 一个真实片段，其余三个侧栏项还是禁用占位。 ----
+        // is-active 高亮；?view= 决定刷新页面时默认打开哪个内容片段。 ----
         var navLinks = Array.prototype.slice.call(document.querySelectorAll(".side-nav-item[data-view]"));
         var frame = document.getElementById("contentFrame");
 
