@@ -784,21 +784,6 @@ export default function HomeShell() {
           </button>
           <button type="button" className="side-nav-item" disabled title="将在后续切片开放">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9"></circle>
-              <polyline points="12 7 12 12 16 14"></polyline>
-            </svg>
-            最近使用
-            <span className="badge">即将开放</span>
-          </button>
-          <button type="button" className="side-nav-item" disabled title="将在后续切片开放">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <polygon points="12 3 14.6 8.9 21 9.6 16.2 13.9 17.6 20.2 12 16.9 6.4 20.2 7.8 13.9 3 9.6 9.4 8.9 12 3"></polygon>
-            </svg>
-            收藏
-            <span className="badge">即将开放</span>
-          </button>
-          <button type="button" className="side-nav-item" disabled title="将在后续切片开放">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <polyline points="4 6 20 6"></polyline>
               <path d="M18 6l-1 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 6"></path>
               <path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"></path>
