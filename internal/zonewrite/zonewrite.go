@@ -16,15 +16,13 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"os"
-	"path/filepath"
 	"regexp"
-	"strconv"
 	"sync"
 	"time"
 
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
+	"zonevault/internal/storage"
 	"zonevault/internal/uploadcache"
 )
 
@@ -334,7 +332,7 @@ func (cfg *resolved) writeAndVerify(mountPoint string, segments []Segment, expec
 	}
 	defer f.Close()
 
-	got, err := writeSegments(mountPoint, segments, seqWriteAlignment(), f)
+	got, err := writeSegments(mountPoint, segments, f)
 	if err != nil {
 		return err
 	}
@@ -551,16 +549,12 @@ func WriteContent(w io.Writer, loc ContentLocation) error {
 }
 
 func copySegment(w io.Writer, mountPoint string, seg Segment) error {
-	path := filepath.Join(mountPoint, "seq", strconv.FormatUint(seg.Zone, 10))
-	f, err := os.Open(path)
+	src, err := storage.NewZoneFS(mountPoint).OpenSection(seg.Zone, seg.Offset, seg.Length)
 	if err != nil {
-		return fmt.Errorf("open zone %d: %w", seg.Zone, err)
+		return err
 	}
-	defer f.Close()
-	if _, err := f.Seek(int64(seg.Offset), io.SeekStart); err != nil {
-		return fmt.Errorf("seek zone %d: %w", seg.Zone, err)
-	}
-	if _, err := io.CopyN(w, f, int64(seg.Length)); err != nil {
+	defer src.Close()
+	if _, err := io.CopyN(w, src, int64(seg.Length)); err != nil {
 		return fmt.Errorf("read zone %d: %w", seg.Zone, err)
 	}
 	return nil

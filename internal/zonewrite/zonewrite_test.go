@@ -266,8 +266,8 @@ const testDeviceZoneSizeBytes = 524288 * 512
 
 var deviceSeq atomic.Uint64
 
-// diskTempDir 建一个真实磁盘上的临时目录,不用默认的 t.TempDir()——这个包
-// 的写入路径用 O_DIRECT(见 alloc.go writeOneSegment 的注释),而 t.TempDir()
+// diskTempDir 建一个真实磁盘上的临时目录,不用默认的 t.TempDir()——写入路径
+// 用 O_DIRECT(见 internal/storage.ZoneFS.AppendFrom 的注释),而 t.TempDir()
 // 默认落在系统 TMPDIR(通常是 /tmp,很多环境下挂载成 tmpfs),tmpfs 不支持
 // O_DIRECT。用当前包目录("."就是 go test 运行时的工作目录)保证落在仓库
 // 所在的真实文件系统上。

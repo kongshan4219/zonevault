@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"zonevault/internal/storage"
 )
 
 // newSyntheticMount 建一个合成 zonefs 挂载点:seq/ 目录下 nrZones 个空 zone
@@ -133,7 +135,7 @@ func TestWriteSegmentsThenTruncateSegmentsRollsBack(t *testing.T) {
 		t.Fatalf("AllocateSegments: %v", err)
 	}
 
-	got, err := writeSegments(mount, segs, 4096, bytes.NewReader(content))
+	got, err := writeSegments(mount, segs, bytes.NewReader(content))
 	if err != nil {
 		t.Fatalf("writeSegments: %v", err)
 	}
@@ -141,10 +143,13 @@ func TestWriteSegmentsThenTruncateSegmentsRollsBack(t *testing.T) {
 		t.Fatalf("writeSegments returned empty sha256")
 	}
 
-	// 物理写入应该按 4096 对齐补零,zone 文件真实大小 > 逻辑内容长度。
+	// 物理写入应该按 storage.ZoneFS 的对齐口径补零,zone 文件真实大小 >
+	// 逻辑内容长度。期望值从同一个口径取,不写死 4096——补零规则是
+	// internal/storage 的秘密,测试跟着它走。
+	wantPhysical := int64(storage.NewZoneFS(mount).Alignment())
 	physicalSize := zoneSize(t, mount, int(segs[0].Zone))
-	if physicalSize != 4096 {
-		t.Fatalf("physical zone size = %d, want 4096 (aligned up from %d)", physicalSize, len(content))
+	if physicalSize != wantPhysical {
+		t.Fatalf("physical zone size = %d, want %d (aligned up from %d)", physicalSize, wantPhysical, len(content))
 	}
 
 	// 读回 [0, len(content)) 应该精确等于原始内容,补零不污染逻辑数据。

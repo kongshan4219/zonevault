@@ -10,11 +10,9 @@ package zonewrite
 import (
 	"context"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
 	"sort"
-	"strconv"
+
+	"zonevault/internal/storage"
 )
 
 // DeepGCCandidatesResult 是 DeepGCCandidates 的成功结果,对应
@@ -47,7 +45,7 @@ func (s *Service) DeepGCCandidates(ctx context.Context, thresholdPercent int) (r
 		return DeepGCCandidatesResult{}, false, fmt.Errorf("zonewrite: deep gc scan zones: %w", err)
 	}
 
-	zones, _, err := cfg.deepGCCandidateZones(ctx, device.ID, sizes, toZoneSet(fullZones), thresholdPercent, device.ZoneSizeBytes)
+	zones, _, err := cfg.deepGCCandidateZones(ctx, device.ID, mountPoint, sizes, toZoneSet(fullZones), thresholdPercent, device.ZoneSizeBytes)
 	if err != nil {
 		return DeepGCCandidatesResult{}, false, fmt.Errorf("zonewrite: deep gc candidate zones: %w", err)
 	}
@@ -127,7 +125,7 @@ func (s *Service) RunDeepGC(ctx context.Context, thresholdPercent, count int) (D
 	if err != nil {
 		return DeepGCResult{}, fmt.Errorf("zonewrite: deep gc scan zones: %w", err)
 	}
-	zones, _, err := cfg.deepGCCandidateZones(ctx, device.ID, sizes, toZoneSet(fullZones), thresholdPercent, device.ZoneSizeBytes)
+	zones, _, err := cfg.deepGCCandidateZones(ctx, device.ID, mountPoint, sizes, toZoneSet(fullZones), thresholdPercent, device.ZoneSizeBytes)
 	if err != nil {
 		return DeepGCResult{}, fmt.Errorf("zonewrite: deep gc candidate zones: %w", err)
 	}
@@ -198,7 +196,7 @@ func toZoneSet(zones []uint64) map[uint64]struct{} {
 //
 // 返回顺序:孤儿 zone 分组排最前面,其后是第 2 类候选,组内都按存活字节从
 // 少到多排序(决策 5:搬移成本最低的优先)。
-func (cfg *resolved) deepGCCandidateZones(ctx context.Context, deviceRowID uint64,
+func (cfg *resolved) deepGCCandidateZones(ctx context.Context, deviceRowID uint64, mountPoint string,
 	sizes map[uint64]uint64, fullZones map[uint64]struct{}, thresholdPercent int, zoneSizeBytes uint64) (zones []uint64, liveBytes map[uint64]uint64, err error) {
 
 	// 只查本包自己的两张账本表,存活判定问 internal/files 要(理由见 gc.go
@@ -249,7 +247,8 @@ func (cfg *resolved) deepGCCandidateZones(ctx context.Context, deviceRowID uint6
 		}
 	}
 
-	alignment := seqWriteAlignment()
+	// 对齐口径必须和写入补零用的是同一个,否则物理大小和 DB 高水位没法比。
+	alignment := storage.NewZoneFS(mountPoint).Alignment()
 	var orphanZones, thresholdZones []uint64
 	for zone, physical := range sizes {
 		expected := alignUp(highWater[zone], alignment) // 该 zone 没有任何 segment 行时 highWater=0
@@ -327,23 +326,22 @@ func (cfg *resolved) migrateZoneSegments(ctx context.Context, deviceRowID uint64
 	return nil
 }
 
-// migrateOneSegment 是 §5.2 描述的单段搬迁步骤:分配新位置 → 读旧字节
-// (普通缓冲读,alloc.go writeOneSegment 的 O_DIRECT 限制只对写生效)→ 写入
-// 新位置(复用 writeOneSegment)→ 原子 UPDATE 这一行的 (zone, offset)。
+// migrateOneSegment 是 §5.2 描述的单段搬迁步骤:分配新位置 → 读旧字节 →
+// 写入新位置 → 原子 UPDATE 这一行的 (zone, offset)。读写都走
+// storage.ZoneFS,对齐补零、O_DIRECT 这些细节不在本包重复一遍。
 func (cfg *resolved) migrateOneSegment(ctx context.Context, mountPoint string, oldZone uint64, seg zoneSegmentRow, zoneSizeBytes uint64) error {
 	newSeg, err := allocateContiguousSegment(mountPoint, seg.Length, zoneSizeBytes)
 	if err != nil {
 		return fmt.Errorf("zonewrite: allocate migration target for segment %d: %w", seg.ID, err)
 	}
 
-	oldPath := filepath.Join(mountPoint, "seq", strconv.FormatUint(oldZone, 10))
-	f, err := os.Open(oldPath)
+	zfs := storage.NewZoneFS(mountPoint)
+	src, err := zfs.OpenSection(oldZone, seg.Offset, seg.Length)
 	if err != nil {
-		return fmt.Errorf("zonewrite: open source zone %d: %w", oldZone, err)
+		return fmt.Errorf("zonewrite: read source segment %d: %w", seg.ID, err)
 	}
-	src := io.NewSectionReader(f, int64(seg.Offset), int64(seg.Length))
-	werr := writeOneSegment(mountPoint, newSeg, seqWriteAlignment(), src)
-	closeErr := f.Close()
+	werr := zfs.AppendFrom(newSeg.Zone, src, newSeg.Length)
+	closeErr := src.Close()
 	if werr != nil {
 		return fmt.Errorf("zonewrite: write migrated segment %d: %w", seg.ID, werr)
 	}

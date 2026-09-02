@@ -5,9 +5,9 @@ config.json
 # Dev build output (AGENTS.md §6)
 /build/
 
-# 磁盘临时目录 fixture 意外没清理干净时的兜底(zonewrite O_DIRECT 测试需要
-# 真实磁盘而不是 tmpfs,不能用系统 TMPDIR,见 internal/zonewrite/zonewrite_test.go
-# 的 diskTempDir)。
+# 磁盘临时目录 fixture 意外没清理干净时的兜底(O_DIRECT 写入测试需要真实磁盘
+# 而不是 tmpfs,不能用系统 TMPDIR,见 internal/storage/zonefs_test.go 的
+# diskTempMount 和 internal/zonewrite/zonewrite_test.go 的 diskTempDir)。
 zvtest-mount-*/
 
 # Editors and OS
