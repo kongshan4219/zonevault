@@ -434,6 +434,45 @@ func TestCreateFolderThenListItAtRoot(t *testing.T) {
 	}
 }
 
+// TestListFilesPaginationQueryParams 覆盖 docs/slices/20-file-list-pagination.md
+// §4:不传 page/pageSize 时行为和现状完全一致(total 等于 items.length);
+// 显式传 pageSize 才会真正分页,page 支持翻页,超出末页返回空切片但
+// total 仍然是目录总数。
+func TestListFilesPaginationQueryParams(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	for i := 0; i < 5; i++ {
+		rec := doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie,
+			fmt.Sprintf(`{"name":"文件夹-%02d"}`, i), "")
+		if rec.Code != 201 {
+			t.Fatalf("create folder %d: status = %d, body = %s", i, rec.Code, rec.Body.String())
+		}
+	}
+
+	unpaged := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", cookie, "", ""))
+	if len(unpaged.Items) != 5 || unpaged.Total != 5 {
+		t.Fatalf("unpaged = %+v, want 5 items / total 5", unpaged)
+	}
+
+	page1 := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files?pageSize=2", cookie, "", ""))
+	if len(page1.Items) != 2 || page1.Total != 5 || page1.Items[0].Name != "文件夹-00" || page1.Items[1].Name != "文件夹-01" {
+		t.Fatalf("page1 = %+v, want [文件夹-00 文件夹-01] / total 5", page1)
+	}
+
+	page3 := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files?pageSize=2&page=3", cookie, "", ""))
+	if len(page3.Items) != 1 || page3.Total != 5 || page3.Items[0].Name != "文件夹-04" {
+		t.Fatalf("page3 = %+v, want [文件夹-04] / total 5", page3)
+	}
+
+	page4 := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files?pageSize=2&page=4", cookie, "", ""))
+	if len(page4.Items) != 0 || page4.Total != 5 {
+		t.Fatalf("page4(超出末页) = %+v, want [] / total 5", page4)
+	}
+}
+
 func TestCreateFolderRejectsDuplicateName(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")

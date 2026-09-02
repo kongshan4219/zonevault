@@ -117,9 +117,13 @@ type folderRefResponse struct {
 type listFilesResponse struct {
 	Folder *folderRefResponse `json:"folder"`
 	Items  []fileNodeResponse `json:"items"`
+	Total  int                `json:"total"`
 }
 
-// handleListFiles 实现 §4.1 GET /api/v1/files。
+// handleListFiles 实现 §4.1 GET /api/v1/files。docs/slices/20-file-list-pagination.md
+// §4:page/pageSize 都是可选查询参数,不是合法数字时和缺省视同(strconv.Atoi
+// 失败返回 0,交给 ListChildren 按"<=0"的规则处理),和 handleListUsers
+// (admin_handlers.go)同一套惯例,不单独报 400。
 func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	userID, ok := s.requireAuthenticated(w, r)
 	if !ok {
@@ -129,13 +133,20 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	folder, items, ferr := s.Files.ListChildren(r.Context(), userID, parentID)
+	q := r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("page"))
+	pageSize, _ := strconv.Atoi(q.Get("pageSize"))
+
+	folder, items, total, ferr := s.Files.ListChildren(r.Context(), userID, parentID, files.ListChildrenParams{
+		Page:     page,
+		PageSize: pageSize,
+	})
 	if ferr != nil {
 		status, message := mapFilesError(ferr)
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return
 	}
-	resp := listFilesResponse{Items: make([]fileNodeResponse, len(items))}
+	resp := listFilesResponse{Items: make([]fileNodeResponse, len(items)), Total: total}
 	if folder != nil {
 		resp.Folder = &folderRefResponse{ID: folder.ID, Name: folder.Name, ParentID: folder.ParentID}
 	}

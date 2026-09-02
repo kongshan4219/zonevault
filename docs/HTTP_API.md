@@ -410,7 +410,8 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 
 ### 7.1 `GET /api/v1/files`
 
-查询参数 `parentId`(可选,省略表示列出根目录):
+查询参数 `parentId`(可选,省略表示列出根目录)、`page`(可选,默认 1)、`pageSize`
+(可选,[20-file-list-pagination](slices/20-file-list-pagination.md)):
 
 ```json
 {
@@ -418,12 +419,20 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
   "items": [
     { "id": 15, "name": "2026-Q3", "type": "folder", "sizeBytes": 0, "modifiedAt": "2026-08-20T10:00:00Z" },
     { "id": 16, "name": "会议纪要.docx", "type": "file", "sizeBytes": 90112, "modifiedAt": "2026-08-20T16:10:00Z" }
-  ]
+  ],
+  "total": 2
 }
 ```
 
 根目录时 `"folder": null`。节点不带 `status` 字段——文件节点只在后台 worker 真正写完 zone
 之后才会出现在这里(见 §7.3),能列出来的文件必然可以下载,不存在"还在写入中"的中间态。
+
+`total` 是当前目录下的条目总数。`pageSize` 省略或 `<=0` 时**不分页**,`items` 是目录下全部
+条目,`total === items.length`,和分页功能上线前的行为完全一致(是 §7.3
+`uploadLanded`——即前端反复拉取本接口判断上传是否落地——等零改动调用点的兼容前提,不能
+理解成"省略时套用默认页大小")。只有显式传了 `pageSize` 才会分页:`pageSize > 200` 静默
+截断到 200,`page <= 0` 按 1 处理,超出末页返回空 `items`(`total` 仍是目录总数),都不报
+错。排序沿用文件夹在前、其余按 `name` 升序的既有规则,分页只是在这份已排序结果上切片。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |

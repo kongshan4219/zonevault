@@ -60,6 +60,27 @@ function extLabel(name: string): string {
   return i < 0 ? "文件" : name.slice(i + 1).toUpperCase();
 }
 
+// docs/slices/20-file-list-pagination.md §3:顶部栏"每页/每批条数"下拉框的
+// 固定档位,原型 all-files.html 确认过的一组值。
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100, 200] as const;
+const DEFAULT_PAGE_SIZE = 50;
+
+// pagerWindow 和原型 all-files.html 的 pageWindow 是同一个思路:总页数不多
+// 时全部列出,否则只保留首页、末页、当前页前后一页,中间用"…"占位。
+function pagerWindow(current: number, total: number): (number | "…")[] {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const set = new Set<number>([1, total, current - 1, current, current + 1]);
+  const sorted = Array.from(set)
+    .filter((n) => n >= 1 && n <= total)
+    .sort((a, b) => a - b);
+  const result: (number | "…")[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) result.push("…");
+    result.push(sorted[i]);
+  }
+  return result;
+}
+
 const FOLDER_ICON_PATH = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z";
 
 function FolderIcon() {
@@ -183,6 +204,14 @@ export default function HomeShell() {
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [pageAlert, setPageAlert] = useState<{ kind: "success" | "warning" | "danger"; text: string } | null>(null);
 
+  // docs/slices/20-file-list-pagination.md:paged 关闭=无限滚动(默认),
+  // 打开=传统分页;两种模式共用 pageSize/page/total,只是渲染和加载方式不同。
+  const [paged, setPaged] = useState(false);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+
   const [dragActive, setDragActive] = useState(false);
   const dragCounter = useRef(0);
 
@@ -202,20 +231,80 @@ export default function HomeShell() {
   const [deleteTarget, setDeleteTarget] = useState<FileNode | null>(null);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
 
-  function load(folderId: number | null) {
+  function load(folderId: number | null, opts?: { pageSize?: number }) {
+    const size = opts?.pageSize ?? pageSize;
     setLoadState("loading");
-    listFiles(folderId)
+    setPage(1);
+    listFiles(folderId, 1, size)
       .then((res) => {
         setItems(res.items);
+        setTotal(res.total);
         setLoadState("loaded");
       })
       .catch(() => setLoadState("error"));
   }
 
+  // loadMore 同时服务"无限滚动自动触发"和"加载更多"兜底按钮两条路径,
+  // 自带 paged/loadingMore/已加载完毕 三重保护,调用方不用重复判断。
+  function loadMore() {
+    if (paged || loadingMore) return;
+    if (items.length >= total) return;
+    const nextPage = page + 1;
+    setLoadingMore(true);
+    listFiles(currentFolderId, nextPage, pageSize)
+      .then((res) => {
+        setItems((prev) => [...prev, ...res.items]);
+        setTotal(res.total);
+        setPage(nextPage);
+      })
+      .catch(() => setPageAlert({ kind: "danger", text: "加载更多失败，请重试。" }))
+      .finally(() => setLoadingMore(false));
+  }
+
+  function goToPage(target: number) {
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const clamped = Math.max(1, Math.min(target, totalPages));
+    setLoadState("loading");
+    listFiles(currentFolderId, clamped, pageSize)
+      .then((res) => {
+        setItems(res.items);
+        setTotal(res.total);
+        setPage(clamped);
+        setLoadState("loaded");
+      })
+      .catch(() => setLoadState("error"));
+  }
+
+  function handleTogglePaged() {
+    setPaged((v) => !v);
+    load(currentFolderId);
+  }
+
+  function handlePageSizeChange(e: React.ChangeEvent<HTMLSelectElement>) {
+    const next = Number(e.target.value);
+    setPageSize(next);
+    load(currentFolderId, { pageSize: next });
+  }
+
+  // loadMoreRef 让滚动监听器只需要注册一次(依赖数组为空),同时始终调用
+  // 到最新一次渲染里闭包的 loadMore——避免因为分页状态变化频繁重新绑定
+  // window 的 scroll 监听器。
+  const loadMoreRef = useRef(loadMore);
+  loadMoreRef.current = loadMore;
+
   useEffect(() => {
     load(currentFolderId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentFolderId]);
+
+  useEffect(() => {
+    function onScroll() {
+      const nearBottom = window.innerHeight + window.scrollY >= document.body.offsetHeight - 160;
+      if (nearBottom) loadMoreRef.current();
+    }
+    window.addEventListener("scroll", onScroll);
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   useEffect(() => {
     function onDocClick(e: MouseEvent) {
@@ -564,6 +653,27 @@ export default function HomeShell() {
               </svg>
             </button>
           </div>
+
+          <div className="paging-control">
+            <label className="switch">
+              <input type="checkbox" className="switch-input" checked={paged} onChange={handleTogglePaged} />
+              <span className="switch-track" aria-hidden="true"></span>
+              <span className="switch-label">分页</span>
+            </label>
+            <select
+              className="page-size-select"
+              aria-label="每页条数"
+              title="每页条数"
+              value={pageSize}
+              onChange={handlePageSizeChange}
+            >
+              {PAGE_SIZE_OPTIONS.map((n) => (
+                <option key={n} value={n}>
+                  {n} 条/页
+                </option>
+              ))}
+            </select>
+          </div>
         </header>
 
         {(pageAlert || logoutError) && (
@@ -702,6 +812,64 @@ export default function HomeShell() {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {loadState === "loaded" && items.length > 0 && total > pageSize && (
+            <div className="list-footer is-visible">
+              {paged ? (
+                <div className="pager">
+                  <button type="button" className="pager-btn" disabled={page <= 1} onClick={() => goToPage(page - 1)}>
+                    上一页
+                  </button>
+                  {pagerWindow(page, Math.max(1, Math.ceil(total / pageSize))).map((p, i) =>
+                    p === "…" ? (
+                      <span key={`ellipsis-${i}`} className="pager-ellipsis">
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={p}
+                        type="button"
+                        className={"pager-btn" + (p === page ? " is-active" : "")}
+                        disabled={p === page}
+                        onClick={() => goToPage(p)}
+                      >
+                        {p}
+                      </button>
+                    ),
+                  )}
+                  <button
+                    type="button"
+                    className="pager-btn"
+                    disabled={page >= Math.max(1, Math.ceil(total / pageSize))}
+                    onClick={() => goToPage(page + 1)}
+                  >
+                    下一页
+                  </button>
+                  <span className="pager-summary">
+                    第 {page} / {Math.max(1, Math.ceil(total / pageSize))} 页 · 共 {total} 项
+                  </span>
+                </div>
+              ) : (
+                <div className="infinite-status">
+                  {loadingMore ? (
+                    <>
+                      <span className="spinner" aria-hidden="true" />
+                      正在加载更多…
+                    </>
+                  ) : items.length >= total ? (
+                    `已加载全部 ${total} 项`
+                  ) : (
+                    <>
+                      向下滚动自动加载更多（已显示 {items.length} / {total} 项）
+                      <button type="button" className="load-more-btn" onClick={loadMore}>
+                        加载更多
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

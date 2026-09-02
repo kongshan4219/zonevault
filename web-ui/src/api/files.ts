@@ -25,10 +25,19 @@ export interface FolderRef {
 export interface ListFilesResult {
   folder: FolderRef | null;
   items: FileNode[];
+  total: number;
 }
 
-export async function listFiles(parentId: number | null): Promise<ListFilesResult> {
-  const path = parentId !== null ? `/api/v1/files?parentId=${parentId}` : "/api/v1/files";
+// docs/slices/20-file-list-pagination.md §4:page/pageSize 都不传时行为和
+// 分页功能上线前完全一致(返回全部条目)——uploadLanded 就是靠这一点才能
+// 继续用零参数调用探测上传是否落地,不用因为分页而改动。
+export async function listFiles(parentId: number | null, page?: number, pageSize?: number): Promise<ListFilesResult> {
+  const params = new URLSearchParams();
+  if (parentId !== null) params.set("parentId", String(parentId));
+  if (page !== undefined) params.set("page", String(page));
+  if (pageSize !== undefined) params.set("pageSize", String(pageSize));
+  const qs = params.toString();
+  const path = qs ? `/api/v1/files?${qs}` : "/api/v1/files";
   const res = await adminFetch(path);
   if (!res.ok) throw await toApiError(res);
   return (await res.json()) as ListFilesResult;
