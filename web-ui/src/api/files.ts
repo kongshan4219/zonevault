@@ -1,0 +1,194 @@
+// docs/slices/08-file-browser.md §4 起的文件管理接口。
+// 后端只维护一棵按用户隔离的内存目录树,不接触真实 zonefs 读写(§3.2);真实
+// 存储引擎留给后续切片。这组函数是"我的文件"页面(HomeShell)的数据来源。
+
+import { ApiError, adminFetch, toApiError, type ErrorEnvelope } from "./client";
+
+export type FileNodeType = "folder" | "file";
+
+// docs/slices/16-defer-file-commit.md:文件节点不再有 pending 中间态——能
+// 出现在这里的文件必然已经写完 zone,不再带 status 字段。
+export interface FileNode {
+  id: number;
+  name: string;
+  type: FileNodeType;
+  sizeBytes: number;
+  modifiedAt: string;
+}
+
+export interface FolderRef {
+  id: number;
+  name: string;
+  parentId: number | null;
+}
+
+export interface ListFilesResult {
+  folder: FolderRef | null;
+  items: FileNode[];
+}
+
+export async function listFiles(parentId: number | null): Promise<ListFilesResult> {
+  const path = parentId !== null ? `/api/v1/files?parentId=${parentId}` : "/api/v1/files";
+  const res = await adminFetch(path);
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as ListFilesResult;
+}
+
+export async function createFolder(parentId: number | null, name: string): Promise<FileNode> {
+  const res = await adminFetch("/api/v1/files/folders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ parentId, name }),
+  });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as FileNode;
+}
+
+// ---- docs/slices/09-upload-cache.md §4 的真实上传缓存接入 ----
+// 上传分两步:先在浏览器本地算出 sha256 并试探"免传"快速路径(不传一个
+// 字节);未命中(CACHE_MISS)再回退到走真实字节的完整上传。两条路径的
+// sha256 都由前端算出、服务端独立复算校验(§3.5/§4.2)。
+
+async function sha256HexOf(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+// UploadAccepted 是上传接口的成功响应(docs/slices/16-defer-file-commit.md
+// §4):这一刻还没有真正的文件节点,只是回显请求参数,确认"已经排队等待
+// 写入"——真正的节点要等后台 worker 写完 zone 后,靠下一次 listFiles 才能
+// 看到。
+export interface UploadAccepted {
+  name: string;
+  parentId: number | null;
+  sizeBytes: number;
+}
+
+async function uploadCommit(sha256: string, parentId: number | null, name: string): Promise<UploadAccepted> {
+  const res = await adminFetch("/api/v1/files/upload/commit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sha256, parentId, name }),
+  });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as UploadAccepted;
+}
+
+// uploadFileBytes 用 XMLHttpRequest 而不是 fetch,因为需要 upload.onprogress
+// 事件驱动悬浮上传面板的真实进度条(服务端真实流式接收整个请求体,前端的
+// 进度条也应该反映真实的字节传输过程,不是假动画)。sha256 字段必须排在
+// file 字段之前发送(服务端用流式 multipart 解析器,不能回看,§4.2)。
+function uploadFileBytes(
+  sha256: string,
+  parentId: number | null,
+  file: File,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<UploadAccepted> {
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append("sha256", sha256);
+    if (parentId !== null) form.append("parentId", String(parentId));
+    form.append("file", file);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/v1/files/upload");
+    xhr.withCredentials = true;
+    if (onProgress) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) onProgress(e.loaded, e.total);
+      };
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText) as UploadAccepted);
+        } catch {
+          reject(new ApiError("UNKNOWN", "上传响应格式不正确"));
+        }
+        return;
+      }
+      let code = "UNKNOWN";
+      let message = `请求失败 (HTTP ${xhr.status})`;
+      try {
+        const body = JSON.parse(xhr.responseText) as ErrorEnvelope;
+        if (body.error?.code) {
+          code = body.error.code;
+          message = body.error.message ?? message;
+        }
+      } catch {
+        // 响应体不是预期的信封结构,用上面的兜底通用错误。
+      }
+      reject(new ApiError(code, message));
+    };
+    xhr.onerror = () => reject(new ApiError("NETWORK", "无法连接到服务器，请检查网络后重试。"));
+    xhr.send(form);
+  });
+}
+
+export interface UploadCallbacks {
+  // 前端算 sha256 期间调用一次(原型的"校验中…"状态)。
+  onHashing?: () => void;
+  // 命中免传快速路径、没有传一个字节就完成时调用(原型的"秒传完成"状态)。
+  onInstant?: () => void;
+  onProgress?: (loaded: number, total: number) => void;
+}
+
+// uploadLanded 检查目标目录下是否已经出现这个文件名。上传接口只回显请求
+// 参数,真正的节点由后台 worker 异步写完 zone 才创建,没有专门的任务状态查询
+// 接口,前端只能靠反复拉取列表判断“是否已经落地”(docs/slices/16-defer-file-commit.md)。
+export async function uploadLanded(parentId: number | null, name: string): Promise<boolean> {
+  const res = await listFiles(parentId);
+  return res.items.some((it) => it.type === "file" && it.name === name);
+}
+
+export async function uploadFile(parentId: number | null, file: File, callbacks?: UploadCallbacks): Promise<UploadAccepted> {
+  callbacks?.onHashing?.();
+  const sha256 = await sha256HexOf(file);
+
+  try {
+    const accepted = await uploadCommit(sha256, parentId, file.name);
+    callbacks?.onInstant?.();
+    return accepted;
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.code !== "CACHE_MISS") {
+      throw err;
+    }
+    // 未命中:静默回退到完整上传,不把 CACHE_MISS 展示给用户(§4.1)。
+  }
+
+  return uploadFileBytes(sha256, parentId, file, callbacks?.onProgress);
+}
+
+// downloadFile 直接导航到接口地址触发浏览器保存对话框;真实文件名来自响应头
+// Content-Disposition(§3.6),这里不需要 fetch+blob 那一套。
+export function downloadFile(id: number): void {
+  const a = document.createElement("a");
+  a.href = `/api/v1/files/${id}/content`;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+export interface MoveFileParams {
+  name: string;
+  parentId: number | null;
+}
+
+export async function moveFile(id: number, params: MoveFileParams): Promise<FileNode> {
+  const res = await adminFetch(`/api/v1/files/${id}/move`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as FileNode;
+}
+
+export async function deleteFile(id: number): Promise<void> {
+  const res = await adminFetch(`/api/v1/files/${id}`, { method: "DELETE" });
+  if (!res.ok) throw await toApiError(res);
+}

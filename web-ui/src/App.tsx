@@ -8,7 +8,8 @@ import UserManagementPage from "./pages/admin/UserManagementPage";
 import DeviceManagementPage from "./pages/admin/DeviceManagementPage";
 import SessionCheck from "./components/SessionCheck";
 import ForcedChangePassword from "./components/ForcedChangePassword";
-import { ApiError, checkSession, type LoginResult } from "./api";
+import { ApiError } from "./api/client";
+import { checkSession, type LoginResult } from "./api/auth";
 
 // 切片 04(docs/slices/04-admin-console.md §1 决策 3)引入了 react-router-dom,
 // 推翻了 docs/slices/01-login.md §3 决策 8 / docs/slices/02-home-shell.md §3
