@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { logout } from "./api";
+import { logout } from "../api";
 import { useChangePasswordForm } from "./useChangePasswordForm";
 
 // 强制改密全屏页(docs/slices/19-web-change-password.md §1/§2):

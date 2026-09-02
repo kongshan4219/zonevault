@@ -10,7 +10,7 @@ import {
   type OverviewResponse,
   type ShallowGCResult,
   type ZoneUsage,
-} from "./api";
+} from "../../api";
 
 // 后台看板(docs/slices/11-admin-dashboard.md §3/§4),对应
 // designs/zonevault/pages/admin-dashboard.html 确认过的原型:KPI 网格

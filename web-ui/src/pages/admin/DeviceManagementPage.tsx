@@ -15,8 +15,8 @@ import {
   type DeviceType,
   type ProbeResult,
   type ScanItem,
-} from "./api";
-import type { AuthOutletContext } from "./App";
+} from "../../api";
+import type { AuthOutletContext } from "../../App";
 
 // 设备与 Zone 控制台(docs/slices/06-device-discovery.md §2/§3/§4),对应
 // designs/zonevault/pages/device-console.html 确认过的原型:列表/详情两个

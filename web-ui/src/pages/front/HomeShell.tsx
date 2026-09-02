@@ -12,9 +12,9 @@ import {
   uploadLanded,
   type FileNode,
   type FolderRef,
-} from "./api";
-import type { AuthOutletContext } from "./App";
-import ChangePasswordDialog from "./ChangePasswordDialog";
+} from "../../api";
+import type { AuthOutletContext } from "../../App";
+import ChangePasswordDialog from "../../components/ChangePasswordDialog";
 
 // 真实实现,对应 docs/slices/08-file-browser.md 确认过的设计和
 // designs/zonevault/pages/file-browser.html 原型:目录导航、列表/网格视图、

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Navigate, Outlet, useLocation, useNavigate, useOutletContext } from "react-router-dom";
-import { logout } from "./api";
-import type { AuthOutletContext } from "./App";
+import { logout } from "../../api";
+import type { AuthOutletContext } from "../../App";
 
 // 后台管理外壳(docs/slices/04-admin-console.md §2),对应
 // designs/zonevault/pages/admin-console.html 确认过的布局:骨架借鉴

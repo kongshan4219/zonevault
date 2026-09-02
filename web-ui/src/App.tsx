@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Outlet, Routes, Route } from "react-router-dom";
-import LoginPage from "./LoginPage";
-import HomeShell from "./HomeShell";
-import AdminLayout from "./AdminLayout";
-import AdminDashboardPage from "./AdminDashboardPage";
-import UserManagementPage from "./UserManagementPage";
-import DeviceManagementPage from "./DeviceManagementPage";
-import SessionCheck from "./SessionCheck";
-import ForcedChangePassword from "./ForcedChangePassword";
+import LoginPage from "./pages/LoginPage";
+import HomeShell from "./pages/front/HomeShell";
+import AdminLayout from "./pages/admin/AdminLayout";
+import AdminDashboardPage from "./pages/admin/AdminDashboardPage";
+import UserManagementPage from "./pages/admin/UserManagementPage";
+import DeviceManagementPage from "./pages/admin/DeviceManagementPage";
+import SessionCheck from "./components/SessionCheck";
+import ForcedChangePassword from "./components/ForcedChangePassword";
 import { ApiError, checkSession, type LoginResult } from "./api";
 
 // 切片 04(docs/slices/04-admin-console.md §1 决策 3)引入了 react-router-dom,
