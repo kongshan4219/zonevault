@@ -131,6 +131,100 @@ func (s *Service) GetDevice(ctx context.Context, id uint64) (*DeviceDetail, *Err
 	return &DeviceDetail{RegisteredDevice: d, MountPoint: result.MountPoint, Checks: result.Checks, ServiceUID: uid, ServiceGID: gid}, nil
 }
 
+// WritableDevice 是"当前真的可以往里写字节的设备"的最小描述,供
+// internal/zonewrite 的写入/GC 流程使用:ID 和 ZoneSizeBytes 来自登记行,
+// DevicePath 和 MountPoint 是本次调用现场探测出来的实时值。
+//
+// 这两个方法存在的理由和 ListDevices/GetDevice 一样——"已登记设备当前处于
+// 什么状态、挂在哪"是本包的职责。zonewrite 只说得出 devices.id,说不出
+// devices 表有哪些列。
+type WritableDevice struct {
+	ID            uint64
+	DevicePath    string
+	MountPoint    string
+	ZoneSizeBytes uint64
+}
+
+// ActiveWritable 实时判定"唯一可写设备"(docs/slices/10-zone-write.md §1
+// 决策 2/§3.7):系统里必须恰好有一个 status=ok 的已登记设备,零个或多个都
+// 返回 ok=false。判定每次现场做,不落库、不加配置项。
+//
+// ok=false 不是错误——调用方(写入消费、浅/深 GC)据此退避等待或返回
+// NO_WRITABLE_DEVICE,不当故障处理。
+func (s *Service) ActiveWritable(ctx context.Context) (WritableDevice, bool, *Error) {
+	cfg, err := s.resolve()
+	if err != nil {
+		return WritableDevice{}, false, &Error{Code: CodeInternal, Err: err}
+	}
+
+	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
+		"SELECT id, device_id, device_path, zone_size_bytes FROM `%s`", cfg.devicesTable))
+	if err != nil {
+		return WritableDevice{}, false, &Error{Code: CodeInternal, Err: fmt.Errorf("list devices: %w", err)}
+	}
+	type deviceRow struct {
+		id, zoneSizeBytes    uint64
+		deviceID, devicePath string
+	}
+	var all []deviceRow
+	for rows.Next() {
+		var r deviceRow
+		if err := rows.Scan(&r.id, &r.deviceID, &r.devicePath, &r.zoneSizeBytes); err != nil {
+			rows.Close()
+			return WritableDevice{}, false, &Error{Code: CodeInternal, Err: fmt.Errorf("scan device row: %w", err)}
+		}
+		all = append(all, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return WritableDevice{}, false, &Error{Code: CodeInternal, Err: fmt.Errorf("iterate device rows: %w", err)}
+	}
+	rows.Close()
+
+	var chosen WritableDevice
+	count := 0
+	for _, r := range all {
+		result := cfg.storage.CheckDeviceStatus(r.deviceID, r.devicePath)
+		if result.Status == storage.StatusOK && result.MountPoint != nil {
+			count++
+			chosen = WritableDevice{
+				ID:            r.id,
+				DevicePath:    result.DevicePath,
+				MountPoint:    *result.MountPoint,
+				ZoneSizeBytes: r.zoneSizeBytes,
+			}
+		}
+	}
+	if count != 1 {
+		return WritableDevice{}, false, nil
+	}
+	return chosen, true, nil
+}
+
+// MountPointOf 返回某个已登记设备(按 devices.id)当前的挂载点。ok=false
+// 表示这个设备定位不到或状态不是 ok(取消登记、卸载、布局/权限异常都算),
+// 和 ActiveWritable 一样不是错误——调用方据此把内容映射成"当前不可访问"。
+func (s *Service) MountPointOf(ctx context.Context, id uint64) (mountPoint string, ok bool, aerr *Error) {
+	cfg, err := s.resolve()
+	if err != nil {
+		return "", false, &Error{Code: CodeInternal, Err: err}
+	}
+	var deviceID, devicePath string
+	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT device_id, device_path FROM `%s` WHERE id = ?", cfg.devicesTable), id)
+	if err := row.Scan(&deviceID, &devicePath); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", false, nil
+		}
+		return "", false, &Error{Code: CodeInternal, Err: fmt.Errorf("lookup device %d: %w", id, err)}
+	}
+	result := cfg.storage.CheckDeviceStatus(deviceID, devicePath)
+	if result.Status != storage.StatusOK || result.MountPoint == nil {
+		return "", false, nil
+	}
+	return *result.MountPoint, true, nil
+}
+
 // RegisterParams 是 RegisterDevice 的请求参数(§4 POST .../devices)。
 type RegisterParams struct {
 	DevicePath string

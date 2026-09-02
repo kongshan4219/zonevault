@@ -23,8 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"zonevault/internal/devices"
 	"zonevault/internal/files"
-	"zonevault/internal/storage"
 	"zonevault/internal/uploadcache"
 )
 
@@ -32,24 +32,23 @@ import (
 // 表名,只有测试 fixture 会覆盖默认值。
 var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
-// Service 持有消费流水线要用到的全部依赖。DB/UploadCache/Files 必须显式
-// 设置;各 *Table 字段未设置时取默认值,和 devices.Service/uploadcache.Service
+// Service 持有消费流水线要用到的全部依赖。DB/UploadCache/Files/Devices 必须
+// 显式设置;各 *Table 字段未设置时取默认值,和 devices.Service/uploadcache.Service
 // 同一个注入风格,测试用 zvtest_ 前缀表。
+//
+// 本包只登记自己的两张账本表(zone_contents/zone_content_segments)和它消费的
+// 队列表。"哪个设备可写、挂在哪"问 Devices,"这份内容还有没有活文件引用"问
+// Files——这两件事各自的表长什么样是那两个包的秘密,不在这里复制一份。
 type Service struct {
 	DB *sql.DB
 
-	DevicesTable             string // 默认 "devices"
-	FilesTable               string // 默认 "files"(仅用于 Reconcile 判断孤儿任务,日常读写走 Files)
 	UploadTasksTable         string // 默认 "upload_tasks"
 	ZoneContentsTable        string // 默认 "zone_contents"
 	ZoneContentSegmentsTable string // 默认 "zone_content_segments"
 
-	// Storage 默认是 &storage.Scanner{}(真实的 /sys/class/block 与
-	// /proc/mounts)。测试会注入指向 t.TempDir() 合成目录树的 Scanner。
-	Storage *storage.Scanner
-
 	UploadCache *uploadcache.Service
 	Files       *files.Service
+	Devices     *devices.Service
 
 	// Now 默认是 time.Now。
 	Now func() time.Time
@@ -61,12 +60,11 @@ type Service struct {
 
 type resolved struct {
 	db                       *sql.DB
-	devicesTable             string
-	filesTable               string
 	uploadTasksTable         string
 	zoneContentsTable        string
 	zoneContentSegmentsTable string
-	storage                  *storage.Scanner
+	devices                  *devices.Service
+	files                    *files.Service
 	now                      func() time.Time
 }
 
@@ -81,31 +79,25 @@ func (s *Service) resolve() (*resolved, error) {
 	if s.DB == nil {
 		return nil, errors.New("zonewrite: no database handle")
 	}
-	if s.UploadCache == nil || s.Files == nil {
-		return nil, errors.New("zonewrite: UploadCache and Files must be set")
+	if s.UploadCache == nil || s.Files == nil || s.Devices == nil {
+		return nil, errors.New("zonewrite: UploadCache, Files and Devices must be set")
 	}
-	devicesTable := defaultOr(s.DevicesTable, "devices")
-	filesTable := defaultOr(s.FilesTable, "files")
 	uploadTasksTable := defaultOr(s.UploadTasksTable, "upload_tasks")
 	zoneContentsTable := defaultOr(s.ZoneContentsTable, "zone_contents")
 	zoneContentSegmentsTable := defaultOr(s.ZoneContentSegmentsTable, "zone_content_segments")
-	for _, name := range []string{devicesTable, filesTable, uploadTasksTable, zoneContentsTable, zoneContentSegmentsTable} {
+	for _, name := range []string{uploadTasksTable, zoneContentsTable, zoneContentSegmentsTable} {
 		if !identifierPattern.MatchString(name) {
 			return nil, fmt.Errorf("zonewrite: invalid table name %q", name)
 		}
-	}
-	sc := s.Storage
-	if sc == nil {
-		sc = &storage.Scanner{}
 	}
 	now := s.Now
 	if now == nil {
 		now = time.Now
 	}
 	return &resolved{
-		db: s.DB, devicesTable: devicesTable, filesTable: filesTable,
-		uploadTasksTable: uploadTasksTable, zoneContentsTable: zoneContentsTable,
-		zoneContentSegmentsTable: zoneContentSegmentsTable, storage: sc, now: now,
+		db: s.DB, uploadTasksTable: uploadTasksTable, zoneContentsTable: zoneContentsTable,
+		zoneContentSegmentsTable: zoneContentSegmentsTable,
+		devices:                  s.Devices, files: s.Files, now: now,
 	}, nil
 }
 
@@ -197,70 +189,27 @@ func (cfg *resolved) rollbackPendingContents(ctx context.Context) error {
 // mountPointFor 返回某个已登记设备(按 devices.id)当前的挂载点。ok=false
 // 表示这个设备定位不到或状态不是 ok(取消登记、卸载、布局/权限异常都算),
 // 不是错误——调用方据此决定是拒绝写入还是映射成"内容当前不可访问"。
-func (cfg *resolved) mountPointFor(_ context.Context, deviceRowID uint64) (mountPoint string, ok bool, err error) {
-	var deviceID, devicePath string
-	row := cfg.db.QueryRow(fmt.Sprintf(
-		"SELECT device_id, device_path FROM `%s` WHERE id = ?", cfg.devicesTable), deviceRowID)
-	if err := row.Scan(&deviceID, &devicePath); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", false, nil
-		}
-		return "", false, fmt.Errorf("lookup device %d: %w", deviceRowID, err)
+// 判定本身由 internal/devices 完成,本包只认识 devices.id。
+func (cfg *resolved) mountPointFor(ctx context.Context, deviceRowID uint64) (mountPoint string, ok bool, err error) {
+	mountPoint, ok, derr := cfg.devices.MountPointOf(ctx, deviceRowID)
+	if derr != nil {
+		return "", false, derr
 	}
-	result := cfg.storage.CheckDeviceStatus(deviceID, devicePath)
-	if result.Status != storage.StatusOK || result.MountPoint == nil {
-		return "", false, nil
-	}
-	return *result.MountPoint, true, nil
+	return mountPoint, ok, nil
 }
 
-// activeDevice 是决策 2/§3.7 的"唯一可写设备"实时判定:系统里必须只有一个
-// status=ok 的已登记设备,查询时现场判定,不落库、不加配置项。DevicePath 是
-// CheckDeviceStatus 现场探测出的当前路径(切片 14 用于展示,写入/GC 不需要它)。
-type activeDevice struct {
-	ID            uint64
-	ZoneSizeBytes uint64
-	DevicePath    string
-}
-
-func (cfg *resolved) findSingleActiveDevice(_ context.Context) (chosen activeDevice, mountPoint string, ok bool, err error) {
-	rows, err := cfg.db.Query(fmt.Sprintf(
-		"SELECT id, device_id, device_path, zone_size_bytes FROM `%s`", cfg.devicesTable))
-	if err != nil {
-		return activeDevice{}, "", false, fmt.Errorf("list devices: %w", err)
+// findSingleActiveDevice 是决策 2/§3.7 的"唯一可写设备"实时判定,实现在
+// internal/devices.ActiveWritable——那里才是 devices 表的主人。ok=false
+// (零个或多个 status=ok 设备)不是错误,调用方退避等待。
+func (cfg *resolved) findSingleActiveDevice(ctx context.Context) (chosen devices.WritableDevice, mountPoint string, ok bool, err error) {
+	chosen, ok, derr := cfg.devices.ActiveWritable(ctx)
+	if derr != nil {
+		return devices.WritableDevice{}, "", false, derr
 	}
-	type row struct {
-		id, zoneSizeBytes    uint64
-		deviceID, devicePath string
+	if !ok {
+		return devices.WritableDevice{}, "", false, nil
 	}
-	var all []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.deviceID, &r.devicePath, &r.zoneSizeBytes); err != nil {
-			rows.Close()
-			return activeDevice{}, "", false, fmt.Errorf("scan device row: %w", err)
-		}
-		all = append(all, r)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return activeDevice{}, "", false, fmt.Errorf("iterate device rows: %w", err)
-	}
-	rows.Close()
-
-	count := 0
-	for _, r := range all {
-		result := cfg.storage.CheckDeviceStatus(r.deviceID, r.devicePath)
-		if result.Status == storage.StatusOK && result.MountPoint != nil {
-			count++
-			chosen = activeDevice{ID: r.id, ZoneSizeBytes: r.zoneSizeBytes, DevicePath: result.DevicePath}
-			mountPoint = *result.MountPoint
-		}
-	}
-	if count != 1 {
-		return activeDevice{}, "", false, nil
-	}
-	return chosen, mountPoint, true, nil
+	return chosen, chosen.MountPoint, true, nil
 }
 
 // uploadTask 是 upload_tasks 里等待消费的一行,只取消费流程需要的列。
@@ -425,7 +374,7 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 	freshlyWritten := false
 
 	if !hit {
-		var device activeDevice
+		var device devices.WritableDevice
 		var ok bool
 		device, mountPoint, ok, err = cfg.findSingleActiveDevice(ctx)
 		if err != nil {

@@ -218,7 +218,6 @@ func TestHandleAdminOverviewCountsAllUsersRegardlessOfViewer(t *testing.T) {
 	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
 	insertUser(t, db, prefix, "member-one", "correct horse")
 	s := newFileTestServer(t, db, prefix, epoch)
-	s.Devices = &devices.Service{DB: db, DevicesTable: prefix + "devices", Storage: s.ZoneWrite.Storage}
 	cookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
 
 	rec := doAdminRequest(t, s, s.handleAdminOverview, "GET", "/api/v1/admin/overview", cookie, "", "")
