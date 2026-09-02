@@ -367,9 +367,9 @@ export default function HomeShell() {
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [pageAlert, setPageAlert] = useState<{ kind: "success" | "warning" | "danger"; text: string } | null>(null);
 
-  // docs/slices/20-file-list-pagination.md:paged 关闭=无限滚动(默认),
-  // 打开=传统分页;两种模式共用 pageSize/page/total,只是渲染和加载方式不同。
-  const [paged, setPaged] = useState(false);
+  // docs/slices/20-file-list-pagination.md:paged 关闭=无限滚动,打开=传统分页
+  // (默认);两种模式共用 pageSize/page/total,只是渲染和加载方式不同。
+  const [paged, setPaged] = useState(true);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);

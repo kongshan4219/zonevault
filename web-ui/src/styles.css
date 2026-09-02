@@ -442,6 +442,10 @@ form {
   display: flex;
   flex: 0 0 232px;
   flex-direction: column;
+  align-self: flex-start;
+  position: sticky;
+  top: 0;
+  height: 100vh;
   padding: 20px 16px;
   background: var(--surface);
   border-right: 1px solid var(--border);
@@ -1100,6 +1104,7 @@ form {
     flex: 0 0 auto;
     flex-direction: row;
     align-items: center;
+    height: auto;
     padding: 14px 16px;
     border-right: 0;
     border-bottom: 1px solid var(--border);
