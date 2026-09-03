@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -126,7 +127,20 @@ func setupFilesTable(t *testing.T, prefix string) {
 	db := testDB(t)
 	applyPrefixedMigration(t, db, prefix, "files", "files")
 	applyPrefixedMigration(t, db, prefix, "files_drop_status", "files")
+	// docs/slices/23-recycle-bin.md §5:0013 加 deleted_at/active_name(第一版
+	// 软删除设计),0015 又把这两列撤掉换成回收站第二版设计(独立的
+	// trashed_files 表,见 setupTrashedFilesTable)。两条都按前缀重放一遍,
+	// 保证 fixture 表经历和正式表完全一样的 DDL 序列。
 	applyPrefixedMigration(t, db, prefix, "files_add_deleted_at", "files")
+	applyPrefixedMigration(t, db, prefix, "files_drop_soft_delete", "files")
+}
+
+// setupTrashedFilesTable 建好一张专属的 trashed_files 表(docs/slices/
+// 23-recycle-bin.md §5 第二版设计)。
+func setupTrashedFilesTable(t *testing.T, prefix string) {
+	t.Helper()
+	db := testDB(t)
+	applyPrefixedMigration(t, db, prefix, "trashed_files", "trashed_files")
 }
 
 func setupZoneContentsTables(t *testing.T, prefix string) {
@@ -228,11 +242,12 @@ func newFileTestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *
 	t.Helper()
 	setupUploadTasksTable(t, prefix)
 	setupFilesTable(t, prefix)
+	setupTrashedFilesTable(t, prefix)
 	setupZoneContentsTables(t, prefix)
 	setupDevicesTable(t, prefix)
 
 	s := newTestServer(db, prefix, now)
-	s.Files = &files.Service{DB: db, FilesTable: prefix + "files", Now: func() time.Time { return now }}
+	s.Files = &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", Now: func() time.Time { return now }}
 	s.UploadCache = &uploadcache.Service{
 		Dir:        t.TempDir(),
 		MaxBytes:   1 << 30,
@@ -999,11 +1014,12 @@ func TestFileRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	insertUser(t, db, prefix, "member", "correct horse")
 	setupUploadTasksTable(t, prefix)
 	setupFilesTable(t, prefix)
+	setupTrashedFilesTable(t, prefix)
 	setupZoneContentsTables(t, prefix)
 	setupDevicesTable(t, prefix)
 	authSvc := &auth.Service{DB: db, UsersTable: prefix + "users", SessionsTable: prefix + "sessions", Now: func() time.Time { return epoch }}
 	uploadCacheSvc := &uploadcache.Service{Dir: t.TempDir(), MaxBytes: 1 << 30, DB: db, TasksTable: prefix + "upload_tasks", Now: func() time.Time { return epoch }}
-	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", Now: func() time.Time { return epoch }}
+	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", Now: func() time.Time { return epoch }}
 	scanner, deviceID, devicePath, _ := newRegisterableDevice(t, 4)
 	insertRegisteredDevice(t, db, prefix, deviceID, devicePath, epoch)
 	devicesSvc := &devices.Service{DB: db, DevicesTable: prefix + "devices", Storage: scanner}
@@ -1113,6 +1129,12 @@ func TestListTrashReturnsTopLevelSoftDeletedItems(t *testing.T) {
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
 
 	folder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"待删除文件夹"}`, ""))
+	// 回收站第二版设计(docs/slices/23-recycle-bin.md §4):完全空的文件夹删除后
+	// 不产生任何回收站行,这里放一个文件进去,保证删除这个文件夹能在回收站
+	// 里留下一条合并显示的条目。
+	if _, ferr := s.Files.CreateFile(context.Background(), 1, &folder.ID, "内部.txt", 5, 1); ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
 	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(folder.ID, 10))
 
 	rec := doAdminRequest(t, s, s.handleListTrash, "GET", "/api/v1/files/trash", cookie, "", "")
@@ -1142,6 +1164,9 @@ func TestRestoreFilesBringsBackNode(t *testing.T) {
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
 
 	folder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"待恢复"}`, ""))
+	if _, ferr := s.Files.CreateFile(context.Background(), 1, &folder.ID, "内部.txt", 5, 1); ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
 	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(folder.ID, 10))
 
 	rec := doAdminRequest(t, s, s.handleRestoreFiles, "POST", "/api/v1/files/trash/restore", cookie,
@@ -1153,8 +1178,10 @@ func TestRestoreFilesBringsBackNode(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &nodes); err != nil {
 		t.Fatalf("decode: %v, body = %s", err, rec.Body.String())
 	}
-	if len(nodes) != 1 || nodes[0].ID != folder.ID {
-		t.Fatalf("nodes = %+v, want the restored folder", nodes)
+	// 回收站第二版设计(docs/slices/23-recycle-bin.md §4):还原是按路径重建
+	// 目录结构,不是复用原来的行,恢复出来的必然是新 id。
+	if len(nodes) != 1 || nodes[0].Name != "待恢复" || nodes[0].Type != string(files.TypeFolder) {
+		t.Fatalf("nodes = %+v, want a recreated 待恢复 folder", nodes)
 	}
 
 	list := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", cookie, "", ""))
@@ -1168,8 +1195,11 @@ func TestRestoreFilesBringsBackNode(t *testing.T) {
 }
 
 // TestRestoreFilesReportsConflictingName 验证还原接口复用批量移动那套携带
-// 具体文件名的冲突文案(handleBatchMoveFiles 同款):原位置已经被一个同名的
-// 新节点占用时,拒绝还原并点名冲突的文件。
+// 具体文件名的冲突文案(handleBatchMoveFiles 同款)。docs/slices/
+// 23-recycle-bin.md §4 第二版设计:还原按路径逐级重建目录,中间的目录段如果
+// 已经有同名的存活文件夹会直接复用,不算冲突(这样才能支持"祖先目录已经被
+// 重新创建"的正常还原场景);真正的冲突只发生在最终落地的叶子(文件本身)
+// 已经被占用的时候。
 func TestRestoreFilesReportsConflictingName(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
@@ -1177,16 +1207,23 @@ func TestRestoreFilesReportsConflictingName(t *testing.T) {
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
 
 	original := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"冲突名"}`, ""))
+	if _, ferr := s.Files.CreateFile(context.Background(), 1, &original.ID, "内部.txt", 5, 1); ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
 	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(original.ID, 10))
-	// 删除之后名字立刻可以重新使用(docs/slices/23-recycle-bin.md §4)。
-	doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"冲突名"}`, "")
+	// 删除之后名字立刻可以重新使用(docs/slices/23-recycle-bin.md §4),这里连
+	// 叶子文件名也重新占用,制造一个真正的还原冲突。
+	recreated := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"冲突名"}`, ""))
+	if _, ferr := s.Files.CreateFile(context.Background(), 1, &recreated.ID, "内部.txt", 99, 1); ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
 
 	rec := doAdminRequest(t, s, s.handleRestoreFiles, "POST", "/api/v1/files/trash/restore", cookie,
 		fmt.Sprintf(`{"ids":[%d]}`, original.ID), "")
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "冲突名") {
+	if !strings.Contains(rec.Body.String(), "内部.txt") {
 		t.Fatalf("body = %s, want it to name the conflicting file", rec.Body.String())
 	}
 }
@@ -1210,7 +1247,14 @@ func TestPurgeFilesRemovesPermanently(t *testing.T) {
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
 
 	folder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"彻底删除"}`, ""))
+	if _, ferr := s.Files.CreateFile(context.Background(), 1, &folder.ID, "内部.txt", 5, 1); ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
 	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(folder.ID, 10))
+	trashBeforePurge := decodeListTrash(t, doAdminRequest(t, s, s.handleListTrash, "GET", "/api/v1/files/trash", cookie, "", ""))
+	if len(trashBeforePurge.Items) != 1 {
+		t.Fatalf("trash before purge = %+v, want 1 item", trashBeforePurge.Items)
+	}
 
 	rec := doAdminRequest(t, s, s.handlePurgeFiles, "POST", "/api/v1/files/trash/purge", cookie,
 		fmt.Sprintf(`{"ids":[%d]}`, folder.ID), "")
@@ -1238,8 +1282,18 @@ func TestEmptyTrashClearsAllForOwner(t *testing.T) {
 
 	a := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"甲"}`, ""))
 	b := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"乙"}`, ""))
+	if _, ferr := s.Files.CreateFile(context.Background(), 1, &a.ID, "甲内部.txt", 5, 1); ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
+	if _, ferr := s.Files.CreateFile(context.Background(), 1, &b.ID, "乙内部.txt", 5, 1); ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
 	doAdminRequest(t, s, s.handleBatchDeleteFiles, "POST", "/api/v1/files/batch/delete", cookie,
 		fmt.Sprintf(`{"ids":[%d,%d]}`, a.ID, b.ID), "")
+	trashBeforeEmpty := decodeListTrash(t, doAdminRequest(t, s, s.handleListTrash, "GET", "/api/v1/files/trash", cookie, "", ""))
+	if len(trashBeforeEmpty.Items) != 2 {
+		t.Fatalf("trash before empty = %+v, want 2 items", trashBeforeEmpty.Items)
+	}
 
 	rec := doAdminRequest(t, s, s.handleEmptyTrash, "POST", "/api/v1/files/trash/empty", cookie, "", "")
 	if rec.Code != 204 {
@@ -1306,6 +1360,9 @@ func TestTrashRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testing
 		t.Fatalf("create via real mux: status = %d, body = %s", createRec.Code, createRec.Body.String())
 	}
 	created := decodeFileNode(t, createRec)
+	if _, ferr := s.Files.CreateFile(context.Background(), 1, &created.ID, "内部.txt", 5, 1); ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
 
 	deleteReq := httptest.NewRequest("DELETE", fmt.Sprintf("/api/v1/files/%d", created.ID), nil)
 	deleteReq.AddCookie(cookie)
@@ -1334,8 +1391,15 @@ func TestTrashRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testing
 	if restoreRec.Code != 200 {
 		t.Fatalf("restore via real mux: status = %d, body = %s", restoreRec.Code, restoreRec.Body.String())
 	}
+	// 回收站第二版设计(docs/slices/23-recycle-bin.md §4):还原按路径重建目录
+	// 结构,不是复用原来的行,恢复出来的是新 id,后续操作要认这个新 id。
+	var restoredNodes []fileNodeResponse
+	if err := json.Unmarshal(restoreRec.Body.Bytes(), &restoredNodes); err != nil || len(restoredNodes) != 1 {
+		t.Fatalf("decode restore response: %v, body = %s", err, restoreRec.Body.String())
+	}
+	restoredID := restoredNodes[0].ID
 
-	deleteReq2 := httptest.NewRequest("DELETE", fmt.Sprintf("/api/v1/files/%d", created.ID), nil)
+	deleteReq2 := httptest.NewRequest("DELETE", fmt.Sprintf("/api/v1/files/%d", restoredID), nil)
 	deleteReq2.AddCookie(cookie)
 	deleteRec2 := httptest.NewRecorder()
 	mux.ServeHTTP(deleteRec2, deleteReq2)
@@ -1343,7 +1407,7 @@ func TestTrashRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testing
 		t.Fatalf("re-delete via real mux: status = %d, body = %s", deleteRec2.Code, deleteRec2.Body.String())
 	}
 
-	purgeReq := httptest.NewRequest("POST", "/api/v1/files/trash/purge", strings.NewReader(fmt.Sprintf(`{"ids":[%d]}`, created.ID)))
+	purgeReq := httptest.NewRequest("POST", "/api/v1/files/trash/purge", strings.NewReader(fmt.Sprintf(`{"ids":[%d]}`, restoredID)))
 	purgeReq.AddCookie(cookie)
 	purgeRec := httptest.NewRecorder()
 	mux.ServeHTTP(purgeRec, purgeReq)

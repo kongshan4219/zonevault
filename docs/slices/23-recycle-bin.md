@@ -1,13 +1,38 @@
 # 切片 23：回收站
 
-状态：已验收，合并入 main。
+状态：§1-§3（可行性/原型/字段与状态）已验收，合并入 main；§4/§5（接口/数据）经历了
+两轮补丁式修复后被整体推翻重做，第二版设计（独立 `trashed_files` 表）待用户黑盒验收。
 
-已知问题（用户已确认暂时接受，留待后续切片/补丁修复）：先单独删除一个目录内的文件，
-该文件正常出现在回收站里；之后再删除这个目录本身时，回收站列表会把这个文件"合并"进
-目录的回收站条目里，不再单独显示（根因：`isTopOfTrash` 只按"父节点当前是否已删除"判断
-顶层项，没有区分"和父节点同一次级联删除"与"更早独立删除"这两种情况）。
+分支：`feature/slice-23-recycle-bin`（原型/首版实现）→
+`fix/recycle-bin-trash-merge-display`（补丁 1，已合并 main）→
+`fix/recycle-bin-purge-preserves-independent-content`（补丁 2，已放弃，未合并）→
+`fix/recycle-bin-trashed-files-table`（第二版设计，本次）。
 
-分支：`feature/slice-23-recycle-bin`
+## 0. 修订记录
+
+**原始 bug**：先单独删除一个目录内的文件，该文件正常出现在回收站里；之后再删除这个目录
+本身时，回收站列表会把这个文件"合并"进目录的回收站条目里，不再单独显示。
+
+**补丁 1（`isTopOfTrash` 时间戳比较，已合并 main）**：根因是 `isTopOfTrash` 只按"父节点
+当前是否已删除"判断顶层项，没有区分"和父节点同一次级联删除"与"更早独立删除"。改成比较
+节点自己的 `deleted_at` 和父节点的 `deleted_at`,只有二者相等（同一次级联操作打的标记）
+才算被父节点"吞并"。这个补丁修好了 §6 描述的最初症状。
+
+**补丁 2（祖先链保留 + 幽灵清理，已放弃）**：补丁 1 合并后发现新的一类问题——彻底删除一个
+目录时，如果子树里混着独立更早删除的子孙，直接级联物理删除会把子孙需要的祖先链一起清空,
+子孙的 `parentPath` 就断了。尝试的方案是彻底删除/还原时都要保留或按需清空这条"幽灵祖先
+链"，并配套处理"祖先链本身在列表里要不要显示"的一系列边界情况（空壳文件夹隐藏规则、还原
+时父目录仍在回收站的悬空引用等）。实现完成、超过十个新测试全部通过后，判断这类"软删除 +
+共享父子结构"的模型天然会不断长出这类边界情况，本身不是实现细节的 bug，而是数据模型选型
+的问题，**放弃这个方向**。
+
+**第二版设计（独立 `trashed_files` 表，本次）**：回收站不再和 `files` 表共享父子结构。
+`files` 表只装存活节点；删除即把节点物理移出 `files` 表，子树里的每个文件各自在独立的
+`trashed_files` 表里写一行，记录完整路径字符串、删除时间、内容 id 等，不维护任何父子
+关系。同一次删除动作产生的行共享同一个 `batch_id`，前台按 `batch_id` 分组合并显示；还原
+按每一行存的路径重新在 `files` 表里建出目录结构。这样"回收站里混着独立删除的子孙"这整类
+问题（合并显示、还原悬空引用、彻底删除的祖先保留、幽灵祖先清理）在数据模型上就不存在——
+每一次删除动作产生的记录天然互不干扰，不需要在实现层面反复打补丁维持一致性。详见 §4/§5。
 
 ## 1. 可行性
 
@@ -89,103 +114,114 @@
 
 ## 4. 接口
 
-完整契约见 `docs/HTTP_API.md` §7.7-§7.13（新增/变更部分）和 §8.1（看板新增字段），
-本节只列要点，不重复完整的错误码表格：
+完整契约见 `docs/HTTP_API.md` §7.7/§7.9-§7.13（第二版设计已更新）和 §8.1（看板新增
+字段），本节只列要点，不重复完整的错误码表格：
 
-### 4.1 既有删除接口语义变化（不改路径/响应形状）
+### 4.1 既有删除接口语义变化(不改路径/响应形状)
 
-- `DELETE /api/v1/files/{id}`（§7.7）、`POST /api/v1/files/batch/delete`（§7.9）：从物理
-  删除改为软删除，只是给 `deleted_at` 赋值，`parent_id` 不变；文件夹递归软删除全部子孙。
-  对调用方透明——响应码和响应体形状不变。
+- `DELETE /api/v1/files/{id}`(§7.7)、`POST /api/v1/files/batch/delete`(§7.9):把节点
+  连同子树物理从 `files` 表移出;子树里的文件各自在 `trashed_files` 写一行,文件夹本身
+  不留痕迹。递归删除一个内容全空的文件夹不产生任何回收站行——这个文件夹删除后既不在
+  回收站列表出现,也无法还原,是这版设计接受的代价。对调用方透明——响应码和响应体形状
+  不变。
 
 ### 4.2 新增回收站接口
 
-- `GET /api/v1/files/trash`（§7.10）：列出当前用户回收站的**顶层项**（一个节点的祖先如果
-  也在回收站里，只在祖先那一级出现一次），按 `deletedAt` 倒序排列，支持
-  `page`/`pageSize`。响应元素形状 `{id,name,type,sizeBytes,modifiedAt,deletedAt,
-  parentPath}`，`parentPath` 是软删除那一刻所在目录的虚拟路径，根目录下是 `"/"`。
-- `POST /api/v1/files/trash/restore`（§7.11）：把 `ids`（必须是回收站顶层项）还原回原
-  位置，全部合法才生效；原位置已有同名节点时报 `409 DUPLICATE_NAME`。
-- `POST /api/v1/files/trash/purge`（§7.12）：物理删除回收站里 `ids` 指定的项（连同子孙），
-  不要求"顶层项"，天然幂等，不可撤销。
-- `POST /api/v1/files/trash/empty`（§7.13）：无条件物理删除当前用户回收站的全部项。
+- `GET /api/v1/files/trash`(§7.10):按 `batch_id` 分组列出当前用户回收站,同一次删除
+  动作产生的多行文件合并显示成一条,按 `deletedAt` 倒序排列,支持 `page`/`pageSize`。
+  响应元素形状 `{id,name,type,sizeBytes,modifiedAt,deletedAt,parentPath}`,`id` 就是
+  `batch_id`,`parentPath` 是删除那一刻所在目录的虚拟路径,根目录下是 `"/"`。
+- `POST /api/v1/files/trash/restore`(§7.11):把 `ids`(即 `batch_id`)对应的记录按各自
+  存的完整路径重新在 `files` 表建出目录结构,全部合法才生效;路径上任何一段冲突或最终
+  位置已有同名节点时报 `409 DUPLICATE_NAME`。还原出来的是全新的节点行,`id` 和删除前
+  不是同一个。
+- `POST /api/v1/files/trash/purge`(§7.12):物理删除回收站里 `ids`(即 `batch_id`)指定
+  的批次,天然幂等,不可撤销。
+- `POST /api/v1/files/trash/empty`(§7.13):无条件物理删除当前用户回收站的全部行。
 
-### 4.3 `GET /api/v1/admin/overview` 新增 `trash` 字段（§8.1）
+### 4.3 `GET /api/v1/admin/overview` 新增 `trash` 字段(§8.1)
 
 ```json
 "trash": { "itemCount": 4, "bytes": 20971520 }
 ```
 
-全部用户回收站的合计占用，`itemCount` 计入文件夹和文件，`bytes` 只有文件类型节点贡献
-非零值。
+全部用户回收站的合计占用,`itemCount` 是分组后的批次数(按 `batch_id` 去重,和 §4.2 的
+展示粒度一致),`bytes` 是全部行 `size_bytes` 求和。
 
 ## 5. 数据
 
-完整字段/索引定义见 `docs/SCHEMA.md` §3.6 `files` 表。本切片新增迁移
-`0013_files_add_deleted_at.up.sql`：
+完整字段/索引定义见 `docs/SCHEMA.md` §3.6 `files`、§3.9 `trashed_files`。第二版设计的
+迁移序列(按顺序执行):
 
-```sql
-ALTER TABLE `files`
-  ADD COLUMN `deleted_at` DATETIME(3) NULL AFTER `modified_at`,
-  ADD COLUMN `active_name` VARCHAR(255)
-    GENERATED ALWAYS AS (CASE WHEN `deleted_at` IS NULL THEN `name` ELSE NULL END) STORED,
-  DROP INDEX `uq_files_owner_parent_name`,
-  ADD UNIQUE KEY `uq_files_owner_parent_active_name` (`owner_id`, `parent_id`, `active_name`);
-```
+- `0013_files_add_deleted_at.up.sql` / `0015_files_drop_soft_delete.up.sql`:第一版
+  软删除方案加的 `deleted_at`/`active_name` 列在这一版被撤销,`files` 表唯一键换回直接
+  约束 `name`——`files` 表重新回到"只装存活节点"的单一形态。
+- `0014_trashed_files.up.sql`:新增独立的 `trashed_files` 表,字段见 `docs/SCHEMA.md`
+  §3.9(`owner_id`、`batch_id`、`content_id`、`size_bytes`、`modified_at`、`full_path`、
+  `origin_parent_path`、`entry_type`、`display_name`、`deleted_at`)。
 
-`active_name` 是一个 `STORED GENERATED` 列，存活节点等于 `name`、已删除节点恒为
-`NULL`——唯一键改用 `active_name` 而不是直接约束 `name`，是因为 MySQL 唯一索引里多个
-`NULL` 互不判重：回收站里的节点不会再挡住原位置立刻创建/上传同名新节点。
-
-`internal/files.Service` 新增/变更的方法：
+`internal/files.Service` 的核心方法(签名見 `internal/files/files.go`):
 
 ```go
-// Delete 改为软删除:只置 deleted_at,不删物理行;文件夹递归软删除全部子孙。
+// Delete/BatchDelete:把节点连同子树物理移出 files 表,子树里的文件各自写一行
+// trashed_files,写入和物理删除绑在同一个 SQL 事务里。
 func (s *Service) Delete(ctx context.Context, ownerID, id uint64) *Error
+func (s *Service) BatchDelete(ctx context.Context, ownerID uint64, ids []uint64) *Error
 
-// ListTrash 只返回顶层项(isTopOfTrash),按 deleted_at 倒序。
-func (s *Service) ListTrash(ctx context.Context, ownerID uint64, page, pageSize int) ([]TrashEntry, int, *Error)
-
-// Restore 要求全部是顶层项,全部合法才生效。
+// Restore:按 full_path 逐级重建目录结构,全部合法才生效,整个过程在一个事务里。
 func (s *Service) Restore(ctx context.Context, ownerID uint64, ids []uint64) ([]Node, *Error)
 
-// Purge 物理删除,不要求顶层项,天然幂等。
-func (s *Service) Purge(ctx context.Context, ownerID uint64, ids []uint64) *Error
-
-// EmptyTrash 物理删除该用户回收站的全部项。
+// PurgeDeleted/EmptyTrash:物理删除 trashed_files 里匹配的行,天然幂等。
+func (s *Service) PurgeDeleted(ctx context.Context, ownerID uint64, ids []uint64) *Error
 func (s *Service) EmptyTrash(ctx context.Context, ownerID uint64) *Error
+
+// ListTrash:按 batch_id 分组,folder 类型合并成一条。
+func (s *Service) ListTrash(ctx context.Context, ownerID uint64, params ListTrashParams) ([]TrashEntry, int, *Error)
 ```
 
-内存镜像（`s.nodes` map）继续保留回收站里的节点（不从内存里摘除），靠 `DeletedAt != nil`
-在遍历目录树、校验重名等既有逻辑里过滤掉——这样还原时不需要重新从数据库加载节点。
+`Service` 内存镜像从一张 `nodes` map 变成两张:`nodes map[uint64]Node`(只有存活节点)
+和 `trash map[uint64]TrashRow`(`trashed_files` 的镜像,以 trash 表自己的行 id 为键,
+`BatchID` 是分组用的字段,和 `nodes` 的 id 空间不是一回事)。这是这个包第一次引入
+`*sql.Tx`——`trashOne`(Delete/BatchDelete)和 `Restore` 需要多条语句一起成功或一起
+作废,不能像其它方法那样依赖单条语句的隐式提交。
 
-`internal/httpapi/file_handlers.go` 新增 `handleListTrash`/`handleRestoreFiles`/
-`handlePurgeFiles`/`handleEmptyTrash` 四个 handler。
+`internal/httpapi/file_handlers.go` 的 `handleListTrash`/`handleRestoreFiles`/
+`handlePurgeFiles`/`handleEmptyTrash` 四个 handler 不需要改动——`TrashEntry` 的字段
+形状(`ID,Name,Type,SizeBytes,ModifiedAt,DeletedAt,ParentPath`)和 handler 侧已经在用
+的响应结构正好对应。
 
-GC 相关：回收站里的节点仍然引用着 `content_id`，浅/深 GC 的引用计数把它们当作"存活"
-处理，不会提前回收底层 zone 内容——只有 `purge`/`empty` 物理删除这张表的行之后，底层
-内容才真正失去引用，交由既有的浅/深 GC（切片 13/17）按既定节奏回收。本切片不改动 GC
-逻辑本身。
+GC 相关:回收站里的文件虽然已经从 `files` 表移出,`trashed_files` 里的行仍然引用着
+`content_id`,`ContentIDsInUse()` 同时扫描两张表,浅/深 GC 的引用计数把它们当作"存活"
+处理,不会提前回收——只有 `purge`/`empty` 物理删除 `trashed_files` 的行之后,底层内容
+才真正失去引用,交由既有的浅/深 GC(切片 13/17)按既定节奏回收。本切片不改动 GC 算法
+本身。
 
-## 6. 验收标准
+## 6. 验收标准（第二版设计）
 
-- 单条/批量删除后，节点从"全部文件"列表消失、出现在回收站列表里，`parent_id`/
-  `content_id` 不变；原位置可以立刻创建/上传同名新节点。
-- 回收站列表只显示顶层项：删除一个非空文件夹后，回收站里只看到这个文件夹一行，不
-  单独列出它内部的子文件/子文件夹。
-- 还原顶层项：文件夹连同全部子孙一起从回收站消失、重新出现在原目录里；原位置若已被
-  新建的同名节点占用，还原失败并报 `DUPLICATE_NAME`，回收站状态不变。
-- 单独彻底删除回收站里的子孙节点（不通过其顶层祖先）能成功，不影响祖先仍在回收站里。
+- 单条/批量删除后，节点从 files 表物理消失、"全部文件"列表看不到；非空文件夹删除后，
+  回收站列表只看到这个文件夹一条合并显示的记录，不单独列出内部的子文件；原位置可以
+  立刻创建/上传同名新节点。
+- 删除一个递归下来完全没有文件的空文件夹后，回收站列表和看板占用都不出现任何痕迹
+  （已知代价，用户已确认接受）。
+- **回归验证**：先单独删除一个目录内的文件，该文件正常出现在回收站；之后再删除这个
+  目录本身（目录里还有其它文件跟着一起删除），目录应该作为另一条独立记录出现，不会
+  把之前那条文件记录合并/顶掉；还原目录也不会把这个独立更早删除的文件一起救回来——
+  这是本次架构重做要修复的原始 bug，§0 记录的两轮补丁都未能干净地解决它。
+- 还原：按记录的完整路径重新建出目录结构，即使原目录/中间层级已经被物理清空（无论是
+  因为先被单独删除、还是被清空之后作为空壳一起删除）依然能正确重建；同一次请求里多个
+  批次共享的祖先路径只建一次，不重复建。原位置/重建路径上有冲突时整批失败并报
+  `DUPLICATE_NAME`，回收站状态不变（已插入的行也要回滚）。
+- 彻底删除一个批次不影响回收站里其它独立的批次。
 - 清空回收站后回收站列表为空、看板 `trash.itemCount`/`trash.bytes` 归零；对空回收站清空
   也返回成功。
-- 看板"回收站占用"KPI 卡片能正确反映回收站当前占用，回收站为空时显示"0 B"/"回收站是
-  空的"。
+- 看板"回收站占用"KPI 卡片能正确反映回收站当前占用（按 `batch_id` 分组计数），回收站
+  为空时显示"0 B"/"回收站是空的"。
 - 回收站页面的清空按钮在 `total === 0` 时禁用；分页/每页条数下拉框行为和 all-files.html
-  已确认的分页控件一致。
-- 切片 08/20/21/22 既有测试不因本次改动失败（软删除是既有 `Delete`/`BatchDelete` 语义的
-  替换，调用方接口不变）。
-- 全量 `go test ./...`（含 `internal/files`/`internal/httpapi`/`internal/zonewrite` 三处
-  各自独立维护的迁移回放测试夹具）通过；`npm --prefix web-ui run build` 和
-  `go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd` 通过。
+  已确认的分页控件一致（前端组件本身未改动，接口响应形状不变）。
+- GC 引用计数（`ContentIDsInUse`）覆盖 `trashed_files` 里的行，回收站内容不会被浅/深
+  GC 提前回收。
+- `internal/files`/`internal/httpapi` 全量测试通过（对 `config.json` 配置的真实 MySQL，
+  `zvtest_` 前缀隔离）；`go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd`
+  通过。前端未改动，不需要重新构建 `web-ui`。
 
 确认以上实现符合预期后，我会把本文档状态更新为"已验收"，随其它变更一并提交。

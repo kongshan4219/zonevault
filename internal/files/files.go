@@ -9,6 +9,14 @@
 // 后台 worker 异步标成 committed"设计:file 类型节点创建时 ContentID 必须
 // 已知(即已经真正写进 zone 或命中跨用户去重),不存在中间态,也就没有
 // Status 字段——缓存文件在写进 zone 之前根本不会出现在这张表里。
+//
+// docs/slices/23-recycle-bin.md §4 第二版设计:回收站和 files 表完全解耦。
+// files 表只装存活节点(没有 deleted_at,parent_id 永远指向另一个存活节点或
+// 根目录哨兵值);删除时把节点物理移出 files 表,文件各自写一行到独立的
+// trashed_files 表(存完整路径字符串、内容 id、删除时间等,不维护父子结构);
+// 还原时按存下来的路径在 files 表里重新建出所需的目录结构。这样"回收站里
+// 混着独立删除的子孙"这整类问题(合并显示、还原悬空引用、彻底删除的祖先
+// 保留)在数据模型上就不存在——每一次删除动作产生的记录天然互不干扰。
 package files
 
 import (
@@ -43,6 +51,7 @@ const (
 const maxNameLength = 255
 
 const defaultFilesTable = "files"
+const defaultTrashTable = "trashed_files"
 
 // rootParentID 是 docs/slices/10-zone-write.md §3.2 确认的根目录哨兵值:
 // files.id 从 1 自增,0 永远不是真实节点,用它代替 NULL 是为了让
@@ -57,7 +66,7 @@ const mysqlErrDuplicateEntry = 1062
 // 拼接进 SQL 文本的表名,只有测试 fixture 会覆盖默认值。
 var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
-// NodeType 区分文件夹和文件。
+// NodeType 区分文件夹和文件,也复用作 TrashRow.EntryType 的取值。
 type NodeType string
 
 const (
@@ -65,13 +74,11 @@ const (
 	TypeFile   NodeType = "file"
 )
 
-// Node 是节点树里的一行(docs/slices/10-zone-write.md §3.2)。ParentID 为 nil
-// 表示直属根目录;根目录本身不作为一个 Node 存在或返回(§3.4)。ContentID
-// 只有 Type == TypeFile 时才有意义,文件夹节点上是 nil。DeletedAt 非 nil 表示
-// 这一行在回收站里(docs/slices/23-recycle-bin.md §3):软删除只打时间戳,
-// 不物理移除行,也不改变 ParentID——回收站列表按"自身已删除,且不是父节点
-// 那次级联删除顺带带进回收站的"筛出顶层项(见 isTopOfTrash),子孙保持原有
-// 的父子关系不变。
+// Node 是 files 表里的一行(docs/slices/10-zone-write.md §3.2)。ParentID 为
+// nil 表示直属根目录;根目录本身不作为一个 Node 存在或返回(§3.4)。
+// ContentID 只有 Type == TypeFile 时才有意义,文件夹节点上是 nil。files 表
+// 只装存活节点——一个节点被删除时会物理从这张表移出(见 TrashRow),不存在
+// "已删除但还在这张表里"的中间态。
 type Node struct {
 	ID         uint64
 	OwnerID    uint64
@@ -81,18 +88,39 @@ type Node struct {
 	SizeBytes  int64
 	ContentID  *uint64
 	ModifiedAt time.Time
-	DeletedAt  *time.Time
+}
+
+// TrashRow 是 trashed_files 表的一行(docs/slices/23-recycle-bin.md §4 第二版
+// 设计),内存镜像的元素类型,和 Node 对应 files 表是同一个思路。只有文件会
+// 产生行——删除一个目录时,目录本身不留任何痕迹,只有它子树里的文件各自
+// 写一行:BatchID 是这次删除操作的标识(单独删文件时是文件自己原来的
+// files.id,删目录时是目录原来的 files.id),同一个 BatchID 下的所有行共享
+// EntryType/DisplayName/OriginParentPath,前台按 BatchID 分组合并显示。
+// FullPath 是这个文件删除那一刻的完整原始路径(含文件名),还原时按它重建
+// 目录结构。
+type TrashRow struct {
+	ID               uint64
+	OwnerID          uint64
+	BatchID          uint64
+	ContentID        uint64
+	SizeBytes        int64
+	ModifiedAt       time.Time
+	FullPath         string
+	OriginParentPath string
+	EntryType        NodeType
+	DisplayName      string
+	DeletedAt        time.Time
 }
 
 // Error 是本包所有方法在非成功情况下返回的错误。
 type Error struct {
 	Code string
 	Err  error
-	// ConflictName 只在 BatchMove 产生 CodeDuplicateName 时填充,携带具体冲突
-	// 的文件/文件夹名,供 HTTP 层拼出"目标位置已存在同名文件或文件夹（<name>）"
-	// 这类更精确的错误文案(docs/slices/22-batch-file-operations.md §4.1)。
-	// 单条目 Move 不使用这个字段,继续走 mapFilesError 的通用文案,不改变
-	// 既有行为/既有测试预期。
+	// ConflictName 在 BatchMove/Restore 产生 CodeDuplicateName 时填充,携带
+	// 具体冲突的文件/文件夹名,供 HTTP 层拼出"目标位置已存在同名文件或文件夹
+	// （<name>）"这类更精确的错误文案(docs/slices/22-batch-file-operations.md
+	// §4.1)。单条目 Move 不使用这个字段,继续走 mapFilesError 的通用文案,
+	// 不改变既有行为/既有测试预期。
 	ConflictName string
 }
 
@@ -107,27 +135,40 @@ func (e *Error) Unwrap() error { return e.Err }
 
 func invalidRequest(msg string) *Error { return &Error{Code: CodeInvalidRequest, Err: fmt.Errorf("%s", msg)} }
 
-// Service 持有节点表的内存镜像。DB 必须显式设置才能创建/改名/移动/删除
-// (LoadAll/Get/ListChildren 等纯读操作可以在 DB 未设置时工作在已经加载好的
-// 内存态上,但生产环境 DB 始终有值)。FilesTable/Now 未设置时取默认值,和
-// devices.Service/uploadcache.Service 同一个注入风格,测试用 zvtest_ 前缀表。
+// Service 持有 files 表和 trashed_files 表的内存镜像。DB 必须显式设置才能
+// 创建/改名/移动/删除(LoadAll/Get/ListChildren 等纯读操作可以在 DB 未设置
+// 时工作在已经加载好的内存态上,但生产环境 DB 始终有值)。FilesTable/
+// TrashTable/Now 未设置时取默认值,和 devices.Service/uploadcache.Service
+// 同一个注入风格,测试用 zvtest_ 前缀表。
 type Service struct {
 	DB *sql.DB
 
 	// FilesTable 默认是 "files"。测试指向 zvtest_<pid>_<n>_ 前缀表。
 	FilesTable string
+	// TrashTable 默认是 "trashed_files"。测试指向 zvtest_<pid>_<n>_ 前缀表。
+	TrashTable string
 
 	// Now 默认是 time.Now。
 	Now func() time.Time
 
 	mu    sync.Mutex
 	nodes map[uint64]Node
+	trash map[uint64]TrashRow
 }
 
 type resolved struct {
 	db         *sql.DB
 	filesTable string
+	trashTable string
 	now        func() time.Time
+}
+
+// execer 是 *sql.DB 和 *sql.Tx 的公共子集,让写入 SQL 的辅助函数既能直接用
+// 单条语句的隐式提交(CreateFolder/CreateFile 这类一步到位的写入),也能在
+// Restore/trashOne 这类需要多条语句一起成功或者一起作废的场景里传入
+// *sql.Tx,不用为两种调用方各写一份。
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
 func (s *Service) resolve() (*resolved, error) {
@@ -141,11 +182,18 @@ func (s *Service) resolve() (*resolved, error) {
 	if !identifierPattern.MatchString(table) {
 		return nil, fmt.Errorf("files: invalid files table name %q", table)
 	}
+	trashTable := s.TrashTable
+	if trashTable == "" {
+		trashTable = defaultTrashTable
+	}
+	if !identifierPattern.MatchString(trashTable) {
+		return nil, fmt.Errorf("files: invalid trash table name %q", trashTable)
+	}
 	now := s.Now
 	if now == nil {
 		now = time.Now
 	}
-	return &resolved{db: s.DB, filesTable: table, now: now}, nil
+	return &resolved{db: s.DB, filesTable: table, trashTable: trashTable, now: now}, nil
 }
 
 func (s *Service) now() time.Time {
@@ -158,6 +206,9 @@ func (s *Service) now() time.Time {
 func (s *Service) ensureInit() {
 	if s.nodes == nil {
 		s.nodes = make(map[uint64]Node)
+	}
+	if s.trash == nil {
+		s.trash = make(map[uint64]TrashRow)
 	}
 }
 
@@ -184,10 +235,8 @@ func validateName(name string) (string, *Error) {
 	return trimmed, nil
 }
 
-// findOwned 返回属于 ownerID 的节点,不区分存活/回收站状态;不存在或属主不
-// 匹配都算"找不到"——本包对外从不区分这两种情况,防止把"存在但是别人的"这件
-// 事泄露给调用方。回收站相关方法(Restore/PurgeDeleted/ListTrash)需要看到
-// 已删除节点,直接用这个;其余正常浏览路径一律用下面的 findLiveOwned。
+// findOwned 返回属于 ownerID 的存活节点;不存在或属主不匹配都算"找不到"
+// ——本包对外从不区分这两种情况,防止把"存在但是别人的"这件事泄露给调用方。
 func (s *Service) findOwned(ownerID, id uint64) (Node, bool) {
 	n, ok := s.nodes[id]
 	if !ok || n.OwnerID != ownerID {
@@ -196,39 +245,9 @@ func (s *Service) findOwned(ownerID, id uint64) (Node, bool) {
 	return n, true
 }
 
-// findLiveOwned 在 findOwned 基础上再排除已进回收站的节点(docs/slices/
-// 23-recycle-bin.md §3):正常浏览、创建、改名、移动、下载都只能看到存活
-// 节点,回收站里的东西对这些路径必须表现得像"不存在"。
-func (s *Service) findLiveOwned(ownerID, id uint64) (Node, bool) {
-	n, ok := s.findOwned(ownerID, id)
-	if !ok || n.DeletedAt != nil {
-		return Node{}, false
-	}
-	return n, true
-}
-
-// isTopOfTrash 判断 n 是否是回收站里的"顶层项":自身已删除,且不是父节点
-// 那一次级联删除顺带带进回收站的——父节点不存在、父节点当前存活,或者 n
-// 比父节点更早被删除(说明 n 是在父目录被删除之前就已经独立进了回收站),
-// 都算顶层项。n 和父节点的 DeletedAt 相等,说明两者是同一次级联删除的
-// 产物,n 不单独列出,折叠在父节点这个顶层项下面。子孙保持原有父子关系,
-// 只有顶层项在回收站列表里单独出现(docs/slices/23-recycle-bin.md §3)。
-func (s *Service) isTopOfTrash(n Node) bool {
-	if n.DeletedAt == nil {
-		return false
-	}
-	if n.ParentID == nil {
-		return true
-	}
-	parent, ok := s.nodes[*n.ParentID]
-	return !ok || parent.DeletedAt == nil || n.DeletedAt.Before(*parent.DeletedAt)
-}
-
-// resolveParentPath 拼出 n 当前父目录的虚拟路径(和 TargetAvailable 同一套
-// "/段/段" 记法),供回收站列表展示"原路径"。走的是父节点当前的名字/位置,
-// 父目录后续被改名/挪动,这里看到的就是它现在的路径,不是删除那一刻的快照
-// ——和本包"不存路径字符串、纯 id 驱动"的一贯做法一致。根目录返回 "/"。
-func (s *Service) resolveParentPath(n Node) string {
+// parentPathOf 拼出 n 当前父目录的虚拟路径(和 TargetAvailable 同一套
+// "/段/段" 记法)。根目录返回 "/"。
+func (s *Service) parentPathOf(n Node) string {
 	var segments []string
 	cur := n.ParentID
 	for cur != nil {
@@ -245,6 +264,16 @@ func (s *Service) resolveParentPath(n Node) string {
 	return "/" + strings.Join(segments, "/")
 }
 
+// fullPathOf 拼出 n 自己的完整虚拟路径(含它自己的名字),供删除时写进
+// TrashRow.FullPath。
+func (s *Service) fullPathOf(n Node) string {
+	parent := s.parentPathOf(n)
+	if parent == "/" {
+		return "/" + n.Name
+	}
+	return parent + "/" + n.Name
+}
+
 func sameParent(a, b *uint64) bool {
 	if a == nil || b == nil {
 		return a == b
@@ -252,10 +281,7 @@ func sameParent(a, b *uint64) bool {
 	return *a == *b
 }
 
-// childrenOf 返回 parentID 下全部结构性子节点,不区分存活/回收站状态——
-// collectSubtree 靠它做级联(软删除/还原/彻底删除都要沿着完整的父子结构走,
-// 不能中途因为某个节点已经在回收站里就断链)。正常浏览用下面的
-// liveChildrenOf。
+// childrenOf 返回 parentID 下全部存活子节点。
 func (s *Service) childrenOf(ownerID uint64, parentID *uint64) []Node {
 	var items []Node
 	for _, n := range s.nodes {
@@ -272,28 +298,11 @@ func (s *Service) childrenOf(ownerID uint64, parentID *uint64) []Node {
 	return items
 }
 
-// liveChildrenOf 在 childrenOf 基础上排除已进回收站的节点,是 ListChildren
-// 实际使用的版本——回收站里的东西不该出现在正常目录浏览里。
-func (s *Service) liveChildrenOf(ownerID uint64, parentID *uint64) []Node {
-	all := s.childrenOf(ownerID, parentID)
-	items := all[:0:0]
-	for _, n := range all {
-		if n.DeletedAt == nil {
-			items = append(items, n)
-		}
-	}
-	return items
-}
-
-// nameTaken 只考虑存活节点是否冲突(docs/slices/23-recycle-bin.md §5):
-// 回收站里的同名历史版本不占用这个位置,这也是 uq_files_owner_parent_active_name
-// 唯一键在 DB 层要表达的同一个语义。
+// nameTaken 判断 ownerID 名下 parentID 目录下是否已经存在叫 name 的节点
+// (excludeID 排除掉自己,给 Move 的"改名但父目录不变"这种 no-op 场景用)。
 func (s *Service) nameTaken(ownerID uint64, parentID *uint64, name string, excludeID uint64) bool {
 	for _, n := range s.nodes {
 		if n.ID == excludeID {
-			continue
-		}
-		if n.DeletedAt != nil {
 			continue
 		}
 		if n.OwnerID == ownerID && sameParent(n.ParentID, parentID) && n.Name == name {
@@ -334,36 +343,36 @@ func (s *Service) collectSubtree(ownerID, id uint64) []uint64 {
 	return ids
 }
 
-// collectRestoreSubtree 和 collectSubtree 类似地沿父子结构往下走,但只收
-// DeletedAt 等于 batchTime 的子孙——即和顶层项同一次级联删除产生的部分。
-// 子孙如果比 batchTime 更早被删除,说明它是自己独立进的回收站(见
-// isTopOfTrash),连同它自己的整棵子树都要留在回收站里,不能因为还原了
-// 这个顶层项就被一起救回来。
-func (s *Service) collectRestoreSubtree(ownerID, id uint64, batchTime time.Time) []uint64 {
-	ids := []uint64{id}
-	children := s.childrenOf(ownerID, &id)
-	for _, c := range children {
-		if c.DeletedAt == nil || !c.DeletedAt.Equal(batchTime) {
-			continue
-		}
-		ids = append(ids, s.collectRestoreSubtree(ownerID, c.ID, batchTime)...)
-	}
-	return ids
-}
-
-// LoadAll 从 files 表整体重建内存镜像,zonevaultd 启动时调用一次(在开始
-// 监听 HTTP 之前),之后不再重复运行——运行期间的每一次增删改都已经在写
-// 穿透时同步内存,不需要重新加载。
+// LoadAll 从 files 表和 trashed_files 表整体重建内存镜像,zonevaultd 启动时
+// 调用一次(在开始监听 HTTP 之前),之后不再重复运行——运行期间的每一次
+// 增删改都已经在写穿透时同步内存,不需要重新加载。
 func (s *Service) LoadAll(ctx context.Context) error {
 	cfg, err := s.resolve()
 	if err != nil {
 		return err
 	}
+	nodes, err := loadFilesTable(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	trash, err := loadTrashTable(ctx, cfg)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	s.nodes = nodes
+	s.trash = trash
+	s.mu.Unlock()
+	return nil
+}
+
+func loadFilesTable(ctx context.Context, cfg *resolved) (map[uint64]Node, error) {
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT id, owner_id, parent_id, name, type, size_bytes, content_id, modified_at, deleted_at FROM `%s`",
+		"SELECT id, owner_id, parent_id, name, type, size_bytes, content_id, modified_at FROM `%s`",
 		cfg.filesTable))
 	if err != nil {
-		return fmt.Errorf("files: load all: %w", err)
+		return nil, fmt.Errorf("files: load all: %w", err)
 	}
 	defer rows.Close()
 
@@ -375,10 +384,9 @@ func (s *Service) LoadAll(ctx context.Context) error {
 			sizeBytes             int64
 			contentID             sql.NullInt64
 			modifiedAt            time.Time
-			deletedAt             sql.NullTime
 		)
-		if err := rows.Scan(&id, &ownerID, &parentID, &name, &typ, &sizeBytes, &contentID, &modifiedAt, &deletedAt); err != nil {
-			return fmt.Errorf("files: scan row: %w", err)
+		if err := rows.Scan(&id, &ownerID, &parentID, &name, &typ, &sizeBytes, &contentID, &modifiedAt); err != nil {
+			return nil, fmt.Errorf("files: scan row: %w", err)
 		}
 		n := Node{ID: id, OwnerID: ownerID, Name: name, Type: NodeType(typ), SizeBytes: sizeBytes, ModifiedAt: modifiedAt}
 		if parentID != rootParentID {
@@ -389,30 +397,50 @@ func (s *Service) LoadAll(ctx context.Context) error {
 			cid := uint64(contentID.Int64)
 			n.ContentID = &cid
 		}
-		if deletedAt.Valid {
-			t := deletedAt.Time
-			n.DeletedAt = &t
-		}
 		nodes[id] = n
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("files: iterate rows: %w", err)
+		return nil, fmt.Errorf("files: iterate rows: %w", err)
 	}
-
-	s.mu.Lock()
-	s.nodes = nodes
-	s.mu.Unlock()
-	return nil
+	return nodes, nil
 }
 
-func (cfg *resolved) insertNode(ctx context.Context, ownerID uint64, parentID *uint64, name string, typ NodeType, sizeBytes int64, contentID *uint64, when time.Time) (uint64, error) {
+func loadTrashTable(ctx context.Context, cfg *resolved) (map[uint64]TrashRow, error) {
+	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
+		"SELECT id, owner_id, batch_id, content_id, size_bytes, modified_at, full_path, origin_parent_path, entry_type, display_name, deleted_at FROM `%s`",
+		cfg.trashTable))
+	if err != nil {
+		return nil, fmt.Errorf("files: load trash: %w", err)
+	}
+	defer rows.Close()
+
+	trash := make(map[uint64]TrashRow)
+	for rows.Next() {
+		var r TrashRow
+		var entryType string
+		if err := rows.Scan(&r.ID, &r.OwnerID, &r.BatchID, &r.ContentID, &r.SizeBytes, &r.ModifiedAt,
+			&r.FullPath, &r.OriginParentPath, &entryType, &r.DisplayName, &r.DeletedAt); err != nil {
+			return nil, fmt.Errorf("files: scan trash row: %w", err)
+		}
+		r.EntryType = NodeType(entryType)
+		trash[r.ID] = r
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("files: iterate trash rows: %w", err)
+	}
+	return trash, nil
+}
+
+// insertFileRow 往 files 表插一行,ex 可以是 *sql.DB(独立写入)也可以是
+// *sql.Tx(和其它写入绑在同一个事务里,比如 Restore 重建目录结构)。
+func insertFileRow(ctx context.Context, ex execer, table string, ownerID uint64, parentID *uint64, name string, typ NodeType, sizeBytes int64, contentID *uint64, when time.Time) (uint64, error) {
 	var contentVal sql.NullInt64
 	if contentID != nil {
 		contentVal = sql.NullInt64{Int64: int64(*contentID), Valid: true}
 	}
-	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
+	res, err := ex.ExecContext(ctx, fmt.Sprintf(
 		"INSERT INTO `%s` (owner_id, parent_id, name, type, size_bytes, content_id, created_at, modified_at)"+
-			" VALUES (?, ?, ?, ?, ?, ?, ?, ?)", cfg.filesTable),
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?)", table),
 		ownerID, parentIDValue(parentID), name, string(typ), sizeBytes, contentVal, when, when)
 	if err != nil {
 		return 0, err
@@ -424,19 +452,33 @@ func (cfg *resolved) insertNode(ctx context.Context, ownerID uint64, parentID *u
 	return uint64(id), nil
 }
 
-// FileStats 是 Stats() 的聚合结果,只统计 Type == TypeFile 的节点(文件夹恒
-// 是 0 字节,对存储没有意义)。docs/slices/16-defer-file-commit.md:文件节点
-// 不再有 pending 中间态,不再区分 Committed/Pending,只有一个 Total。
+// insertTrashRow 往 trashed_files 表插一行,返回分配到的自增 id。
+func insertTrashRow(ctx context.Context, ex execer, table string, r TrashRow) (uint64, error) {
+	res, err := ex.ExecContext(ctx, fmt.Sprintf(
+		"INSERT INTO `%s` (owner_id, batch_id, content_id, size_bytes, modified_at, full_path, origin_parent_path, entry_type, display_name, deleted_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", table),
+		r.OwnerID, r.BatchID, r.ContentID, r.SizeBytes, r.ModifiedAt, r.FullPath, r.OriginParentPath,
+		string(r.EntryType), r.DisplayName, r.DeletedAt)
+	if err != nil {
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	return uint64(id), nil
+}
+
+// FileStats 是 Stats()/TrashStats() 的聚合结果。docs/slices/16-defer-file-commit.md:
+// 文件节点不再有 pending 中间态,不再区分 Committed/Pending,只有一个 Total。
 type FileStats struct {
 	Total        int
 	LogicalBytes uint64
 }
 
 // Stats 遍历内存节点树按 Type 计数,供后台看板(docs/slices/
-// 11-admin-dashboard.md)聚合展示。不产生任何 SQL——files 表的内存镜像本就是
-// 唯一真相来源(见 docs/SCHEMA.md §3.6),和 LoadAll 之后所有读操作同一个
-// 数据源。只统计存活文件——回收站里的文件已经不算"当前存储用量",它们的
-// 占用单独由 TrashStats 展示(docs/slices/23-recycle-bin.md §5)。
+// 11-admin-dashboard.md)聚合展示,只统计文件(文件夹恒为 0 字节,对存储没有
+// 意义)。不产生任何 SQL——files 表的内存镜像本就是唯一真相来源。
 func (s *Service) Stats(_ context.Context) FileStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -444,7 +486,7 @@ func (s *Service) Stats(_ context.Context) FileStats {
 
 	var st FileStats
 	for _, n := range s.nodes {
-		if n.Type != TypeFile || n.DeletedAt != nil {
+		if n.Type != TypeFile {
 			continue
 		}
 		st.Total++
@@ -454,34 +496,31 @@ func (s *Service) Stats(_ context.Context) FileStats {
 }
 
 // TrashStats 是回收站占用统计(docs/slices/23-recycle-bin.md §4 admin
-// overview 的 trash 字段),供后台看板展示。Total 同时计入文件夹和文件——
-// 站在用户视角"回收站里有几项"不必区分类型;LogicalBytes 只有文件类型节点
-// 贡献非零值(文件夹恒为 0,见 FileStats 同款约定),直接对全部已删除节点
-// 求和即可,不需要按 Type 过滤。
+// overview 的 trash 字段),供后台看板展示,统计全部用户。Total 是分组后的
+// 条目数(按 BatchID 去重)——一个删除的目录不管里面有几个文件都只算一项,
+// 和 ListTrash 展示的粒度保持一致。LogicalBytes 是全部行 size_bytes 求和。
 func (s *Service) TrashStats(_ context.Context) FileStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureInit()
 
+	batches := make(map[uint64]struct{})
 	var st FileStats
-	for _, n := range s.nodes {
-		if n.DeletedAt == nil {
-			continue
-		}
-		st.Total++
-		st.LogicalBytes += uint64(n.SizeBytes)
+	for _, r := range s.trash {
+		batches[r.BatchID] = struct{}{}
+		st.LogicalBytes += uint64(r.SizeBytes)
 	}
+	st.Total = len(batches)
 	return st
 }
 
-// ContentIDsInUse 返回当前文件树里被至少一个节点引用的 content_id 集合,供
-// internal/zonewrite 的浅/深 GC 做引用计数——"这份内容还有没有活文件指着"。
-// 和 Stats 同一个道理:内存镜像本就是文件树的唯一真相来源,GC 不需要(也不该)
-// 自己去 JOIN files 表,那会让 files 表的列名变成两个包共同的秘密。
+// ContentIDsInUse 返回当前被至少一个节点引用的 content_id 集合,供
+// internal/zonewrite 的浅/深 GC 做引用计数——"这份内容还有没有人指着"。
+// 回收站里的文件虽然已经从 files 表移出,它们在 trashed_files 里的记录仍然
+// 引用着自己的 content_id,同样要算"在用",不能被 GC 误回收(和旧版软删除
+// 设计下"不联动 GC"是同一个精神,只是引用现在来自两张表)。
 //
-// 返回的是一份快照拷贝,调用方可以在不持有本包锁的情况下慢慢用。GC 与写入
-// 消费共用 zonewrite 那把全局锁,拿到快照之后不会有新内容被去重命中,
-// 所以快照过期不会导致误删存活内容。
+// 返回的是一份快照拷贝,调用方可以在不持有本包锁的情况下慢慢用。
 func (s *Service) ContentIDsInUse() map[uint64]struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -492,6 +531,9 @@ func (s *Service) ContentIDsInUse() map[uint64]struct{} {
 		if n.ContentID != nil {
 			inUse[*n.ContentID] = struct{}{}
 		}
+	}
+	for _, r := range s.trash {
+		inUse[r.ContentID] = struct{}{}
 	}
 	return inUse
 }
@@ -517,14 +559,14 @@ func (s *Service) ListChildren(_ context.Context, ownerID uint64, parentID *uint
 	s.ensureInit()
 
 	if parentID != nil {
-		n, ok := s.findLiveOwned(ownerID, *parentID)
+		n, ok := s.findOwned(ownerID, *parentID)
 		if !ok || n.Type != TypeFolder {
 			return nil, nil, 0, &Error{Code: CodeNotFound}
 		}
 		folder = &n
 	}
 
-	all := s.liveChildrenOf(ownerID, parentID)
+	all := s.childrenOf(ownerID, parentID)
 	total = len(all)
 	if params.PageSize <= 0 {
 		return folder, all, total, nil
@@ -566,7 +608,7 @@ func (s *Service) CreateFolder(ctx context.Context, ownerID uint64, parentID *ui
 	s.ensureInit()
 
 	if parentID != nil {
-		parent, ok := s.findLiveOwned(ownerID, *parentID)
+		parent, ok := s.findOwned(ownerID, *parentID)
 		if !ok || parent.Type != TypeFolder {
 			return Node{}, &Error{Code: CodeParentNotFound}
 		}
@@ -576,7 +618,7 @@ func (s *Service) CreateFolder(ctx context.Context, ownerID uint64, parentID *ui
 	}
 
 	now := s.now()
-	id, err := cfg.insertNode(ctx, ownerID, parentID, cleanName, TypeFolder, 0, nil, now)
+	id, err := insertFileRow(ctx, cfg.db, cfg.filesTable, ownerID, parentID, cleanName, TypeFolder, 0, nil, now)
 	if err != nil {
 		if isDuplicateKeyErr(err) {
 			return Node{}, &Error{Code: CodeDuplicateName}
@@ -609,7 +651,7 @@ func (s *Service) CreateFile(ctx context.Context, ownerID uint64, parentID *uint
 	s.ensureInit()
 
 	if parentID != nil {
-		parent, ok := s.findLiveOwned(ownerID, *parentID)
+		parent, ok := s.findOwned(ownerID, *parentID)
 		if !ok || parent.Type != TypeFolder {
 			return Node{}, &Error{Code: CodeParentNotFound}
 		}
@@ -619,7 +661,7 @@ func (s *Service) CreateFile(ctx context.Context, ownerID uint64, parentID *uint
 	}
 
 	now := s.now()
-	id, err := cfg.insertNode(ctx, ownerID, parentID, cleanName, TypeFile, sizeBytes, &contentID, now)
+	id, err := insertFileRow(ctx, cfg.db, cfg.filesTable, ownerID, parentID, cleanName, TypeFile, sizeBytes, &contentID, now)
 	if err != nil {
 		if isDuplicateKeyErr(err) {
 			return Node{}, &Error{Code: CodeDuplicateName}
@@ -654,7 +696,7 @@ func (s *Service) TargetAvailable(_ context.Context, ownerID uint64, parentID *u
 	var segments []string
 	cur := parentID
 	for cur != nil {
-		n, ok := s.findLiveOwned(ownerID, *cur)
+		n, ok := s.findOwned(ownerID, *cur)
 		if !ok || n.Type != TypeFolder {
 			return "", &Error{Code: CodeParentNotFound}
 		}
@@ -701,9 +743,6 @@ func (s *Service) ResolvePath(_ context.Context, ownerID uint64, path string) (p
 
 func (s *Service) findFolderByName(ownerID uint64, parentID *uint64, name string) (Node, bool) {
 	for _, n := range s.nodes {
-		if n.DeletedAt != nil {
-			continue
-		}
 		if n.OwnerID == ownerID && n.Type == TypeFolder && sameParent(n.ParentID, parentID) && n.Name == name {
 			return n, true
 		}
@@ -711,14 +750,14 @@ func (s *Service) findFolderByName(ownerID uint64, parentID *uint64, name string
 	return Node{}, false
 }
 
-// Get 实现 §4.4 下载的定位部分:只有存活的 file 节点可以下载(§3.6)——已经
-// 进回收站的文件下载不了,和"看不见"是一回事。
+// Get 实现 §4.4 下载的定位部分:只有存活的 file 节点可以下载——回收站里的
+// 文件已经不在 files 表里,自然也就"看不见"、下载不了。
 func (s *Service) Get(_ context.Context, ownerID, id uint64) (Node, *Error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureInit()
 
-	n, ok := s.findLiveOwned(ownerID, id)
+	n, ok := s.findOwned(ownerID, id)
 	if !ok || n.Type != TypeFile {
 		return Node{}, &Error{Code: CodeNotFound}
 	}
@@ -740,12 +779,12 @@ func (s *Service) Move(ctx context.Context, ownerID, id uint64, newName string, 
 	defer s.mu.Unlock()
 	s.ensureInit()
 
-	node, ok := s.findLiveOwned(ownerID, id)
+	node, ok := s.findOwned(ownerID, id)
 	if !ok {
 		return Node{}, &Error{Code: CodeNotFound}
 	}
 	if newParentID != nil {
-		parent, ok := s.findLiveOwned(ownerID, *newParentID)
+		parent, ok := s.findOwned(ownerID, *newParentID)
 		if !ok || parent.Type != TypeFolder {
 			return Node{}, &Error{Code: CodeNotFound}
 		}
@@ -778,60 +817,6 @@ func (s *Service) Move(ctx context.Context, ownerID, id uint64, newName string, 
 	return node, nil
 }
 
-// softDeleteIDs 把 ids 里当前存活的节点整体打上 deleted_at(docs/slices/
-// 23-recycle-bin.md §5)。WHERE ... AND deleted_at IS NULL 保证已经在回收站
-// 里的节点保留自己原来的时间戳,不会被这次操作"续杯"——它们已经不是这次
-// 删除动作的一部分,只是结构上仍然挂在这棵子树下面。调用方已持锁,ids 为
-// 空时是 no-op。
-func (s *Service) softDeleteIDs(ctx context.Context, cfg *resolved, ids []uint64) *Error {
-	if len(ids) == 0 {
-		return nil
-	}
-	now := s.now()
-	placeholders := make([]string, len(ids))
-	args := make([]any, 0, len(ids)+2)
-	args = append(args, now, now)
-	for i, id := range ids {
-		placeholders[i] = "?"
-		args = append(args, id)
-	}
-	query := fmt.Sprintf("UPDATE `%s` SET deleted_at = ?, modified_at = ? WHERE id IN (%s) AND deleted_at IS NULL",
-		cfg.filesTable, strings.Join(placeholders, ","))
-	if _, err := cfg.db.ExecContext(ctx, query, args...); err != nil {
-		return &Error{Code: CodeInternal, Err: fmt.Errorf("soft delete: %w", err)}
-	}
-	for _, id := range ids {
-		n := s.nodes[id]
-		if n.DeletedAt != nil {
-			continue
-		}
-		t := now
-		n.DeletedAt = &t
-		n.ModifiedAt = now
-		s.nodes[id] = n
-	}
-	return nil
-}
-
-// Delete 实现 §4.6 DELETE /api/v1/files/{id}(docs/slices/23-recycle-bin.md
-// §4):不再物理删除,改成把子树整体软删除,移入回收站。
-func (s *Service) Delete(ctx context.Context, ownerID, id uint64) *Error {
-	cfg, err := s.resolve()
-	if err != nil {
-		return &Error{Code: CodeInternal, Err: err}
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ensureInit()
-
-	if _, ok := s.findLiveOwned(ownerID, id); !ok {
-		return &Error{Code: CodeNotFound}
-	}
-	doomed := s.collectSubtree(ownerID, id)
-	return s.softDeleteIDs(ctx, cfg, doomed)
-}
-
 // BatchMove 实现 docs/slices/22-batch-file-operations.md §4.1
 // POST /api/v1/files/batch/move:把 ids 里的每一项移动到同一个目标目录下,
 // 不改名。全部合法才生效——任一 id 不存在/不属于当前用户/会形成自我嵌套/
@@ -851,7 +836,7 @@ func (s *Service) BatchMove(ctx context.Context, ownerID uint64, ids []uint64, p
 	s.ensureInit()
 
 	if parentID != nil {
-		parent, ok := s.findLiveOwned(ownerID, *parentID)
+		parent, ok := s.findOwned(ownerID, *parentID)
 		if !ok || parent.Type != TypeFolder {
 			return nil, &Error{Code: CodeNotFound}
 		}
@@ -864,7 +849,7 @@ func (s *Service) BatchMove(ctx context.Context, ownerID uint64, ids []uint64, p
 			continue
 		}
 		seen[id] = struct{}{}
-		node, ok := s.findLiveOwned(ownerID, id)
+		node, ok := s.findOwned(ownerID, id)
 		if !ok {
 			return nil, &Error{Code: CodeNotFound}
 		}
@@ -902,11 +887,110 @@ func (s *Service) BatchMove(ctx context.Context, ownerID uint64, ids []uint64, p
 	return targets, nil
 }
 
+// trashPlan 算出把 target 移入回收站需要的两件事:doomed 是要从 files 表
+// 物理删除的整棵子树(target 自身 + 全部子孙),rows 是要写进 trashed_files
+// 的行——只有文件会产生行,目录本身不留任何痕迹。子树里的每个文件各自算
+// 出自己的 FullPath,但 EntryType/DisplayName/OriginParentPath 统一用
+// target 自己的类型、名字和父路径,不是每个文件各自的(docs/slices/
+// 23-recycle-bin.md §4 第二版设计:前台按这几个字段分组合并显示)。
+func (s *Service) trashPlan(ownerID uint64, target Node, batchTime time.Time) (doomed []uint64, rows []TrashRow) {
+	originParentPath := s.parentPathOf(target)
+	for _, id := range s.collectSubtree(ownerID, target.ID) {
+		doomed = append(doomed, id)
+		n := s.nodes[id]
+		if n.Type != TypeFile {
+			continue
+		}
+		rows = append(rows, TrashRow{
+			OwnerID:          ownerID,
+			BatchID:          target.ID,
+			ContentID:        *n.ContentID,
+			SizeBytes:        n.SizeBytes,
+			ModifiedAt:       n.ModifiedAt,
+			FullPath:         s.fullPathOf(n),
+			OriginParentPath: originParentPath,
+			EntryType:        target.Type,
+			DisplayName:      target.Name,
+			DeletedAt:        batchTime,
+		})
+	}
+	return doomed, rows
+}
+
+// trashOne 把 target(已确认属于 ownerID)连同它的整棵子树移入回收站:子树
+// 里的文件各自写一行 trashed_files,整棵子树物理从 files 表移除。目录如果
+// 递归下来一个文件都没有,不产生任何 trashed_files 行——这个目录删除后在
+// 回收站里没有任何痕迹,无法还原,这是这版设计接受的代价(docs/slices/
+// 23-recycle-bin.md §4)。写入 trashed_files 和物理删除 files 行绑在同一个
+// 事务里,防止中途失败留下"trashed_files 多了几行但对应的 files 行还在"
+// 这种不一致状态。调用方已持锁。
+func (s *Service) trashOne(ctx context.Context, cfg *resolved, ownerID uint64, target Node) *Error {
+	now := s.now()
+	doomed, rows := s.trashPlan(ownerID, target, now)
+
+	tx, err := cfg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete: begin tx: %w", err)}
+	}
+	defer tx.Rollback()
+
+	for i := range rows {
+		id, err := insertTrashRow(ctx, tx, cfg.trashTable, rows[i])
+		if err != nil {
+			return &Error{Code: CodeInternal, Err: fmt.Errorf("delete: insert trash row: %w", err)}
+		}
+		rows[i].ID = id
+	}
+
+	placeholders := make([]string, len(doomed))
+	args := make([]any, len(doomed))
+	for i, id := range doomed {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id IN (%s)",
+		cfg.filesTable, strings.Join(placeholders, ",")), args...); err != nil {
+		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete: %w", err)}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete: commit: %w", err)}
+	}
+
+	for _, r := range rows {
+		s.trash[r.ID] = r
+	}
+	for _, id := range doomed {
+		delete(s.nodes, id)
+	}
+	return nil
+}
+
+// Delete 实现 §4.6 DELETE /api/v1/files/{id}(docs/slices/23-recycle-bin.md
+// §4 第二版设计):把节点连同其子树移入回收站,files 表里物理移除。
+func (s *Service) Delete(ctx context.Context, ownerID, id uint64) *Error {
+	cfg, err := s.resolve()
+	if err != nil {
+		return &Error{Code: CodeInternal, Err: err}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	target, ok := s.findOwned(ownerID, id)
+	if !ok {
+		return &Error{Code: CodeNotFound}
+	}
+	return s.trashOne(ctx, cfg, ownerID, target)
+}
+
 // BatchDelete 实现 §4.2 POST /api/v1/files/batch/delete(docs/slices/
-// 23-recycle-bin.md §4):软删除 ids 里的每一项,移入回收站。批量删除天然
-// 幂等——ids 中已被同批次其它项(作为其祖先文件夹)级联覆盖的 id、以及不
-// 存在/不属于当前用户/已经在回收站里的 id,都视为已完成,不报错,不影响
-// 其余项继续处理。
+// 23-recycle-bin.md §4):把 ids 里的每一项移入回收站。批量删除天然幂等——
+// ids 中已被同批次其它项(作为其祖先文件夹)级联覆盖的 id、以及不存在/不
+// 属于当前用户的 id,都视为已完成,不报错,不影响其余项继续处理。每个
+// 请求到的 id 各自独立生成一条回收站批次(batch_id = 它自己的原 id),不会
+// 因为在同一次调用里被一起删除就合并成一条。
 func (s *Service) BatchDelete(ctx context.Context, ownerID uint64, ids []uint64) *Error {
 	if len(ids) == 0 {
 		return invalidRequest("ids 不能为空")
@@ -920,33 +1004,49 @@ func (s *Service) BatchDelete(ctx context.Context, ownerID uint64, ids []uint64)
 	defer s.mu.Unlock()
 	s.ensureInit()
 
-	doomedSet := make(map[uint64]struct{})
-	var doomed []uint64
 	for _, id := range ids {
-		if _, ok := s.findLiveOwned(ownerID, id); !ok {
+		target, ok := s.findOwned(ownerID, id)
+		if !ok {
 			continue
 		}
-		for _, sub := range s.collectSubtree(ownerID, id) {
-			if _, exists := doomedSet[sub]; !exists {
-				doomedSet[sub] = struct{}{}
-				doomed = append(doomed, sub)
-			}
+		if ferr := s.trashOne(ctx, cfg, ownerID, target); ferr != nil {
+			return ferr
 		}
 	}
-	return s.softDeleteIDs(ctx, cfg, doomed)
+	return nil
 }
 
-// Restore 实现 docs/slices/23-recycle-bin.md §4 POST /api/v1/files/trash/restore:
-// 把 ids 里的每一项从回收站还原回原来的位置(parent_id 本来就没变过,只是
-// 清掉 deleted_at)。全部合法才生效——任一 id 不存在/不属于当前用户/不在
-// 回收站里/不是回收站顶层项(见 isTopOfTrash),或者原位置已经被别的存活项
-// 占用同名,整批都不生效,不做部分成功(和 BatchMove 同一个理由:还原可能
-// 撞上这段时间新建的同名文件)。回收站顶层项下面的子孙结构上必然也都是
-// 已删除状态(一个已删除文件夹不可能凭空长出存活子节点),但子孙里可能混着
-// 比顶层项自己更早独立进回收站的节点(它们自己就是顶层项,只是被顶层项这次
-// 的还原操作路过)——这部分要靠 collectRestoreSubtree 按 DeletedAt 是否等于
-// 顶层项自己的 DeletedAt 过滤掉,不能不加区分地清空整棵子树的 deleted_at,
-// 否则会把用户很久之前单独删除的文件/文件夹跟着救回来。
+// pathKey 是路径重建时"某个父目录下某个名字"的查找键,同时覆盖存活树和
+// 一次 Restore 调用里刚决定新建、还没提交的节点。
+func pathKey(parentID *uint64, name string) string {
+	return fmt.Sprintf("%d\x00%s", parentIDValue(parentID), name)
+}
+
+// splitPath 把 "/项目文档/2026-Q3/旧笔记.txt" 这样的虚拟路径切成非空段,
+// 最后一段是文件名,前面的是逐级目录名。
+func splitPath(p string) []string {
+	trimmed := strings.Trim(p, "/")
+	if trimmed == "" {
+		return nil
+	}
+	return strings.Split(trimmed, "/")
+}
+
+// Restore 实现 docs/slices/23-recycle-bin.md §4 POST /api/v1/files/trash/restore
+// (第二版设计):按 batch_id 把回收站里的文件重新建回 files 表,按每一行的
+// FullPath 重建所需的目录结构——路径上某一段当前有同名存活文件夹就复用,
+// 没有就新建;同一次调用里后面处理的文件如果用得到前面刚建的目录会直接
+// 复用,不会重复建。路径上某一段该是文件夹的位置被同名的存活文件占用,或者
+// 最终要落地的位置已经有同名的存活节点,都算冲突(DUPLICATE_NAME)。全部
+// 合法才生效——任一 batch_id 不存在/不属于当前用户,或者任何一处冲突,
+// 整个请求都不生效,不做部分成功;全程在一个 SQL 事务里进行,防止处理到
+// 一半失败留下"新建了一部分目录但没能清掉对应回收站行"这种不一致状态。
+//
+// 响应数组按请求里各 batch_id 的顺序,每个 batch_id 对应一个"代表节点":
+// entry_type=file 的批次就是那一个文件;entry_type=folder 的批次是
+// origin_parent_path+display_name 那一层目录(不管是复用的存活目录还是这次
+// 刚建的)——和第一版设计"响应只包含请求中的顶层项,不包含被一并还原的
+// 子孙"是同一个约定,调用方(HTTP 层)不用感知内部实现的变化。
 func (s *Service) Restore(ctx context.Context, ownerID uint64, ids []uint64) ([]Node, *Error) {
 	if len(ids) == 0 {
 		return nil, invalidRequest("ids 不能为空")
@@ -960,72 +1060,144 @@ func (s *Service) Restore(ctx context.Context, ownerID uint64, ids []uint64) ([]
 	defer s.mu.Unlock()
 	s.ensureInit()
 
-	targets := make([]Node, 0, len(ids))
-	seen := make(map[uint64]struct{}, len(ids))
-	for _, id := range ids {
-		if _, dup := seen[id]; dup {
+	type batchPlan struct {
+		batchID uint64
+		rows    []TrashRow
+	}
+	var plans []batchPlan
+	seenBatch := make(map[uint64]struct{}, len(ids))
+	for _, batchID := range ids {
+		if _, dup := seenBatch[batchID]; dup {
 			continue
 		}
-		seen[id] = struct{}{}
-		node, ok := s.findOwned(ownerID, id)
-		if !ok || !s.isTopOfTrash(node) {
+		seenBatch[batchID] = struct{}{}
+		var rows []TrashRow
+		for _, r := range s.trash {
+			if r.OwnerID == ownerID && r.BatchID == batchID {
+				rows = append(rows, r)
+			}
+		}
+		if len(rows) == 0 {
 			return nil, &Error{Code: CodeNotFound}
 		}
-		if s.nameTaken(ownerID, node.ParentID, node.Name, id) {
-			return nil, &Error{Code: CodeDuplicateName, ConflictName: node.Name}
-		}
-		targets = append(targets, node)
+		sort.Slice(rows, func(i, j int) bool {
+			return len(splitPath(rows[i].FullPath)) < len(splitPath(rows[j].FullPath))
+		})
+		plans = append(plans, batchPlan{batchID: batchID, rows: rows})
 	}
 
-	restoreSet := make(map[uint64]struct{})
-	var restoreIDs []uint64
-	for _, t := range targets {
-		for _, sub := range s.collectRestoreSubtree(ownerID, t.ID, *t.DeletedAt) {
-			if _, exists := restoreSet[sub]; !exists {
-				restoreSet[sub] = struct{}{}
-				restoreIDs = append(restoreIDs, sub)
+	tx, err := cfg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("restore: begin tx: %w", err)}
+	}
+	defer tx.Rollback()
+
+	now := s.now()
+	resolvedPaths := make(map[string]Node, len(s.nodes))
+	for _, n := range s.nodes {
+		resolvedPaths[pathKey(n.ParentID, n.Name)] = n
+	}
+	var pending []Node
+	var consumed []uint64
+	tops := make(map[uint64]uint64, len(plans))
+
+	for _, plan := range plans {
+		for i, row := range plan.rows {
+			segments := splitPath(row.FullPath)
+			if len(segments) == 0 {
+				return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("restore: empty full_path on trash row %d", row.ID)}
+			}
+			originDepth := len(splitPath(row.OriginParentPath))
+
+			var parentID *uint64
+			var topID uint64
+			for depth, seg := range segments[:len(segments)-1] {
+				key := pathKey(parentID, seg)
+				if existing, ok := resolvedPaths[key]; ok {
+					if existing.Type != TypeFolder {
+						return nil, &Error{Code: CodeDuplicateName, ConflictName: seg}
+					}
+					id := existing.ID
+					parentID = &id
+				} else {
+					folderID, ierr := insertFileRow(ctx, tx, cfg.filesTable, ownerID, parentID, seg, TypeFolder, 0, nil, now)
+					if ierr != nil {
+						if isDuplicateKeyErr(ierr) {
+							return nil, &Error{Code: CodeDuplicateName, ConflictName: seg}
+						}
+						return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("restore: create folder: %w", ierr)}
+					}
+					folder := Node{ID: folderID, OwnerID: ownerID, Name: seg, Type: TypeFolder, ParentID: parentID, ModifiedAt: now}
+					resolvedPaths[key] = folder
+					pending = append(pending, folder)
+					parentID = &folderID
+				}
+				if depth == originDepth {
+					topID = *parentID
+				}
+			}
+
+			name := segments[len(segments)-1]
+			key := pathKey(parentID, name)
+			if _, conflict := resolvedPaths[key]; conflict {
+				return nil, &Error{Code: CodeDuplicateName, ConflictName: name}
+			}
+			contentID := row.ContentID
+			fileID, ierr := insertFileRow(ctx, tx, cfg.filesTable, ownerID, parentID, name, TypeFile, row.SizeBytes, &contentID, now)
+			if ierr != nil {
+				if isDuplicateKeyErr(ierr) {
+					return nil, &Error{Code: CodeDuplicateName, ConflictName: name}
+				}
+				return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("restore: create file: %w", ierr)}
+			}
+			cid := contentID
+			file := Node{ID: fileID, OwnerID: ownerID, Name: name, Type: TypeFile, ParentID: parentID, SizeBytes: row.SizeBytes, ContentID: &cid, ModifiedAt: now}
+			resolvedPaths[key] = file
+			pending = append(pending, file)
+			consumed = append(consumed, row.ID)
+
+			if i == 0 {
+				if row.EntryType == TypeFolder {
+					tops[plan.batchID] = topID
+				} else {
+					tops[plan.batchID] = fileID
+				}
 			}
 		}
 	}
 
-	now := s.now()
-	placeholders := make([]string, len(restoreIDs))
-	args := make([]any, 0, len(restoreIDs)+1)
-	args = append(args, now)
-	for i, id := range restoreIDs {
+	placeholders := make([]string, len(consumed))
+	args := make([]any, len(consumed))
+	for i, id := range consumed {
 		placeholders[i] = "?"
-		args = append(args, id)
+		args[i] = id
 	}
-	query := fmt.Sprintf("UPDATE `%s` SET deleted_at = NULL, modified_at = ? WHERE id IN (%s)",
-		cfg.filesTable, strings.Join(placeholders, ","))
-	if _, err := cfg.db.ExecContext(ctx, query, args...); err != nil {
-		if isDuplicateKeyErr(err) {
-			return nil, &Error{Code: CodeDuplicateName}
-		}
-		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("restore: %w", err)}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id IN (%s)",
+		cfg.trashTable, strings.Join(placeholders, ",")), args...); err != nil {
+		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("restore: clear trash rows: %w", err)}
 	}
 
-	for _, id := range restoreIDs {
-		n := s.nodes[id]
-		n.DeletedAt = nil
-		n.ModifiedAt = now
-		s.nodes[id] = n
+	if err := tx.Commit(); err != nil {
+		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("restore: commit: %w", err)}
 	}
 
-	result := make([]Node, len(targets))
-	for i, t := range targets {
-		result[i] = s.nodes[t.ID]
+	for _, n := range pending {
+		s.nodes[n.ID] = n
+	}
+	for _, id := range consumed {
+		delete(s.trash, id)
+	}
+
+	result := make([]Node, len(plans))
+	for i, plan := range plans {
+		result[i] = s.nodes[tops[plan.batchID]]
 	}
 	return result, nil
 }
 
-// PurgeDeleted 实现 docs/slices/23-recycle-bin.md §4 POST /api/v1/files/trash/purge:
-// 彻底物理删除 ids 里的每一项(连同它的整棵子树)。语义类比 BatchDelete——
-// 幂等,不存在/不属于当前用户/当前不在回收站里的 id 静默跳过,不报错。和
-// Restore 不同,彻底删除不要求"顶层项":可以单独彻底删除回收站里嵌套的某个
-// 子孙,不影响它仍在回收站里的祖先。不联动 zone_contents/GC——content_id
-// 引用消失之后由既有的浅/深 GC 流程(docs/slices/13、17、18)按既定节奏回收,
-// 和现有 Delete/BatchDelete 的既定行为一致。
+// PurgeDeleted 实现 docs/slices/23-recycle-bin.md §4 POST /api/v1/files/trash/purge
+// (第二版设计):物理删除 trashed_files 里 batch_id 属于 ids 的全部行,不可
+// 撤销。天然幂等——不存在/不属于当前用户的 batch_id 静默跳过,不报错。
 func (s *Service) PurgeDeleted(ctx context.Context, ownerID uint64, ids []uint64) *Error {
 	if len(ids) == 0 {
 		return invalidRequest("ids 不能为空")
@@ -1039,18 +1211,17 @@ func (s *Service) PurgeDeleted(ctx context.Context, ownerID uint64, ids []uint64
 	defer s.mu.Unlock()
 	s.ensureInit()
 
-	doomedSet := make(map[uint64]struct{})
-	var doomed []uint64
+	batchSet := make(map[uint64]struct{}, len(ids))
 	for _, id := range ids {
-		node, ok := s.findOwned(ownerID, id)
-		if !ok || node.DeletedAt == nil {
+		batchSet[id] = struct{}{}
+	}
+	var doomed []uint64
+	for _, r := range s.trash {
+		if r.OwnerID != ownerID {
 			continue
 		}
-		for _, sub := range s.collectSubtree(ownerID, id) {
-			if _, exists := doomedSet[sub]; !exists {
-				doomedSet[sub] = struct{}{}
-				doomed = append(doomed, sub)
-			}
+		if _, match := batchSet[r.BatchID]; match {
+			doomed = append(doomed, r.ID)
 		}
 	}
 	if len(doomed) == 0 {
@@ -1063,12 +1234,12 @@ func (s *Service) PurgeDeleted(ctx context.Context, ownerID uint64, ids []uint64
 		placeholders[i] = "?"
 		args[i] = id
 	}
-	query := fmt.Sprintf("DELETE FROM `%s` WHERE id IN (%s)", cfg.filesTable, strings.Join(placeholders, ","))
+	query := fmt.Sprintf("DELETE FROM `%s` WHERE id IN (%s)", cfg.trashTable, strings.Join(placeholders, ","))
 	if _, err := cfg.db.ExecContext(ctx, query, args...); err != nil {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("purge: %w", err)}
 	}
 	for _, id := range doomed {
-		delete(s.nodes, id)
+		delete(s.trash, id)
 	}
 	return nil
 }
@@ -1086,52 +1257,78 @@ func (s *Service) EmptyTrash(ctx context.Context, ownerID uint64) *Error {
 	s.ensureInit()
 
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"DELETE FROM `%s` WHERE owner_id = ? AND deleted_at IS NOT NULL", cfg.filesTable),
-		ownerID); err != nil {
+		"DELETE FROM `%s` WHERE owner_id = ?", cfg.trashTable), ownerID); err != nil {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("empty trash: %w", err)}
 	}
-	for id, n := range s.nodes {
-		if n.OwnerID == ownerID && n.DeletedAt != nil {
-			delete(s.nodes, id)
+	for id, r := range s.trash {
+		if r.OwnerID == ownerID {
+			delete(s.trash, id)
 		}
 	}
 	return nil
 }
 
-// TrashEntry 是回收站列表一行,在 Node 基础上附加当前"原路径"展示字段
-// (docs/slices/23-recycle-bin.md §4)。
+// TrashEntry 是回收站列表一行,按 batch_id 分组后的展示形态(docs/slices/
+// 23-recycle-bin.md §4 第二版设计):entry_type=folder 的分组把组内全部文件
+// 合并成一条,SizeBytes 是组内文件大小之和,ModifiedAt 取组内最大值。
 type TrashEntry struct {
-	Node
+	ID         uint64
+	Name       string
+	Type       NodeType
+	SizeBytes  int64
+	ModifiedAt time.Time
+	DeletedAt  time.Time
 	ParentPath string
 }
 
 // ListTrashParams 复用 ListChildrenParams 同一套分页约定:PageSize <= 0
-// 表示不分页,原样返回全部顶层回收项;> maxChildrenPageSize 静默截断。
+// 表示不分页,原样返回全部条目;> maxChildrenPageSize 静默截断。
 type ListTrashParams struct {
 	Page     int
 	PageSize int
 }
 
-// ListTrash 实现 docs/slices/23-recycle-bin.md §4 GET /api/v1/files/trash:
-// 只列出回收站"顶层项"(isTopOfTrash),按 deletedAt 倒序、同时间戳按 id 倒序
-// 兜底——和"全部文件"列表"文件夹在前+名称升序"是两套不同的排序,回收站按
-// "最近删的排前面"更贴近用户想找回刚删掉的东西这个场景。
+// ListTrash 实现 docs/slices/23-recycle-bin.md §4 GET /api/v1/files/trash
+// (第二版设计):按 batch_id 把 trashed_files 分组,entry_type=folder 的组
+// 合并成一条(名字/原路径取组内共同的 display_name/origin_parent_path,
+// 大小是组内求和,修改时间取组内最大值),entry_type=file 的行各自单独一条。
+// 按 deletedAt 倒序、同时间戳按 batch_id 倒序兜底——和"全部文件"列表
+// "文件夹在前+名称升序"是两套不同的排序,回收站按"最近删的排前面"更贴近
+// 用户想找回刚删掉的东西这个场景。
 func (s *Service) ListTrash(_ context.Context, ownerID uint64, params ListTrashParams) (items []TrashEntry, total int, ferr *Error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureInit()
 
-	var all []TrashEntry
-	for _, n := range s.nodes {
-		if n.OwnerID != ownerID || !s.isTopOfTrash(n) {
+	groups := make(map[uint64]*TrashEntry)
+	for _, r := range s.trash {
+		if r.OwnerID != ownerID {
 			continue
 		}
-		all = append(all, TrashEntry{Node: n, ParentPath: s.resolveParentPath(n)})
+		g, ok := groups[r.BatchID]
+		if !ok {
+			g = &TrashEntry{
+				ID:         r.BatchID,
+				Name:       r.DisplayName,
+				Type:       r.EntryType,
+				ParentPath: r.OriginParentPath,
+				DeletedAt:  r.DeletedAt,
+			}
+			groups[r.BatchID] = g
+		}
+		g.SizeBytes += r.SizeBytes
+		if r.ModifiedAt.After(g.ModifiedAt) {
+			g.ModifiedAt = r.ModifiedAt
+		}
+	}
+
+	all := make([]TrashEntry, 0, len(groups))
+	for _, g := range groups {
+		all = append(all, *g)
 	}
 	sort.Slice(all, func(i, j int) bool {
-		di, dj := all[i].DeletedAt, all[j].DeletedAt
-		if !di.Equal(*dj) {
-			return di.After(*dj)
+		if !all[i].DeletedAt.Equal(all[j].DeletedAt) {
+			return all[i].DeletedAt.After(all[j].DeletedAt)
 		}
 		return all[i].ID > all[j].ID
 	})
