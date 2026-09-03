@@ -81,6 +81,21 @@ func seedLiveFileFor(t *testing.T, fx *fixture, ownerID uint64, name string, con
 	return node.ID
 }
 
+// dropFileFor 让 fileID 指向的内容彻底失去引用。切片 23 起 Delete 只是
+// 软删除、移入回收站,content_id 仍然被 ContentIDsInUse() 算作"存活"
+// (docs/slices/23-recycle-bin.md §5)——GC 测试要模拟"内容真的没人引用了"
+// 必须再彻底删除一次(Delete 之后 PurgeDeleted 才会把行从 files 表和内存
+// 镜像里都摘掉)。
+func dropFileFor(t *testing.T, fx *fixture, ownerID, fileID uint64) {
+	t.Helper()
+	if ferr := fx.files.Delete(testCtx(t), ownerID, fileID); ferr != nil {
+		t.Fatalf("Delete: %v", ferr)
+	}
+	if ferr := fx.files.PurgeDeleted(testCtx(t), ownerID, []uint64{fileID}); ferr != nil {
+		t.Fatalf("PurgeDeleted: %v", ferr)
+	}
+}
+
 func assertZoneContentsCount(t *testing.T, fx *fixture, contentID uint64, want int) {
 	t.Helper()
 	var got int
@@ -96,9 +111,7 @@ func TestRunShallowGCReclaimsFullyDeadZone(t *testing.T) {
 	fx := newFixture(t)
 	contentID := seedCommittedContent(t, fx, "only-content", [][3]uint64{{0, 0, 4096}})
 	fileID := seedLiveFileFor(t, fx, 1, "a.txt", contentID)
-	if ferr := fx.files.Delete(testCtx(t), 1, fileID); ferr != nil {
-		t.Fatalf("Delete: %v", ferr)
-	}
+	dropFileFor(t, fx, 1, fileID)
 
 	result, err := fx.svc.RunShallowGC(testCtx(t))
 	if err != nil {
@@ -122,9 +135,7 @@ func TestRunShallowGCSkipsZoneWithLiveContent(t *testing.T) {
 	liveContentID := seedCommittedContent(t, fx, "live-in-shared-zone", [][3]uint64{{0, 4096, 4096}})
 	seedLiveFileFor(t, fx, 1, "keep.txt", liveContentID)
 	deadFileID := seedLiveFileFor(t, fx, 1, "drop.txt", deadContentID)
-	if ferr := fx.files.Delete(testCtx(t), 1, deadFileID); ferr != nil {
-		t.Fatalf("Delete: %v", ferr)
-	}
+	dropFileFor(t, fx, 1, deadFileID)
 
 	result, err := fx.svc.RunShallowGC(testCtx(t))
 	if err != nil {
@@ -169,9 +180,7 @@ func TestRunShallowGCDeletesLedgerAcrossZonesEvenWhenOneZoneStaysLive(t *testing
 
 	contentC := seedCommittedContent(t, fx, "dead-C-spans-zones", [][3]uint64{{0, 4096, 4096}, {1, 0, 4096}})
 	cFileID := seedLiveFileFor(t, fx, 1, "c.txt", contentC)
-	if ferr := fx.files.Delete(testCtx(t), 1, cFileID); ferr != nil {
-		t.Fatalf("Delete: %v", ferr)
-	}
+	dropFileFor(t, fx, 1, cFileID)
 
 	result, err := fx.svc.RunShallowGC(testCtx(t))
 	if err != nil {
@@ -219,15 +228,11 @@ func TestRunShallowGCPartialFailureKeepsPriorReclaims(t *testing.T) {
 	fx := newFixture(t)
 	contentZone0 := seedCommittedContent(t, fx, "dead-zone-0", [][3]uint64{{0, 0, 4096}})
 	fileZone0 := seedLiveFileFor(t, fx, 1, "a.txt", contentZone0)
-	if ferr := fx.files.Delete(testCtx(t), 1, fileZone0); ferr != nil {
-		t.Fatalf("Delete: %v", ferr)
-	}
+	dropFileFor(t, fx, 1, fileZone0)
 
 	contentZone1 := seedCommittedContent(t, fx, "dead-zone-1", [][3]uint64{{1, 0, 4096}})
 	fileZone1 := seedLiveFileFor(t, fx, 1, "b.txt", contentZone1)
-	if ferr := fx.files.Delete(testCtx(t), 1, fileZone1); ferr != nil {
-		t.Fatalf("Delete: %v", ferr)
-	}
+	dropFileFor(t, fx, 1, fileZone1)
 
 	zone1Path := filepath.Join(fx.mountPoint, "seq", "1")
 	if err := os.Chmod(zone1Path, 0o444); err != nil {

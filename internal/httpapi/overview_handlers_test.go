@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -96,5 +97,38 @@ func TestHandleAdminOverviewAggregatesAcrossServices(t *testing.T) {
 	}
 	if got != want {
 		t.Fatalf("overview = %+v, want %+v", got, want)
+	}
+}
+
+// TestHandleAdminOverviewIncludesTrashUsage 验证 docs/slices/23-recycle-bin.md
+// §4 新增的 trash 字段:软删除之后的文件不再计入 files/storage(那两个口径
+// 已经改成"只算存活文件"),而是单独出现在 trash 里。
+func TestHandleAdminOverviewIncludesTrashUsage(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	content := "aaaaaaaaaa" // 10 字节
+	doMultipartUpload(t, s, cookie, "", "待删除.txt", content)
+	drainQueue(t, s)
+	deleted := mustFindFileByName(t, s, cookie, "待删除.txt")
+	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(deleted.ID, 10))
+
+	rec := doAdminRequest(t, s, s.handleAdminOverview, "GET", "/api/v1/admin/overview", cookie, "", "")
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	got := decodeOverview(t, rec)
+
+	if got.Files.Total != 0 {
+		t.Errorf("files.total = %d, want 0 (deleted file must not count as active storage)", got.Files.Total)
+	}
+	if got.Storage.LogicalBytes != 0 {
+		t.Errorf("storage.logicalBytes = %d, want 0", got.Storage.LogicalBytes)
+	}
+	want := overviewTrashResponse{ItemCount: 1, Bytes: uint64(len(content))}
+	if got.Trash != want {
+		t.Fatalf("trash = %+v, want %+v", got.Trash, want)
 	}
 }

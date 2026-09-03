@@ -461,6 +461,9 @@ func (s *Server) handleMoveFile(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleDeleteFile 实现 §4.6 DELETE /api/v1/files/{id}。
+// docs/slices/23-recycle-bin.md §4:Service 层已经从物理删除改成软删除
+// (移入回收站),这里的响应形状不变——仍然是 204,不回显节点,调用方无需
+// 感知这个变化。
 func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 	userID, ok := s.requireAuthenticated(w, r)
 	if !ok {
@@ -522,6 +525,8 @@ type batchDeleteRequest struct {
 }
 
 // handleBatchDeleteFiles 实现 §4.2 POST /api/v1/files/batch/delete。
+// docs/slices/23-recycle-bin.md §4:和单条删除一样,Service 层已经改成软
+// 删除,响应形状不变。
 func (s *Server) handleBatchDeleteFiles(w http.ResponseWriter, r *http.Request) {
 	userID, ok := s.requireAuthenticated(w, r)
 	if !ok {
@@ -534,6 +539,132 @@ func (s *Server) handleBatchDeleteFiles(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if ferr := s.Files.BatchDelete(r.Context(), userID, req.IDs); ferr != nil {
+		status, message := mapFilesError(ferr)
+		writeError(w, status, ferr.Code, message, time.Time{})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type trashEntryResponse struct {
+	ID         uint64 `json:"id"`
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	SizeBytes  int64  `json:"sizeBytes"`
+	ModifiedAt string `json:"modifiedAt"`
+	DeletedAt  string `json:"deletedAt"`
+	ParentPath string `json:"parentPath"`
+}
+
+func toTrashEntryResponse(e files.TrashEntry) trashEntryResponse {
+	return trashEntryResponse{
+		ID:         e.ID,
+		Name:       e.Name,
+		Type:       string(e.Type),
+		SizeBytes:  e.SizeBytes,
+		ModifiedAt: e.ModifiedAt.UTC().Format(time.RFC3339),
+		DeletedAt:  e.DeletedAt.UTC().Format(time.RFC3339),
+		ParentPath: e.ParentPath,
+	}
+}
+
+type listTrashResponse struct {
+	Items []trashEntryResponse `json:"items"`
+	Total int                  `json:"total"`
+}
+
+// handleListTrash 实现 docs/slices/23-recycle-bin.md §4 GET
+// /api/v1/files/trash。page/pageSize 的容错规则和 handleListFiles 一致。
+func (s *Server) handleListTrash(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.requireAuthenticated(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("page"))
+	pageSize, _ := strconv.Atoi(q.Get("pageSize"))
+
+	items, total, ferr := s.Files.ListTrash(r.Context(), userID, files.ListTrashParams{
+		Page:     page,
+		PageSize: pageSize,
+	})
+	if ferr != nil {
+		status, message := mapFilesError(ferr)
+		writeError(w, status, ferr.Code, message, time.Time{})
+		return
+	}
+	resp := listTrashResponse{Items: make([]trashEntryResponse, len(items)), Total: total}
+	for i, it := range items {
+		resp.Items[i] = toTrashEntryResponse(it)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+type trashIDsRequest struct {
+	IDs []uint64 `json:"ids"`
+}
+
+// handleRestoreFiles 实现 docs/slices/23-recycle-bin.md §4 POST
+// /api/v1/files/trash/restore。DUPLICATE_NAME 复用 handleBatchMoveFiles 那套
+// 携带具体文件名的文案——同样是批量操作,同样的理由。
+func (s *Server) handleRestoreFiles(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.requireAuthenticated(w, r)
+	if !ok {
+		return
+	}
+	var req trashIDsRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求格式不正确", time.Time{})
+		return
+	}
+	nodes, ferr := s.Files.Restore(r.Context(), userID, req.IDs)
+	if ferr != nil {
+		if ferr.Code == files.CodeDuplicateName && ferr.ConflictName != "" {
+			writeError(w, http.StatusConflict, ferr.Code,
+				fmt.Sprintf("原位置已存在同名文件或文件夹（%s）", ferr.ConflictName), time.Time{})
+			return
+		}
+		status, message := mapFilesError(ferr)
+		writeError(w, status, ferr.Code, message, time.Time{})
+		return
+	}
+	resp := make([]fileNodeResponse, len(nodes))
+	for i, n := range nodes {
+		resp[i] = toFileNodeResponse(n)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// handlePurgeFiles 实现 docs/slices/23-recycle-bin.md §4 POST
+// /api/v1/files/trash/purge:彻底删除回收站里的指定项。
+func (s *Server) handlePurgeFiles(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.requireAuthenticated(w, r)
+	if !ok {
+		return
+	}
+	var req trashIDsRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求格式不正确", time.Time{})
+		return
+	}
+	if ferr := s.Files.PurgeDeleted(r.Context(), userID, req.IDs); ferr != nil {
+		status, message := mapFilesError(ferr)
+		writeError(w, status, ferr.Code, message, time.Time{})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleEmptyTrash 实现 docs/slices/23-recycle-bin.md §4 POST
+// /api/v1/files/trash/empty:清空当前用户的整个回收站,没有请求体。
+func (s *Server) handleEmptyTrash(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.requireAuthenticated(w, r)
+	if !ok {
+		return
+	}
+	if ferr := s.Files.EmptyTrash(r.Context(), userID); ferr != nil {
 		status, message := mapFilesError(ferr)
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return

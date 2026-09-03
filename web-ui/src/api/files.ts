@@ -229,3 +229,61 @@ export async function batchDeleteFiles(ids: number[]): Promise<void> {
   });
   if (!res.ok) throw await toApiError(res);
 }
+
+// ---- docs/slices/23-recycle-bin.md §4 的回收站接口 ----
+// 单条/批量删除(上面的 deleteFile/batchDeleteFiles)从切片 23 起都是软删除,
+// 接口路径和响应形状不变,真正的"彻底删除"在这里。
+
+export interface TrashEntry extends FileNode {
+  deletedAt: string;
+  // parentPath 是软删除那一刻所在目录的路径,纯展示用,不代表还原目标
+  // 仍然存在(原目录可能之后又被删除,还原时由后端判定)。
+  parentPath: string;
+}
+
+export interface ListTrashResult {
+  items: TrashEntry[];
+  total: number;
+}
+
+// listTrash 只列出回收站"顶层项"——文件夹整体删除时,它内部的子项不会单独
+// 出现在这里(docs/slices/23-recycle-bin.md §5),page/pageSize 都不传时返回
+// 全部条目,和 listFiles 同一套约定。
+export async function listTrash(page?: number, pageSize?: number): Promise<ListTrashResult> {
+  const params = new URLSearchParams();
+  if (page !== undefined) params.set("page", String(page));
+  if (pageSize !== undefined) params.set("pageSize", String(pageSize));
+  const qs = params.toString();
+  const path = qs ? `/api/v1/files/trash?${qs}` : "/api/v1/files/trash";
+  const res = await adminFetch(path);
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as ListTrashResult;
+}
+
+// restoreFiles 是全有全无:任意一个 id 还原失败(找不到、原位置同名冲突等),
+// 整批都不生效,不返回部分成功的结果。
+export async function restoreFiles(ids: number[]): Promise<FileNode[]> {
+  const res = await adminFetch("/api/v1/files/trash/restore", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as FileNode[];
+}
+
+// purgeFiles 物理删除回收站里的指定项,对已经不在回收站/不存在的 id 也容忍
+// (幂等),不要求"顶层项"。
+export async function purgeFiles(ids: number[]): Promise<void> {
+  const res = await adminFetch("/api/v1/files/trash/purge", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  if (!res.ok) throw await toApiError(res);
+}
+
+export async function emptyTrash(): Promise<void> {
+  const res = await adminFetch("/api/v1/files/trash/empty", { method: "POST" });
+  if (!res.ok) throw await toApiError(res);
+}

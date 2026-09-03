@@ -246,6 +246,7 @@ export default function AdminDashboardPage() {
             <KpiSkeleton />
             <KpiSkeleton />
             <KpiSkeleton />
+            <KpiSkeleton />
           </div>
           <div className="panel-card queue-card">
             <div className="skel" style={{ width: 44, height: 44, borderRadius: 12 }} />
@@ -316,6 +317,12 @@ export default function AdminDashboardPage() {
                   ? `逻辑 ${formatBytes(overview.storage.logicalBytes)} · 物理 ${formatBytes(overview.storage.physicalBytes)}`
                   : "暂无已写入内容"}
               </div>
+            </div>
+
+            <div className="panel-card kpi-card">
+              <div className="kpi-label">回收站占用</div>
+              <div className="kpi-value mono">{overview.trash.itemCount === 0 ? "0 B" : formatBytes(overview.trash.bytes)}</div>
+              <div className="kpi-sub muted">{overview.trash.itemCount === 0 ? "回收站是空的" : `共 ${overview.trash.itemCount} 项`}</div>
             </div>
           </div>
 

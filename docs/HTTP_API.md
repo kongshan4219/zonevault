@@ -530,11 +530,16 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 | 409 | `DUPLICATE_NAME` | 目标目录下已存在同名文件或文件夹(排除自身) |
 | 409 | `CANNOT_MOVE_INTO_DESCENDANT` | `{id}` 指向文件夹,且 `parentId` 是它自己或自己的子孙 |
 
-### 7.7 `DELETE /api/v1/files/{id}`(删除)
+### 7.7 `DELETE /api/v1/files/{id}`(删除,移入回收站)
 
-递归删除:文件夹连同其中全部子孙一并删除。无请求体,成功 `204`。**只删除用户看到的目录树
-节点,不联动缓存文件或 `upload_tasks` 行**(切片 09 §1 决策 10)——已知代价是删除不是真的
-撤销上传,缓存容量只进不出,直到后续切片开始消费这张表。
+切片 [23-recycle-bin](slices/23-recycle-bin.md):**软删除**,不是物理删除——节点连同其
+`parent_id` 原样保留,只是标记为已删除并从 §7.1 的正常目录树里隐藏,可以在 §7.11 还原。
+文件夹递归软删除:其中全部子孙一并标记。无请求体,成功 `204`,响应形状不变(切片 23 之前
+就是 204,行为变化对调用方透明)。删除之后同名节点可以立刻在原位置重新创建/上传——回收站
+里的节点不再占用唯一名字。**只影响 `files` 表节点,不联动缓存文件或 `upload_tasks` 行**
+(切片 09 §1 决策 10)——已知代价是删除不是真的撤销上传,缓存容量只进不出,直到后续切片
+开始消费这张表。彻底释放存储需要先 §7.12 彻底删除(或 §7.13 清空回收站),再走既有的浅/深
+GC 流程。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
@@ -561,15 +566,80 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 | 409 | `DUPLICATE_NAME` | 目标目录下已存在同名文件或文件夹;`error.message` 点名具体冲突的文件/文件夹名(和 §7.6 的通用文案不同,这是批量接口独有的行为) |
 | 409 | `CANNOT_MOVE_INTO_DESCENDANT` | `ids` 中某一项指向文件夹,且 `parentId` 是它自己或自己的子孙 |
 
-### 7.9 `POST /api/v1/files/batch/delete`(批量删除)
+### 7.9 `POST /api/v1/files/batch/delete`(批量删除,移入回收站)
 
-递归删除 `ids` 里的每一项;文件夹连同其中全部子孙一并删除。批量删除天然幂等——`ids` 中
-已被同批次其它项(作为其祖先文件夹)级联删除的 id、以及不存在/不属于当前用户的 id,都视为
-已完成,不报错,不影响其余项继续删除。和 §7.7 单条目删除一样,不联动缓存文件或
-`upload_tasks` 行。
+和 §7.7 一样是**软删除**(切片 23):把 `ids` 里的每一项(及其全部子孙,如果是文件夹)
+标记为已删除,原样保留 `parent_id`。批量删除天然幂等——`ids` 中已被同批次其它项(作为其
+祖先文件夹)级联标记的 id、以及不存在/不属于当前用户/已经在回收站里的 id,都视为已完成,
+不报错,不影响其余项继续处理。和 §7.7 一样不联动缓存文件或 `upload_tasks` 行。
 
 ```json
 { "ids": [12, 13] }
+```
+
+无响应体,成功 `204`(行为变化对调用方透明)。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `ids` 为空数组,或请求体不是合法 JSON |
+
+### 7.10 `GET /api/v1/files/trash`(回收站列表)
+
+切片 [23-recycle-bin](slices/23-recycle-bin.md)。只列出回收站的**顶层项**——一个节点的
+祖先如果也在回收站里,只在祖先那一级出现一次,不重复列出祖先和子孙。查询参数
+`page`/`pageSize`,容错规则同 §7.1(省略或 `<=0` 表示不分页,`pageSize > 200` 静默截断到
+200)。
+
+```json
+{
+  "items": [
+    {
+      "id": 16, "name": "会议纪要.docx", "type": "file", "sizeBytes": 90112,
+      "modifiedAt": "2026-08-20T16:10:00Z", "deletedAt": "2026-09-01T09:00:00Z",
+      "parentPath": "/项目文档/2026-Q3"
+    }
+  ],
+  "total": 1
+}
+```
+
+按 `deletedAt` 倒序(最近删除的排最前面)排列,同一时间戳按 `id` 倒序兜底——和 §7.1"文件夹
+在前 + 名称升序"是两套不同的排序,回收站更贴近"找回刚删掉的东西"这个场景。`parentPath` 是
+被删除时所在目录的虚拟路径(不是回收站内的路径,回收站没有目录层级),根目录下的项是 `"/"`。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `page`/`pageSize` 不是合法数字时按 §7.1 同样的容错规则处理,不报错 |
+
+### 7.11 `POST /api/v1/files/trash/restore`(还原)
+
+把 `ids` 里的每一项从回收站还原回原来的位置(`parent_id` 本来就没变过,只是清掉删除标记);
+文件夹连同其中全部子孙一并还原。全部合法才生效——`ids` 中任一项不存在/不属于当前用户/不在
+回收站里/不是回收站顶层项(嵌套子孙不能单独还原,只能连同其顶层祖先一起),或者原位置已经
+被这段时间新建的同名节点占用,整批都不生效,不做部分成功。
+
+```json
+{ "ids": [16] }
+```
+
+成功 `200`,响应体是节点数组(只包含请求中的顶层项,不包含被一并还原的子孙),每个元素
+形状同 §7.1 `items[]` 元素。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | `ids` 为空数组,或请求体不是合法 JSON |
+| 404 | `NOT_FOUND` | `ids` 中任一项不存在、不属于当前用户、不在回收站里,或不是回收站顶层项 |
+| 409 | `DUPLICATE_NAME` | 原位置已存在同名文件或文件夹;`error.message` 点名具体冲突的文件/文件夹名(和 §7.8 批量移动同一套行为) |
+
+### 7.12 `POST /api/v1/files/trash/purge`(彻底删除)
+
+物理删除回收站里 `ids` 指定的每一项(连同其全部子孙),不可撤销。天然幂等——不存在/
+不属于当前用户/当前不在回收站里的 id 静默跳过,不报错。和 §7.11 不同,彻底删除不要求
+"顶层项":可以单独彻底删除回收站里嵌套的某个子孙,不影响它仍在回收站里的祖先。不联动
+`zone_contents`/GC——底层内容引用消失之后由既有的浅/深 GC 流程(§9/§11)按既定节奏回收。
+
+```json
+{ "ids": [16] }
 ```
 
 无响应体,成功 `204`。
@@ -577,6 +647,11 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 400 | `INVALID_REQUEST` | `ids` 为空数组,或请求体不是合法 JSON |
+
+### 7.13 `POST /api/v1/files/trash/empty`(清空回收站)
+
+无条件物理删除当前用户回收站里的**全部**项,不可撤销。回收站本来就是空的也一样成功
+(幂等)。无请求体,无响应体,成功 `204`。除 §7 开头的鉴权失败外没有其它失败态。
 
 ## 8. 后台看板接口(`/api/v1/admin/overview`)
 
@@ -594,19 +669,23 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
   "users": { "total": 5, "active": 3, "disabled": 1, "locked": 1 },
   "files": { "total": 120 },
   "storage": { "logicalBytes": 137904488550, "physicalBytes": 96959283200 },
-  "uploadQueue": { "taskCount": 3, "pendingBytes": 134701056 }
+  "uploadQueue": { "taskCount": 3, "pendingBytes": 134701056 },
+  "trash": { "itemCount": 4, "bytes": 20971520 }
 }
 ```
 
 `devices.abnormal` 是除 `ok` 以外五种设备状态(`unmounted`/`not-zonefs`/`bad-layout`/
 `not-writable`/`missing`,见 §6.3)合并的一个桶,不逐一区分。`users` 三态之和恒等于
-`total`。`files.total` 只统计 `type=file` 的节点,文件夹不计入——不再拆分
-`committed`/`pending`([16-defer-file-commit](slices/16-defer-file-commit.md):`files` 表
-不再有非落地完成的中间态,拆分恒为"全部完成",没有信息量;"还有多少在途"由旁边的
-`uploadQueue` 承担)。`storage.logicalBytes` 是全部文件节点 `size_bytes` 求和(同一份内容
-被多个文件引用会重复计入),`storage.physicalBytes` 是 `zone_contents` 表 `status=committed`
-行 `size_bytes` 求和(去重后的真实占用);去重比由前端用两者相除计算,后端不下发算好的
-比值。`uploadQueue` 是 `upload_tasks` 表当前积压的任务数与字节数。
+`total`。`files.total` 只统计 `type=file` 且**未被软删除**的节点,文件夹不计入,回收站里
+的文件也不计入——不再拆分 `committed`/`pending`([16-defer-file-commit](slices/16-defer-file-commit.md):
+`files` 表不再有非落地完成的中间态,拆分恒为"全部完成",没有信息量;"还有多少在途"由旁边的
+`uploadQueue` 承担)。`storage.logicalBytes` 同样只统计存活文件的 `size_bytes` 求和(同一份
+内容被多个文件引用会重复计入),`storage.physicalBytes` 是 `zone_contents` 表 `status=committed`
+行 `size_bytes` 求和(去重后的真实占用,和软删除状态无关——被软删除的文件在彻底删除/清空
+回收站之前仍然占用底层 zone 内容);去重比由前端用两者相除计算,后端不下发算好的比值。
+`uploadQueue` 是 `upload_tasks` 表当前积压的任务数与字节数。`trash`([23-recycle-bin](slices/23-recycle-bin.md))
+是全部用户回收站的合计占用——`itemCount` 同时计入文件夹和文件,`bytes` 只有文件类型节点
+贡献非零值,和上面 `files`/`storage` 的"只算存活"口径互斥,不重复计数。
 
 每次请求都重新计算,不缓存,和 §6.3 `GET /admin/devices` 同一个"实时值,不落库"的路数。
 

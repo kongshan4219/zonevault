@@ -106,6 +106,9 @@ export interface OverviewResponse {
   files: { total: number };
   storage: { logicalBytes: number; physicalBytes: number };
   uploadQueue: { taskCount: number; pendingBytes: number };
+  // trash 是切片 23 新增字段:已软删除但尚未彻底删除的节点占用(docs/slices/
+  // 23-recycle-bin.md §4)。
+  trash: { itemCount: number; bytes: number };
 }
 
 export async function getOverview(): Promise<OverviewResponse> {

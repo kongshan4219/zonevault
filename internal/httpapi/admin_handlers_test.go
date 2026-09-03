@@ -914,6 +914,13 @@ func TestHandleRunGCReclaimsAfterFileDeleted(t *testing.T) {
 	if delRec.Code != http.StatusNoContent {
 		t.Fatalf("delete: status = %d, body = %s", delRec.Code, delRec.Body.String())
 	}
+	// 切片 23 起 DELETE 只是软删除、移入回收站,content_id 仍然"被引用"
+	// (docs/slices/23-recycle-bin.md §5),GC 不会提前回收;这里清空回收站
+	// 补上"彻底删除"这一步,复现内容真正失去引用的场景。
+	emptyRec := doAdminRequest(t, s, s.handleEmptyTrash, "POST", "/api/v1/files/trash/empty", cookie, "", "")
+	if emptyRec.Code != http.StatusNoContent {
+		t.Fatalf("empty trash: status = %d, body = %s", emptyRec.Code, emptyRec.Body.String())
+	}
 
 	rec := doAdminRequest(t, s, s.handleRunGC, "POST", "/api/v1/admin/gc/run", cookie, "", "")
 	if rec.Code != http.StatusOK {
@@ -1019,6 +1026,12 @@ func TestHandleZoneUsageReflectsRealZoneState(t *testing.T) {
 	if delRec.Code != http.StatusNoContent {
 		t.Fatalf("delete: status = %d, body = %s", delRec.Code, delRec.Body.String())
 	}
+	// 软删除只是移入回收站,content_id 仍然"被引用",还不到"可回收"——
+	// 清空回收站之后才真正失去引用(docs/slices/23-recycle-bin.md §5)。
+	emptyRec := doAdminRequest(t, s, s.handleEmptyTrash, "POST", "/api/v1/files/trash/empty", cookie, "", "")
+	if emptyRec.Code != http.StatusNoContent {
+		t.Fatalf("empty trash: status = %d, body = %s", emptyRec.Code, emptyRec.Body.String())
+	}
 
 	afterRec := doAdminRequest(t, s, s.handleZoneUsage, "GET", "/api/v1/admin/zones/usage", cookie, "", "")
 	var after zoneUsageResponse
@@ -1026,7 +1039,7 @@ func TestHandleZoneUsageReflectsRealZoneState(t *testing.T) {
 		t.Fatalf("decode zone usage response: %v, body = %s", err, afterRec.Body.String())
 	}
 	if after.ReclaimableZones != 1 {
-		t.Errorf("reclaimableZones = %d, want 1 (file deleted, zone now reclaimable)", after.ReclaimableZones)
+		t.Errorf("reclaimableZones = %d, want 1 (file deleted and purged, zone now reclaimable)", after.ReclaimableZones)
 	}
 	if after.ReclaimableBytes != uint64(testDeviceZoneSizeBytes) {
 		t.Errorf("reclaimableBytes = %d, want %d", after.ReclaimableBytes, uint64(testDeviceZoneSizeBytes))

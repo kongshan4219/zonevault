@@ -48,9 +48,7 @@ func TestZoneUsageReclaimsableForFullyDeadZone(t *testing.T) {
 	fx := newFixture(t)
 	contentID := seedCommittedContent(t, fx, "dead-only-content", [][3]uint64{{0, 0, 4096}})
 	fileID := seedLiveFileFor(t, fx, 1, "a.txt", contentID)
-	if ferr := fx.files.Delete(testCtx(t), 1, fileID); ferr != nil {
-		t.Fatalf("Delete: %v", ferr)
-	}
+	dropFileFor(t, fx, 1, fileID)
 	sizeBefore := zoneFileSize(t, fx.mountPoint, 0)
 
 	result, available, err := fx.svc.ZoneUsage(testCtx(t))
@@ -80,9 +78,7 @@ func TestZoneUsageNotReclaimableWhenZoneHasLiveContent(t *testing.T) {
 	liveContentID := seedCommittedContent(t, fx, "live-in-shared-zone", [][3]uint64{{0, 4096, 4096}})
 	seedLiveFileFor(t, fx, 1, "keep.txt", liveContentID)
 	deadFileID := seedLiveFileFor(t, fx, 1, "drop.txt", deadContentID)
-	if ferr := fx.files.Delete(testCtx(t), 1, deadFileID); ferr != nil {
-		t.Fatalf("Delete: %v", ferr)
-	}
+	dropFileFor(t, fx, 1, deadFileID)
 
 	result, available, err := fx.svc.ZoneUsage(testCtx(t))
 	if err != nil {
@@ -106,9 +102,7 @@ func TestZoneUsageReclaimablePredictionMatchesGCAcrossZones(t *testing.T) {
 
 	contentC := seedCommittedContent(t, fx, "dead-C-spans-zones", [][3]uint64{{0, 4096, 4096}, {1, 0, 4096}})
 	cFileID := seedLiveFileFor(t, fx, 1, "c.txt", contentC)
-	if ferr := fx.files.Delete(testCtx(t), 1, cFileID); ferr != nil {
-		t.Fatalf("Delete: %v", ferr)
-	}
+	dropFileFor(t, fx, 1, cFileID)
 
 	result, available, err := fx.svc.ZoneUsage(testCtx(t))
 	if err != nil {

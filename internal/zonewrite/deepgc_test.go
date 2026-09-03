@@ -218,9 +218,7 @@ func TestRunDeepGCCleansDeadLedgerBeforeComputingCandidates(t *testing.T) {
 
 	dead := seedCommittedContent(t, fx, "dead-part", [][3]uint64{{0, 1024, 5000}})
 	deadFileID := seedLiveFileFor(t, fx, 1, "drop.txt", dead)
-	if ferr := fx.files.Delete(testCtx(t), 1, deadFileID); ferr != nil {
-		t.Fatalf("Delete: %v", ferr)
-	}
+	dropFileFor(t, fx, 1, deadFileID)
 	markZoneFull(t, fx, 0, 8192)
 
 	// 死内容清理前,存活率(按未清理前的口径 6024/8192=73.5%)会显得偏高;
@@ -254,9 +252,7 @@ func TestRunDeepGCResetsFullyDeadZoneEvenWhenNotACandidate(t *testing.T) {
 	// markZoneFull,真实字节 4096 < zoneSize 8192,保持 partial。
 	c0 := seedCommittedContent(t, fx, "half-written-then-deleted", [][3]uint64{{0, 0, 4096}})
 	fileID := seedLiveFileFor(t, fx, 1, "a.txt", c0)
-	if ferr := fx.files.Delete(testCtx(t), 1, fileID); ferr != nil {
-		t.Fatalf("Delete: %v", ferr)
-	}
+	dropFileFor(t, fx, 1, fileID)
 
 	result, err := fx.svc.RunDeepGC(testCtx(t), 50, 10)
 	if err != nil {
