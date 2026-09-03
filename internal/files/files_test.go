@@ -1135,6 +1135,56 @@ func TestListTrashOnlyTopLevelWithParentPath(t *testing.T) {
 	}
 }
 
+// TestListTrashKeepsIndependentlyDeletedFileSeparateFromLaterDeletedParent
+// 复现并验证已知问题的修复:先单独删除目录里的一个文件,该文件正常单独
+// 出现在回收站;之后再删除这个目录本身,目录应该作为另一条独立的顶层项
+// 出现,不能把之前那条文件记录合并/顶掉。还原目录时也不能把这个独立更早
+// 删除的文件一起救回来。
+func TestListTrashKeepsIndependentlyDeletedFileSeparateFromLaterDeletedParent(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	folder := mustFolder(t, s, 1, nil, "项目文档")
+	file := mustFile(t, s, 1, &folder.ID, "旧笔记.txt", 10)
+
+	if err := s.Delete(context.Background(), 1, file.ID); err != nil {
+		t.Fatalf("Delete file: %v", err)
+	}
+
+	later := testEpoch.Add(time.Minute)
+	s.Now = func() time.Time { return later }
+	if err := s.Delete(context.Background(), 1, folder.ID); err != nil {
+		t.Fatalf("Delete folder: %v", err)
+	}
+
+	items, total, ferr := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	if ferr != nil {
+		t.Fatalf("ListTrash: %v", ferr)
+	}
+	if total != 2 || len(items) != 2 {
+		t.Fatalf("items = %+v, total = %d, want file and folder both listed as top-level entries", items, total)
+	}
+	byID := map[uint64]TrashEntry{}
+	for _, it := range items {
+		byID[it.ID] = it
+	}
+	if _, ok := byID[file.ID]; !ok {
+		t.Fatalf("file %d missing from trash listing after its folder was deleted later, want it kept as its own entry", file.ID)
+	}
+	if _, ok := byID[folder.ID]; !ok {
+		t.Fatalf("folder %d missing from trash listing", folder.ID)
+	}
+
+	restored, rerr := s.Restore(context.Background(), 1, []uint64{folder.ID})
+	if rerr != nil {
+		t.Fatalf("Restore folder: %v", rerr)
+	}
+	if len(restored) != 1 || restored[0].ID != folder.ID || restored[0].DeletedAt != nil {
+		t.Fatalf("restored = %+v, want only the folder live", restored)
+	}
+	if n, ok := s.findOwned(1, file.ID); !ok || n.DeletedAt == nil {
+		t.Fatalf("file %+v (ok=%v) should remain in trash after restoring its parent folder, since it was deleted independently earlier", n, ok)
+	}
+}
+
 func TestListTrashSortsByDeletedAtDescendingThenIDDescending(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	a := mustFile(t, s, 1, nil, "先删.txt", 1)
