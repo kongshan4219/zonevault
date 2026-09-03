@@ -1,12 +1,12 @@
 # 切片 23：回收站
 
-状态：§1-§3（可行性/原型/字段与状态）已验收，合并入 main；§4/§5（接口/数据）经历了
-两轮补丁式修复后被整体推翻重做，第二版设计（独立 `trashed_files` 表）待用户黑盒验收。
+状态：已验收，合并入 main（第二版设计，独立 `trashed_files` 表）。
 
 分支：`feature/slice-23-recycle-bin`（原型/首版实现）→
 `fix/recycle-bin-trash-merge-display`（补丁 1，已合并 main）→
-`fix/recycle-bin-purge-preserves-independent-content`（补丁 2，已放弃，未合并）→
-`fix/recycle-bin-trashed-files-table`（第二版设计，本次）。
+`fix/recycle-bin-purge-preserves-independent-content`（补丁 2，已放弃，未合并，分支保留）→
+`fix/recycle-bin-trashed-files-table`（第二版设计，已合并 main，提交 `4680e1f`/合并提交
+`216cff1`，本地分支已删除）。
 
 ## 0. 修订记录
 
@@ -224,4 +224,4 @@ GC 相关:回收站里的文件虽然已经从 `files` 表移出,`trashed_files`
   `zvtest_` 前缀隔离）；`go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd`
   通过。前端未改动，不需要重新构建 `web-ui`。
 
-确认以上实现符合预期后，我会把本文档状态更新为"已验收"，随其它变更一并提交。
+已确认（用户回复"可以了，提交并合并"），第二版设计随本切片状态一并合并入 main。
