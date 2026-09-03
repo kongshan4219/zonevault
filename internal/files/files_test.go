@@ -161,7 +161,11 @@ func createFilesTable(t *testing.T, db *sql.DB, prefix string) {
 	}
 
 	// docs/slices/23-recycle-bin.md §5:0013 加 deleted_at + active_name 生成列
-	// + 唯一键替换,同样按前缀改写后原样重放,保证 fixture 表形状和正式表一致。
+	// + 唯一键替换,0015 又把这些撤掉换成回收站第二版设计(见
+	// createTrashedFilesTable)。两条都按前缀改写后原样重放,保证 fixture
+	// 表经历和正式表完全一样的 DDL 序列,不是直接跳过去只建最终形状——这样
+	// 才能验证 0015 在一张已经跑过 0013 的表上能正常生效(和真实升级路径
+	// 一致)。
 	var addDeletedAt migrate.Migration
 	var addDeletedAtFound bool
 	for _, cand := range source {
@@ -179,20 +183,69 @@ func createFilesTable(t *testing.T, db *sql.DB, prefix string) {
 	if _, err := db.ExecContext(ctx, addDeletedAtDDL); err != nil {
 		t.Fatalf("apply files_add_deleted_at migration against %sfiles: %v", prefix, err)
 	}
+
+	var dropSoftDelete migrate.Migration
+	var dropSoftDeleteFound bool
+	for _, cand := range source {
+		if cand.Name == "files_drop_soft_delete" {
+			dropSoftDelete, dropSoftDeleteFound = cand, true
+			break
+		}
+	}
+	if !dropSoftDeleteFound {
+		t.Fatalf("embedded migration %q not found", "files_drop_soft_delete")
+	}
+	dropSoftDeleteDDL := strings.ReplaceAll(dropSoftDelete.SQL, "`files`", "`"+prefix+"files`")
+	if _, err := db.ExecContext(ctx, dropSoftDeleteDDL); err != nil {
+		t.Fatalf("apply files_drop_soft_delete migration against %sfiles: %v", prefix, err)
+	}
 }
 
-// newTestService 建好一张专属的 files 表,返回一个可直接使用的 Service。
+// createTrashedFilesTable 建好一张专属的 trashed_files 表(docs/slices/
+// 23-recycle-bin.md §5 第二版设计),和 createFilesTable 同一套前缀改写思路。
+func createTrashedFilesTable(t *testing.T, db *sql.DB, prefix string) {
+	t.Helper()
+	source, err := migrate.EmbeddedSource()
+	if err != nil {
+		t.Fatalf("load embedded migrations: %v", err)
+	}
+	ctx := testCtx(t)
+	var m migrate.Migration
+	var found bool
+	for _, cand := range source {
+		if cand.Name == "trashed_files" {
+			m, found = cand, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("embedded migration %q not found", "trashed_files")
+	}
+	ddl := strings.ReplaceAll(m.SQL, "`trashed_files`", "`"+prefix+"trashed_files`")
+	if !strings.Contains(ddl, "`"+prefix+"trashed_files`") {
+		t.Fatalf("could not point the trashed_files migration at %strashed_files", prefix)
+	}
+	ddl = strings.ReplaceAll(ddl, "`chk_trashed_files_entry_type`", "`"+prefix+"chk_trashed_files_entry_type`")
+	if _, err := db.ExecContext(ctx, ddl); err != nil {
+		t.Fatalf("apply trashed_files migration against %strashed_files: %v", prefix, err)
+	}
+}
+
+// newTestService 建好一张专属的 files 表和 trashed_files 表,返回一个可直接
+// 使用的 Service。
 func newTestService(t *testing.T, now time.Time) *Service {
 	t.Helper()
 	db := testDB(t)
 	prefix := fmt.Sprintf("zvtest_%d_%d_", os.Getpid(), prefixSeq.Add(1))
 	dropPrefixed(t, db, prefix)
 	createFilesTable(t, db, prefix)
+	createTrashedFilesTable(t, db, prefix)
 	t.Cleanup(func() { dropPrefixed(t, db, prefix) })
 
 	return &Service{
 		DB:         db,
 		FilesTable: prefix + "files",
+		TrashTable: prefix + "trashed_files",
 		Now:        func() time.Time { return now },
 	}
 }
@@ -622,7 +675,7 @@ func TestLoadAllRebuildsTreeAcrossServiceInstances(t *testing.T) {
 	}
 	emptyFolder := mustFolder(t, s1, 1, nil, "空文件夹")
 
-	s2 := &Service{DB: s1.DB, FilesTable: s1.FilesTable, Now: s1.Now}
+	s2 := &Service{DB: s1.DB, FilesTable: s1.FilesTable, TrashTable: s1.TrashTable, Now: s1.Now}
 	if err := s2.LoadAll(context.Background()); err != nil {
 		t.Fatalf("LoadAll: %v", err)
 	}
@@ -853,12 +906,13 @@ func TestListChildrenPaginationSortsFoldersFirst(t *testing.T) {
 	}
 }
 
-// ---- docs/slices/23-recycle-bin.md §4/§5:软删除、回收站列表、还原、彻底删除 ----
+// ---- docs/slices/23-recycle-bin.md §4/§5 第二版设计:trashed_files 独立表、
+// 回收站列表、还原、彻底删除 ----
 
-// TestDeleteMovesToTrashAllowsImmediateSameNameReuse 验证软删除的核心承诺:
-// 删除之后立刻在原位置新建同名文件必须成功(active_name 生成列绕开唯一键
-// 冲突),同时旧行还能在回收站里找到。
-func TestDeleteMovesToTrashAllowsImmediateSameNameReuse(t *testing.T) {
+// TestDeleteRemovesFromFilesTableAllowsImmediateSameNameReuse 验证删除的核心
+// 承诺:节点从 files 表物理移除,原位置可以立刻新建同名文件,同时旧内容能在
+// 回收站里按原 id 当作 batch_id 找到。
+func TestDeleteRemovesFromFilesTableAllowsImmediateSameNameReuse(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
 	if err := s.Delete(context.Background(), 1, f.ID); err != nil {
@@ -866,6 +920,9 @@ func TestDeleteMovesToTrashAllowsImmediateSameNameReuse(t *testing.T) {
 	}
 	if _, err := s.Get(context.Background(), 1, f.ID); err == nil {
 		t.Fatalf("deleted file still gettable")
+	}
+	if _, ok := s.findOwned(1, f.ID); ok {
+		t.Fatalf("deleted file should be physically gone from files table")
 	}
 
 	recreated, cerr := s.CreateFile(context.Background(), 1, nil, "笔记.txt", 20, 1)
@@ -880,14 +937,36 @@ func TestDeleteMovesToTrashAllowsImmediateSameNameReuse(t *testing.T) {
 	if ferr != nil {
 		t.Fatalf("ListTrash: %v", ferr)
 	}
-	if total != 1 || len(items) != 1 || items[0].ID != f.ID || items[0].DeletedAt == nil {
-		t.Fatalf("trash items = %+v, total = %d, want the original row with DeletedAt set", items, total)
+	if total != 1 || len(items) != 1 || items[0].ID != f.ID || items[0].Type != TypeFile {
+		t.Fatalf("trash items = %+v, total = %d, want the original file as batch id %d", items, total, f.ID)
 	}
 }
 
-// TestDeleteFolderRecursivelyTrashesDescendants 验证文件夹软删除只在回收站
-// 列表里出现一次(顶层项),子孙依然存在但不单独列出、也访问不到。
-func TestDeleteFolderRecursivelyTrashesDescendants(t *testing.T) {
+// TestDeleteEmptyFolderLeavesNoTrashTrace 验证方案第二版接受的代价:递归下来
+// 一个文件都没有的文件夹被删除时,files 表里照样物理清空,但不产生任何
+// trashed_files 行——回收站里看不到它,也无法还原。
+func TestDeleteEmptyFolderLeavesNoTrashTrace(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	empty := mustFolder(t, s, 1, nil, "空文件夹")
+	if err := s.Delete(context.Background(), 1, empty.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, ok := s.findOwned(1, empty.ID); ok {
+		t.Fatalf("empty folder should be physically gone from files table")
+	}
+	_, total, ferr := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	if ferr != nil {
+		t.Fatalf("ListTrash: %v", ferr)
+	}
+	if total != 0 {
+		t.Fatalf("trash total = %d, want 0 (empty folder leaves no trace)", total)
+	}
+}
+
+// TestDeleteFolderRecursivelyFlattensFilesIntoOneTrashEntry 验证删除一个非空
+// 文件夹时,子树里的文件各自写一行 trashed_files,但共享同一个 batch_id
+// (=文件夹原来的 id),前台按 batch_id 分组只会看到一条"文件夹"条目。
+func TestDeleteFolderRecursivelyFlattensFilesIntoOneTrashEntry(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	parent := mustFolder(t, s, 1, nil, "项目文档")
 	child := mustFolder(t, s, 1, &parent.ID, "2026-Q3")
@@ -897,20 +976,26 @@ func TestDeleteFolderRecursivelyTrashesDescendants(t *testing.T) {
 		t.Fatalf("Delete: %v", err)
 	}
 	for _, id := range []uint64{parent.ID, child.ID, leaf.ID} {
-		if _, err := s.Get(context.Background(), 1, id); err == nil {
-			t.Errorf("node %d still gettable after recursive soft delete", id)
+		if _, ok := s.findOwned(1, id); ok {
+			t.Errorf("node %d still present in files table after recursive delete", id)
 		}
 	}
 	items, total, ferr := s.ListTrash(context.Background(), 1, ListTrashParams{})
 	if ferr != nil {
 		t.Fatalf("ListTrash: %v", ferr)
 	}
-	if total != 1 || len(items) != 1 || items[0].ID != parent.ID {
-		t.Fatalf("trash items = %+v, total = %d, want only the top folder", items, total)
+	if total != 1 || len(items) != 1 {
+		t.Fatalf("trash items = %+v, total = %d, want a single merged folder entry", items, total)
+	}
+	if items[0].ID != parent.ID || items[0].Type != TypeFolder || items[0].Name != "项目文档" || items[0].SizeBytes != 88 {
+		t.Fatalf("trash entry = %+v, want batch id %d, folder 项目文档, 88 bytes", items[0], parent.ID)
 	}
 }
 
-func TestRestoreBringsBackNodeAndDescendants(t *testing.T) {
+// TestRestoreRecreatesFolderStructureFromFullPath 验证还原按 trashed_files
+// 存下来的 full_path 在 files 表里重新建出目录结构,不是复用原来的行——原
+// 目录已经被物理清空,新建的节点必然是新 id。
+func TestRestoreRecreatesFolderStructureFromFullPath(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	parent := mustFolder(t, s, 1, nil, "项目文档")
 	child := mustFolder(t, s, 1, &parent.ID, "2026-Q3")
@@ -925,26 +1010,152 @@ func TestRestoreBringsBackNodeAndDescendants(t *testing.T) {
 	if rerr != nil {
 		t.Fatalf("Restore: %v", rerr)
 	}
-	if len(nodes) != 1 || nodes[0].ID != parent.ID || nodes[0].DeletedAt != nil {
-		t.Fatalf("restored nodes = %+v, want parent live", nodes)
+	if len(nodes) != 1 || nodes[0].Type != TypeFolder || nodes[0].Name != "项目文档" || nodes[0].ParentID != nil {
+		t.Fatalf("restored representative = %+v, want a root-level folder named 项目文档", nodes)
 	}
-	for _, id := range []uint64{child.ID, leaf.ID} {
-		n, ok := s.findOwned(1, id)
-		if !ok || n.DeletedAt != nil {
-			t.Errorf("descendant %d = %+v, ok=%v, want live after restoring ancestor", id, n, ok)
+
+	_, rootItems, _, err := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	if err != nil {
+		t.Fatalf("ListChildren root: %v", err)
+	}
+	var newParent *Node
+	for i := range rootItems {
+		if rootItems[i].Name == "项目文档" {
+			newParent = &rootItems[i]
 		}
 	}
-	if _, err := s.Get(context.Background(), 1, leaf.ID); err != nil {
-		t.Fatalf("leaf should be downloadable again after restore: %v", err)
+	if newParent == nil {
+		t.Fatalf("root items = %+v, want a recreated 项目文档 folder", rootItems)
 	}
+	if newParent.ID == parent.ID {
+		t.Fatalf("recreated folder should be a new row, got the original id %d", parent.ID)
+	}
+	_, childItems, _, err := s.ListChildren(context.Background(), 1, &newParent.ID, ListChildrenParams{})
+	if err != nil {
+		t.Fatalf("ListChildren new parent: %v", err)
+	}
+	if len(childItems) != 1 || childItems[0].Name != "2026-Q3" || childItems[0].Type != TypeFolder {
+		t.Fatalf("children of recreated 项目文档 = %+v, want a single 2026-Q3 folder", childItems)
+	}
+	_, leafItems, _, err := s.ListChildren(context.Background(), 1, &childItems[0].ID, ListChildrenParams{})
+	if err != nil {
+		t.Fatalf("ListChildren new child: %v", err)
+	}
+	if len(leafItems) != 1 || leafItems[0].Name != leaf.Name || leafItems[0].SizeBytes != 88 {
+		t.Fatalf("children of recreated 2026-Q3 = %+v, want 会议纪要.docx/88 bytes", leafItems)
+	}
+
 	_, total, _ := s.ListTrash(context.Background(), 1, ListTrashParams{})
 	if total != 0 {
 		t.Fatalf("trash total = %d, want 0 after restoring the only item", total)
 	}
 }
 
+// TestRestoreRecreatesMissingAncestorFoldersAcrossMultipleLevels 验证祖先目录
+// 即使已经先于要还原的文件被(空壳)删除、彻底从 files 表消失,还原时依然能
+// 从 full_path 逐级重建出多层目录,不要求任何一级祖先当前存活。
+func TestRestoreRecreatesMissingAncestorFoldersAcrossMultipleLevels(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	top := mustFolder(t, s, 1, nil, "顶层目录")
+	mid := mustFolder(t, s, 1, &top.ID, "中间目录")
+	leaf := mustFile(t, s, 1, &mid.ID, "旧笔记.txt", 10)
+
+	if err := s.Delete(context.Background(), 1, leaf.ID); err != nil {
+		t.Fatalf("Delete leaf: %v", err)
+	}
+	// mid、top 依次删除时都已经不再有任何存活文件,各自不产生 trashed_files
+	// 行,直接从 files 表彻底消失——还原 leaf 时不能指望它们还在。
+	if err := s.Delete(context.Background(), 1, mid.ID); err != nil {
+		t.Fatalf("Delete mid: %v", err)
+	}
+	if err := s.Delete(context.Background(), 1, top.ID); err != nil {
+		t.Fatalf("Delete top: %v", err)
+	}
+	if _, ok := s.findOwned(1, top.ID); ok {
+		t.Fatalf("top should be physically gone before restore")
+	}
+	if _, ok := s.findOwned(1, mid.ID); ok {
+		t.Fatalf("mid should be physically gone before restore")
+	}
+
+	nodes, rerr := s.Restore(context.Background(), 1, []uint64{leaf.ID})
+	if rerr != nil {
+		t.Fatalf("Restore: %v", rerr)
+	}
+	if len(nodes) != 1 || nodes[0].Type != TypeFile || nodes[0].Name != "旧笔记.txt" {
+		t.Fatalf("restored representative = %+v, want the file itself", nodes)
+	}
+
+	_, topItems, _, err := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	if err != nil {
+		t.Fatalf("ListChildren root: %v", err)
+	}
+	if len(topItems) != 1 || topItems[0].Name != "顶层目录" || topItems[0].Type != TypeFolder {
+		t.Fatalf("root items = %+v, want a single recreated 顶层目录", topItems)
+	}
+	_, midItems, _, err := s.ListChildren(context.Background(), 1, &topItems[0].ID, ListChildrenParams{})
+	if err != nil {
+		t.Fatalf("ListChildren 顶层目录: %v", err)
+	}
+	if len(midItems) != 1 || midItems[0].Name != "中间目录" || midItems[0].Type != TypeFolder {
+		t.Fatalf("children of 顶层目录 = %+v, want a single recreated 中间目录", midItems)
+	}
+	_, leafItems, _, err := s.ListChildren(context.Background(), 1, &midItems[0].ID, ListChildrenParams{})
+	if err != nil {
+		t.Fatalf("ListChildren 中间目录: %v", err)
+	}
+	if len(leafItems) != 1 || leafItems[0].Name != "旧笔记.txt" {
+		t.Fatalf("children of 中间目录 = %+v, want 旧笔记.txt", leafItems)
+	}
+}
+
+// TestRestoreReusesSharedAncestorFolderAcrossBatches 验证同一次 Restore 调用
+// 里,多个 batch 共享同一段祖先路径时,这段祖先目录只会被创建一次,不会
+// 重复建出好几个同名文件夹。
+func TestRestoreReusesSharedAncestorFolderAcrossBatches(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	shared := mustFolder(t, s, 1, nil, "共享目录")
+	a := mustFile(t, s, 1, &shared.ID, "A.txt", 5)
+	b := mustFile(t, s, 1, &shared.ID, "B.txt", 7)
+
+	if err := s.Delete(context.Background(), 1, a.ID); err != nil {
+		t.Fatalf("Delete a: %v", err)
+	}
+	if err := s.Delete(context.Background(), 1, b.ID); err != nil {
+		t.Fatalf("Delete b: %v", err)
+	}
+	// 两个文件都已独立删除,共享目录现在没有任何存活子节点,顺带删除它本身
+	// (不产生 trashed_files 行,直接从 files 表消失)。
+	if err := s.Delete(context.Background(), 1, shared.ID); err != nil {
+		t.Fatalf("Delete shared: %v", err)
+	}
+
+	nodes, rerr := s.Restore(context.Background(), 1, []uint64{a.ID, b.ID})
+	if rerr != nil {
+		t.Fatalf("Restore: %v", rerr)
+	}
+	if len(nodes) != 2 {
+		t.Fatalf("restored = %+v, want 2 representatives", nodes)
+	}
+
+	_, rootItems, _, err := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	if err != nil {
+		t.Fatalf("ListChildren root: %v", err)
+	}
+	if len(rootItems) != 1 || rootItems[0].Name != "共享目录" || rootItems[0].Type != TypeFolder {
+		t.Fatalf("root items = %+v, want exactly one recreated 共享目录 folder", rootItems)
+	}
+	_, children, _, err := s.ListChildren(context.Background(), 1, &rootItems[0].ID, ListChildrenParams{})
+	if err != nil {
+		t.Fatalf("ListChildren 共享目录: %v", err)
+	}
+	if len(children) != 2 {
+		t.Fatalf("children of 共享目录 = %+v, want both A.txt and B.txt under the single recreated folder", children)
+	}
+}
+
 // TestRestoreIsAllOrNothingOnDuplicateName 验证还原撞上原位置新建的同名项时
-// 整批都不生效(类比 BatchMove)。
+// 整批都不生效(类比 BatchMove),已经在事务里成功插入的行也要跟着回滚。
 func TestRestoreIsAllOrNothingOnDuplicateName(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	a := mustFile(t, s, 1, nil, "笔记A.txt", 10)
@@ -962,22 +1173,17 @@ func TestRestoreIsAllOrNothingOnDuplicateName(t *testing.T) {
 	if rerr.ConflictName != "笔记B.txt" {
 		t.Fatalf("ConflictName = %q, want 笔记B.txt", rerr.ConflictName)
 	}
-	if n, ok := s.findOwned(1, a.ID); !ok || n.DeletedAt == nil {
-		t.Fatalf("a = %+v, ok=%v, want still in trash (restore must not partially apply)", n, ok)
-	}
-}
 
-// TestRestoreRejectsNonTopOfTrashID 验证不能单独还原一个仍处于回收站顶层
-// 文件夹下面的子孙——那会造出一个挂在已删除父目录下的存活节点。
-func TestRestoreRejectsNonTopOfTrashID(t *testing.T) {
-	s := newTestService(t, testEpoch)
-	parent := mustFolder(t, s, 1, nil, "项目文档")
-	leaf := mustFile(t, s, 1, &parent.ID, "会议纪要.docx", 88)
-	if err := s.Delete(context.Background(), 1, parent.ID); err != nil {
-		t.Fatalf("Delete: %v", err)
+	_, total, _ := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	if total != 2 {
+		t.Fatalf("trash total = %d, want 2 (restore must not partially apply)", total)
 	}
-	if _, rerr := s.Restore(context.Background(), 1, []uint64{leaf.ID}); rerr == nil || rerr.Code != CodeNotFound {
-		t.Fatalf("err = %v, want CodeNotFound for non-top-of-trash id", rerr)
+	_, rootItems, _, err := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	if err != nil {
+		t.Fatalf("ListChildren root: %v", err)
+	}
+	if len(rootItems) != 1 || rootItems[0].Name != "笔记B.txt" || rootItems[0].SizeBytes != 99 {
+		t.Fatalf("root items = %+v, want only the pre-existing 99-byte 笔记B.txt (笔记A.txt insert must be rolled back)", rootItems)
 	}
 }
 
@@ -989,13 +1195,13 @@ func TestRestoreRejectsMissingForeignOrLiveID(t *testing.T) {
 		t.Fatalf("Delete: %v", err)
 	}
 	if _, rerr := s.Restore(context.Background(), 1, []uint64{live.ID}); rerr == nil || rerr.Code != CodeNotFound {
-		t.Fatalf("err = %v, want CodeNotFound restoring a live node", rerr)
+		t.Fatalf("err = %v, want CodeNotFound restoring a live node's id as a batch id", rerr)
 	}
 	if _, rerr := s.Restore(context.Background(), 1, []uint64{other.ID}); rerr == nil || rerr.Code != CodeNotFound {
-		t.Fatalf("err = %v, want CodeNotFound restoring another owner's trashed node", rerr)
+		t.Fatalf("err = %v, want CodeNotFound restoring another owner's trashed batch", rerr)
 	}
 	if _, rerr := s.Restore(context.Background(), 1, []uint64{999}); rerr == nil || rerr.Code != CodeNotFound {
-		t.Fatalf("err = %v, want CodeNotFound for missing id", rerr)
+		t.Fatalf("err = %v, want CodeNotFound for missing batch id", rerr)
 	}
 }
 
@@ -1015,12 +1221,20 @@ func TestPurgeDeletedRemovesRowsPermanently(t *testing.T) {
 
 	// 用一个全新的 Service 重新 LoadAll,确认行是真的物理消失了,不是内存
 	// 镜像和 DB 不一致导致的假象。
-	s2 := &Service{DB: s.DB, FilesTable: s.FilesTable, Now: s.Now}
+	s2 := &Service{DB: s.DB, FilesTable: s.FilesTable, TrashTable: s.TrashTable, Now: s.Now}
 	if err := s2.LoadAll(context.Background()); err != nil {
 		t.Fatalf("LoadAll: %v", err)
 	}
 	if _, ok := s2.findOwned(1, f.ID); ok {
-		t.Fatalf("row %d still present in DB after purge", f.ID)
+		t.Fatalf("row %d still present in files table after purge", f.ID)
+	}
+	if _, _, ferr := s2.ListTrash(context.Background(), 1, ListTrashParams{}); ferr != nil {
+		t.Fatalf("ListTrash after reload: %v", ferr)
+	}
+	for _, r := range s2.trash {
+		if r.BatchID == f.ID {
+			t.Fatalf("trashed_files row %+v still present in DB after purge", r)
+		}
 	}
 }
 
@@ -1042,25 +1256,25 @@ func TestPurgeDeletedIsIdempotentOnLiveOrMissingIDs(t *testing.T) {
 	}
 }
 
-// TestPurgeDeletedAllowsNestedDescendantWithoutTopOfTrash 验证彻底删除不要求
-// "顶层项":可以单独彻底删除回收站里嵌套的某个子孙,不影响它仍在回收站里的
-// 祖先(和 Restore 的顶层项限制刻意不对称)。
-func TestPurgeDeletedAllowsNestedDescendantWithoutTopOfTrash(t *testing.T) {
+// TestPurgeDeletedOnlyAffectsRequestedBatch 验证彻底删除一个 batch 不会波及
+// 回收站里其它独立的 batch。
+func TestPurgeDeletedOnlyAffectsRequestedBatch(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	parent := mustFolder(t, s, 1, nil, "项目文档")
-	leaf := mustFile(t, s, 1, &parent.ID, "会议纪要.docx", 88)
-	if err := s.Delete(context.Background(), 1, parent.ID); err != nil {
-		t.Fatalf("Delete: %v", err)
+	a := mustFile(t, s, 1, nil, "笔记A.txt", 10)
+	b := mustFile(t, s, 1, nil, "笔记B.txt", 20)
+	if err := s.BatchDelete(context.Background(), 1, []uint64{a.ID, b.ID}); err != nil {
+		t.Fatalf("BatchDelete: %v", err)
 	}
 
-	if err := s.PurgeDeleted(context.Background(), 1, []uint64{leaf.ID}); err != nil {
-		t.Fatalf("PurgeDeleted leaf: %v", err)
+	if err := s.PurgeDeleted(context.Background(), 1, []uint64{a.ID}); err != nil {
+		t.Fatalf("PurgeDeleted a: %v", err)
 	}
-	if _, ok := s.findOwned(1, leaf.ID); ok {
-		t.Fatalf("leaf should be physically gone after purge")
+	items, total, ferr := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	if ferr != nil {
+		t.Fatalf("ListTrash: %v", ferr)
 	}
-	if n, ok := s.findOwned(1, parent.ID); !ok || n.DeletedAt == nil {
-		t.Fatalf("parent = %+v, ok=%v, want still in trash", n, ok)
+	if total != 1 || len(items) != 1 || items[0].ID != b.ID {
+		t.Fatalf("items = %+v, total = %d, want only b's batch left", items, total)
 	}
 }
 
@@ -1102,7 +1316,7 @@ func TestEmptyTrashRemovesAllForOwnerOnly(t *testing.T) {
 	}
 }
 
-func TestListTrashOnlyTopLevelWithParentPath(t *testing.T) {
+func TestListTrashGroupsFolderDeletesAndShowsOriginParentPath(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	parent := mustFolder(t, s, 1, nil, "文档")
 	child := mustFolder(t, s, 1, &parent.ID, "归档日志")
@@ -1136,17 +1350,19 @@ func TestListTrashOnlyTopLevelWithParentPath(t *testing.T) {
 }
 
 // TestListTrashKeepsIndependentlyDeletedFileSeparateFromLaterDeletedParent
-// 复现并验证已知问题的修复:先单独删除目录里的一个文件,该文件正常单独
-// 出现在回收站;之后再删除这个目录本身,目录应该作为另一条独立的顶层项
-// 出现,不能把之前那条文件记录合并/顶掉。还原目录时也不能把这个独立更早
-// 删除的文件一起救回来。
+// 复现并验证最初那个 bug 报告的场景,证明新架构从数据模型上就不会再犯:
+// 先单独删除目录里的一个文件,该文件正常单独出现在回收站;之后再删除这个
+// 目录本身(目录里还有另一个文件跟着一起被删除,目录本身不是空壳),目录
+// 应该作为另一条独立的顶层项出现,不能把之前那条文件记录合并/顶掉。还原
+// 目录时也不能把这个独立更早删除的文件一起救回来。
 func TestListTrashKeepsIndependentlyDeletedFileSeparateFromLaterDeletedParent(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	folder := mustFolder(t, s, 1, nil, "项目文档")
-	file := mustFile(t, s, 1, &folder.ID, "旧笔记.txt", 10)
+	independent := mustFile(t, s, 1, &folder.ID, "旧笔记.txt", 10)
+	ordinary := mustFile(t, s, 1, &folder.ID, "在用文件.txt", 20)
 
-	if err := s.Delete(context.Background(), 1, file.ID); err != nil {
-		t.Fatalf("Delete file: %v", err)
+	if err := s.Delete(context.Background(), 1, independent.ID); err != nil {
+		t.Fatalf("Delete independent: %v", err)
 	}
 
 	later := testEpoch.Add(time.Minute)
@@ -1166,22 +1382,39 @@ func TestListTrashKeepsIndependentlyDeletedFileSeparateFromLaterDeletedParent(t 
 	for _, it := range items {
 		byID[it.ID] = it
 	}
-	if _, ok := byID[file.ID]; !ok {
-		t.Fatalf("file %d missing from trash listing after its folder was deleted later, want it kept as its own entry", file.ID)
+	fileEntry, ok := byID[independent.ID]
+	if !ok || fileEntry.Type != TypeFile || fileEntry.SizeBytes != 10 {
+		t.Fatalf("独立删除的文件条目 = %+v (ok=%v), want a standalone file entry of 10 bytes", fileEntry, ok)
 	}
-	if _, ok := byID[folder.ID]; !ok {
-		t.Fatalf("folder %d missing from trash listing", folder.ID)
+	folderEntry, ok := byID[folder.ID]
+	if !ok || folderEntry.Type != TypeFolder || folderEntry.Name != "项目文档" || folderEntry.SizeBytes != ordinary.SizeBytes {
+		t.Fatalf("目录条目 = %+v (ok=%v), want a folder entry covering only 在用文件.txt (20 bytes)", folderEntry, ok)
 	}
 
 	restored, rerr := s.Restore(context.Background(), 1, []uint64{folder.ID})
 	if rerr != nil {
 		t.Fatalf("Restore folder: %v", rerr)
 	}
-	if len(restored) != 1 || restored[0].ID != folder.ID || restored[0].DeletedAt != nil {
-		t.Fatalf("restored = %+v, want only the folder live", restored)
+	if len(restored) != 1 || restored[0].Type != TypeFolder || restored[0].Name != "项目文档" {
+		t.Fatalf("restored = %+v, want the recreated folder", restored)
 	}
-	if n, ok := s.findOwned(1, file.ID); !ok || n.DeletedAt == nil {
-		t.Fatalf("file %+v (ok=%v) should remain in trash after restoring its parent folder, since it was deleted independently earlier", n, ok)
+
+	_, total, _ = s.ListTrash(context.Background(), 1, ListTrashParams{})
+	if total != 1 {
+		t.Fatalf("trash total after restoring folder = %d, want 1 (independent file untouched)", total)
+	}
+	for _, r := range s.trash {
+		if r.BatchID != independent.ID {
+			t.Fatalf("unexpected trash row left after restoring the folder: %+v", r)
+		}
+	}
+
+	_, children, _, err := s.ListChildren(context.Background(), 1, &restored[0].ID, ListChildrenParams{})
+	if err != nil {
+		t.Fatalf("ListChildren restored folder: %v", err)
+	}
+	if len(children) != 1 || children[0].Name != "在用文件.txt" {
+		t.Fatalf("children of restored folder = %+v, want only 在用文件.txt (旧笔记.txt stays in trash)", children)
 	}
 }
 
@@ -1250,8 +1483,8 @@ func TestTrashStatsCountsFilesAndFolders(t *testing.T) {
 		t.Fatalf("BatchDelete: %v", err)
 	}
 	st := s.TrashStats(context.Background())
-	if st.Total != 3 {
-		t.Fatalf("TrashStats.Total = %d, want 3 (folder + its file + lone file)", st.Total)
+	if st.Total != 2 {
+		t.Fatalf("TrashStats.Total = %d, want 2 (folder batch + lone-file batch, grouped by batch_id)", st.Total)
 	}
 	if st.LogicalBytes != 42 {
 		t.Fatalf("TrashStats.LogicalBytes = %d, want 42", st.LogicalBytes)
@@ -1260,5 +1493,23 @@ func TestTrashStatsCountsFilesAndFolders(t *testing.T) {
 	// 已删除的文件不再计入 Stats(当前存储用量),只算在 TrashStats 里。
 	if fst := s.Stats(context.Background()); fst.Total != 0 || fst.LogicalBytes != 0 {
 		t.Fatalf("Stats after everything trashed = %+v, want zero", fst)
+	}
+}
+
+// TestContentIDsInUseIncludesTrashedFiles 验证 GC 引用计数(internal/zonewrite
+// 浅/深 GC)不会把回收站里文件仍然引用的 content_id 误判成"没人用了"——删除
+// 只是把节点从 files 表移出,trashed_files 里的行依然指着同一份内容。
+func TestContentIDsInUseIncludesTrashedFiles(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	f, cerr := s.CreateFile(context.Background(), 1, nil, "笔记.txt", 10, 42)
+	if cerr != nil {
+		t.Fatalf("CreateFile: %v", cerr)
+	}
+	if err := s.Delete(context.Background(), 1, f.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	inUse := s.ContentIDsInUse()
+	if _, ok := inUse[42]; !ok {
+		t.Fatalf("ContentIDsInUse() = %v, want it to still include content id 42 (referenced from trash)", inUse)
 	}
 }

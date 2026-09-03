@@ -185,7 +185,13 @@ func newFixture(t *testing.T) *fixture {
 	applyMigration(t, db, prefix, "devices", "devices")
 	applyMigration(t, db, prefix, "files", "files")
 	applyMigration(t, db, prefix, "files_drop_status", "files")
+	// docs/slices/23-recycle-bin.md §5:0013 加 deleted_at/active_name(第一版
+	// 软删除设计),0015 又把这两列撤掉换成回收站第二版设计(独立的
+	// trashed_files 表)。两条都按前缀重放一遍,保证 fixture 表经历和正式表
+	// 完全一样的 DDL 序列。
 	applyMigration(t, db, prefix, "files_add_deleted_at", "files")
+	applyMigration(t, db, prefix, "files_drop_soft_delete", "files")
+	applyMigration(t, db, prefix, "trashed_files", "trashed_files")
 	applyMigration(t, db, prefix, "upload_tasks", "upload_tasks")
 	applyMigration(t, db, prefix, "upload_tasks_add_target_file_id", "upload_tasks")
 	applyMigration(t, db, prefix, "upload_tasks_drop_target_file_id", "upload_tasks")
@@ -194,7 +200,7 @@ func newFixture(t *testing.T) *fixture {
 
 	nowFn := func() time.Time { return epoch }
 
-	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", Now: nowFn}
+	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", Now: nowFn}
 	ucSvc := &uploadcache.Service{Dir: t.TempDir(), MaxBytes: 1 << 30, DB: db, TasksTable: prefix + "upload_tasks", Now: nowFn}
 
 	scanner, deviceID, devicePath, mountPoint := newRegisterableDevice(t, 4)
