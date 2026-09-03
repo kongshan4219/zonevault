@@ -69,8 +69,9 @@ const (
 // 表示直属根目录;根目录本身不作为一个 Node 存在或返回(§3.4)。ContentID
 // 只有 Type == TypeFile 时才有意义,文件夹节点上是 nil。DeletedAt 非 nil 表示
 // 这一行在回收站里(docs/slices/23-recycle-bin.md §3):软删除只打时间戳,
-// 不物理移除行,也不改变 ParentID——回收站列表按"自身已删除且父节点未删除"
-// 筛出顶层项,子孙保持原有的父子关系不变。
+// 不物理移除行,也不改变 ParentID——回收站列表按"自身已删除,且不是父节点
+// 那次级联删除顺带带进回收站的"筛出顶层项(见 isTopOfTrash),子孙保持原有
+// 的父子关系不变。
 type Node struct {
 	ID         uint64
 	OwnerID    uint64
@@ -206,9 +207,12 @@ func (s *Service) findLiveOwned(ownerID, id uint64) (Node, bool) {
 	return n, true
 }
 
-// isTopOfTrash 判断 n 是否是回收站里的"顶层项":自身已删除,且父节点(如果
-// 有)不是已删除状态。子孙保持原有父子关系,只有顶层项在回收站列表里单独
-// 出现(docs/slices/23-recycle-bin.md §3)。
+// isTopOfTrash 判断 n 是否是回收站里的"顶层项":自身已删除,且不是父节点
+// 那一次级联删除顺带带进回收站的——父节点不存在、父节点当前存活,或者 n
+// 比父节点更早被删除(说明 n 是在父目录被删除之前就已经独立进了回收站),
+// 都算顶层项。n 和父节点的 DeletedAt 相等,说明两者是同一次级联删除的
+// 产物,n 不单独列出,折叠在父节点这个顶层项下面。子孙保持原有父子关系,
+// 只有顶层项在回收站列表里单独出现(docs/slices/23-recycle-bin.md §3)。
 func (s *Service) isTopOfTrash(n Node) bool {
 	if n.DeletedAt == nil {
 		return false
@@ -217,7 +221,7 @@ func (s *Service) isTopOfTrash(n Node) bool {
 		return true
 	}
 	parent, ok := s.nodes[*n.ParentID]
-	return !ok || parent.DeletedAt == nil
+	return !ok || parent.DeletedAt == nil || n.DeletedAt.Before(*parent.DeletedAt)
 }
 
 // resolveParentPath 拼出 n 当前父目录的虚拟路径(和 TargetAvailable 同一套
@@ -326,6 +330,23 @@ func (s *Service) collectSubtree(ownerID, id uint64) []uint64 {
 	children := s.childrenOf(ownerID, &id)
 	for _, c := range children {
 		ids = append(ids, s.collectSubtree(ownerID, c.ID)...)
+	}
+	return ids
+}
+
+// collectRestoreSubtree 和 collectSubtree 类似地沿父子结构往下走,但只收
+// DeletedAt 等于 batchTime 的子孙——即和顶层项同一次级联删除产生的部分。
+// 子孙如果比 batchTime 更早被删除,说明它是自己独立进的回收站(见
+// isTopOfTrash),连同它自己的整棵子树都要留在回收站里,不能因为还原了
+// 这个顶层项就被一起救回来。
+func (s *Service) collectRestoreSubtree(ownerID, id uint64, batchTime time.Time) []uint64 {
+	ids := []uint64{id}
+	children := s.childrenOf(ownerID, &id)
+	for _, c := range children {
+		if c.DeletedAt == nil || !c.DeletedAt.Equal(batchTime) {
+			continue
+		}
+		ids = append(ids, s.collectRestoreSubtree(ownerID, c.ID, batchTime)...)
 	}
 	return ids
 }
@@ -921,8 +942,11 @@ func (s *Service) BatchDelete(ctx context.Context, ownerID uint64, ids []uint64)
 // 回收站里/不是回收站顶层项(见 isTopOfTrash),或者原位置已经被别的存活项
 // 占用同名,整批都不生效,不做部分成功(和 BatchMove 同一个理由:还原可能
 // 撞上这段时间新建的同名文件)。回收站顶层项下面的子孙结构上必然也都是
-// 已删除状态(一个已删除文件夹不可能凭空长出存活子节点),所以只需要清掉
-// 整棵结构子树的 deleted_at,不需要逐个校验子孙。
+// 已删除状态(一个已删除文件夹不可能凭空长出存活子节点),但子孙里可能混着
+// 比顶层项自己更早独立进回收站的节点(它们自己就是顶层项,只是被顶层项这次
+// 的还原操作路过)——这部分要靠 collectRestoreSubtree 按 DeletedAt 是否等于
+// 顶层项自己的 DeletedAt 过滤掉,不能不加区分地清空整棵子树的 deleted_at,
+// 否则会把用户很久之前单独删除的文件/文件夹跟着救回来。
 func (s *Service) Restore(ctx context.Context, ownerID uint64, ids []uint64) ([]Node, *Error) {
 	if len(ids) == 0 {
 		return nil, invalidRequest("ids 不能为空")
@@ -956,7 +980,7 @@ func (s *Service) Restore(ctx context.Context, ownerID uint64, ids []uint64) ([]
 	restoreSet := make(map[uint64]struct{})
 	var restoreIDs []uint64
 	for _, t := range targets {
-		for _, sub := range s.collectSubtree(ownerID, t.ID) {
+		for _, sub := range s.collectRestoreSubtree(ownerID, t.ID, *t.DeletedAt) {
 			if _, exists := restoreSet[sub]; !exists {
 				restoreSet[sub] = struct{}{}
 				restoreIDs = append(restoreIDs, sub)
