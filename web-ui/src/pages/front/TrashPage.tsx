@@ -417,7 +417,7 @@ export default function TrashPage() {
               </button>
             </div>
           ) : (
-            <div className="title-area" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div className="breadcrumb">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <polyline points="4 6 20 6"></polyline>
                 <path d="M18 6l-1 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 6"></path>
