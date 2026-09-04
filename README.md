@@ -95,8 +95,14 @@ docs/               权威文档(见下)+ docs/slices/ 切片设计文档
 | [16](docs/slices/16-defer-file-commit.md) | 文件延迟落库(推翻切片 10 的 pending 节点设计) | 验收通过 |
 | [17](docs/slices/17-deep-gc.md) | 深 GC | 验收通过 |
 | [18](docs/slices/18-orphan-zone-reclaim.md) | 孤儿 zone 回收 | 验收通过 |
+| [19](docs/slices/19-web-change-password.md) | Web 端修改密码 | 验收通过 |
+| [20](docs/slices/20-file-list-pagination.md) | 文件列表分页 / 无限滚动切换 | 验收通过 |
+| [21](docs/slices/21-directory-upload.md) | 目录上传 | 验收通过 |
+| [22](docs/slices/22-batch-file-operations.md) | 文件列表批量操作 | 验收通过 |
+| [23](docs/slices/23-recycle-bin.md) | 回收站 | 验收通过 |
+| [24](docs/slices/24-write-failure-notifications.md) | 写入失败消息通知 | 验收通过 |
 
-全部 19 个切片(00-18)均已合并 main 并通过用户黑盒验收。状态以 `git log` 和各切片
+全部 25 个切片(00-24)均已合并 main 并通过用户黑盒验收。状态以 `git log` 和各切片
 文档的"状态"行为准,本表仅作导航,如有出入以前者为准。
 
 ## 真实环境安全
