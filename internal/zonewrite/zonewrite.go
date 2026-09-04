@@ -22,6 +22,7 @@ import (
 
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
+	"zonevault/internal/messages"
 	"zonevault/internal/storage"
 	"zonevault/internal/uploadcache"
 )
@@ -48,6 +49,11 @@ type Service struct {
 	Files       *files.Service
 	Devices     *devices.Service
 
+	// Messages 可选(docs/slices/24-write-failure-notifications.md):非
+	// nil 时,两处静默丢弃点各插入一条失败消息;为 nil 时行为和引入这个字段
+	// 之前完全一样,只留服务器日志,不需要为此改动已有测试 fixture。
+	Messages *messages.Service
+
 	// Now 默认是 time.Now。
 	Now func() time.Time
 
@@ -63,6 +69,7 @@ type resolved struct {
 	zoneContentSegmentsTable string
 	devices                  *devices.Service
 	files                    *files.Service
+	messages                 *messages.Service
 	now                      func() time.Time
 }
 
@@ -95,7 +102,7 @@ func (s *Service) resolve() (*resolved, error) {
 	return &resolved{
 		db: s.DB, uploadTasksTable: uploadTasksTable, zoneContentsTable: zoneContentsTable,
 		zoneContentSegmentsTable: zoneContentSegmentsTable,
-		devices:                  s.Devices, files: s.Files, now: now,
+		devices:                  s.Devices, files: s.Files, messages: s.Messages, now: now,
 	}, nil
 }
 
@@ -239,6 +246,19 @@ func (cfg *resolved) deleteTask(ctx context.Context, taskID uint64) error {
 		return fmt.Errorf("delete task: %w", err)
 	}
 	return nil
+}
+
+// recordFailureMessage 是切片 24(docs/slices/24-write-failure-notifications.md)
+// 的可见性补充,在两处静默丢弃点调用。Messages 未配置时(测试 fixture 或还
+// 没接线)什么都不做,和引入这个字段之前的行为完全一样;配置了但插入本身
+// 失败只记日志,不能让"记录消息失败"升级成新的阻断。
+func (cfg *resolved) recordFailureMessage(ctx context.Context, task uploadTask) {
+	if cfg.messages == nil {
+		return
+	}
+	if err := cfg.messages.RecordFailure(ctx, task.UserID, task.Path); err != nil {
+		log.Printf("zonewrite: 任务 %d 记录失败消息失败: %v", task.ID, err)
+	}
 }
 
 func (cfg *resolved) findCommittedContent(ctx context.Context, sha256Hex string, sizeBytes uint64) (contentID uint64, found bool, err error) {
@@ -403,6 +423,7 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 				log.Printf("zonewrite: 清理任务 %d 的失败内容行 %d 失败: %v", task.ID, newContentID, derr)
 			}
 			log.Printf("zonewrite: 任务 %d 写入失败,静默丢弃: %v", task.ID, werr)
+			cfg.recordFailureMessage(ctx, task)
 			cfg.cleanupTask(ctx, s, task)
 			return true, nil
 		}
@@ -433,6 +454,7 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 				log.Printf("zonewrite: 清理任务 %d 的内容行 %d 失败: %v", task.ID, contentID, derr)
 			}
 		}
+		cfg.recordFailureMessage(ctx, task)
 		cfg.cleanupTask(ctx, s, task)
 		return true, nil
 	}

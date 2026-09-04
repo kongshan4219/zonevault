@@ -445,6 +445,13 @@ form {
   align-self: flex-start;
   position: sticky;
   top: 0;
+  /* .content 是 position: relative(z-index: auto),和这里的 position:
+     sticky(同样 z-index: auto)在最近的共同层叠上下文里属于同一优先级
+     档位,只按 DOM 顺序比——.content 在标记里排在 .sidebar 之后,不管
+     .msg-dropdown 自己的 z-index 开多高,都会被 .content 子树整体压在
+     下面(黑盒验收发现)。给 .sidebar 一个显式 z-index 让它作为整体
+     跳到更高的档位,不再受 DOM 顺序摆布。 */
+  z-index: 10;
   height: 100vh;
   padding: 20px 16px;
   background: var(--surface);
@@ -854,6 +861,167 @@ form {
 .menu-item:disabled {
   cursor: not-allowed;
   opacity: 0.55;
+}
+
+/* 失败消息通知(切片 24):写入/落地失败会静默丢弃(见 docs/DEPLOYMENT.md
+   §2.0),这里给触发失败的用户一个前台可见入口。挂在外壳的品牌行,理由和
+   上传按钮/用户区域一样——"/"和"/trash"两条路由各自独立(HomeShell.tsx/
+   TrashPage.tsx 不共用一个布局组件),只有放进外壳才能在两条路由下都可见。
+   和 designs/zonevault/pages/front/index.html 的原型是同一份样式。 */
+.msg-menu {
+  position: relative;
+  margin-left: auto;
+}
+
+.msg-trigger {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.msg-trigger svg {
+  width: 18px;
+  height: 18px;
+}
+
+.msg-trigger:hover {
+  background: var(--bg-well);
+  color: var(--text);
+}
+
+.msg-trigger.is-open {
+  background: var(--bg-well);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.msg-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.msg-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  /* 面板宽 300px,会伸到内容区(.top-row 的 z-index: 40)之上,不能沿用
+     .upload-dropdown/.user-dropdown 那个只在侧栏内部打转的 z-index: 20。 */
+  z-index: 50;
+  display: none;
+  flex-direction: column;
+  width: 300px;
+  max-height: 360px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.msg-dropdown.is-open {
+  display: flex;
+}
+
+.msg-dropdown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.msg-clear-btn {
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 6px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, opacity 120ms ease;
+}
+
+.msg-clear-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.msg-clear-btn:disabled {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.msg-list {
+  overflow-y: auto;
+}
+
+.msg-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.msg-item:last-child {
+  border-bottom: 0;
+}
+
+.msg-item-path {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text);
+  word-break: break-all;
+}
+
+.msg-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.msg-item-text {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.msg-item-time {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.msg-empty {
+  padding: 30px 16px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  text-align: center;
 }
 
 .btn {

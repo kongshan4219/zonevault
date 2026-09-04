@@ -23,6 +23,7 @@ import (
 
 	"zonevault/internal/auth"
 	"zonevault/internal/config"
+	"zonevault/internal/messages"
 	"zonevault/internal/migrate"
 )
 
@@ -208,12 +209,15 @@ func sessionCount(t *testing.T, db *sql.DB, prefix string) int {
 var epoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 func newTestServer(db *sql.DB, prefix string, now time.Time) *Server {
-	return &Server{Auth: &auth.Service{
-		DB:            db,
-		UsersTable:    prefix + "users",
-		SessionsTable: prefix + "sessions",
-		Now:           func() time.Time { return now },
-	}}
+	return &Server{
+		Auth: &auth.Service{
+			DB:            db,
+			UsersTable:    prefix + "users",
+			SessionsTable: prefix + "sessions",
+			Now:           func() time.Time { return now },
+		},
+		Messages: &messages.Service{DB: db},
+	}
 }
 
 func doLogin(t *testing.T, s *Server, body string) *httptest.ResponseRecorder {

@@ -270,6 +270,27 @@ zone,这是已知的浅 GC 局限。深度回收(跨 zone 搬迁存活数据)由
 一个递归删除下来完全没有文件的文件夹不产生任何行——这个文件夹删除后既不在回收站列表
 出现,也无法还原,是这版设计接受的代价。
 
+### 3.10 `failure_messages`
+
+写入失败消息通知(切片 [24-write-failure-notifications](slices/24-write-failure-notifications.md)):
+`internal/zonewrite` 静默丢弃写入/落地失败时插入一行,给触发失败的用户一个前台可见入口。
+只覆盖谁的/哪个路径/什么时候/读没读,不存原始错误文本——真出现新的静默失败点要复用这张
+表时,按既定的 schema 演进方式直接 `ALTER` 加字段,不预先设计。由 `0016_failure_messages.up.sql`
+创建。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | |
+| `user_id` | `BIGINT UNSIGNED NOT NULL` | 触发失败的上传任务所有者,对应 `users.id`,应用层维护,无外键约束 |
+| `path` | `VARCHAR(1024) NOT NULL` | 失败时任务的目标路径(`zonewrite.Task.Path`),前端拼进"文件 `<path>` 上传失败，请重新上传" |
+| `created_at` | `DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)` | 失败发生时间 |
+| `read_at` | `DATETIME(3) NULL` | `NULL` 表示未读;展开消息面板时批量置为当前时间,消息本身不删除 |
+
+主键 `(id)`,索引 `idx_failure_messages_user_created_at (user_id, created_at)`。
+
+不参与 `zonevaultd` 启动时的 `LoadAll` 内存树——`internal/messages.Service` 直接查库,不
+维护内存缓存(消息量小、访问频率低,没有必要)。
+
 ## 4. 启动时的校验
 
 `zonevaultd` 在做任何别的事之前,先把 `schema_migrations` 的记录和二进制里实际存在的 `.sql`

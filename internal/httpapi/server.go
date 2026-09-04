@@ -11,6 +11,7 @@ import (
 	"zonevault/internal/auth"
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
+	"zonevault/internal/messages"
 	"zonevault/internal/uploadcache"
 	"zonevault/internal/zonewrite"
 )
@@ -29,12 +30,13 @@ type Server struct {
 	Files       *files.Service
 	UploadCache *uploadcache.Service
 	ZoneWrite   *zonewrite.Service
+	Messages    *messages.Service
 }
 
 // NewMux 构建这套版本化 API 的 HTTP handler。方法+路径的路由用标准库
 // ServeMux 自带的模式匹配语法(Go 1.22+),不需要额外引入路由库。
-func NewMux(authService *auth.Service, devicesService *devices.Service, filesService *files.Service, uploadCacheService *uploadcache.Service, zoneWriteService *zonewrite.Service) http.Handler {
-	s := &Server{Auth: authService, Devices: devicesService, Files: filesService, UploadCache: uploadCacheService, ZoneWrite: zoneWriteService}
+func NewMux(authService *auth.Service, devicesService *devices.Service, filesService *files.Service, uploadCacheService *uploadcache.Service, zoneWriteService *zonewrite.Service, messagesService *messages.Service) http.Handler {
+	s := &Server{Auth: authService, Devices: devicesService, Files: filesService, UploadCache: uploadCacheService, ZoneWrite: zoneWriteService, Messages: messagesService}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("GET /api/v1/auth/session", s.handleSession)
@@ -97,6 +99,11 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	mux.HandleFunc("POST /api/v1/files/trash/restore", s.handleRestoreFiles)
 	mux.HandleFunc("POST /api/v1/files/trash/purge", s.handlePurgeFiles)
 	mux.HandleFunc("POST /api/v1/files/trash/empty", s.handleEmptyTrash)
+	// docs/slices/24-write-failure-notifications.md §4:写入失败消息通知,
+	// requireAuthenticated,每个用户只能看到/操作自己的消息。
+	mux.HandleFunc("GET /api/v1/messages", s.handleListMessages)
+	mux.HandleFunc("POST /api/v1/messages/read-all", s.handleMarkAllMessagesRead)
+	mux.HandleFunc("DELETE /api/v1/messages", s.handleClearMessages)
 	return mux
 }
 
