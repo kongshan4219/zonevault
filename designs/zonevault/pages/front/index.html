@@ -397,7 +397,12 @@
         position: absolute;
         top: calc(100% + 8px);
         left: 0;
-        z-index: 20;
+        /* 真实实现里这个面板会伸到内容区之上,内容区的 .top-row 是
+           z-index: 40,20 会被压在下面(黑盒验收发现,web-ui/src/styles.css
+           同步改成了 50)。这里的外壳和内容区分属两个 iframe 各自的
+           独立层叠上下文,原型本身不会复现这个问题,改这个值只是保持
+           和真实样式一致,不是修复原型本身的 bug。 */
+        z-index: 50;
         display: none;
         flex-direction: column;
         width: 300px;

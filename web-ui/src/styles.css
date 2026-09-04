@@ -919,7 +919,9 @@ form {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
-  z-index: 20;
+  /* 面板宽 300px,会伸到内容区(.top-row 的 z-index: 40)之上,不能沿用
+     .upload-dropdown/.user-dropdown 那个只在侧栏内部打转的 z-index: 20。 */
+  z-index: 50;
   display: none;
   flex-direction: column;
   width: 300px;
