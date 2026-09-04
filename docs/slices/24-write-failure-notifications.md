@@ -1,6 +1,7 @@
 # 切片 24：写入失败消息通知
 
-状态：实现完成，自验证通过（Go 全量测试 + 前端构建 + 后端二进制构建）；等待你黑盒验收。
+状态：验收通过（黑盒验收中发现并修复了消息面板层叠顺序被文件列表压住的问题，见下方
+「实现与验收」补记）。
 分支：`feature/slice-24-write-failure-notifications`
 
 ## 1. 可行性
@@ -160,3 +161,13 @@
 **未验证:** 没有操作过真实 HM-SMR/ZBD 设备、生产配置或活动服务;`internal/zonewrite` 的
 两处静默丢弃点目前只有单元测试覆盖(通过注入 nil/真实 `*messages.Service` 验证两条路径),
 没有在真实设备上人为制造一次写入失败来端到端触发。
+
+**黑盒验收发现的问题(已修复)。** 你验收时发现展开的消息面板被文件列表压在下面。第一次
+修复(`cd88d98`,把 `.msg-dropdown` 的 `z-index` 从 20 调到 50)没找对根因,只解决了它和
+`.top-row`(`z-index: 40`)的局部比较。真正原因:`.sidebar`(`position: sticky`)和
+`.content`(`position: relative`)都是 `z-index: auto`,在两者最近的共同层叠上下文里只按
+DOM 顺序比——`.content` 排在 `.sidebar` 之后,不管 `.msg-dropdown` 自己的 `z-index` 开多高
+都会被 `.content` 整个子树压住。用 `document.elementFromPoint` 在真实构建产物上直接采样
+确认后,改成给 `.sidebar` 本身加显式 `z-index: 10`(`a1be641`),让它作为整体跳到更高的
+层叠档位,不再受 DOM 顺序摆布。用你截图里的同款场景(单个 `Thumbs.db` 文件)复现并验证
+四个采样点全部命中面板自己的元素。
