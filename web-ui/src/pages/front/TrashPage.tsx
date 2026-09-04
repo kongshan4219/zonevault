@@ -318,6 +318,25 @@ export default function TrashPage() {
             </svg>
             回收站
           </button>
+          <div className="side-nav-group">
+            <div className="side-nav-label">S3</div>
+            <button type="button" className="side-nav-item" onClick={() => navigate("/s3-credentials")}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="7.5" cy="15.5" r="4.5"></circle>
+                <path d="M11 12l9-9"></path>
+                <path d="M15 8l3 3"></path>
+                <path d="M18 5l3 3"></path>
+              </svg>
+              访问密钥
+            </button>
+            <button type="button" className="side-nav-item" onClick={() => navigate("/s3-buckets")}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M5 8h14l-1.4 11.2a2 2 0 0 1-2 1.8H8.4a2 2 0 0 1-2-1.8L5 8z"></path>
+                <path d="M8 8a4 4 0 0 1 8 0"></path>
+              </svg>
+              存储桶
+            </button>
+          </div>
         </nav>
 
         <div className="storage-meter">

@@ -1513,3 +1513,125 @@ func TestContentIDsInUseIncludesTrashedFiles(t *testing.T) {
 		t.Fatalf("ContentIDsInUse() = %v, want it to still include content id 42 (referenced from trash)", inUse)
 	}
 }
+
+// ---- 切片 25:桶根目录删除/移动保护(docs/slices/25-s3-endpoint-and-buckets.md
+// §3.4)。这里用一个假的 BucketRootFileIDs 闭包模拟"某些 file id 已经绑定成
+// 桶根",不需要真正的 internal/s3 包——它反过来依赖本包,真正的接线测试留给
+// internal/s3 自己的测试和端到端验收。 ----
+
+func withBucketRoots(s *Service, ids ...uint64) {
+	set := make(map[uint64]struct{}, len(ids))
+	for _, id := range ids {
+		set[id] = struct{}{}
+	}
+	s.BucketRootFileIDs = func(context.Context) (map[uint64]struct{}, error) {
+		return set, nil
+	}
+}
+
+func TestMoveRejectsBucketRootFolder(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	folder := mustFolder(t, s, 1, nil, "备份")
+	withBucketRoots(s, folder.ID)
+
+	if _, err := s.Move(context.Background(), 1, folder.ID, "备份2", nil); err == nil || err.Code != CodeFolderBoundAsBucket {
+		t.Fatalf("err = %v, want CodeFolderBoundAsBucket", err)
+	}
+}
+
+func TestMoveAllowsFolderNotBoundAsBucket(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	folder := mustFolder(t, s, 1, nil, "备份")
+	withBucketRoots(s, 999) // 绑定的是另一个 id,不影响这次移动
+
+	if _, err := s.Move(context.Background(), 1, folder.ID, "备份2", nil); err != nil {
+		t.Fatalf("Move: %v", err)
+	}
+}
+
+func TestBatchMoveRejectsBucketRootFolder(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	target := mustFolder(t, s, 1, nil, "目标")
+	folder := mustFolder(t, s, 1, nil, "备份")
+	withBucketRoots(s, folder.ID)
+
+	if _, err := s.BatchMove(context.Background(), 1, []uint64{folder.ID}, &target.ID); err == nil || err.Code != CodeFolderBoundAsBucket {
+		t.Fatalf("err = %v, want CodeFolderBoundAsBucket", err)
+	}
+}
+
+func TestDeleteRejectsBucketRootFolder(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	folder := mustFolder(t, s, 1, nil, "备份")
+	withBucketRoots(s, folder.ID)
+
+	if err := s.Delete(context.Background(), 1, folder.ID); err == nil || err.Code != CodeFolderBoundAsBucket {
+		t.Fatalf("err = %v, want CodeFolderBoundAsBucket", err)
+	}
+}
+
+// TestDeleteRejectsWhenDescendantIsBucketRoot 覆盖删除一个祖先文件夹、
+// 桶根本身不是直接删除目标、而是它的某个子孙的场景——递归删除会把整棵子树
+// 物理移出 files 表,子孙里任何一个是桶根都要拦住,不能只检查顶层目标 id。
+func TestDeleteRejectsWhenDescendantIsBucketRoot(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	parent := mustFolder(t, s, 1, nil, "项目文档")
+	child := mustFolder(t, s, 1, &parent.ID, "2026-Q3")
+	withBucketRoots(s, child.ID)
+
+	if err := s.Delete(context.Background(), 1, parent.ID); err == nil || err.Code != CodeFolderBoundAsBucket {
+		t.Fatalf("err = %v, want CodeFolderBoundAsBucket", err)
+	}
+	// 拒绝之后整棵子树应该原封不动。
+	if _, err := s.GetNode(context.Background(), 1, child.ID); err != nil {
+		t.Fatalf("GetNode(child) after rejected delete: %v, want the subtree untouched", err)
+	}
+}
+
+func TestBatchDeleteRejectsBucketRootFolder(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	other := mustFile(t, s, 1, nil, "笔记.txt", 10)
+	folder := mustFolder(t, s, 1, nil, "备份")
+	withBucketRoots(s, folder.ID)
+
+	if err := s.BatchDelete(context.Background(), 1, []uint64{other.ID, folder.ID}); err == nil || err.Code != CodeFolderBoundAsBucket {
+		t.Fatalf("err = %v, want CodeFolderBoundAsBucket", err)
+	}
+}
+
+func TestGetNodeReturnsFolder(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	folder := mustFolder(t, s, 1, nil, "备份")
+	n, err := s.GetNode(context.Background(), 1, folder.ID)
+	if err != nil {
+		t.Fatalf("GetNode: %v", err)
+	}
+	if n.Type != TypeFolder {
+		t.Fatalf("Type = %v, want folder", n.Type)
+	}
+}
+
+func TestFullPathComputesCurrentLocation(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	parent := mustFolder(t, s, 1, nil, "项目文档")
+	child := mustFolder(t, s, 1, &parent.ID, "2026-Q3")
+
+	path, err := s.FullPath(context.Background(), 1, child.ID)
+	if err != nil {
+		t.Fatalf("FullPath: %v", err)
+	}
+	if path != "/项目文档/2026-Q3" {
+		t.Fatalf("FullPath = %q, want /项目文档/2026-Q3", path)
+	}
+
+	if _, err := s.Move(context.Background(), 1, child.ID, "2026-Q3-归档", nil); err != nil {
+		t.Fatalf("Move: %v", err)
+	}
+	path, err = s.FullPath(context.Background(), 1, child.ID)
+	if err != nil {
+		t.Fatalf("FullPath after move: %v", err)
+	}
+	if path != "/2026-Q3-归档" {
+		t.Fatalf("FullPath after move = %q, want /2026-Q3-归档", path)
+	}
+}

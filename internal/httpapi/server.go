@@ -12,6 +12,7 @@ import (
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
 	"zonevault/internal/messages"
+	"zonevault/internal/s3"
 	"zonevault/internal/uploadcache"
 	"zonevault/internal/zonewrite"
 )
@@ -31,12 +32,13 @@ type Server struct {
 	UploadCache *uploadcache.Service
 	ZoneWrite   *zonewrite.Service
 	Messages    *messages.Service
+	S3          *s3.Service
 }
 
 // NewMux 构建这套版本化 API 的 HTTP handler。方法+路径的路由用标准库
 // ServeMux 自带的模式匹配语法(Go 1.22+),不需要额外引入路由库。
-func NewMux(authService *auth.Service, devicesService *devices.Service, filesService *files.Service, uploadCacheService *uploadcache.Service, zoneWriteService *zonewrite.Service, messagesService *messages.Service) http.Handler {
-	s := &Server{Auth: authService, Devices: devicesService, Files: filesService, UploadCache: uploadCacheService, ZoneWrite: zoneWriteService, Messages: messagesService}
+func NewMux(authService *auth.Service, devicesService *devices.Service, filesService *files.Service, uploadCacheService *uploadcache.Service, zoneWriteService *zonewrite.Service, messagesService *messages.Service, s3Service *s3.Service) http.Handler {
+	s := &Server{Auth: authService, Devices: devicesService, Files: filesService, UploadCache: uploadCacheService, ZoneWrite: zoneWriteService, Messages: messagesService, S3: s3Service}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("GET /api/v1/auth/session", s.handleSession)
@@ -104,6 +106,15 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	mux.HandleFunc("GET /api/v1/messages", s.handleListMessages)
 	mux.HandleFunc("POST /api/v1/messages/read-all", s.handleMarkAllMessagesRead)
 	mux.HandleFunc("DELETE /api/v1/messages", s.handleClearMessages)
+	// docs/slices/25-s3-endpoint-and-buckets.md §4.1:S3 密钥与桶的 Web 管理
+	// 接口,requireAuthenticated,每个用户只能看到/操作自己的密钥和桶。原生
+	// S3 协议端点(§4.2)是独立监听器,不挂在这个 mux 上。
+	mux.HandleFunc("GET /api/v1/s3/credentials", s.handleListS3Credentials)
+	mux.HandleFunc("POST /api/v1/s3/credentials", s.handleCreateS3Credential)
+	mux.HandleFunc("DELETE /api/v1/s3/credentials/{id}", s.handleRevokeS3Credential)
+	mux.HandleFunc("GET /api/v1/s3/buckets", s.handleListS3Buckets)
+	mux.HandleFunc("POST /api/v1/s3/buckets", s.handleCreateS3Bucket)
+	mux.HandleFunc("DELETE /api/v1/s3/buckets/{id}", s.handleDeleteS3Bucket)
 	return mux
 }
 

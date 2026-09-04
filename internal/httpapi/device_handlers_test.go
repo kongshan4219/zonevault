@@ -17,10 +17,11 @@ import (
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
 	"zonevault/internal/messages"
+	"zonevault/internal/migrate"
+	"zonevault/internal/s3"
+	"zonevault/internal/storage"
 	"zonevault/internal/uploadcache"
 	"zonevault/internal/zonewrite"
-	"zonevault/internal/migrate"
-	"zonevault/internal/storage"
 )
 
 // setupDevicesTable 和 auth_handlers_test.go 的 createUsersAndSessions 是
@@ -539,7 +540,7 @@ func TestDeviceRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testin
 
 	authSvc := &auth.Service{DB: db, UsersTable: prefix + "users", SessionsTable: prefix + "sessions", Now: func() time.Time { return epoch }}
 	devicesSvc := &devices.Service{DB: db, DevicesTable: prefix + "devices", Storage: sc, Now: func() time.Time { return epoch }}
-	mux := NewMux(authSvc, devicesSvc, &files.Service{}, &uploadcache.Service{}, &zonewrite.Service{}, &messages.Service{})
+	mux := NewMux(authSvc, devicesSvc, &files.Service{}, &uploadcache.Service{}, &zonewrite.Service{}, &messages.Service{}, &s3.Service{})
 
 	loginReq := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"username":"admin","password":"correct horse"}`))
 	loginRec := httptest.NewRecorder()

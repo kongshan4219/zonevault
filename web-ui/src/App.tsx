@@ -3,6 +3,8 @@ import { BrowserRouter, Navigate, Outlet, Routes, Route } from "react-router-dom
 import LoginPage from "./pages/LoginPage";
 import HomeShell from "./pages/front/HomeShell";
 import TrashPage from "./pages/front/TrashPage";
+import S3CredentialsPage from "./pages/front/S3CredentialsPage";
+import S3BucketsPage from "./pages/front/S3BucketsPage";
 import AdminLayout from "./pages/admin/AdminLayout";
 import AdminDashboardPage from "./pages/admin/AdminDashboardPage";
 import UserManagementPage from "./pages/admin/UserManagementPage";
@@ -120,6 +122,8 @@ export default function App() {
         <Route element={authContext ? <Outlet context={authContext} /> : <Navigate to="/login" replace />}>
           <Route path="/" element={<HomeShell />} />
           <Route path="/trash" element={<TrashPage />} />
+          <Route path="/s3-credentials" element={<S3CredentialsPage />} />
+          <Route path="/s3-buckets" element={<S3BucketsPage />} />
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<AdminDashboardPage />} />
             <Route path="users" element={<UserManagementPage />} />

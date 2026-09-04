@@ -3299,3 +3299,86 @@ button.grid-name:hover {
     text-align: left;
   }
 }
+
+/* S3 密钥/桶管理(docs/slices/25-s3-endpoint-and-buckets.md),对应
+   designs/zonevault/pages/front/s3-credentials.html、s3-buckets.html 确认过的
+   布局。侧栏分组标题和 admin 侧栏的 .nav-group/.nav-label 同一个模式,
+   "全部文件"/"回收站"两项是既有确认态,不强行并入分组。 */
+.side-nav-group {
+  margin-top: 14px;
+}
+
+.side-nav-label {
+  padding: 4px 10px 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.credential-row label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.credential-value-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--bg-well);
+}
+
+.credential-value-box .mono {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.copy-btn {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.copy-btn:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.copy-btn.is-copied {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.bucket-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.bucket-name svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  color: var(--accent);
+}
