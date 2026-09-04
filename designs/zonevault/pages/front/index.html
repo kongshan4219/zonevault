@@ -23,6 +23,7 @@
 
       .page-wrap {
         display: flex;
+        flex-direction: column;
         min-height: 100vh;
       }
 
@@ -337,6 +338,152 @@
 
       .menu-item:disabled { cursor: not-allowed; opacity: 0.55; }
 
+      /* 失败消息通知（切片 24）：写入/落地失败会静默丢弃（见 docs/DEPLOYMENT.md §2.0），
+         这里给触发失败的用户一个前台可见入口。挂在外壳的品牌行，理由和上传按钮/用户区域
+         一样——"/"和"/trash"两条路由各自独立（真实实现分别是 HomeShell.tsx/TrashPage.tsx，
+         不是嵌套共用一个布局组件），只有放进外壳才能在两条路由下都可见，不需要在每个
+         内容片段里各自实现一份。 */
+      .msg-menu {
+        position: relative;
+        margin-left: auto;
+      }
+
+      .msg-trigger {
+        position: relative;
+        display: grid;
+        place-items: center;
+        flex: 0 0 auto;
+        width: 30px;
+        height: 30px;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--text-secondary);
+        cursor: pointer;
+        transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+      }
+
+      .msg-trigger svg { width: 18px; height: 18px; }
+
+      .msg-trigger:hover { background: var(--bg-well); color: var(--text); }
+
+      .msg-trigger.is-open {
+        background: var(--bg-well);
+        border-color: var(--border);
+        color: var(--text);
+      }
+
+      .msg-badge {
+        position: absolute;
+        top: -2px;
+        right: -2px;
+        min-width: 16px;
+        height: 16px;
+        padding: 0 4px;
+        border-radius: 999px;
+        background: var(--danger);
+        color: #fff;
+        font-family: var(--font-mono);
+        font-size: 10px;
+        font-weight: 700;
+        line-height: 16px;
+        text-align: center;
+        box-shadow: 0 0 0 2px var(--surface);
+      }
+
+      .msg-badge[hidden] { display: none; }
+
+      .msg-dropdown {
+        position: absolute;
+        top: calc(100% + 8px);
+        left: 0;
+        z-index: 20;
+        display: none;
+        flex-direction: column;
+        width: 300px;
+        max-height: 360px;
+        overflow: hidden;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+
+      .msg-dropdown.is-open { display: flex; }
+
+      .msg-dropdown-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex: 0 0 auto;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .msg-clear-btn {
+        border: 0;
+        border-radius: 6px;
+        padding: 4px 6px;
+        background: transparent;
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 120ms ease, opacity 120ms ease;
+      }
+
+      .msg-clear-btn:hover:not(:disabled) { background: var(--accent-soft); }
+
+      .msg-clear-btn:disabled { color: var(--text-muted); cursor: not-allowed; }
+
+      .msg-list {
+        overflow-y: auto;
+      }
+
+      .msg-item {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .msg-item:last-child { border-bottom: 0; }
+
+      .msg-item-path {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        color: var(--text);
+        word-break: break-all;
+      }
+
+      .msg-item-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .msg-item-text {
+        color: var(--text-secondary);
+        font-size: 12px;
+      }
+
+      .msg-item-time {
+        flex: 0 0 auto;
+        color: var(--text-muted);
+        font-size: 11px;
+      }
+
+      .msg-empty {
+        padding: 30px 16px;
+        color: var(--text-muted);
+        font-size: 12.5px;
+        text-align: center;
+      }
+
       /* ---- 内容区：all-files.html 等内容片段在这里以 iframe 加载 ---- */
       .content-frame {
         display: block;
@@ -371,11 +518,34 @@
   </head>
   <body>
     <div class="page-wrap">
+      <div class="proto-bar">
+        <span class="proto-label">原型场景 · 仅预览用（失败消息通知）</span>
+        <div class="proto-scenarios" id="msgScenarios"></div>
+      </div>
+
       <div class="shell">
         <aside class="sidebar">
           <div class="sidebar-brand">
             <div class="mark">Z</div>
             <div class="name">ZoneVault</div>
+
+            <div class="msg-menu" id="msgMenu">
+              <button class="msg-trigger" id="msgTrigger" type="button" aria-haspopup="true" aria-expanded="false" aria-label="失败消息通知">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                  <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+                </svg>
+                <span class="msg-badge" id="msgBadge" hidden>0</span>
+              </button>
+
+              <div class="msg-dropdown" id="msgDropdown" role="menu">
+                <div class="msg-dropdown-header">
+                  <span>失败消息</span>
+                  <button class="msg-clear-btn" id="msgClearBtn" type="button">清空</button>
+                </div>
+                <div class="msg-list" id="msgList"></div>
+              </div>
+            </div>
           </div>
 
           <div class="upload-menu" id="uploadMenu">
@@ -476,6 +646,7 @@
       </div>
     </div>
 
+    <script src="../../js/prototype-kit.js"></script>
     <script>
       (function () {
         // ---- 导航：<a target="content-frame"> 原生负责跳转，这里只维护
@@ -538,10 +709,14 @@
 
         document.addEventListener("click", function (e) {
           if (!userMenuEl.contains(e.target)) closeMenu();
+          if (!msgMenuEl.contains(e.target)) closeMsgPanel();
         });
 
         document.addEventListener("keydown", function (e) {
-          if (e.key === "Escape") closeMenu();
+          if (e.key === "Escape") {
+            closeMenu();
+            closeMsgPanel();
+          }
         });
 
         // ---- 上传 / 修改密码：跨 iframe 触发内容片段暴露的函数（目标文件夹、
@@ -579,6 +754,133 @@
             closeMenu();
           }, 900);
         });
+
+        // ---- 失败消息通知（切片 24）：写入/落地失败静默丢弃时给触发失败的
+        // 用户一个前台可见入口。角标=未读数；展开面板自动标记全部已读（角标
+        // 清零），消息仍留在列表里可回看，"清空"按钮才真的删除记录。挂在外壳
+        // 品牌行而不是内容片段的 top-row，理由见上面 CSS 里的注释。 ----
+        var msgMenuEl = document.getElementById("msgMenu");
+        var msgTrigger = document.getElementById("msgTrigger");
+        var msgDropdown = document.getElementById("msgDropdown");
+        var msgBadge = document.getElementById("msgBadge");
+        var msgList = document.getElementById("msgList");
+        var msgClearBtn = document.getElementById("msgClearBtn");
+
+        // 场景用的固定演示数据，真实实现里来自 GET /api/v1/messages。
+        var demoMessages = [
+          { path: "/项目归档/2024Q3 季度报表.xlsx", time: "10:32" },
+          { path: "/设计稿/首页改版/banner-v3.psd", time: "09:47" },
+          { path: "/备份/database-2026-09-03.sql.gz", time: "昨天 22:15" },
+        ];
+
+        var messages = [];
+        var unreadCount = 0;
+
+        function renderBadge() {
+          if (unreadCount > 0) {
+            msgBadge.hidden = false;
+            msgBadge.textContent = unreadCount > 99 ? "99+" : String(unreadCount);
+          } else {
+            msgBadge.hidden = true;
+          }
+        }
+
+        function renderList() {
+          msgClearBtn.disabled = messages.length === 0;
+          if (messages.length === 0) {
+            msgList.innerHTML = '<div class="msg-empty">没有失败消息</div>';
+            return;
+          }
+          msgList.innerHTML = messages
+            .map(function (m) {
+              return (
+                '<div class="msg-item">' +
+                '<div class="msg-item-path">' + m.path + "</div>" +
+                '<div class="msg-item-row">' +
+                '<span class="msg-item-text">上传失败，请重新上传</span>' +
+                '<span class="msg-item-time">' + m.time + "</span>" +
+                "</div>" +
+                "</div>"
+              );
+            })
+            .join("");
+        }
+
+        function openMsgPanel() {
+          msgDropdown.classList.add("is-open");
+          msgTrigger.classList.add("is-open");
+          msgTrigger.setAttribute("aria-expanded", "true");
+          // 展开的瞬间标记全部已读：消息仍保留在列表里，只是角标清零。
+          unreadCount = 0;
+          renderBadge();
+        }
+
+        function closeMsgPanel() {
+          msgDropdown.classList.remove("is-open");
+          msgTrigger.classList.remove("is-open");
+          msgTrigger.setAttribute("aria-expanded", "false");
+        }
+
+        msgTrigger.addEventListener("click", function (e) {
+          e.stopPropagation();
+          if (msgDropdown.classList.contains("is-open")) {
+            closeMsgPanel();
+          } else {
+            openMsgPanel();
+          }
+        });
+
+        msgClearBtn.addEventListener("click", function () {
+          messages = [];
+          renderList();
+        });
+
+        // ---- 原型场景：只切换消息组件自己的状态，不影响内容片段 ----
+        var msgScenarios = [
+          {
+            key: "default",
+            label: "默认·无消息",
+            apply: function () {
+              messages = [];
+              unreadCount = 0;
+              closeMsgPanel();
+              renderList();
+              renderBadge();
+            },
+          },
+          {
+            key: "unread",
+            label: "有未读消息",
+            apply: function () {
+              messages = demoMessages.slice();
+              unreadCount = demoMessages.length;
+              closeMsgPanel();
+              renderList();
+              renderBadge();
+            },
+          },
+          {
+            key: "expanded",
+            label: "展开·有消息",
+            apply: function () {
+              messages = demoMessages.slice();
+              unreadCount = demoMessages.length;
+              renderList();
+              openMsgPanel();
+            },
+          },
+          {
+            key: "expanded-empty",
+            label: "展开·空列表",
+            apply: function () {
+              messages = [];
+              unreadCount = 0;
+              renderList();
+              openMsgPanel();
+            },
+          },
+        ];
+        initScenarioBar(document.getElementById("msgScenarios"), msgScenarios, params.get("msgScenario"));
       })();
     </script>
   </body>
