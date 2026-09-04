@@ -129,7 +129,261 @@ ZoneVault 加一层 S3 协议"这件事真正有用起来的关键一刀。
 
 ### 1.7 结论
 
-做，按决策 1-4 的推荐方案（同步直写 + 覆盖写不进回收站 + `DeleteObject` 复用回收站）
-推进，细化到原型（本切片没有新 UI 交互，大概率可以跳过独立的 `/design` 阶段，参照
-[17-deep-gc.md §2](17-deep-gc.md)/[18-orphan-zone-reclaim.md §2](18-orphan-zone-reclaim.md)
-"无 UI 变化"的写法处理）之前，先等你确认本节，尤其是决策 1/3/4 三处。
+**可行性确认结论（2026-09-05，用户通过 AskUserQuestion 确认）：**
+
+| # | 决策点 | 确认结果 |
+| :-- | :--- | :--- |
+| 1 | 写入模型 | **推翻本节 A/B 两个原方案，改为方案 C（用户提出）：复用 `upload_tasks` 异步队列，但把"字节落进本地缓存"视为 S3 协议层面的写入成功**——`PutObject` 流式落缓存（边落盘边算 sha256/md5）、插入队列任务后立即对客户端返回 `200`+`ETag`，不等后台 worker 真正写完 zone。取舍见 §1.4a（推翻原推荐 A 的说明） |
+| 2 | 覆盖写旧内容 | 按推荐方案 A：**不进回收站**，直接变孤儿内容交给既有 GC 回收 |
+| 3 | `DeleteObject` | 按推荐方案 A：**复用现有回收站**（`Files.Delete`），目标不存在按 S3 规范静默 `204` |
+| 4 | `Range` 支持 | 按推荐：**本切片不做**，只支持完整下载 |
+
+进入接口/数据设计（§3-§5）；本切片没有新 UI 交互，跳过独立的原型阶段（见 §2）。
+
+#### §1.4a 决策 1 的最终方案（推翻 A/B，采纳用户提出的方案 C）
+
+方案 C 保留了方案 A"客户端不用轮询、`PUT` 返回即代表可以读"的体验，同时保留了方案
+B"完全复用现有 `upload_tasks`/`zonewrite` 流水线（查重、全局写锁、分配算法、崩溃恢复）
+不重复实现一遍"的工程收益——**代价是牺牲了一段短暂的读己所写窗口**：`PutObject`
+返回成功之后，紧接着的 `GetObject`/`HeadObject`/`ListObjectsV2` 要等后台 worker
+（空闲间隔 1 秒，见 [10-zone-write.md §3.5](10-zone-write.md)）真正把这个任务出队
+落地成 `files` 节点之后才能看到，中间有一个通常在一两秒内、理论上无上限（如果队列
+积压）的不一致窗口。
+
+这一点必须在 §6 验收标准里明确写出来，且黑盒验收时要按"`PUT` 后允许短暂等待再
+`GET`/`ls`"的方式验证，不能假设立即可见——否则会被误判成 bug。真实使用场景下
+（`rclone sync`/`restic backup` 这类工具）通常是"整批传完之后才校验/收尾"，不是
+"每传一个文件立刻回读校验"，这个窗口在实际工作流里的影响预计有限；如果后续真机
+验收发现某个客户端因为这个窗口出现问题，再回来调整（比如让 `PutObject` 在返回前
+轮询等待队列里那一条任务被消费，超时再回退成"已接受"语义）。
+
+## 2. 原型
+
+不新增、不修改任何 UI 交互——本切片全部改动在原生 S3 协议端点（机器客户端）和后台
+写入流水线内部，Web UI 没有任何可见变化，和 [17-deep-gc.md §2](17-deep-gc.md)/
+[18-orphan-zone-reclaim.md §2](18-orphan-zone-reclaim.md)"无 UI 变化"是同一个情况，
+跳过独立的 `/design` 阶段。
+
+## 3. 字段与状态
+
+本节是给下一次会话（或你）直接开始实现用的内部接口设计，以下方法/字段均为新增，
+**均以"确认后再写代码"为前提，尚未实现**。
+
+### 3.1 `internal/files`：三个新方法 + 两个新错误码
+
+| 新增 | 说明 |
+| :--- | :--- |
+| `FindChild(ctx, ownerID uint64, parentID *uint64, name string) (Node, bool)` | 只读查找：`parentID` 目录下是否有叫 `name` 的存活节点（文件或文件夹都可能）。供 §3.2/§3.3 复用，避免重复实现 `nameTaken` 那套遍历逻辑 |
+| `EnsureFolderPath(ctx, ownerID uint64, startParentID *uint64, segments []string) (parentID *uint64, ferr *Error)` | S3 独有的隐式建目录（"mkdir -p"）：从 `startParentID` 开始，对 `segments` 里每一段——已存在且是文件夹就下钻，已存在且是文件就报 `CodeNameIsFile`，不存在就用现有 `CreateFolder` 创建（`CreateFolder` 内部已经处理了并发建同名目录的 `CodeDuplicateName` 竞态，命中时 `EnsureFolderPath` 重新 `FindChild` 一次即可，不是新问题）。Web 端不调用这个方法，`CreateFolder` 的既有"必须先建父目录"语义不受影响 |
+| `PutFile(ctx, ownerID uint64, parentID *uint64, name string, sizeBytes int64, contentID uint64) (Node, *Error)` | S3 覆盖写入口：目标不存在时行为等同 `CreateFile`；目标存在且是文件时**原地** `UPDATE size_bytes/content_id/modified_at`，`id` 不变（决策 3：旧 `content_id` 不特殊处理，变孤儿后交给既有 GC）；目标存在且是文件夹时报 `CodeNameIsFolder`。`CreateFile` 本身不改行为，继续给 Web 端用，撞同名依旧是 `CodeDuplicateName` |
+
+新增错误码（`internal/files` 包级常量，追加在既有错误码后）：`CodeNameIsFile`
+（"这一级应该是文件夹，但已经是一个文件"）、`CodeNameIsFolder`（"这一级应该是文件，
+但已经是一个文件夹"）。两者都是切片 25 §1.3 落差清单第 2 条的具体落地，s3api 层统一
+翻译成 S3 标准的 `400 InvalidArgument`（真实 S3 是扁平命名空间，不存在这类冲突，找不到
+更贴切的标准错误码，延续切片 25 对"树↔S3 key 落差"问题的处理方式）。
+
+### 3.2 `internal/uploadcache` + `upload_tasks`：新增 `Overwrite` 字段
+
+`Task` 结构体新增 `Overwrite bool` 字段，`InsertTask` 一并写入新列（§5.1）。Web 端上传
+路径（`internal/httpapi` 现有 handler）插入任务时固定传 `Overwrite: false`，行为不变。
+S3 `PutObject` 路径插入任务时传 `Overwrite: true`。
+
+**S3 路径不调用 `PathQueued` 前置查重**：Web 端用它防止两个并发上传各自通过校验、最终
+在 worker 阶段互相冲突（[16-defer-file-commit.md §3.2](16-defer-file-commit.md)）——这
+对不支持覆盖的 `CreateFile` 语义是必要的。S3 的 `PutFile` 本身就是覆盖语义，两个并发
+`PutObject` 打到同一个 key 属于合法场景（真实 S3 对此也不承诺顺序，谁的请求先到达
+worker 谁先落地，后一个覆盖前一个），没有必要在入队前拦一次。
+
+### 3.3 `internal/zonewrite`：`ConsumeOne` 落地分支按 `Overwrite` 选择方法
+
+```
+parentID, name, ferr := s.Files.ResolvePath(ctx, task.UserID, task.Path)
+if ferr == nil {
+    if task.Overwrite {
+        _, ferr = s.Files.PutFile(ctx, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
+    } else {
+        _, ferr = s.Files.CreateFile(ctx, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
+    }
+}
+```
+
+其余失败静默丢弃、回滚逻辑不变（§3.3 决策 3 已确认"旧内容不进回收站"，`PutFile`
+覆盖成功不算失败路径，不触发这段回滚）。
+
+### 3.4 `internal/s3api`：拆分"头部验签"和"请求体消费"
+
+现状问题（§1.3 第 2 点）：`withSigV4Auth` 中间件在到达任何具体 handler 之前，已经
+用 `Verifier.Authenticate` 把整个请求体读进内存 `[]byte`。`PutObject` 必须避免这一步，
+否则大对象直接撑爆内存或撞 16 MiB 硬顶。
+
+拆分 `internal/s3api/sigv4.go`：
+
+- `Verifier.AuthenticateHeaders(r) (*PendingAuth, *AuthError)`：只做签名头校验（解析
+  `Authorization`/`X-Amz-Date`/查密钥/算 `stringToSign`/比对签名），**不读 `r.Body`**。
+  `PendingAuth` 携带校验通过所需的派生状态（`signingKey`/`amzDate`/`scope`/
+  `expectedSig`/声明的 `X-Amz-Content-Sha256` 头值），供后续两个方法之一消费 body。
+- `(*PendingAuth) ReadBuffered(r, maxBytes) ([]byte, *AuthError)`：现有 `readVerifiedBody`
+  逻辑原样保留，给桶操作（`ListBuckets`/`CreateBucket`/.../`ListObjectsV2`）这类 body
+  为空或很小的请求用，`maxBytes` 沿用现有 `maxSigV4BodyBytes`（16 MiB）健全性上限。
+- `(*PendingAuth) StreamTo(r, dst io.Writer, maxBytes) (sha256Hex string, size int64, *AuthError)`：
+  新增，三种 payload 形态（`UNSIGNED-PAYLOAD`/直接哈希/`aws-chunked`）都改成边读边写
+  `dst`（`PutObject` 传入的是暂存临时文件），不在内存里攒完整 body；`aws-chunked` 的
+  逐块验签逻辑（`decodeChunkedBody`）同步改成边解块边写 `dst`。`maxBytes` 对应决策 2
+  的单对象大小上限，超出返回新错误码 `CodeEntityTooLarge`（s3api 层翻译成标准
+  `400 EntityTooLarge`）。
+
+`withSigV4Auth` 中间件改成只调用 `AuthenticateHeaders`，把 `*PendingAuth`（连同
+`UserID`/`CredentialID`）放进 context；原来两处直接读 `AuthResult.Body`/`UserID` 的
+调用点（如果有)相应改成从 context 取 `*PendingAuth` 再按需消费。`TouchLastUsed` 的
+调用时机不变（验签头通过即算"用过一次"，不需要等 body 读完）。
+
+### 3.5 `zone_contents` 新增 `md5` 列，写入路径同步累积
+
+不管走去重命中还是真实新写入，`ETag` 都需要一个 MD5：
+
+- **真实新写入**（`zonewrite` 分配+写入路径）：`writeSegments`/`writeAndVerify` 现在
+  只累积 sha256 校验，改成用 `io.MultiWriter` 同时喂 sha256（校验/去重键，不变）和
+  md5（新，只为展示），写完后一并存入 `zone_contents.md5`。
+- **S3 `PutObject` 暂存阶段**：`StreamTo`（§3.4）已经要算 sha256（校验声明的内容哈希/
+  aws-chunked 分块签名），暂存到本地文件时用 `io.MultiWriter` 顺带算好 md5，跟着
+  `uploadcache.Task` 一起传给 worker（`Task` 新增 `MD5Hex string`，落地时如果这次是
+  真实新写入，直接用它写 `zone_contents.md5`，不用在 `zonewrite` 里重新读一遍文件
+  再算一次；去重命中的情况下这个字段被丢弃，因为已有内容的 `md5` 早已确定）。
+- **Web 端 `POST /api/v1/files/upload`**：`uploadcache.StageFile` 目前只算 sha256，
+  同步加一份 md5 累积（`io.MultiWriter`），`Task.MD5Hex` 一并传递——这样 Web 端上传的
+  内容以后通过 S3 协议 `ListObjectsV2`/`GetObject` 访问时也有正确的 `ETag`，不是只有
+  S3 写入的内容才有。
+- **历史行**：升级前已存在的 `zone_contents` 行 `md5` 是 `NULL`，`ETag` 输出空字符串
+  `""`（和切片 25 §2.1 现状一致，不是新引入的缺陷，只是缩小了这个缺口的范围）。
+
+## 4. 接口
+
+### 4.1 原生 S3 协议：新增对象级路由
+
+`internal/s3api/handlers.go` 的 `NewHandler` 在切片 25 已有的桶级路由基础上新增（Go
+1.22+ `http.ServeMux` 的 `{key...}` 通配段捕获包含 `/` 的剩余路径）：
+
+```go
+mux.HandleFunc("PUT /{bucket}/{key...}", h.handlePutObject)
+mux.HandleFunc("GET /{bucket}/{key...}", h.handleGetObject)
+mux.HandleFunc("HEAD /{bucket}/{key...}", h.handleHeadObject)
+mux.HandleFunc("DELETE /{bucket}/{key...}", h.handleDeleteObject)
+```
+
+`http.ServeMux` 按"更具体的模式优先"匹配，`/{bucket}/{key...}` 比 `/{bucket}` 更具体，
+两者共存不冲突；`handleUnsupported` 兜底继续覆盖其它未识别组合（分段上传的
+`?uploads`/`?partNumber=` 等，留给切片 27）。
+
+### 4.2 `PUT /{bucket}/{key}`（PutObject）
+
+请求：`X-Amz-Content-Sha256` 三种形态之一（同切片 25 §1.6）；`Content-Length` 或
+（`aws-chunked` 时）`x-amz-decoded-content-length` 头给出真实负载大小，用于决策 2 的
+大小上限预检（提前拒绝声明就超限的请求，不用等读完）。
+
+处理顺序：桶存在且属于当前用户（否则 `404 NoSuchBucket`）→ key 语法校验（§1.5，
+失败 `400 InvalidArgument`）→ 按 `Content-Length`/声明大小做 §5.2 大小上限预检（失败
+`400 EntityTooLarge`）→ `PendingAuth.StreamTo` 流式暂存到本地临时文件+算 sha256/md5
+（大小超限或签名/哈希不匹配，失败 `403 SignatureDoesNotMatch` 或 `400 EntityTooLarge`，
+临时文件清理）→ `EnsureFolderPath` 建好 key 除最后一段外的中间目录（冲突失败
+`400 InvalidArgument`，对应 `CodeNameIsFile`）→ `uploadcache.CommitStaged` 落缓存 →
+`InsertTask(Overwrite: true)` → 返回 `200`，`ETag: "<md5十六进制>"`。
+
+失败响应：
+
+| HTTP 状态 | S3 错误码 | 触发条件 |
+| :--- | :--- | :--- |
+| 404 | `NoSuchBucket` | 桶不存在或不属于当前用户 |
+| 400 | `InvalidArgument` | key 语法不合法（§1.5），或路径中间段与已有文件冲突（`CodeNameIsFile`） |
+| 400 | `EntityTooLarge` | 声明或实际大小超过决策 2 的单对象上限 |
+| 403 | `SignatureDoesNotMatch` | 签名或声明的内容哈希与实际不符（延续切片 25 §4.2 的统一归一） |
+
+### 4.3 `GET /{bucket}/{key}`（GetObject）
+
+处理顺序：桶存在且属于当前用户（否则 `404 NoSuchBucket`）→ key 语法校验 → 按 key
+切分出目录段+文件名，沿桶根目录逐级 `FindChild` 下钻（中途任何一段不存在，或不是
+文件夹，或最后一段不是文件——统一按"这个 key 当前没有对应的对象"处理，folder 节点
+命中同一个 key 时**不**当作对象返回，直接算未命中，见 §1.5）→ 未命中 `404 NoSuchKey`
+→ 命中调用 `zonewrite.ResolveContent`：设备当前不可用 `503 ServiceUnavailable`
+（延续 [10-zone-write.md §4.2](10-zone-write.md) `CONTENT_UNAVAILABLE` 的判断）→ 写
+响应头（`Content-Length`/`Content-Type: application/octet-stream`/
+`ETag: "<md5>"`（md5 为空时不带这个头，不是带空字符串）/`Last-Modified`）→
+`zonewrite.WriteContent` 流式写出 body。本切片不支持 `Range`（决策 4），带 `Range`
+头的请求按完整下载处理，忽略该头，响应仍是 `200` 不是 `206`。
+
+### 4.4 `HEAD /{bucket}/{key}`（HeadObject）
+
+和 GetObject 走同一套 key 解析，只写头不写 body，失败只回状态码（`404`/`503`/`404`
+桶不存在同 §4.2/§4.3，不写 XML，和切片 25 `HeadBucket` 同一个约定）。
+
+### 4.5 `DELETE /{bucket}/{key}`（DeleteObject）
+
+处理顺序：桶存在且属于当前用户（否则 `404 NoSuchBucket`，DeleteObject **要求桶存在**，
+和 key 允许不存在是两回事）→ key 语法校验 → 解析同 §4.3；解析不到对应的文件对象
+（不存在、或命中的是文件夹）→ 直接 `204`（S3 规范：删除不存在的 key 视为成功，
+决策 3 已确认幂等）→ 命中则调用 `Files.Delete`（移入回收站）→ `204`。`Files.Delete`
+理论上可能返回 `CodeNotFound`（解析和真正删除之间的竞态：另一个请求刚好先删了）——
+同样按 `204` 处理，不暴露成 `500`。
+
+## 5. 数据
+
+### 5.1 `upload_tasks` 新增列：`overwrite`
+
+```sql
+ALTER TABLE `upload_tasks`
+  ADD COLUMN `overwrite` BOOLEAN NOT NULL DEFAULT FALSE COMMENT '为 TRUE 时落地使用 files.PutFile(覆盖写),FALSE 时使用 files.CreateFile(撞同名报错);仅 S3 PutObject 路径写 TRUE,Web 端上传恒为 FALSE';
+```
+
+### 5.2 `zone_contents` 新增列：`md5`
+
+```sql
+ALTER TABLE `zone_contents`
+  ADD COLUMN `md5` CHAR(32) NULL COMMENT '内容的 MD5(小写十六进制),只给 S3 协议的 ETag 展示用,不参与去重判断(去重键仍是 sha256+size_bytes);历史行为 NULL,ETag 此时输出空字符串';
+```
+
+### 5.3 `config.json`：`s3` 小节新增 `max_object_bytes`
+
+和 `upload_cache.max_bytes` 同一个 `ByteSize` 类型，默认（未配置时）取决策 2 建议的
+**5 GiB**；这是单次 `PutObject` 的硬顶，不是累计磁盘配额（累计配额继续由
+`upload_cache.max_bytes` 的准入计数器把关，`PutObject` 暂存到缓存目录时复用同一个
+`Reserve`/`Release` 机制，不新增第二套配额账本）。
+
+```go
+type S3Config struct {
+    ListenAddr     string   `json:"listen_addr"`
+    MaxObjectBytes ByteSize `json:"max_object_bytes"`
+}
+```
+
+### 5.4 `docs/SCHEMA.md`/`docs/HTTP_API.md` 影响预告
+
+验收通过后回写：`SCHEMA.md` §3.5（`upload_tasks`）补 `overwrite` 列说明、§3.7
+（`zone_contents`）补 `md5` 列说明；`HTTP_API.md` 目前没有 S3 协议章节（切片 25 的
+S3 协议端点没有回写进 `HTTP_API.md`，那份文档目前只覆盖 `/api/v1/*` JSON 契约）——
+延续这个既定分工，本切片同样不回写 `HTTP_API.md`，S3 协议契约的唯一权威记录是本
+文档 + 切片 25 文档，`docs/DEPLOYMENT.md` 补一条 `s3.max_object_bytes` 配置项说明。
+
+## 6. 验收标准（草案，供你确认接口/数据设计时一并过目）
+
+- `aws --endpoint-url ... s3 cp <本地文件> s3://<bucket>/<key>` 成功；**允许短暂等待
+  （建议 3-5 秒）后**再 `aws s3 ls`/`aws s3 cp s3://.../<key> -`，验证内容逐字节一致——
+  不假设 `cp` 返回瞬间就能读到（决策 1 已确认的窗口，见 §1.4a）。
+- 覆盖写：对同一个 key 连续 `PUT` 两次不同内容，等待落地后 `GET` 返回最新内容；旧
+  内容变孤儿后能被浅/深 GC 正常回收（不是新的孤儿类型，复用既有 GC 判定）。
+- `PutObject` 到一个中间目录不存在的 key（如 `a/b/c.txt`，`a`、`a/b` 都不存在）自动
+  建出目录结构，Web UI"全部文件"里能看到新建的 `a`/`a/b` 文件夹和 `c.txt`。
+- key 语法边界（`a//b`、开头 `/`、单段超 255 字符、`a` 和 `a/b` 冲突）均返回
+  `400 InvalidArgument`，不 panic、不产生半成品节点。
+- `rclone copy`/`rclone sync`（含 `--checksum`）、`restic backup`/`restic restore`
+  跑通完整流程；`aws s3 rm` 删除后 Web UI 回收站能看到并还原。
+- 单对象超过 `max_object_bytes` 返回 `400 EntityTooLarge`，不占用磁盘/内存资源
+  （提前按声明大小拒绝，不用等读完整个 body）。
+- `DeleteObject` 对不存在的 key 返回 `204`；`GetObject`/`HeadObject` 对不存在的 key
+  返回 `404 NoSuchKey`；对一个 key 恰好是某个"目录前缀"（即只有 `a/b` 这个文件而没有
+  `a` 本身）执行 `GET`/`HEAD`/`DELETE a` 均按"对象不存在"处理。
+- `internal/files`/`internal/uploadcache`/`internal/zonewrite`/`internal/s3api`/
+  `internal/httpapi` 相关包测试 + 全量 `go test ./...` 通过；
+  `go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd` 通过。
+- 黑盒验收：你能用 `aws-cli`/`rclone` 完成"上传一批真实文件→在 Web UI 里看到→改动
+  几个文件重新上传（覆盖）→删除几个→在 Web UI 回收站还原→用 `rclone` 重新拉取校验"
+  的完整闭环。
