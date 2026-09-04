@@ -129,6 +129,20 @@
         gap: 2px;
       }
 
+      /* S3 分组标签：切片 25 新增，和 admin/index.html 的 .nav-label 同一个模式
+         （小号大写字母间距的分组标题），"全部文件"/"回收站"两项是既有确认态，
+         不强行并入分组，保持原样不动。 */
+      .side-nav-group { margin-top: 14px; }
+
+      .side-nav-label {
+        padding: 4px 10px 6px;
+        color: var(--text-muted);
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
       .side-nav-item {
         text-decoration: none;
         display: flex;
@@ -594,6 +608,26 @@
               </svg>
               回收站
             </a>
+
+            <div class="side-nav-group">
+              <div class="side-nav-label">S3</div>
+              <a class="side-nav-item" href="s3-credentials.html" target="content-frame" data-view="s3-credentials">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="7.5" cy="15.5" r="4.5"></circle>
+                  <path d="M11 12l9-9"></path>
+                  <path d="M15 8l3 3"></path>
+                  <path d="M18 5l3 3"></path>
+                </svg>
+                访问密钥
+              </a>
+              <a class="side-nav-item" href="s3-buckets.html" target="content-frame" data-view="s3-buckets">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 8h14l-1.4 11.2a2 2 0 0 1-2 1.8H8.4a2 2 0 0 1-2-1.8L5 8z"></path>
+                  <path d="M8 8a4 4 0 0 1 8 0"></path>
+                </svg>
+                存储桶
+              </a>
+            </div>
           </nav>
 
           <div class="storage-meter">
