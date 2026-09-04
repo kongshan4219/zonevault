@@ -74,3 +74,58 @@
 （角标"3"）、展开·有消息（角标已清零，列表可见）、展开·空列表。
 
 **确认结论：以上放置位置和交互细节确认，进入字段/接口/数据设计。**
+
+## 3. 字段与状态
+
+只新增一张表，不改动既有表。按第 1 节已确认的范围，字段只覆盖"谁的、哪个路径、什么时候、
+读没读"，不存储原始错误文本（第 1 节决策）、不存储消息类型/来源（YAGNI——真出现新的静默
+失败点要复用这张表时，按 [feedback_schema_evolution] 的既定方式直接 `ALTER` 加字段，不
+预先为假设中的未来场景设计）。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BIGINT UNSIGNED AUTO_INCREMENT PK` | |
+| `user_id` | `BIGINT UNSIGNED NOT NULL` | 触发失败的上传任务所有者（`zonewrite.Task.UserID`），索引 |
+| `path` | `VARCHAR(1024) NOT NULL` | 失败时任务的目标路径（`zonewrite.Task.Path`），前端拼进
+"文件 `<path>` 上传失败，请重新上传" |
+| `created_at` | `DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)` | 失败发生时间 |
+| `read_at` | `DATETIME(3) NULL` | `NULL` = 未读；展开面板时批量置为当前时间 |
+
+索引：`(user_id, created_at)`，按用户查询并按时间倒序列出。
+
+前端状态：`unreadCount`（角标数字）+ `messages: []`（面板列表），页面挂载时拉取一次
+（`HomeShell.tsx`/`TrashPage.tsx` 各自的组件挂载逻辑），不引入轮询——失败本身低频、非
+实时（DEPLOYMENT.md §2.0："偶发一两条通常是瞬时问题"），用户下次打开/刷新页面就能看到，
+不值得为此新增一套轮询机制。
+
+## 4. 接口
+
+三个接口，鉴权都是 `requireAuthenticated`（任意登录用户，只操作会话对应用户自己的消息，
+不接受调用方指定别的 `user_id`）：
+
+| 方法/路径 | 说明 | 响应 |
+| :--- | :--- | :--- |
+| `GET /api/v1/messages` | 列出当前用户的失败消息，按 `created_at` 倒序，不分页（预期消息量很小） | `200 { "items": [{"id", "path", "createdAt", "read"}], "unreadCount": number }` |
+| `POST /api/v1/messages/read-all` | 把当前用户全部未读消息标记已读（面板展开时调用） | `204` |
+| `DELETE /api/v1/messages` | 清空当前用户全部消息记录 | `204` |
+
+失败点插入消息：`internal/zonewrite/zonewrite.go` 两处静默丢弃（`:405`/`:427`）各加一行
+插入；插入本身失败只记日志，不影响 `zonewrite` 主流程（第 1 节已确认）。
+
+## 5. 数据
+
+新增迁移 `0016_failure_messages.up.sql`，建表 `failure_messages`（字段见第 3 节）。不改动
+任何既有表。
+
+**验收标准（进入"实现与验收"步骤时对照）：**
+
+- 触发一次真实/模拟的写入失败或落地失败，对应用户刷新页面后图标出现未读角标，数字与
+  失败条数一致。
+- 点击图标展开面板：角标清零，列表显示失败的文件路径、"上传失败，请重新上传"文案、
+  时间；关闭再打开面板，消息仍在（不因为已读而消失）。
+- 点击"清空"：列表清空，角标保持 0，刷新页面后仍是空的。
+- 消息只对触发失败的用户本人可见，换一个账号登录看不到别人的失败消息。
+- `/` 和 `/trash` 两个页面都能看到同一份未读角标/消息列表（不是各自独立的两份状态）。
+- 既有 `internal/zonewrite`/`internal/httpapi` 测试不因这次改动失败。
+
+确认以上字段/接口/数据设计后进入"实现与验收"步骤。
