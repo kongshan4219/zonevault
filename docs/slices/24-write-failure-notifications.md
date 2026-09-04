@@ -1,6 +1,6 @@
 # 切片 24：写入失败消息通知
 
-状态：原型已确认，等待字段/接口/数据设计。
+状态：实现完成，自验证通过（Go 全量测试 + 前端构建 + 后端二进制构建）；等待你黑盒验收。
 分支：`feature/slice-24-write-failure-notifications`
 
 ## 1. 可行性
@@ -129,3 +129,34 @@
 - 既有 `internal/zonewrite`/`internal/httpapi` 测试不因这次改动失败。
 
 确认以上字段/接口/数据设计后进入"实现与验收"步骤。
+
+## 6. 实现与验收
+
+**实现范围。** 按第 3-5 节设计原样实现:`internal/messages` 新包(`RecordFailure`/`List`/
+`MarkAllRead`/`Clear`)、`0016_failure_messages.up.sql`、`internal/zonewrite` 两处静默丢弃点
+接线(`Messages` 字段可选,未配置时行为和引入前一致)、`internal/httpapi` 三个接口
+(`message_handlers.go`)、前端 `web-ui/src/api/messages.ts` + 共享组件
+`web-ui/src/components/FailureMessages.tsx`(挂进 `HomeShell.tsx`/`TrashPage.tsx` 的
+`sidebar-brand`)。
+
+**自验证。**
+
+- `internal/messages`、`internal/zonewrite`、`internal/httpapi`(含新增的
+  `TestMessageHandlers` 四个子测试)相关包测试通过,真连 `config.json` 配置的 MySQL,
+  `zvtest_` 前缀隔离。
+- `env GOCACHE=/tmp/zonevault-go-build-cache go test -timeout 20m ./...` 全量通过。
+- `npm --prefix web-ui run build` 通过(`tsc -b && vite build`,无类型错误)。
+- `go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd` 通过。
+- 原型四态截图见第 2 节;真实前端渲染尚未做浏览器黑盒走查,留给你的验收步骤。
+
+**已知问题(不在本切片范围内,如实记录):** `internal/httpapi` 测试包本身(绝大多数是本
+切片之前就存在的真实设备/MySQL 测试)总耗时已经卡在 Go 默认单包 600s 测试超时边缘——
+自验证过程中不带 `-timeout` 的 `go test ./...` 连续跑出过一次 599.6s 通过、两次 600.0s
+超时失败,与本切片引入的 4 个新子测试基本无关(已经把这批新测试从各自独立建 fixture
+合并成同一份共享 fixture,新增开销压到约 3 秒)。你已经确认这个问题本切片不处理,按现状
+交付;这里记录下来,避免以后看见 `go test ./...` 偶发在这个包上超时误以为是新引入的
+回归。
+
+**未验证:** 没有操作过真实 HM-SMR/ZBD 设备、生产配置或活动服务;`internal/zonewrite` 的
+两处静默丢弃点目前只有单元测试覆盖(通过注入 nil/真实 `*messages.Service` 验证两条路径),
+没有在真实设备上人为制造一次写入失败来端到端触发。

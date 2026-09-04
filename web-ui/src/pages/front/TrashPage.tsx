@@ -5,6 +5,7 @@ import { logout } from "../../api/auth";
 import { emptyTrash, listTrash, purgeFiles, restoreFiles, type TrashEntry } from "../../api/files";
 import type { AuthOutletContext } from "../../App";
 import ChangePasswordDialog from "../../components/ChangePasswordDialog";
+import FailureMessages from "../../components/FailureMessages";
 
 // 真实实现,对应 docs/slices/23-recycle-bin.md 确认过的设计和
 // designs/zonevault/pages/front/trash.html 原型。这里没有跟 HomeShell 共用
@@ -290,6 +291,7 @@ export default function TrashPage() {
         <div className="sidebar-brand">
           <div className="mark">Z</div>
           <div className="name">ZoneVault</div>
+          <FailureMessages />
         </div>
 
         <div className="upload-menu">

@@ -15,6 +15,7 @@ import {
 } from "../../api/files";
 import type { AuthOutletContext } from "../../App";
 import ChangePasswordDialog from "../../components/ChangePasswordDialog";
+import FailureMessages from "../../components/FailureMessages";
 import { useUpload, type DirUploadNode, type UploadItem } from "./useUpload";
 
 // 真实实现,对应 docs/slices/08-file-browser.md 确认过的设计和
@@ -745,6 +746,7 @@ export default function HomeShell() {
         <div className="sidebar-brand">
           <div className="mark">Z</div>
           <div className="name">ZoneVault</div>
+          <FailureMessages />
         </div>
 
         <div className="upload-menu">
