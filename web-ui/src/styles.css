@@ -445,6 +445,13 @@ form {
   align-self: flex-start;
   position: sticky;
   top: 0;
+  /* .content 是 position: relative(z-index: auto),和这里的 position:
+     sticky(同样 z-index: auto)在最近的共同层叠上下文里属于同一优先级
+     档位,只按 DOM 顺序比——.content 在标记里排在 .sidebar 之后,不管
+     .msg-dropdown 自己的 z-index 开多高,都会被 .content 子树整体压在
+     下面(黑盒验收发现)。给 .sidebar 一个显式 z-index 让它作为整体
+     跳到更高的档位,不再受 DOM 顺序摆布。 */
+  z-index: 10;
   height: 100vh;
   padding: 20px 16px;
   background: var(--surface);
