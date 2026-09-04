@@ -13,6 +13,7 @@ import {
   type FileNode,
   type FolderRef,
 } from "../../api/files";
+import { listS3Buckets } from "../../api/s3";
 import type { AuthOutletContext } from "../../App";
 import ChangePasswordDialog from "../../components/ChangePasswordDialog";
 import FailureMessages from "../../components/FailureMessages";
@@ -370,6 +371,22 @@ export default function HomeShell() {
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [pageAlert, setPageAlert] = useState<{ kind: "success" | "warning" | "danger"; text: string } | null>(null);
 
+  // docs/slices/25-s3-endpoint-and-buckets.md §3.4:桶根目录的删除/移动保护。
+  // rootFileId -> 桶名称,加载失败按"没有任何桶根"处理(保护降级为不生效,
+  // 不影响页面其它功能——底层 files 包本身仍然会拒绝真正命中的请求)。
+  const [bucketRoots, setBucketRoots] = useState<Map<number, string>>(new Map());
+
+  useEffect(() => {
+    listS3Buckets()
+      .then((buckets) => setBucketRoots(new Map(buckets.map((b) => [b.rootFileId, b.name]))))
+      .catch(() => setBucketRoots(new Map()));
+  }, []);
+
+  function bucketBoundTooltip(id: number): string | undefined {
+    const name = bucketRoots.get(id);
+    return name ? `这是存储桶 “${name}” 绑定的目录，请先解绑后再删除/移动` : undefined;
+  }
+
   // docs/slices/20-file-list-pagination.md:paged 关闭=无限滚动,打开=传统分页
   // (默认);两种模式共用 pageSize/page/total,只是渲染和加载方式不同。
   const [paged, setPaged] = useState(true);
@@ -407,6 +424,7 @@ export default function HomeShell() {
   // 存 id，随时对着当前 items 解出名称/类型，不需要单独的快照结构。
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const selectedItems = items.filter((it) => selectedIds.has(it.id));
+  const selectionHasBucketRoot = selectedItems.some((it) => bucketRoots.has(it.id));
 
   const [batchMoveOpen, setBatchMoveOpen] = useState(false);
   const [batchMoveTargetFolderId, setBatchMoveTargetFolderId] = useState<number | null>(null);
@@ -792,6 +810,25 @@ export default function HomeShell() {
             </svg>
             回收站
           </button>
+          <div className="side-nav-group">
+            <div className="side-nav-label">S3</div>
+            <button type="button" className="side-nav-item" onClick={() => navigate("/s3-credentials")}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="7.5" cy="15.5" r="4.5"></circle>
+                <path d="M11 12l9-9"></path>
+                <path d="M15 8l3 3"></path>
+                <path d="M18 5l3 3"></path>
+              </svg>
+              访问密钥
+            </button>
+            <button type="button" className="side-nav-item" onClick={() => navigate("/s3-buckets")}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M5 8h14l-1.4 11.2a2 2 0 0 1-2 1.8H8.4a2 2 0 0 1-2-1.8L5 8z"></path>
+                <path d="M8 8a4 4 0 0 1 8 0"></path>
+              </svg>
+              存储桶
+            </button>
+          </div>
         </nav>
 
         <div className="storage-meter">
@@ -886,7 +923,13 @@ export default function HomeShell() {
                 </svg>
                 下载
               </button>
-              <button type="button" className="btn btn-secondary" onClick={openBatchMoveDialog}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={selectionHasBucketRoot}
+                title={selectionHasBucketRoot ? "选中项包含存储桶绑定的目录，请先解绑后再移动" : undefined}
+                onClick={openBatchMoveDialog}
+              >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
                   <polyline points="9.5 13.5 12 11 14.5 13.5"></polyline>
@@ -894,7 +937,13 @@ export default function HomeShell() {
                 </svg>
                 移动
               </button>
-              <button type="button" className="btn btn-danger" onClick={() => setBatchDeleteOpen(true)}>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={selectionHasBucketRoot}
+                title={selectionHasBucketRoot ? "选中项包含存储桶绑定的目录，请先解绑后再删除" : undefined}
+                onClick={() => setBatchDeleteOpen(true)}
+              >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <polyline points="4 7 20 7"></polyline>
                   <path d="M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13"></path>
@@ -1107,10 +1156,22 @@ export default function HomeShell() {
                                 下载
                               </button>
                             )}
-                            <button type="button" className="op-btn" onClick={() => openMoveDialog(it)}>
+                            <button
+                              type="button"
+                              className="op-btn"
+                              disabled={bucketRoots.has(it.id)}
+                              title={bucketBoundTooltip(it.id)}
+                              onClick={() => openMoveDialog(it)}
+                            >
                               重命名/移动
                             </button>
-                            <button type="button" className="op-btn danger" onClick={() => setDeleteTarget(it)}>
+                            <button
+                              type="button"
+                              className="op-btn danger"
+                              disabled={bucketRoots.has(it.id)}
+                              title={bucketBoundTooltip(it.id)}
+                              onClick={() => setDeleteTarget(it)}
+                            >
                               删除
                             </button>
                           </div>
@@ -1152,10 +1213,22 @@ export default function HomeShell() {
                         下载
                       </button>
                     )}
-                    <button type="button" className="op-btn" onClick={() => openMoveDialog(it)}>
+                    <button
+                      type="button"
+                      className="op-btn"
+                      disabled={bucketRoots.has(it.id)}
+                      title={bucketBoundTooltip(it.id)}
+                      onClick={() => openMoveDialog(it)}
+                    >
                       重命名
                     </button>
-                    <button type="button" className="op-btn danger" onClick={() => setDeleteTarget(it)}>
+                    <button
+                      type="button"
+                      className="op-btn danger"
+                      disabled={bucketRoots.has(it.id)}
+                      title={bucketBoundTooltip(it.id)}
+                      onClick={() => setDeleteTarget(it)}
+                    >
                       删除
                     </button>
                   </div>

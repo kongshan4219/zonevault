@@ -27,6 +27,8 @@ import (
 	"zonevault/internal/httpapi"
 	"zonevault/internal/messages"
 	"zonevault/internal/migrate"
+	"zonevault/internal/s3"
+	"zonevault/internal/s3api"
 	"zonevault/internal/uploadcache"
 	"zonevault/internal/webui"
 	"zonevault/internal/zonewrite"
@@ -141,6 +143,11 @@ func serve(cfg *config.Config, out io.Writer) error {
 	// 可写、挂在哪"的唯一出口——设备表的列名只有 internal/devices 知道。
 	devicesService := &devices.Service{DB: db}
 	messagesService := &messages.Service{DB: db}
+	s3Service := &s3.Service{DB: db, Files: filesService}
+	// internal/files 不能直接依赖 internal/s3(方向相反会成环),改成在组装层
+	// 用函数值接上:Move/BatchMove/Delete/BatchDelete 靠这个钩子判断某个
+	// file id 是不是任意桶的根目录(docs/slices/25-s3-endpoint-and-buckets.md §5.3)。
+	filesService.BucketRootFileIDs = s3Service.BucketRootFileIDs
 	zoneWrite := &zonewrite.Service{DB: db, UploadCache: uploadCache, Files: filesService, Devices: devicesService, Messages: messagesService}
 	// docs/slices/10-zone-write.md §3.5:zonewrite.Reconcile 在 files.LoadAll
 	// 之前跑(顺序不严格要求,但和文档记录的顺序保持一致)——它只碰
@@ -157,8 +164,22 @@ func serve(cfg *config.Config, out io.Writer) error {
 	// 之外的触发机制)。
 	go zoneWrite.Run(context.Background(), time.Second)
 
+	// docs/slices/25-s3-endpoint-and-buckets.md §1.5/§4.2:原生 S3 协议是
+	// 独立监听端口,和 :28282 的 Web API 完全隔离。config.json 不配置 "s3"
+	// 小节(ListenAddr 为空)时完全不起这个监听器,保持现有部署的暴露面
+	// 不变——这是明确要求,不是留空实现。
+	if cfg.S3.ListenAddr != "" {
+		s3Server := &http.Server{Addr: cfg.S3.ListenAddr, Handler: s3api.NewHandler(s3Service)}
+		go func() {
+			fmt.Fprintf(out, "s3 protocol listening on %s\n", cfg.S3.ListenAddr)
+			if err := s3Server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				fmt.Fprintln(os.Stderr, "zonevaultd: s3 protocol listener: "+err.Error())
+			}
+		}()
+	}
+
 	mux := http.NewServeMux()
-	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}, devicesService, filesService, uploadCache, zoneWrite, messagesService))
+	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}, devicesService, filesService, uploadCache, zoneWrite, messagesService, s3Service))
 	mux.Handle("/", ui)
 
 	fmt.Fprintf(out, "listening on %s\n", cfg.ListenAddr)

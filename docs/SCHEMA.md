@@ -291,6 +291,56 @@ zone,这是已知的浅 GC 局限。深度回收(跨 zone 搬迁存活数据)由
 不参与 `zonevaultd` 启动时的 `LoadAll` 内存树——`internal/messages.Service` 直接查库,不
 维护内存缓存(消息量小、访问频率低,没有必要)。
 
+### 3.11 `s3_credentials`
+
+S3 协议访问密钥(切片 [25-s3-endpoint-and-buckets](slices/25-s3-endpoint-and-buckets.md)
+§1.4/§5.1):供独立 S3 监听器上的 SigV4 鉴权反查 `user_id`+密钥。`secret_access_key`
+**明文存储**——用户已确认的决策(加密存储曾是推荐方案,被否),访问入口只在 Web UI 的
+密钥管理页,secret 仅在创建那一次的响应里出现一次。由 `0017_s3_credentials.up.sql` 创建。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | |
+| `user_id` | `BIGINT UNSIGNED NOT NULL` | 对应 `users.id`,应用层维护,无外键约束 |
+| `access_key_id` | `VARCHAR(32) NOT NULL` | 全局唯一,`AKZV` 前缀 + 16 位十六进制随机数,SigV4 鉴权靠这个反查 `user_id`+secret |
+| `secret_access_key` | `VARCHAR(64) NOT NULL` | 明文存储,64 位十六进制随机数 |
+| `note` | `VARCHAR(64) NULL` | 可选备注 |
+| `created_at` | `DATETIME(3) NOT NULL` | UTC |
+| `last_used_at` | `DATETIME(3) NULL` | 每次 SigV4 验签成功后按最佳努力更新,失败不阻断请求 |
+
+主键 `(id)`,唯一索引 `uq_s3_credentials_access_key_id (access_key_id)`,索引
+`idx_s3_credentials_user_id (user_id)`。不参与 `zonevaultd` 启动时的 `LoadAll` 内存
+树——`internal/s3.Service` 直接查库。
+
+### 3.12 `buckets`
+
+S3 桶绑定关系(切片 [25-s3-endpoint-and-buckets](slices/25-s3-endpoint-and-buckets.md)
+§1.3/§5.2):一个桶绑定一个**已存在**的 `files` 目录节点,桶内对象就是该目录下的 `files`
+树节点本身,不是独立的对象存储——同一份数据,S3 客户端和 Web UI 看到的是同一棵树。由
+`0018_buckets.up.sql` 创建。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | |
+| `owner_id` | `BIGINT UNSIGNED NOT NULL` | 对应 `users.id`,应用层维护,无外键约束 |
+| `name` | `VARCHAR(63) NOT NULL` | 全局唯一(原生协议是路径风格寻址,没有用户前缀),规则见 HTTP_API.md §14.5 |
+| `root_file_id` | `BIGINT UNSIGNED NOT NULL` | 对应 `files.id` 且该节点 `type='folder'`,应用层维护,无外键约束 |
+| `created_at` | `DATETIME(3) NOT NULL` | UTC |
+
+主键 `(id)`,唯一索引 `uq_buckets_name (name)`、`uq_buckets_root_file_id (root_file_id)`
+(DB 层面保证"一个目录只能绑一个桶")。**嵌套包含关系**(桶根不能在另一个桶子树内/包含
+另一个桶)无法用普通索引表达,由 `internal/s3.Service.CreateBucket` 在应用层校验,只在
+同一个 `owner_id` 内比较。
+
+`internal/files.Service` 持有一个只读钩子字段 `BucketRootFileIDs
+func(ctx) (map[uint64]struct{}, error)`,由 `cmd/zonevaultd/main.go` 组装时接上
+`s3.Service.BucketRootFileIDs`(避免 `files`/`s3` 两个包互相引用成环)。`Move`/
+`BatchMoveFiles`/`Delete`/`BatchDeleteFiles` 在改变节点存在性或位置前调用它,命中
+`buckets.root_file_id` 的节点一律拒绝(`FOLDER_BOUND_AS_BUCKET`,见 HTTP_API.md
+§14.7)——删除会检查整个待删除子树(防止删除祖先目录连带摧毁子树里的桶根),移动只检查
+被移动节点自身。不参与 `zonevaultd` 启动时的 `LoadAll` 内存树——`internal/s3.Service`
+直接查库。
+
 ## 4. 启动时的校验
 
 `zonevaultd` 在做任何别的事之前,先把 `schema_migrations` 的记录和二进制里实际存在的 `.sql`

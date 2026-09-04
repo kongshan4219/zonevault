@@ -23,6 +23,15 @@ type Config struct {
 	MySQL       MySQLConfig       `json:"mysql"`
 	ListenAddr  string            `json:"listen_addr"`
 	UploadCache UploadCacheConfig `json:"upload_cache"`
+	S3          S3Config          `json:"s3"`
+}
+
+// S3Config 描述切片 25 的独立 S3 协议监听器
+// (docs/slices/25-s3-endpoint-and-buckets.md §1.5)。ListenAddr 为空(config.json
+// 里完全不写 "s3" 段,或写了但留空)即视为该协议层未启用,serve() 不会为它
+// 起第二个监听器——保持现有部署的暴露面不变是明确要求。
+type S3Config struct {
+	ListenAddr string `json:"listen_addr"`
 }
 
 // UploadCacheConfig 描述切片 09 上传缓存目录:上传的字节先落在这里,由后续

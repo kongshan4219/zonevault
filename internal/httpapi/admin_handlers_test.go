@@ -16,6 +16,7 @@ import (
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
 	"zonevault/internal/messages"
+	"zonevault/internal/s3"
 	"zonevault/internal/uploadcache"
 	"zonevault/internal/zonewrite"
 )
@@ -843,7 +844,7 @@ func TestAdminRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 		SessionsTable: prefix + "sessions",
 		Now:           func() time.Time { return epoch },
 	}
-	mux := NewMux(svc, &devices.Service{DB: db, DevicesTable: prefix + "devices"}, &files.Service{}, &uploadcache.Service{}, &zonewrite.Service{}, &messages.Service{})
+	mux := NewMux(svc, &devices.Service{DB: db, DevicesTable: prefix + "devices"}, &files.Service{}, &uploadcache.Service{}, &zonewrite.Service{}, &messages.Service{}, &s3.Service{})
 
 	loginReq := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"username":"admin","password":"correct horse"}`))
 	loginRec := httptest.NewRecorder()

@@ -949,3 +949,152 @@ PASSWORD_RESET_REQUIRED`("该账号需要先修改密码后才能继续"),不再
 
 删除当前用户的全部消息记录("清空"按钮)。当前没有任何消息也一样成功(幂等)。无请求体,
 成功 `204`。
+
+## 14. S3 密钥与桶管理接口(`/api/v1/s3/*`)
+
+切片 [25-s3-endpoint-and-buckets](slices/25-s3-endpoint-and-buckets.md)。这一组接口和
+第 1 节的通用约定完全一致(`/api/v1/` 前缀、JSON、同一个错误信封、`zv_session` Cookie 鉴权),
+管理的是第 15 节原生 S3 协议端点要用到的访问密钥和桶绑定关系,两者是同一份数据的两个入口。
+
+鉴权是 `requireAuthenticated`,和 §7/§13 同一档:只要求会话有效,不要求 `is_admin`。每个
+用户只能看到/操作自己的密钥和桶,不接受调用方指定别的用户;§7 开头列出的 `401
+NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
+
+### 14.1 `GET /api/v1/s3/credentials`
+
+列出当前用户的全部密钥,按创建时间倒序。**响应体不含 `secretAccessKey` 字段**——secret
+只在创建那一次的响应里出现一次,之后任何接口都不会再吐出它。
+
+```json
+{
+  "items": [
+    { "id": 3, "accessKeyId": "AKZV1A2B3C4D5E6F", "note": "备份服务器", "createdAt": "2026-09-04T02:32:00Z", "lastUsedAt": "2026-09-04T10:00:00Z" }
+  ]
+}
+```
+
+`lastUsedAt` 在从未被 SigV4 验签使用过之前是 `null`。
+
+### 14.2 `POST /api/v1/s3/credentials`
+
+生成一对新密钥,`note`(可选,≤64 字符)是备注。
+
+```json
+{ "note": "备份服务器" }
+```
+
+成功 `201`,响应体**唯一一次**包含明文 `secretAccessKey`:
+
+```json
+{ "id": 3, "accessKeyId": "AKZV1A2B3C4D5E6F", "secretAccessKey": "…64 位十六进制…", "note": "备份服务器", "createdAt": "2026-09-04T02:32:00Z" }
+```
+
+失败:`400 INVALID_REQUEST`(`note` 超过 64 字符)。
+
+### 14.3 `DELETE /api/v1/s3/credentials/{id}`
+
+撤销一个密钥,立即生效——第 15 节的独立监听器用这个密钥签名的后续请求会被拒绝。成功
+`204`。失败:`404 NOT_FOUND`(`id` 不存在或不属于当前用户)。
+
+### 14.4 `GET /api/v1/s3/buckets`
+
+列出当前用户绑定的全部桶,按创建时间倒序。`rootPath` 是绑定目录**当前**的虚拟路径,实时
+计算,不是建桶时的快照——绑定目录被改名/移动后(只要移动的不是目录本身,见 14.6 节的删除/
+移动保护),这里会反映最新位置。
+
+```json
+{
+  "items": [
+    { "id": 1, "name": "backup-nas", "rootFileId": 42, "rootPath": "/备份", "createdAt": "2026-09-04T02:32:00Z" }
+  ]
+}
+```
+
+### 14.5 `POST /api/v1/s3/buckets`
+
+把一个**已存在**的目录绑定成一个新桶。`rootFileId` 是该目录在"全部文件"里的 `files.id`。
+
+```json
+{ "name": "backup-nas", "rootFileId": 42 }
+```
+
+成功 `201`:
+
+```json
+{ "id": 1, "name": "backup-nas", "rootFileId": 42, "rootPath": "/备份", "createdAt": "2026-09-04T02:32:00Z" }
+```
+
+失败:
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_BUCKET_NAME` | 桶名不满足格式规则:3–63 位,仅小写字母/数字/`.`/`-`,不能以 `.`/`-` 开头或结尾,不能形如 IP 地址 |
+| 404 | `FOLDER_NOT_FOUND` | `rootFileId` 不存在、不属于当前用户,或不是文件夹 |
+| 409 | `BUCKET_NAME_TAKEN` | 桶名已被占用(全局唯一,不分用户——原生协议是路径风格寻址,没有用户前缀) |
+| 409 | `FOLDER_ALREADY_BOUND` | 该目录已经绑定给了另一个桶(一个目录最多绑一个桶) |
+| 409 | `FOLDER_NESTED_CONFLICT` | 该目录和当前用户名下另一个已绑定目录存在包含关系(互为祖先/子孙) |
+
+### 14.6 `DELETE /api/v1/s3/buckets/{id}`
+
+解绑一个桶——**只删除绑定关系,不删除目录或目录里的文件,不要求目录为空**。解绑后目录和
+文件在"全部文件"里原样可见。成功 `204`。失败:`404 NOT_FOUND`(`id` 不存在或不属于当前
+用户)。
+
+这条解绑接口和第 15 节原生协议的 `DeleteBucket` 是两个独立入口、语义刻意不同:原生协议
+遵守 S3 规范,要求桶必须为空才能删除,非空返回标准错误码 `BucketNotEmpty`。
+
+### 14.7 桶根目录的删除/移动保护
+
+一个目录一旦被绑定成桶的根目录,`internal/files.Service` 就会拒绝任何会摧毁或移动这个
+节点的操作:`POST /api/v1/files/{id}/move`、`POST /api/v1/files/batch/move`、
+`DELETE /api/v1/files/{id}`、`POST /api/v1/files/batch/delete`(§7)对这个节点(或它的
+祖先——递归删除会连带摧毁子树里的桶根目录)一律返回 `400 FOLDER_BOUND_AS_BUCKET`。必须
+先用 14.6 节的接口解绑,才能删除或移动这个目录。移动操作只保护"被移动节点自己就是桶根"
+这一种情况,不保护"移动一个桶根的祖先目录"这种更外层的场景(docs/slices/25 §3.4 已确认
+的范围)。
+
+Web UI"全部文件"页面对桶根目录的删除/移动按钮呈禁用态并带提示,避免用户先在界面上尝试
+再看到这个错误码。
+
+## 15. S3 原生协议端点(独立监听器,非 `/api/v1/`)
+
+切片 [25-s3-endpoint-and-buckets](slices/25-s3-endpoint-and-buckets.md)。**这一节描述的
+端点不遵守第 1 节的通用约定**:不在 `/api/v1/` 之下,监听在 `config.json` 的
+`s3.listen_addr` 配置的独立端口上(不配置则完全不监听,见 DEPLOYMENT.md §3),请求/响应体
+是 S3 标准 XML 信封而不是 JSON,鉴权是 AWS Signature Version 4(SigV4)而不是
+`zv_session` Cookie。目标是让 `aws-cli`/`rclone`/备份软件/应用 SDK 等标准 S3 客户端可以
+直接读写 ZoneVault。
+
+**架构**:一个桶绑定一个已存在的目录(14.5 节),桶内对象就是该目录下的 `files` 树节点
+本身——同一份数据,S3 客户端传进来的文件在 Web UI 里直接可见,反之亦然。本切片只实现桶
+级操作和只读的对象列表(元数据),不实现对象读写(`PutObject`/`GetObject`/`HeadObject`/
+`DeleteObject`),留给后续切片。
+
+**鉴权**:`Authorization` 头按 SigV4 解出 `access key id` → 查 14.1 节的密钥表拿
+`user_id`+`secret_access_key` 明文 → 按标准算法重算签名并比对。支持三种请求体声明形态:
+`UNSIGNED-PAYLOAD`、直接给出内容 sha256 哈希、`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`
+(aws-chunked 分块编码,逐块验签)。**验签失败一律返回 `403 SignatureDoesNotMatch`**,不
+区分头缺失/密钥不存在/签名不匹配等具体原因。
+
+错误信封(S3 标准形状,状态码按 `Code` 决定):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<Error><Code>NoSuchBucket</Code><Message>The specified bucket does not exist.</Message><Resource>/mybucket</Resource></Error>
+```
+
+| 方法 + 路径 | 说明 |
+| :--- | :--- |
+| `GET /` | `ListBuckets`——仅列当前签名用户自己的桶 |
+| `PUT /{bucket}` | `CreateBucket`——在当前用户根目录下新建一个同名文件夹并绑定;已存在且是自己的桶视为幂等成功。`400 InvalidBucketName`/`409 BucketAlreadyExists` |
+| `HEAD /{bucket}` | `HeadBucket`——存在性探测,仅限当前用户自己的桶,否则 `404`(无响应体) |
+| `DELETE /{bucket}` | `DeleteBucket`——**遵守 S3 规范,桶必须为空才能删除**,非空返回 `409 BucketNotEmpty`。和 14.6 节的 Web 解绑是两条独立入口,互不影响 |
+| `GET /{bucket}?list-type=2` | `ListObjectsV2`——支持 `prefix`/`delimiter`/`max-keys`/`continuation-token`/`start-after`,按 UTF-8 字节序排序,目录节点产生 `CommonPrefixes`。不带 `list-type` 参数时按同一逻辑处理 |
+| `GET /{bucket}?location` | `GetBucketLocation`——固定返回空 region(本地部署没有区域概念) |
+| `GET /{bucket}?versioning` | `GetBucketVersioning`——固定返回"未启用"的合法空文档 |
+| `GET /{bucket}?acl` 等其它子资源 | `acl`/`cors`/`lifecycle`/`policy`/`tagging`/`notification`/`replication`/`encryption`/`website`/`logging`/`requestPayment`/`accelerate`/`uploads`/`versions` 等统一返回标准 `501 NotImplemented`,不静默返回 200 空文档 |
+| 对象级路径(`/{bucket}/{key}`)及其它未识别的路径/方法组合 | 统一返回标准 `501 NotImplemented`(对象读写留给后续切片) |
+
+`ListObjectsV2` 响应里的 `ETag` 字段目前固定是空字符串:本切片只读 `files` 树的元数据,
+不涉及 zone 内容层,还没有真正的对象内容 MD5 可用(`zone_contents` 加 `md5` 列留给后续
+切片),这是已知的、明确记录的限制,不是遗漏。

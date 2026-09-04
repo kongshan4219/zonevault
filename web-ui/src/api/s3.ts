@@ -1,0 +1,68 @@
+// docs/slices/25-s3-endpoint-and-buckets.md §4.1 的 S3 密钥/桶 Web 管理接口。
+// 每个用户只能看到/操作自己的密钥和桶,不接受指定别的用户。
+
+import { adminFetch, toApiError } from "./client";
+
+export interface S3Credential {
+  id: number;
+  accessKeyId: string;
+  note: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface S3CredentialCreated extends S3Credential {
+  secretAccessKey: string;
+}
+
+export async function listS3Credentials(): Promise<S3Credential[]> {
+  const res = await adminFetch("/api/v1/s3/credentials");
+  if (!res.ok) throw await toApiError(res);
+  const body = (await res.json()) as { items: S3Credential[] };
+  return body.items;
+}
+
+export async function createS3Credential(note: string): Promise<S3CredentialCreated> {
+  const res = await adminFetch("/api/v1/s3/credentials", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ note }),
+  });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as S3CredentialCreated;
+}
+
+export async function revokeS3Credential(id: number): Promise<void> {
+  const res = await adminFetch(`/api/v1/s3/credentials/${id}`, { method: "DELETE" });
+  if (!res.ok) throw await toApiError(res);
+}
+
+export interface S3Bucket {
+  id: number;
+  name: string;
+  rootFileId: number;
+  rootPath: string;
+  createdAt: string;
+}
+
+export async function listS3Buckets(): Promise<S3Bucket[]> {
+  const res = await adminFetch("/api/v1/s3/buckets");
+  if (!res.ok) throw await toApiError(res);
+  const body = (await res.json()) as { items: S3Bucket[] };
+  return body.items;
+}
+
+export async function createS3Bucket(name: string, rootFileId: number): Promise<S3Bucket> {
+  const res = await adminFetch("/api/v1/s3/buckets", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, rootFileId }),
+  });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as S3Bucket;
+}
+
+export async function deleteS3Bucket(id: number): Promise<void> {
+  const res = await adminFetch(`/api/v1/s3/buckets/${id}`, { method: "DELETE" });
+  if (!res.ok) throw await toApiError(res);
+}

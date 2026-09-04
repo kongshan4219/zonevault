@@ -41,6 +41,10 @@ const (
 	CodeParentNotFound           = "PARENT_NOT_FOUND"
 	CodeDuplicateName            = "DUPLICATE_NAME"
 	CodeCannotMoveIntoDescendant = "CANNOT_MOVE_INTO_DESCENDANT"
+	// CodeFolderBoundAsBucket 是切片 25 新增的保护:目标节点当前是某个 S3
+	// 桶的绑定根目录,删除/移动会让桶悬空(docs/slices/25-s3-endpoint-and-buckets.md
+	// §3.4),一律拒绝。
+	CodeFolderBoundAsBucket = "FOLDER_BOUND_AS_BUCKET"
 	// CodeInternal 是本包变成 DB 支撑的节点表之后才可能出现的失败——纯内存
 	// 时代没有这个分支,现在数据库错误也要如实报给调用方(和 devices.CodeInternal
 	// 同一个精神)。
@@ -151,6 +155,15 @@ type Service struct {
 	// Now 默认是 time.Now。
 	Now func() time.Time
 
+	// BucketRootFileIDs 可选:返回当前所有 S3 桶绑定的根目录 file id 集合。
+	// 非 nil 时,Move/BatchMove/Delete/BatchDelete 在改变节点存在性或位置前
+	// 会调用它,命中的节点一律拒绝(CodeFolderBoundAsBucket)。用函数值而不是
+	// 直接依赖 internal/s3 包,是因为 s3 包反过来要依赖本包做目录归属/类型
+	// 校验,双向 import 会成环;做法和 zonewrite.Service 持有 Files/Devices
+	// 依赖是同一个注入风格,只是这里换成了函数值。nil 时(测试、未启用 S3
+	// 功能)完全跳过这项检查,不改变既有行为。
+	BucketRootFileIDs func(ctx context.Context) (map[uint64]struct{}, error)
+
 	mu    sync.Mutex
 	nodes map[uint64]Node
 	trash map[uint64]TrashRow
@@ -233,6 +246,23 @@ func validateName(name string) (string, *Error) {
 		return "", invalidRequest("名称过长")
 	}
 	return trimmed, nil
+}
+
+// checkNotBucketRoot 见 Service.BucketRootFileIDs 的说明;调用方已持有 s.mu。
+func (s *Service) checkNotBucketRoot(ctx context.Context, ids ...uint64) *Error {
+	if s.BucketRootFileIDs == nil {
+		return nil
+	}
+	roots, err := s.BucketRootFileIDs(ctx)
+	if err != nil {
+		return &Error{Code: CodeInternal, Err: fmt.Errorf("check bucket root: %w", err)}
+	}
+	for _, id := range ids {
+		if _, ok := roots[id]; ok {
+			return &Error{Code: CodeFolderBoundAsBucket}
+		}
+	}
+	return nil
 }
 
 // findOwned 返回属于 ownerID 的存活节点;不存在或属主不匹配都算"找不到"
@@ -764,6 +794,37 @@ func (s *Service) Get(_ context.Context, ownerID, id uint64) (Node, *Error) {
 	return n, nil
 }
 
+// GetNode 返回 id 对应的存活节点,文件或文件夹都可以——和 Get 不同,Get 是
+// 给下载用的只接受文件。切片 25 的 S3 桶管理用这个校验"绑定目录"存在、
+// 属于当前用户、且确实是文件夹。
+func (s *Service) GetNode(_ context.Context, ownerID, id uint64) (Node, *Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	n, ok := s.findOwned(ownerID, id)
+	if !ok {
+		return Node{}, &Error{Code: CodeNotFound}
+	}
+	return n, nil
+}
+
+// FullPath 返回 id 当前的完整虚拟路径(含它自己的名字),和 TrashRow.FullPath
+// 是同一套记法,但读的是存活树的实时位置,不是删除时的路径快照。切片 25 的
+// S3 桶管理用它计算"绑定目录"的当前显示路径,以及建桶时的嵌套包含关系校验
+// (两个桶的根路径互为前缀即视为嵌套,见 docs/slices/25-s3-endpoint-and-buckets.md §1.3)。
+func (s *Service) FullPath(_ context.Context, ownerID, id uint64) (string, *Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	n, ok := s.findOwned(ownerID, id)
+	if !ok {
+		return "", &Error{Code: CodeNotFound}
+	}
+	return s.fullPathOf(n), nil
+}
+
 // Move 实现 §4.5 POST /api/v1/files/{id}/move,同时覆盖改名和换目录。
 func (s *Service) Move(ctx context.Context, ownerID, id uint64, newName string, newParentID *uint64) (Node, *Error) {
 	cleanName, verr := validateName(newName)
@@ -782,6 +843,9 @@ func (s *Service) Move(ctx context.Context, ownerID, id uint64, newName string, 
 	node, ok := s.findOwned(ownerID, id)
 	if !ok {
 		return Node{}, &Error{Code: CodeNotFound}
+	}
+	if ferr := s.checkNotBucketRoot(ctx, id); ferr != nil {
+		return Node{}, ferr
 	}
 	if newParentID != nil {
 		parent, ok := s.findOwned(ownerID, *newParentID)
@@ -852,6 +916,9 @@ func (s *Service) BatchMove(ctx context.Context, ownerID uint64, ids []uint64, p
 		node, ok := s.findOwned(ownerID, id)
 		if !ok {
 			return nil, &Error{Code: CodeNotFound}
+		}
+		if ferr := s.checkNotBucketRoot(ctx, id); ferr != nil {
+			return nil, ferr
 		}
 		if parentID != nil && node.Type == TypeFolder && s.isSelfOrDescendant(ownerID, id, *parentID) {
 			return nil, &Error{Code: CodeCannotMoveIntoDescendant}
@@ -927,6 +994,12 @@ func (s *Service) trashPlan(ownerID uint64, target Node, batchTime time.Time) (d
 func (s *Service) trashOne(ctx context.Context, cfg *resolved, ownerID uint64, target Node) *Error {
 	now := s.now()
 	doomed, rows := s.trashPlan(ownerID, target, now)
+
+	// 整棵子树都要检查,不只是 target 自己——删除一个文件夹会连带物理移除
+	// 它全部的子孙节点,子孙里任何一个是桶根都会让那个桶悬空。
+	if ferr := s.checkNotBucketRoot(ctx, doomed...); ferr != nil {
+		return ferr
+	}
 
 	tx, err := cfg.db.BeginTx(ctx, nil)
 	if err != nil {
