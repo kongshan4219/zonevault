@@ -191,8 +191,10 @@ func (h *handler) handlePutObject(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// handleGetObject 实现 §4.3 GET /{bucket}/{key}。本切片不支持 Range(决策
-// 4,已确认),忽略该头,始终返回完整内容和 200(不是 206)。
+// handleGetObject 实现 §4.3 GET /{bucket}/{key}。支持 Range 和 If-Range 等
+// 条件请求头(docs/slices/28-range-reads.md §1.4a):把内容包成
+// zonewrite.SegmentReader 交给标准库 net/http.ServeContent,206/416/
+// multipart/byteranges/304/412 全部由标准库处理,不用自己解析 Range 头。
 func (h *handler) handleGetObject(w http.ResponseWriter, r *http.Request) {
 	userID := userIDFromContext(r.Context())
 	bucketName := r.PathValue("bucket")
@@ -230,17 +232,12 @@ func (h *handler) handleGetObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeObjectHeaders(w, node, loc)
-	w.WriteHeader(http.StatusOK)
-	if werr := zonewrite.WriteContent(w, loc); werr != nil {
-		// 响应头已经发出去了,这里没法再改状态码,只能如实记日志,和
-		// internal/httpapi 的下载 handler 是同一个处理方式。
-		log.Printf("s3api: stream object %s/%s failed mid-transfer: %v", bucketName, key, werr)
-	}
+	serveObjectContent(w, r, node, loc, bucketName, key)
 }
 
 // handleHeadObject 实现 §4.4 HEAD /{bucket}/{key}:和 GetObject 走同一套
-// key 解析,只写头不写 body,失败只回状态码(不写 XML,和切片 25
+// key 解析和 Range/条件请求处理(net/http.ServeContent 自己按
+// r.Method == "HEAD" 跳过写 body),失败只回状态码(不写 XML,和切片 25
 // HeadBucket 同一个约定)。
 func (h *handler) handleHeadObject(w http.ResponseWriter, r *http.Request) {
 	userID := userIDFromContext(r.Context())
@@ -269,20 +266,26 @@ func (h *handler) handleHeadObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeObjectHeaders(w, node, loc)
-	w.WriteHeader(http.StatusOK)
+	serveObjectContent(w, r, node, loc, bucketName, key)
 }
 
-// writeObjectHeaders 是 GetObject/HeadObject 共用的响应头:Content-Type
-// 统一返回 application/octet-stream(files 表不记录 MIME 类型,§1.5 已确认
-// 不为此新增列),ETag 只有 md5 非空时才带(历史内容没有 md5,§3.5)。
-func writeObjectHeaders(w http.ResponseWriter, node files.Node, loc zonewrite.ContentLocation) {
+// serveObjectContent 是 GetObject/HeadObject 共用的成功路径尾巴(docs/slices/
+// 28-range-reads.md §3.2):Content-Type 统一 application/octet-stream(files
+// 表不记录 MIME 类型,切片 26 §1.5 已确认不为此新增列),ETag 只有 md5 非空
+// 才带(历史内容没有 md5)。Content-Length/Last-Modified/Accept-Ranges/
+// Content-Range/状态码(200/206/304/412/416)全部交给 ServeContent 决定。
+func serveObjectContent(w http.ResponseWriter, r *http.Request, node files.Node, loc zonewrite.ContentLocation, bucketName, key string) {
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Length", strconv.FormatUint(loc.TotalLength, 10))
-	w.Header().Set("Last-Modified", node.ModifiedAt.UTC().Format(http.TimeFormat))
 	if loc.MD5Hex != "" {
 		w.Header().Set("ETag", `"`+loc.MD5Hex+`"`)
 	}
+	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
+	defer func() {
+		if cerr := segReader.Close(); cerr != nil {
+			log.Printf("s3api: close segment reader for object %s/%s: %v", bucketName, key, cerr)
+		}
+	}()
+	http.ServeContent(w, r, "", node.ModifiedAt, segReader)
 }
 
 // handleDeleteObject 实现 §4.5 DELETE /{bucket}/{key}:复用现有回收站

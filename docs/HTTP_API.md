@@ -508,10 +508,18 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 字节数。**响应体是真实 zone 内容**,按 `content_id` 从 zonefs 读出。能被列出/查到的文件
 节点必然已经写完 zone(§3),不存在"内容还没写完"的失败态。
 
+支持标准 HTTP Range 请求(切片 [28-range-reads](slices/28-range-reads.md)):带
+`Range: bytes=...` 头(单段或多段)时返回 `206 Partial Content` + `Content-Range`
+(多段返回 `multipart/byteranges`),越界返回 `416 Range Not Satisfiable`;同时支持
+`If-Range`/`If-Match`/`If-None-Match`/`If-Modified-Since`/`If-Unmodified-Since` 等条件
+请求头(可能返回 `304`/`412`)。响应始终带 `Accept-Ranges: bytes`。这些都是标准库
+`net/http.ServeContent` 提供的行为,不是 ZoneVault 自定义扩展;不带这些头的请求行为不变。
+
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 404 | `NOT_FOUND` | `{id}` 不存在、不属于当前用户,或指向一个文件夹 |
 | 503 | `CONTENT_UNAVAILABLE` | 内容所在的设备当前不可用(未登记/未挂载/状态异常) |
+| 416 | (无 JSON 错误体,标准 `Content-Range: bytes */<total>`) | 请求的 Range 超出内容实际长度 |
 
 ### 7.6 `POST /api/v1/files/{id}/move`(移动 / 重命名)
 
@@ -1059,8 +1067,10 @@ Web UI"全部文件"页面对桶根目录的删除/移动按钮呈禁用态并�
 ## 15. S3 原生协议端点(独立监听器,非 `/api/v1/`)
 
 切片 [25-s3-endpoint-and-buckets](slices/25-s3-endpoint-and-buckets.md)(桶级操作、
-只读对象列表)和 [26-s3-object-read-write](slices/26-s3-object-read-write.md)
-(`PutObject`/`GetObject`/`HeadObject`/`DeleteObject`)。**这一节描述的端点不遵守第 1
+只读对象列表)、[26-s3-object-read-write](slices/26-s3-object-read-write.md)
+(`PutObject`/`GetObject`/`HeadObject`/`DeleteObject`)和
+[28-range-reads](slices/28-range-reads.md)(`GetObject`/`HeadObject` 的 Range/条件
+请求支持)。**这一节描述的端点不遵守第 1
 节的通用约定**:不在 `/api/v1/` 之下,监听在 `config.json` 的 `s3.listen_addr` 配置的
 独立端口上(不配置则完全不监听,见 DEPLOYMENT.md §3),请求/响应体是 S3 标准 XML 信封而
 不是 JSON,鉴权是 AWS Signature Version 4(SigV4)而不是 `zv_session` Cookie。目标是让
@@ -1093,7 +1103,7 @@ Web UI"全部文件"页面对桶根目录的删除/移动按钮呈禁用态并�
 | `GET /{bucket}?versioning` | `GetBucketVersioning`——固定返回"未启用"的合法空文档 |
 | `GET /{bucket}?acl` 等其它子资源 | `acl`/`cors`/`lifecycle`/`policy`/`tagging`/`notification`/`replication`/`encryption`/`website`/`logging`/`requestPayment`/`accelerate`/`uploads`/`versions` 等统一返回标准 `501 NotImplemented`,不静默返回 200 空文档 |
 | `PUT /{bucket}/{key}` | `PutObject`——见下方"对象写入模型"。目标路径中间目录不存在时隐式创建;`key` 校验规则见 14.5 节(`a//b`、开头 `/`、单段超 255 字符 `400 InvalidArgument`;和已存在的同名文件/文件夹冲突同样 `400 InvalidArgument`) |
-| `GET /{bucket}/{key}` | `GetObject`——完整下载对象内容,响应头带 `ETag`/`Content-Length`/`Last-Modified`。目标不存在或是一个目录前缀返回 `404 NoSuchKey`;内容所在设备当前不可用返回 `503 ServiceUnavailable`。**不支持 HTTP Range**(明确的本切片非目标,一律返回完整对象) |
+| `GET /{bucket}/{key}` | `GetObject`——下载对象内容,响应头带 `ETag`/`Content-Length`/`Last-Modified`/`Accept-Ranges`。目标不存在或是一个目录前缀返回 `404 NoSuchKey`;内容所在设备当前不可用返回 `503 ServiceUnavailable`。**支持标准 HTTP Range/条件请求**(切片 [28-range-reads](slices/28-range-reads.md),单段/多段 Range、`If-Range` 等,详见 §7.5) |
 | `HEAD /{bucket}/{key}` | `HeadObject`——同 `GetObject` 的错误/响应头语义,不返回响应体 |
 | `DELETE /{bucket}/{key}` | `DeleteObject`——复用 Web UI 同一套回收站(`Files.Delete`),删除的对象可在 Web UI 里还原。目标 key 不存在按 S3 规范静默返回 `204`(天然幂等,不是 `404`) |
 | 分段上传(`?uploads`/`?partNumber=` 等)及其它未识别的路径/方法组合 | 统一返回标准 `501 NotImplemented` |

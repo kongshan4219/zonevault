@@ -378,7 +378,9 @@ func (s *Server) handleUploadCommit(w http.ResponseWriter, r *http.Request) {
 // /api/v1/files/{id}/content,按 docs/slices/16-defer-file-commit.md §4 简化:
 // 不再读本地上传缓存目录,按 ContentID 从真实 zone 里读字节。能被
 // Files.Get 到的文件节点必然已经写完 zone(不存在中间态),不再需要判断
-// "内容还没写完"。
+// "内容还没写完"。docs/slices/28-range-reads.md:支持 Range/If-Range 等条件
+// 请求头,把内容包成 zonewrite.SegmentReader 交给标准库
+// net/http.ServeContent,206/416/304/412 全部由标准库处理。
 func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	userID, ok := s.requireAuthenticated(w, r)
 	if !ok {
@@ -422,12 +424,13 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	// 兜底,两者都指向同一个名字。
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="download"; filename*=UTF-8''%s`, url.PathEscape(node.Name)))
-	w.Header().Set("Content-Length", strconv.FormatUint(loc.TotalLength, 10))
-	w.WriteHeader(http.StatusOK)
-	if err := zonewrite.WriteContent(w, loc); err != nil {
-		// 响应头已经发出去了,这里没法再改状态码,只能如实记日志。
-		log.Printf("httpapi: stream content for file %d failed mid-transfer: %v", id, err)
-	}
+	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
+	defer func() {
+		if cerr := segReader.Close(); cerr != nil {
+			log.Printf("httpapi: close segment reader for file %d: %v", id, cerr)
+		}
+	}()
+	http.ServeContent(w, r, "", node.ModifiedAt, segReader)
 }
 
 type moveFileRequest struct {
