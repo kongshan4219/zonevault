@@ -1,6 +1,6 @@
 # 切片 28：Range 部分读取
 
-状态：设计中（可行性待确认）。
+状态：可行性已确认，设计字段/接口/数据中。
 
 分支：`feature/slice-28-range-reads`。
 
@@ -33,26 +33,48 @@
 写入模型（切片 26 §1.4 决策 1 的异步落缓存模型不受影响，Range 只作用于已经提交到 zone
 的内容）。符合第 1 节项目边界。
 
-### 1.3 技术方案：在 `internal/zonewrite` 层加一个分段裁剪函数
+### 1.3 技术方案：`internal/zonewrite` 新增一个 `io.ReadSeeker` 适配器，交给 `net/http.ServeContent`
 
 `ContentLocation.Segments` 已经是一份按 `segment_order` 排好序的 `zone`/`offset`/`length`
 列表，底层 `internal/storage.ZoneFS.OpenSection(zone, offset, length)` 本来就支持任意偏移
-读取——**存储层不用改**。新增一个函数（暂定 `SliceSegments(segments []Segment, start, end
-uint64) []Segment`），把全局字节区间 `[start, end)` 映射成一份裁剪过 `Offset`/`Length` 的
-子分段列表：按累积偏移量走一遍已有分段即可（内容一般跨不了几个 zone，不是性能热点）。
-`GetObject`/`HeadObject`/`handleDownloadFile` 各自解析请求的 `Range` 头，调用这个函数拿到
-子列表，喂给一个新的写出函数（内部逻辑和现有 `WriteContent` 一样，只是分段列表已经被
-裁剪过，暂定叫 `WriteContentRange`）。
+读取——**存储层不用改**。新增一个类型（暂定 `SegmentReader`，实现 `io.ReadSeeker` +
+`io.Closer`），把"全局字节偏移"翻译成"第几个分段 + 段内偏移"：`Seek` 只做偏移量计算和
+边界检查，`Read` 按当前偏移定位到对应分段、按需打开/复用 `storage.OpenSection` 返回的
+`io.ReadCloser`，跨分段边界时自动切到下一段。两个下载入口（`GetObject`/`HeadObject`/
+`handleDownloadFile`）都改成：先按现有逻辑拿到 `loc ContentLocation`，用它构造一个
+`SegmentReader`，设置好 `Content-Type`/`ETag` 响应头后，调用
+`http.ServeContent(w, r, "", node.ModifiedAt, segReader)` 交给标准库处理 Range/条件请求/
+`206`/`416`——不用自己解析 `Range` 头，也不用自己判断分段怎么裁剪着写出去（详见 §1.4a）。
 
-两个下载入口除了"从哪个 handler 拿到 `loc`/`Range` 头"之外，走的是同一份 `zonewrite`
-逻辑，不需要写两遍分段数学。
+两个下载入口除了"从哪个 handler 拿到 `loc`/`node`"之外，走的是同一份 `zonewrite` 逻辑，
+不需要写两遍。
 
-### 1.4 关键决策
+### 1.4 关键决策（已按 §1.4a 修订）
 
-| # | 决策点 | 推荐方案 | 理由 |
-| :-- | :--- | :--- | :--- |
-| 1 | 多段 Range（`bytes=0-10,20-30`） | **不支持，按 HTTP 规范合法降级成完整 `200`**（忽略 Range，返回整个对象，不返回 `206`） | HTTP 规范允许服务端忽略无法处理的 Range 请求、直接返回完整内容——这是合法行为，不是 bug。真实备份/同步工具（`rclone`/`restic`/`aws-cli`）基本只发单段 Range，`multipart/byteranges` 响应体格式复杂、真实收益很低 |
-| 2 | `If-Range` 条件请求 | **本切片不做**，忽略该头，Range 请求无条件按当前内容处理 | `If-Range` 是"续传时校验文件没被改过"的保护机制，属于锦上添花；真实工具下载前后文件通常不变，先把 Range 本身做对，`If-Range` 可以是独立的后续小改动 |
+| # | 决策点 | 初版推荐（已推翻，见 §1.4a） |
+| :-- | :--- | :--- |
+| 1 | 多段 Range（`bytes=0-10,20-30`） | ~~不支持，按 HTTP 规范合法降级成完整 `200`~~ |
+| 2 | `If-Range` 条件请求 | ~~本切片不做~~ |
+
+### 1.4a 修订：改用标准库 `net/http.ServeContent`，两点全部支持
+
+设计接口时发现 Go 标准库的 `net/http.ServeContent` 本来就完整实现了单段/多段 Range
+（`multipart/byteranges`）、`If-Range`/`If-Match`/`If-None-Match`/`If-Modified-Since` 等
+条件请求判断、越界 `416`、`Accept-Ranges` 头——只要把现有的分段内容包一层
+`io.ReadSeeker` 适配器（把"全局字节偏移"翻译成"第几个分段 + 段内偏移"，内部仍然调用已有
+的 `storage.ZoneFS.OpenSection`）喂给它。也就是说，§1.4 两条"不做"的前提（手写这些要多花
+不少实现成本）不成立——用标准库，多段 Range 和 `If-Range` 基本不多花实现成本，只是适配器
+本身要正确实现 `Seek`（比单纯写一个"裁剪分段列表"的纯函数复杂一点，但逻辑自包含、好
+单元测试）。**用户已确认（见下方确认记录）：改用 `ServeContent`，不再手写 Range 解析/裁剪
+逻辑，两点全部支持。**
+
+这也意味着 §1.5 里"越界返回 416"、"`Accept-Ranges: bytes`"这两条不再需要我们自己实现——
+`ServeContent` 已经处理，§1.5 保留只是为了记录预期行为，不代表需要额外写代码。
+
+一个需要注意的实现细节（不是决策，如实记录）：`ServeContent` 本身不返回错误，真实设备 I/O
+中途失败时不会像现在 `WriteContent` 那样把错误传回调用方打日志——需要让适配器的 `Read`
+方法自己在返回错误给 `ServeContent` 之前先记一条日志，才能保留现有"响应头已发出、写到一半
+失败时至少留痕"的诊断能力。
 
 ### 1.5 非分歧事项（延续 HTTP 规范/真实 S3 行为，供你知情）
 
@@ -65,8 +87,9 @@ uint64) []Segment`），把全局字节区间 `[start, end)` 映射成一份裁�
 - `GetObject`/`HeadObject`/`handleDownloadFile` 的所有成功响应都无条件带上
   `Accept-Ranges: bytes`（不只是命中 Range 的那次）——客户端（尤其是 `rclone mount`）靠
   这个头判断服务端支持 Range，不带这个头很多客户端根本不会尝试发 Range 请求。
-- `HEAD` 请求即使带 Range 头也不返回 `206`（HTTP 语义里 HEAD 不返回 body，Range 没有
-  意义），响应头依然带 `Accept-Ranges: bytes` 供客户端探测。
+- `HEAD` 请求带有效 Range 头时，响应头和状态码（含 `206`/`Content-Range`）与对应的 GET
+  完全一致，只是不写 body——这是 `net/http.ServeContent` 的既定行为（读过标准库源码
+  `net/http/fs.go` 确认），不是我们自己的判断。
 - S3 端的 Range 请求同样要过 SigV4 验签；`Range` 头本身不参与签名计算，是 SigV4 标准
   行为，不需要特殊处理。
 - Range 只作用于已经提交到 zone 的内容，和"落缓存即返回成功"的 pending 窗口
@@ -75,11 +98,129 @@ uint64) []Segment`），把全局字节区间 `[start, end)` 映射成一份裁�
 
 ### 1.6 本轮不做
 
-- `If-Range` 条件请求（决策 2）。
-- 多段 Range / `multipart/byteranges` 响应（决策 1）。
 - 上传方向的 Range（断点续传上传、`Content-Range` 请求头），本切片只做下载方向。
+- 除 `If-Range`/`If-Match`/`If-None-Match`/`If-Modified-Since`/`If-Unmodified-Since`（均由
+  `ServeContent` 免费处理）之外，不额外新增任何自定义条件请求语义。
 
-### 1.7 结论
+### 1.7 结论（已确认，见 §1.4a）
 
-等你确认第 1.4 节两个决策点之后，进入接口设计。本切片不新增/修改 UI，两个下载接口本身
-对用户的交互不变、只是能力变强，不需要走 `/design` 原型阶段（和切片 26 同样的理由）。
+改用 `net/http.ServeContent` + `SegmentReader` 适配器，单段/多段 Range、`If-Range` 等条件
+请求全部支持，用户已确认（见 §1.4a）。本切片不新增/修改 UI，两个下载接口本身对用户的
+交互不变、只是能力变强，不需要走 `/design` 原型阶段（和切片 26 同样的理由）。下一步进入
+第 3-5 节字段/接口/数据设计。
+
+## 2. 原型
+
+不需要。两个下载接口（Web `/api/v1/files/{id}/content`、S3 `GetObject`/`HeadObject`）本身
+已经存在，交互对用户不变——浏览器下载/`aws-cli`/`rclone` 该怎么用还怎么用，只是底层现在
+支持了 Range，不产生任何新页面或新交互（和切片 26 §2 同样的理由）。
+
+## 3. 字段与状态
+
+本切片是纯后端能力补齐，不涉及前端状态，这里是内部 Go API 设计。
+
+### 3.1 `internal/zonewrite`：新增 `SegmentReader`，删除不再使用的 `WriteContent`
+
+新文件 `segmentreader.go`：
+
+```go
+// SegmentReader 把一份按 zone/offset/length 排好序的分段列表包装成
+// io.ReadSeeker + io.Closer，交给 net/http.ServeContent 使用（§1.3/§1.4a）。
+// 内部维护"当前打开的分段"：Seek 只做偏移量计算和边界检查、关闭当前打开的
+// 分段（下一次 Read 再按新偏移重新定位/打开，不在 Seek 里就近判断"是否还在
+// 同一段里"——分段数量通常个位数，重新定位的开销可以忽略，换来实现更简单、
+// 不容易在边界算错）；Read 按当前偏移定位到对应分段，按需打开
+// storage.OpenSection，读到该分段末尾就关闭当前分段、继续定位下一段，直到
+// 满足调用方要的字节数或者到达内容末尾。
+type SegmentReader struct { ... }
+
+func NewSegmentReader(mountPoint string, segments []Segment, totalLength uint64) *SegmentReader
+
+func (r *SegmentReader) Read(p []byte) (int, error)
+func (r *SegmentReader) Seek(offset int64, whence int) (int64, error)
+func (r *SegmentReader) Close() error
+```
+
+- 调用方(`internal/s3api`/`internal/httpapi`)负责在用完之后 `defer segReader.Close()`——
+  `net/http.ServeContent` 的参数类型是 `io.ReadSeeker`，不认识 `io.Closer`，不会替调用方
+  关闭。
+- `totalLength == 0`（空文件）时 `Seek(0, io.SeekEnd)` 必须正确返回 `0`，`Read` 直接返回
+  `io.EOF`，不能 panic 或死循环——`net/http` 的 `parseRange` 对 `size == 0` 有专门的
+  兜底（忽略 Range，按 `200` 处理），但前提是我们的 `Seek`/`Read` 本身对空内容要表现正常。
+- **删除 `WriteContent`/`copySegment`**：改造后仅有的两个调用方（`internal/httpapi`
+  `handleDownloadFile`、`internal/s3api` `handleGetObject`/`handleHeadObject`）都转去用
+  `SegmentReader` + `ServeContent`，`WriteContent` 不再有调用方，直接删除，不留死代码。
+
+### 3.2 `internal/s3api/objects.go`：`handleGetObject`/`handleHeadObject` 改造
+
+两个 handler 在拿到 `loc ContentLocation`（`ResolveContent` 那一段判断 404/503 完全不变）
+之后，不再手动 `w.WriteHeader(http.StatusOK)` + `WriteContent`，改成：
+
+```go
+w.Header().Set("Content-Type", "application/octet-stream")
+if loc.MD5Hex != "" {
+    w.Header().Set("ETag", `"`+loc.MD5Hex+`"`)
+}
+segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
+defer segReader.Close()
+http.ServeContent(w, r, "", node.ModifiedAt, segReader)
+```
+
+`Content-Length`/`Last-Modified`/`Accept-Ranges`/`Content-Range`/状态码（`200`/`206`/
+`304`/`412`/`416`）全部交给 `ServeContent` 决定，不再手动设置——两个 handler 合并成一份
+逻辑，`writeObjectHeaders` 这个 helper 收窄成只设 `Content-Type`/`ETag` 两个头（或者直接
+内联，不再单独成一个函数，看实现时哪种更清楚）。`HeadObject` 不再需要和 `GetObject` 分开
+写：`ServeContent` 自己按 `r.Method == "HEAD"` 跳过写 body，两个 handler 现在可以共用同一段
+逻辑（是否值得合并成一个内部函数，实现时再定，不影响接口行为）。
+
+### 3.3 `internal/httpapi/file_handlers.go`：`handleDownloadFile` 改造
+
+同样的改法，`Content-Disposition` 头（下载文件名）不受影响，照常设置；`Content-Type`/
+`Content-Length`/其它头的设置方式和 §3.2 一致。
+
+## 4. 接口
+
+不新增路由。以下三个既有接口的请求/响应行为按 §1.4a/§1.5 扩展（均为标准 HTTP 语义，不是
+ZoneVault 自定义扩展）：
+
+| 接口 | 新增支持 |
+| :--- | :--- |
+| `GET /api/v1/files/{id}/content`（Web 下载，见 `docs/HTTP_API.md` §7.5） | `Range`/`If-Range`/`If-Match`/`If-None-Match`/`If-Modified-Since`/`If-Unmodified-Since` 请求头；响应可能是 `200`/`206`/`304`/`412`/`416`，始终带 `Accept-Ranges: bytes` |
+| `GET /{bucket}/{key}`（S3 `GetObject`） | 同上 |
+| `HEAD /{bucket}/{key}`（S3 `HeadObject`） | 同上（不写 body） |
+
+不带 `Range`/条件请求头的请求行为完全不变（`200` + 完整内容），这三个接口原有的 `404`/
+`503`/`NoSuchKey`/`NoSuchBucket` 等错误路径也完全不变——Range/条件请求判断发生在"已经
+确认对象存在且可读"之后。
+
+交付时同步更新 `docs/HTTP_API.md` §7.5 和 §15(按 CLAUDE.md 第 7 节门禁表"HTTP API"一行的
+要求)。
+
+## 5. 数据
+
+无变更。不新增表、不新增字段——`zone_content_segments` 已有的 `zone`/`offset`/`length`
+信息就足够支撑 Range，`SegmentReader` 是纯内存计算 + 复用既有 `storage.OpenSection`，符合
+§1.2 的项目边界判断。
+
+## 6. 验收标准(草案)
+
+- `curl -r 0-99 <url>` 返回恰好 100 字节、状态码 `206`、`Content-Range: bytes
+  0-99/<total>` 正确。
+- `curl -r 100- <url>`（从第 100 字节到末尾）、`curl -r -50 <url>`（最后 50 字节）都返回
+  正确的字节区间。
+- 越界 Range(如 `-r 999999999-` 对一个远小于这个偏移的小文件)返回 `416` +
+  `Content-Range: bytes */<total>`。
+- 多段 Range(`-r 0-9,20-29`)返回 `206` + `multipart/byteranges`，每个 part 的内容和
+  边界正确(用 `curl` 或写个小脚本按 boundary 切开校验)。
+- 不带 Range 头的请求行为和切片 28 之前完全一致(`200` + 完整内容、既有 `ETag`/
+  `Content-Length`/`Content-Disposition` 不变)——回归测试,不能因为这次改造破坏现有
+  下载功能。
+- `If-Range` 带一个不匹配的 ETag 时退化成完整 `200`(不是 `206`)。
+- 内容跨多个 zone 分段时,Range 请求跨越分段边界依然能读出连续正确的字节(这是
+  `SegmentReader` 最容易写错的地方,需要专门构造跨段测试用例)。
+- `rclone mount` 挂载后对一个较大文件做随机偏移读取(如用 `dd skip=`/`seek=` 或播放器
+  拖动进度条模拟)不需要重新下载整个文件。
+- `internal/zonewrite`(`SegmentReader` 单元测试,含跨多个 zone 分段的场景)/
+  `internal/s3api`/`internal/httpapi` 相关包测试 + 全量 `go test ./...` 通过;
+  `go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd` 通过。
+- 黑盒验收:你用 `curl`/`rclone`/浏览器实际发 Range 请求验证上述场景。
