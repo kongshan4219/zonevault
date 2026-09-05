@@ -1844,6 +1844,16 @@ form {
   color: var(--text-muted);
 }
 
+/* 公开链接(docs/slices/29-public-file-links.md):已公开的文件用强调色标出。 */
+.op-btn.is-public {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.op-btn.is-public:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
 .table-empty,
 .table-loading,
 .table-error {

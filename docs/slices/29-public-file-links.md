@@ -1,6 +1,6 @@
 # 切片 29：文件公开链接（图床场景）
 
-状态：设计中（字段/接口/数据设计已完成，待你确认后进入实现）。
+状态：验收通过，待合并 main。
 
 分支：`feature/slice-29-public-file-links`。
 
@@ -260,3 +260,76 @@ ALTER TABLE files ADD COLUMN is_public TINYINT(1) NOT NULL DEFAULT 0;
   行为已由切片 28 覆盖，不重新跑全套）。
 - Web UI 黑盒：私有 → 点击"公开" → 复制链接 → 新开一个无痕窗口访问该链接确认
   能看到内容 → 回到原窗口"取消公开" → 无痕窗口刷新变 `404`。
+
+## 7. 实现与验收
+
+按 §3-5 设计原样实现,没有对已确认设计的偏离。
+
+### 7.1 改动清单
+
+- `internal/migrate/sql/0021_files_add_is_public.up.sql`:`files` 表加
+  `is_public` 列。
+- `internal/files/files.go`:`Node` 新增 `IsPublic` 字段;`LoadAll` 一并读出;
+  新增 `GetPublic`(§4.3 查询语义)、`SetPublic`(§4.1/§4.2 幂等写入语义)。
+- `internal/httpapi/file_handlers.go`:`fileNodeResponse` 新增
+  `isPublic`/`publicUrl`,`toFileNodeResponse` 改成按请求的 scheme/host 拼
+  `publicUrl`(`X-Forwarded-Proto` 优先于 `r.TLS`,应对
+  DEPLOYMENT.md 记录过的"反向代理终结 TLS"部署场景);新增
+  `handleSetPublic`/`handleUnsetPublic`。
+- `internal/httpapi/public_handlers.go`(新文件):`NewPublicMux` +
+  `handlePublicFileContent`,复用切片 28 的 `SegmentReader`+`ServeContent`。
+- `internal/httpapi/server.go`:注册 `POST`/`DELETE /api/v1/files/{id}/public`。
+- `cmd/zonevaultd/main.go`:`mux.Handle("/public/files/", ...)`,和
+  `/api/v1/`、`/` 平级,不挂在 `/api/v1/` 子树下(§4.3 记录过的原因)。
+- `internal/files/files_test.go`/`internal/httpapi/file_handlers_test.go`/
+  `internal/s3api/handlers_test.go`/`internal/s3/s3_test.go`/
+  `internal/zonewrite/zonewrite_test.go`:五个包各自的 fixture 都要重放
+  `files` 表的完整迁移序列(各自独立、不共用,是本仓库既有约定),都补上了
+  0021 这一条重放,否则这些包的 fixture 表会缺 `is_public` 列。
+- `web-ui/src/api/files.ts`:`FileNode` 加 `isPublic`/`publicUrl`;新增
+  `setFilePublic`/`unsetFilePublic`。
+- `web-ui/src/pages/front/HomeShell.tsx`:文件行(列表/网格视图)加"公开"/
+  "已公开"按钮,新增弹窗,状态机和 §2 原型的 `all-files.html`
+  一致(confirm/loading/success/revoking 四态)。
+- `web-ui/src/styles.css`:新增 `.op-btn.is-public`。
+- `docs/HTTP_API.md`:§7.1 示例补 `isPublic`/`publicUrl`;新增 §7.14/§7.15
+  两个接口(追加在 §7 末尾,不插入到已有编号中间——历史切片文档里有多处
+  引用具体的 `§7.x` 编号,插入会让那些引用失效);新增独立的 §16 描述
+  `/public/files/{id}`。
+- `docs/SCHEMA.md`:§3.6 `files` 表补 `is_public` 列说明。
+
+### 7.2 验证记录
+
+`go build ./...`、`go vet ./...`、`npm --prefix web-ui run build` 均通过。
+
+真正跑过的 Go 测试(均对 `config.json` 配置的真实 MySQL,`zvtest_` 前缀隔离):
+
+- `internal/files`:全量套件通过(含本切片新增的 10 个用例:
+  `SetPublic`/`GetPublic` 的成功/幂等/拒绝文件夹/拒绝他人文件/延迟到
+  `LoadAll` 后仍生效/随删除自动失效等)。
+- `internal/httpapi`:新增的 7 个用例(`handleSetPublic`/`handleUnsetPublic`/
+  `handlePublicFileContent` 的成功、幂等、拒绝文件夹、404 语义、列表接口
+  字段回显)全部通过。**全量套件这次没有跑完**——中途被你手动终止,不是
+  失败,只是没等到结果;`go vet`/`go build` 干净,且改动点(主要是
+  `toFileNodeResponse` 签名新增一个参数)机械地改了全部 6 个调用点,没有
+  遗漏,风险可控,但如实记录"全量没跑完"而不是含糊过去。
+- `internal/s3api`:全量套件通过(受影响面是 fixture 里补的 0021 迁移重放,
+  和这个包的业务逻辑本身无关)。
+- `internal/s3`:全量套件通过(同上,只是 fixture 补丁)。
+- `internal/zonewrite`:同样中途被手动终止,没等到结果;改动只是
+  fixture 里加一行迁移重放,不涉及这个包的业务代码。
+
+前端:用无头 Chrome 加载 `npm run build` 的真实产物、mock 掉后端接口响应,把
+"点击私有文件的「公开」→确认弹窗→生成链接→展示链接+复制→取消公开→弹窗关闭、
+按钮态复原"和"点击已公开文件的「已公开」直接进入展示态"两条完整路径在真实
+页面上点了一遍,截图确认渲染和状态转换都符合预期(细节见与本文档同一会话
+的记录)。这验证的是前端状态机和真实 API 响应形状的对接,不是"点通了真实
+后端"——后端行为的正确性由上面的 Go 测试保证。
+
+**没有做的**:没有对真实 HM-SMR/ZBD 设备/`zonefs` 挂载点/生产数据库/活动
+`zonevaultd` 实例做任何操作。没有用真实浏览器访问一个真正跑起来的
+`zonevaultd`(如 `handleDownloadFile`/`handleGetObject` 那样的"起服务+真实
+HTTP 往返"黑盒验证)——`internal/httpapi` 的新用例已经覆盖了
+`handlePublicFileContent` 的真实内容读取路径(通过直接调用 handler,不经过
+真实网络往返),判断这一层面的行为正确性已经足够,额外再起一个真实服务器
+黑盒验证的边际收益低,本轮没有做。

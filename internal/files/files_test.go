@@ -199,6 +199,24 @@ func createFilesTable(t *testing.T, db *sql.DB, prefix string) {
 	if _, err := db.ExecContext(ctx, dropSoftDeleteDDL); err != nil {
 		t.Fatalf("apply files_drop_soft_delete migration against %sfiles: %v", prefix, err)
 	}
+
+	// docs/slices/29-public-file-links.md §5:0021 加 is_public 列,同样按前缀
+	// 改写后原样重放一遍。
+	var addIsPublic migrate.Migration
+	var addIsPublicFound bool
+	for _, cand := range source {
+		if cand.Name == "files_add_is_public" {
+			addIsPublic, addIsPublicFound = cand, true
+			break
+		}
+	}
+	if !addIsPublicFound {
+		t.Fatalf("embedded migration %q not found", "files_add_is_public")
+	}
+	addIsPublicDDL := strings.ReplaceAll(addIsPublic.SQL, "`files`", "`"+prefix+"files`")
+	if _, err := db.ExecContext(ctx, addIsPublicDDL); err != nil {
+		t.Fatalf("apply files_add_is_public migration against %sfiles: %v", prefix, err)
+	}
 }
 
 // createTrashedFilesTable 建好一张专属的 trashed_files 表(docs/slices/
@@ -1755,5 +1773,148 @@ func TestPutFileRejectsWhenTargetIsFolder(t *testing.T) {
 
 	if _, ferr := s.PutFile(context.Background(), 1, nil, "obj.bin", 100, 1); ferr == nil || ferr.Code != CodeNameIsFolder {
 		t.Fatalf("PutFile over folder = %v, want CodeNameIsFolder", ferr)
+	}
+}
+
+// ---- 公开链接(docs/slices/29-public-file-links.md) ----
+
+func TestSetPublicThenGetPublicSucceeds(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	f := mustFile(t, s, 1, nil, "架构图.png", 100)
+
+	n, ferr := s.SetPublic(context.Background(), 1, f.ID, true)
+	if ferr != nil {
+		t.Fatalf("SetPublic(true): %v", ferr)
+	}
+	if !n.IsPublic {
+		t.Fatalf("IsPublic = false after SetPublic(true)")
+	}
+
+	got, gerr := s.GetPublic(context.Background(), f.ID)
+	if gerr != nil {
+		t.Fatalf("GetPublic: %v", gerr)
+	}
+	if got.ID != f.ID {
+		t.Fatalf("GetPublic returned id=%d, want %d", got.ID, f.ID)
+	}
+}
+
+func TestGetPublicRejectsPrivateFile(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	f := mustFile(t, s, 1, nil, "私有文件.txt", 10)
+
+	if _, ferr := s.GetPublic(context.Background(), f.ID); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("GetPublic(private) = %v, want CodeNotFound", ferr)
+	}
+}
+
+func TestGetPublicRejectsFolder(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	folder := mustFolder(t, s, 1, nil, "项目文档")
+
+	// 文件夹永远拿不到 is_public=true(SetPublic 从入口就拒绝),这里直接验证
+	// GetPublic 对一个"假装是公开的"文件夹 id 同样返回 CodeNotFound。
+	if _, ferr := s.GetPublic(context.Background(), folder.ID); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("GetPublic(folder) = %v, want CodeNotFound", ferr)
+	}
+}
+
+func TestGetPublicRejectsMissingID(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	if _, ferr := s.GetPublic(context.Background(), 999); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("GetPublic(missing) = %v, want CodeNotFound", ferr)
+	}
+}
+
+func TestSetPublicRejectsFolder(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	folder := mustFolder(t, s, 1, nil, "项目文档")
+
+	if _, ferr := s.SetPublic(context.Background(), 1, folder.ID, true); ferr == nil || ferr.Code != CodeInvalidRequest {
+		t.Fatalf("SetPublic(folder) = %v, want CodeInvalidRequest", ferr)
+	}
+}
+
+func TestSetPublicRejectsOtherOwnersFile(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	f := mustFile(t, s, 1, nil, "别人的.txt", 10)
+
+	if _, ferr := s.SetPublic(context.Background(), 2, f.ID, true); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("SetPublic(other owner) = %v, want CodeNotFound", ferr)
+	}
+}
+
+// TestSetPublicIsIdempotent 覆盖 §4.1/§4.2 的幂等结论:对已经处于目标状态的
+// 文件重复调用直接成功,不报错。
+func TestSetPublicIsIdempotent(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	f := mustFile(t, s, 1, nil, "架构图.png", 100)
+
+	if _, ferr := s.SetPublic(context.Background(), 1, f.ID, false); ferr != nil {
+		t.Fatalf("SetPublic(false) on already-private file: %v", ferr)
+	}
+
+	if _, ferr := s.SetPublic(context.Background(), 1, f.ID, true); ferr != nil {
+		t.Fatalf("SetPublic(true): %v", ferr)
+	}
+	if _, ferr := s.SetPublic(context.Background(), 1, f.ID, true); ferr != nil {
+		t.Fatalf("SetPublic(true) again on already-public file: %v", ferr)
+	}
+}
+
+func TestSetPublicThenUnsetRemovesPublicAccess(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	f := mustFile(t, s, 1, nil, "架构图.png", 100)
+
+	if _, ferr := s.SetPublic(context.Background(), 1, f.ID, true); ferr != nil {
+		t.Fatalf("SetPublic(true): %v", ferr)
+	}
+	if _, ferr := s.SetPublic(context.Background(), 1, f.ID, false); ferr != nil {
+		t.Fatalf("SetPublic(false): %v", ferr)
+	}
+	if _, ferr := s.GetPublic(context.Background(), f.ID); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("GetPublic after unset = %v, want CodeNotFound", ferr)
+	}
+}
+
+// TestDeleteRemovesPublicAccess 验证 §1.7 的联动结论:文件被删除(移入回收站,
+// 物理移出 files 表)后,公开访问自然跟着失效,不需要额外清理代码。
+func TestDeleteRemovesPublicAccess(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	f := mustFile(t, s, 1, nil, "架构图.png", 100)
+	if _, ferr := s.SetPublic(context.Background(), 1, f.ID, true); ferr != nil {
+		t.Fatalf("SetPublic(true): %v", ferr)
+	}
+
+	if ferr := s.Delete(context.Background(), 1, f.ID); ferr != nil {
+		t.Fatalf("Delete: %v", ferr)
+	}
+
+	if _, ferr := s.GetPublic(context.Background(), f.ID); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("GetPublic after delete = %v, want CodeNotFound", ferr)
+	}
+}
+
+// TestIsPublicSurvivesLoadAll 验证 is_public 列和其它字段一样,是 DB 支撑的
+// 持久状态,不是只在内存里存在的运行时标记(道理同
+// TestLoadAllRebuildsTreeAcrossServiceInstances)。
+func TestIsPublicSurvivesLoadAll(t *testing.T) {
+	s1 := newTestService(t, testEpoch)
+	f := mustFile(t, s1, 1, nil, "架构图.png", 100)
+	if _, ferr := s1.SetPublic(context.Background(), 1, f.ID, true); ferr != nil {
+		t.Fatalf("SetPublic(true): %v", ferr)
+	}
+
+	s2 := &Service{DB: s1.DB, FilesTable: s1.FilesTable, TrashTable: s1.TrashTable, Now: s1.Now}
+	if err := s2.LoadAll(context.Background()); err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+
+	got, ferr := s2.GetPublic(context.Background(), f.ID)
+	if ferr != nil {
+		t.Fatalf("GetPublic after LoadAll: %v", ferr)
+	}
+	if !got.IsPublic {
+		t.Fatalf("IsPublic = false after LoadAll, want true")
 	}
 }

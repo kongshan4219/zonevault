@@ -191,6 +191,7 @@ func newFixture(t *testing.T) *fixture {
 	// 完全一样的 DDL 序列。
 	applyMigration(t, db, prefix, "files_add_deleted_at", "files")
 	applyMigration(t, db, prefix, "files_drop_soft_delete", "files")
+	applyMigration(t, db, prefix, "files_add_is_public", "files")
 	applyMigration(t, db, prefix, "trashed_files", "trashed_files")
 	applyMigration(t, db, prefix, "upload_tasks", "upload_tasks")
 	applyMigration(t, db, prefix, "upload_tasks_add_target_file_id", "upload_tasks")

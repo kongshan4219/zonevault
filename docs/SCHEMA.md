@@ -175,6 +175,10 @@
 `0015_files_drop_soft_delete.up.sql` 又把这两列删掉、唯一键换回直接约束
 `name`——回收站改成第二版设计(独立的 `trashed_files` 表,见 §3.9),`files` 表重新
 回到"只装存活节点"的单一形态,删除即把节点物理移出这张表。
+`0021_files_add_is_public.up.sql` 加了 `is_public` 列(切片
+[29-public-file-links](slices/29-public-file-links.md)):无认证的
+`GET /public/files/{id}`(HTTP_API.md §16)只对 `is_public=1` 的文件生效,文件被
+删除(物理移出这张表)后公开访问自然跟着失效,不需要额外清理逻辑。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
@@ -185,6 +189,7 @@
 | `type` | `VARCHAR(16) NOT NULL` | `folder` 或 `file`(`CHECK` 约束) |
 | `size_bytes` | `BIGINT UNSIGNED NOT NULL DEFAULT 0` | 文件夹恒为 `0`;文件是创建时已知的真实字节数 |
 | `content_id` | `BIGINT UNSIGNED NULL` | 仅 `type=file` 有值,对应 `zone_contents.id`,应用层维护,无外键约束;文件行创建时必然已知(不落 DB 层 `NOT NULL`/`CHECK` 约束,由应用层保证) |
+| `is_public` | `TINYINT(1) NOT NULL DEFAULT 0` | 仅 `type=file` 的行可能是 `1`;`type=folder` 恒为 `0`,应用层保证,不加 `CHECK` 约束(和 `content_id` 现有做法一致)。不加索引——公开路由按主键 `id` 查询,这一列只是查出来之后的过滤条件 |
 | `created_at` | `DATETIME(3) NOT NULL` | 创建时间(UTC) |
 | `modified_at` | `DATETIME(3) NOT NULL` | 最近一次改名或移动的时间(UTC) |
 
