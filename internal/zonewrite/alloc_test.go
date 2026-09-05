@@ -135,12 +135,15 @@ func TestWriteSegmentsThenTruncateSegmentsRollsBack(t *testing.T) {
 		t.Fatalf("AllocateSegments: %v", err)
 	}
 
-	got, err := writeSegments(mount, segs, bytes.NewReader(content))
+	got, md5Got, err := writeSegments(mount, segs, bytes.NewReader(content))
 	if err != nil {
 		t.Fatalf("writeSegments: %v", err)
 	}
 	if got == "" {
 		t.Fatalf("writeSegments returned empty sha256")
+	}
+	if md5Got == "" {
+		t.Fatalf("writeSegments returned empty md5")
 	}
 
 	// 物理写入应该按 storage.ZoneFS 的对齐口径补零,zone 文件真实大小 >

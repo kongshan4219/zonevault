@@ -44,10 +44,12 @@ func s3StatusForCode(code string) int {
 		return http.StatusNotFound
 	case "BucketAlreadyExists", "BucketAlreadyOwnedByYou", "BucketNotEmpty":
 		return http.StatusConflict
-	case "InvalidBucketName", "InvalidArgument":
+	case "InvalidBucketName", "InvalidArgument", "EntityTooLarge":
 		return http.StatusBadRequest
 	case "NotImplemented":
 		return http.StatusNotImplemented
+	case "ServiceUnavailable":
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}

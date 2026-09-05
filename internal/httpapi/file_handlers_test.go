@@ -62,7 +62,7 @@ func setupUploadTasksTable(t *testing.T, prefix string) {
 	// docs/slices/10-zone-write.md §3.4 加了 target_file_id,docs/slices/
 	// 16-defer-file-commit.md §5.2 又把它删掉了——依次重放这两条独立 ALTER
 	// 迁移,保证这个包的 fixture 表形状和正式表(0006→0010→0012)完全一致。
-	for _, migrationName := range []string{"upload_tasks_add_target_file_id", "upload_tasks_drop_target_file_id"} {
+	for _, migrationName := range []string{"upload_tasks_add_target_file_id", "upload_tasks_drop_target_file_id", "upload_tasks_add_overwrite"} {
 		var alter migrate.Migration
 		var alterFound bool
 		for _, cand := range source {
@@ -150,6 +150,7 @@ func setupZoneContentsTables(t *testing.T, prefix string) {
 	db := testDB(t)
 	applyPrefixedMigration(t, db, prefix, "zone_contents", "zone_contents")
 	applyPrefixedMigration(t, db, prefix, "zone_content_segments", "zone_content_segments")
+	applyPrefixedMigration(t, db, prefix, "zone_contents_add_md5", "zone_contents")
 }
 
 const testDeviceZoneSizeBytes = 524288 * 512 // chunk_sectors(524288) × 512,和 chunkSectors 字段保持一致

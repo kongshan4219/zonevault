@@ -132,6 +132,10 @@
 曾追加过 `target_file_id` 列(切片 [10-zone-write](slices/10-zone-write.md)),
 `0012_upload_tasks_drop_target_file_id.up.sql` 又把它删掉了(切片
 [16-defer-file-commit](slices/16-defer-file-commit.md)——见 §3.6 的架构调整)。
+`0019_upload_tasks_add_overwrite.up.sql` 加了 `overwrite` 列(切片
+[26-s3-object-read-write](slices/26-s3-object-read-write.md)):S3 `PutObject`
+按 S3 协议语义是覆盖写,Web 端上传撞同名要报错,两条入口共用这张队列表、只是落地时调用
+`files.Service` 的方法不同。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
@@ -139,6 +143,7 @@
 | `user_id` | `BIGINT UNSIGNED NOT NULL` | 上传者,对应 `users.id`,应用层维护,无外键约束 |
 | `sha256` | `CHAR(64) NOT NULL` | 内容哈希,小写十六进制,服务端计算并校验通过后的值 |
 | `path` | `VARCHAR(1024) NOT NULL` | 目标虚拟路径,如 `/文档/收据/9月.pdf`;由上传时的目标文件夹链拼接文件名得出。消费时的权威字段:worker 按 `/` 切分这个字符串、沿用户的节点树逐级找父目录,落地时才创建 `files` 行 |
+| `overwrite` | `BOOLEAN NOT NULL DEFAULT FALSE` | `TRUE` 时落地调用 `files.Service.PutFile`(覆盖写,中间目录不存在则隐式创建),`FALSE` 时调用 `files.Service.CreateFile`(撞同名报错)。只有 S3 `PutObject` 写 `TRUE`,Web 端上传恒为 `FALSE` |
 | `size_bytes` | `BIGINT UNSIGNED NOT NULL` | 内容真实字节数 |
 | `created_at` | `DATETIME(3) NOT NULL` | 落地时间(UTC) |
 
@@ -147,14 +152,15 @@
 **这张表真正被消费**:`internal/zonewrite.Service` 有一个独立 goroutine 持续轮询这张表
 (按 `id` 从小到大,一次处理一行,全局锁串行化,`Run(ctx, idleDelay)`),按
 `sha256`+`size_bytes` 到 `zone_contents` 查跨用户去重,命中就跳过真实写入,未命中才真的把
-字节写进 zonefs 顺序 zone;拿到内容账本 `id` 后按 `path` 解析出父目录和文件名,调用
-`internal/files.Service.CreateFile` 直接创建一行已经带 `content_id` 的 `files` 节点(不存在
-中间态,见 §3.6)——目标目录已失效或撞了同名节点(排队期间的竞态)按既定"静默丢弃"路径
-处理。不管走哪条路径,处理完都会删掉物理缓存文件(引用计数式释放,同一份缓存文件被多行
-任务共享时只在真正删除物理文件那次核销容量配额)、删除这一行。写入失败(真实设备 I/O
-错误等)同样静默丢弃、不重试(见 [10-zone-write.md §1](slices/10-zone-write.md))。
-`zonevaultd` 启动时的 `Reconcile` 只回滚残留的 `pending` 内容行(§3.7),不再需要清理这张表
-本身的孤儿行——`path` 恢复权威字段之后,这张表不再依赖 `files` 表的存在。
+字节写进 zonefs 顺序 zone;拿到内容账本 `id` 后按 `path` 解析出父目录和文件名,按
+`overwrite` 调用 `internal/files.Service` 的 `CreateFile` 或 `PutFile` 创建/覆盖一行已经带
+`content_id` 的 `files` 节点(不存在中间态,见 §3.6)——目标目录已失效(非 `overwrite`)或
+撞了同名节点(排队期间的竞态,`overwrite=false` 时)按既定"静默丢弃"路径处理。不管走哪条
+路径,处理完都会删掉物理缓存文件(引用计数式释放,同一份缓存文件被多行任务共享时只在真正
+删除物理文件那次核销容量配额)、删除这一行。写入失败(真实设备 I/O 错误等)同样静默丢弃、
+不重试(见 [10-zone-write.md §1](slices/10-zone-write.md))。`zonevaultd` 启动时的
+`Reconcile` 只回滚残留的 `pending` 内容行(§3.7),不再需要清理这张表本身的孤儿行——`path`
+恢复权威字段之后,这张表不再依赖 `files` 表的存在。
 
 ### 3.6 `files`
 
@@ -200,12 +206,16 @@
 
 跨用户共享的内容账本:一份内容(按 `sha256`+`size_bytes` 去重)对应一行,写在哪些
 zone/偏移见 §3.8。由 `0007_zone_contents.up.sql` 创建(切片
-[10-zone-write](slices/10-zone-write.md))。
+[10-zone-write](slices/10-zone-write.md))。`0020_zone_contents_add_md5.up.sql`
+加了 `md5` 列(切片 [26-s3-object-read-write](slices/26-s3-object-read-write.md)):
+`internal/zonewrite` 真实写入时和 `sha256` 一起流式累积算出,只给 S3 协议的 `ETag`
+展示用,不参与 `uq_zone_contents_sha_size` 的去重判断。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
 | `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 内容账本主键,`files.content_id` 引用它 |
 | `sha256` | `CHAR(64) NOT NULL` | 内容哈希,小写十六进制 |
+| `md5` | `CHAR(32) NULL` | 内容的 MD5,小写十六进制,仅供 S3 `ETag` 展示;升级前已存在的行是 `NULL`,此时 `ETag` 输出空字符串,不是遗漏 |
 | `size_bytes` | `BIGINT UNSIGNED NOT NULL` | 内容真实字节数 |
 | `device_id` | `BIGINT UNSIGNED NOT NULL` | 写在哪块已登记设备上,对应 `devices.id`,应用层维护,无外键约束 |
 | `status` | `VARCHAR(16) NOT NULL DEFAULT 'pending'` | `pending`(写入前占位,可能是崩溃/失败残留)或 `committed`(已确认写入成功)(`CHECK` 约束) |

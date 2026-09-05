@@ -169,7 +169,7 @@ func serve(cfg *config.Config, out io.Writer) error {
 	// 小节(ListenAddr 为空)时完全不起这个监听器,保持现有部署的暴露面
 	// 不变——这是明确要求,不是留空实现。
 	if cfg.S3.ListenAddr != "" {
-		s3Server := &http.Server{Addr: cfg.S3.ListenAddr, Handler: s3api.NewHandler(s3Service)}
+		s3Server := &http.Server{Addr: cfg.S3.ListenAddr, Handler: s3api.NewHandler(s3Service, uploadCache, zoneWrite, uint64(cfg.S3.MaxObjectBytes))}
 		go func() {
 			fmt.Fprintf(out, "s3 protocol listening on %s\n", cfg.S3.ListenAddr)
 			if err := s3Server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

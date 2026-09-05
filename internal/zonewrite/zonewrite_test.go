@@ -195,8 +195,10 @@ func newFixture(t *testing.T) *fixture {
 	applyMigration(t, db, prefix, "upload_tasks", "upload_tasks")
 	applyMigration(t, db, prefix, "upload_tasks_add_target_file_id", "upload_tasks")
 	applyMigration(t, db, prefix, "upload_tasks_drop_target_file_id", "upload_tasks")
+	applyMigration(t, db, prefix, "upload_tasks_add_overwrite", "upload_tasks")
 	applyMigration(t, db, prefix, "zone_contents", "zone_contents")
 	applyMigration(t, db, prefix, "zone_content_segments", "zone_content_segments")
+	applyMigration(t, db, prefix, "zone_contents_add_md5", "zone_contents")
 
 	nowFn := func() time.Time { return epoch }
 

@@ -291,6 +291,24 @@ type AuthResult struct {
 	Body         []byte
 }
 
+// PendingAuth 是签名头校验通过之后、请求体尚未消费的中间状态(docs/slices/
+// 26-s3-object-read-write.md §3.4)。桶操作等 body 很小的端点用 ReadBuffered
+// 立即读完校验(和切片 25 的 Authenticate 完全一样的行为);PutObject 用
+// Reader 换取一个流式、边读边验的 io.Reader,不把整个对象体先攒进内存。
+type PendingAuth struct {
+	UserID       uint64
+	CredentialID uint64
+
+	hashedPayloadHeader string
+	signingKey          []byte
+	amzDate             string
+	scope               string
+	// signature 是服务端自己重新算出来的签名(十六进制,小写)，不是客户端
+	// Authorization 头里的原始字符串——到这一步两者已确认相等，用服务端的
+	// 版本是为了保证大小写等格式确定，作为 aws-chunked 分块签名链的种子。
+	signature string
+}
+
 // Verifier 校验请求的 SigV4 签名。Now 默认 time.Now,测试用固定时钟。
 type Verifier struct {
 	LookupCredential func(ctx context.Context, accessKeyID string) (id, userID uint64, secret string, found bool, err error)
@@ -309,8 +327,25 @@ func (v *Verifier) now() time.Time {
 const maxSigV4BodyBytes = 16 << 20
 
 // Authenticate 校验 r 的 SigV4 签名,返回发起请求的 user_id 以及(必要时)
-// 解码后的请求体字节。r.Body 会被完整读取一次(调用方之后不能再读)。
+// 解码后的请求体字节。r.Body 会被完整读取一次(调用方之后不能再读)。是
+// AuthenticateHeaders+ReadBuffered 的组合,保留给切片 25 已有的调用方/测试,
+// 行为和拆分之前完全一样。
 func (v *Verifier) Authenticate(r *http.Request) (*AuthResult, *AuthError) {
+	pending, authErr := v.AuthenticateHeaders(r)
+	if authErr != nil {
+		return nil, authErr
+	}
+	body, bodyErr := pending.ReadBuffered(r)
+	if bodyErr != nil {
+		return nil, bodyErr
+	}
+	return &AuthResult{UserID: pending.UserID, CredentialID: pending.CredentialID, Body: body}, nil
+}
+
+// AuthenticateHeaders 只校验 Authorization/X-Amz-Date 等签名头(docs/slices/
+// 26-s3-object-read-write.md §3.4),不读 r.Body——请求体是否合法、怎么消费
+// 交给调用方按端点选择 PendingAuth.ReadBuffered 或 PendingAuth.Reader。
+func (v *Verifier) AuthenticateHeaders(r *http.Request) (*PendingAuth, *AuthError) {
 	authz := r.Header.Get("Authorization")
 	if authz == "" {
 		return nil, sigError("missing Authorization header")
@@ -362,12 +397,39 @@ func (v *Verifier) Authenticate(r *http.Request) (*AuthResult, *AuthError) {
 		return nil, sigError("signature mismatch")
 	}
 
-	body, bodyErr := readVerifiedBody(r, hashedPayloadHeader, signingKey, amzDate, parsed.credential.scope(), expectedSig)
-	if bodyErr != nil {
-		return nil, sigError(bodyErr.Error())
-	}
+	return &PendingAuth{
+		UserID: userID, CredentialID: credentialID,
+		hashedPayloadHeader: hashedPayloadHeader, signingKey: signingKey,
+		amzDate: amzDate, scope: parsed.credential.scope(), signature: expectedSig,
+	}, nil
+}
 
-	return &AuthResult{UserID: userID, CredentialID: credentialID, Body: body}, nil
+// ReadBuffered 整包读完并校验请求体(现有 readVerifiedBody 逻辑不变),给
+// body 为空或很小的端点用(桶操作/对象读取类请求)。
+func (p *PendingAuth) ReadBuffered(r *http.Request) ([]byte, *AuthError) {
+	body, err := readVerifiedBody(r, p.hashedPayloadHeader, p.signingKey, p.amzDate, p.scope, p.signature)
+	if err != nil {
+		return nil, sigError(err.Error())
+	}
+	return body, nil
+}
+
+// Reader 返回请求体的流式、边读边验视图,专供 PutObject 使用(docs/slices/
+// 26-s3-object-read-write.md §3.4):UNSIGNED-PAYLOAD 原样透传(客户端明确
+// 选择不签名 body,规范如此,不做任何校验);直接哈希形态用
+// newHashCheckedReader 边读边算 sha256,读完在 EOF 处一次性比对;
+// aws-chunked 用 newChunkedReader 边解块边验签。三种形态一旦校验失败,
+// 后续 Read 调用都会返回非 nil error,调用方(uploadcache.StageFile)据此
+// 中止并清理已经暂存的临时文件。
+func (p *PendingAuth) Reader(r *http.Request) io.Reader {
+	switch p.hashedPayloadHeader {
+	case unsignedPayload:
+		return r.Body
+	case streamingPayload:
+		return newChunkedReader(r.Body, p.signingKey, p.amzDate, p.scope, p.signature)
+	default:
+		return newHashCheckedReader(r.Body, p.hashedPayloadHeader)
+	}
 }
 
 // readVerifiedBody 按 X-Amz-Content-Sha256 声明的三种形态之一读取并(在

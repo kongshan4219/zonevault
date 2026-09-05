@@ -225,14 +225,15 @@ type uploadTask struct {
 	UserID    uint64
 	SHA256    string
 	Path      string
+	Overwrite bool
 	SizeBytes uint64
 }
 
 func (cfg *resolved) nextTask(ctx context.Context) (uploadTask, bool, error) {
 	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT id, user_id, sha256, path, size_bytes FROM `%s` ORDER BY id ASC LIMIT 1", cfg.uploadTasksTable))
+		"SELECT id, user_id, sha256, path, overwrite, size_bytes FROM `%s` ORDER BY id ASC LIMIT 1", cfg.uploadTasksTable))
 	var t uploadTask
-	if err := row.Scan(&t.ID, &t.UserID, &t.SHA256, &t.Path, &t.SizeBytes); err != nil {
+	if err := row.Scan(&t.ID, &t.UserID, &t.SHA256, &t.Path, &t.Overwrite, &t.SizeBytes); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return uploadTask{}, false, nil
 		}
@@ -303,9 +304,13 @@ func (cfg *resolved) insertSegments(ctx context.Context, contentID uint64, segme
 	return nil
 }
 
-func (cfg *resolved) commitContent(ctx context.Context, contentID uint64) error {
+// commitContent 原地把 zone_contents 行标成 committed,同时写入 md5
+// (docs/slices/26-s3-object-read-write.md §1.5/§3.5,只给 S3 的 ETag 展示用)
+// ——写入时机放在这里而不是 insertPendingContent,是因为 md5 要等
+// writeAndVerify 真正读完源字节才能算出来,和 sha256 是同一个时序。
+func (cfg *resolved) commitContent(ctx context.Context, contentID uint64, md5Hex string) error {
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"UPDATE `%s` SET status = 'committed' WHERE id = ?", cfg.zoneContentsTable), contentID); err != nil {
+		"UPDATE `%s` SET status = 'committed', md5 = ? WHERE id = ?", cfg.zoneContentsTable), md5Hex, contentID); err != nil {
 		return fmt.Errorf("commit content: %w", err)
 	}
 	return nil
@@ -345,21 +350,21 @@ func (cfg *resolved) segmentsOf(ctx context.Context, contentID uint64) ([]Segmen
 	return segs, nil
 }
 
-func (cfg *resolved) writeAndVerify(mountPoint string, segments []Segment, expectedSHA256 string, uc *uploadcache.Service, userID uint64) error {
+func (cfg *resolved) writeAndVerify(mountPoint string, segments []Segment, expectedSHA256 string, uc *uploadcache.Service, userID uint64) (md5Hex string, err error) {
 	f, err := uc.OpenCached(expectedSHA256, userID)
 	if err != nil {
-		return fmt.Errorf("open cached source: %w", err)
+		return "", fmt.Errorf("open cached source: %w", err)
 	}
 	defer f.Close()
 
-	got, err := writeSegments(mountPoint, segments, f)
+	got, gotMD5, err := writeSegments(mountPoint, segments, f)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if got != expectedSHA256 {
-		return fmt.Errorf("sha256 mismatch after write: expected %s, got %s", expectedSHA256, got)
+		return "", fmt.Errorf("sha256 mismatch after write: expected %s, got %s", expectedSHA256, got)
 	}
-	return nil
+	return gotMD5, nil
 }
 
 // ConsumeOne 处理 upload_tasks 里最老的一行(docs/slices/16-defer-file-commit.md
@@ -415,7 +420,8 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 			return false, err
 		}
 
-		if werr := cfg.writeAndVerify(mountPoint, segments, task.SHA256, s.UploadCache, task.UserID); werr != nil {
+		md5Hex, werr := cfg.writeAndVerify(mountPoint, segments, task.SHA256, s.UploadCache, task.UserID)
+		if werr != nil {
 			if terr := truncateSegments(mountPoint, segments); terr != nil {
 				log.Printf("zonewrite: 任务 %d 回滚 truncate 失败: %v(真实磁盘占用可能和分配器认知不一致)", task.ID, terr)
 			}
@@ -428,7 +434,7 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 			return true, nil
 		}
 
-		if err := cfg.commitContent(ctx, newContentID); err != nil {
+		if err := cfg.commitContent(ctx, newContentID, md5Hex); err != nil {
 			return false, err
 		}
 		contentID = newContentID
@@ -440,9 +446,16 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 	// 目录被删除,或排队期间出现了同名节点)是上传之后才会出现的真实竞态,
 	// 复用"写入失败静默丢弃"的同一套精神处理——已经真实写入的内容按崩溃
 	// 回滚逻辑清理;命中去重的已有内容不动(可能还有其它引用)。
+	// docs/slices/26-s3-object-read-write.md §3.3:task.Overwrite 为 true
+	// (S3 PutObject 路径)时改用 Files.PutFile 原地覆盖,Web 端上传
+	// (Overwrite 恒为 false)继续走 CreateFile 撞同名报错。
 	parentID, name, ferr := s.Files.ResolvePath(ctx, task.UserID, task.Path)
 	if ferr == nil {
-		_, ferr = s.Files.CreateFile(ctx, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
+		if task.Overwrite {
+			_, ferr = s.Files.PutFile(ctx, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
+		} else {
+			_, ferr = s.Files.CreateFile(ctx, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
+		}
 	}
 	if ferr != nil {
 		log.Printf("zonewrite: 任务 %d 无法按路径 %q 落地为可见文件,静默丢弃: %v", task.ID, task.Path, ferr)
@@ -518,6 +531,11 @@ type ContentLocation struct {
 	MountPoint  string
 	Segments    []Segment
 	TotalLength uint64
+	// MD5Hex 是这份内容的 MD5(小写十六进制,docs/slices/
+	// 26-s3-object-read-write.md §1.5/§3.5),只给 S3 协议的 ETag 展示用;
+	// 历史内容(升级前写入)这一列是 NULL,取空字符串,调用方据此判断要不要
+	// 带 ETag 头。
+	MD5Hex string
 }
 
 // ResolveContent 查出 contentID 对应的内容当前在哪、分几段,不做任何文件
@@ -531,8 +549,9 @@ func (s *Service) ResolveContent(ctx context.Context, contentID uint64) (loc Con
 	}
 
 	var deviceRowID uint64
-	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf("SELECT device_id FROM `%s` WHERE id = ?", cfg.zoneContentsTable), contentID)
-	if err := row.Scan(&deviceRowID); err != nil {
+	var md5Hex sql.NullString
+	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf("SELECT device_id, md5 FROM `%s` WHERE id = ?", cfg.zoneContentsTable), contentID)
+	if err := row.Scan(&deviceRowID, &md5Hex); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ContentLocation{}, false, false, nil
 		}
@@ -555,7 +574,30 @@ func (s *Service) ResolveContent(ctx context.Context, contentID uint64) (loc Con
 	for _, seg := range segments {
 		total += seg.Length
 	}
-	return ContentLocation{MountPoint: mountPoint, Segments: segments, TotalLength: total}, true, true, nil
+	return ContentLocation{MountPoint: mountPoint, Segments: segments, TotalLength: total, MD5Hex: md5Hex.String}, true, true, nil
+}
+
+// MD5ForContent 只读 zone_contents.md5,不解析设备/挂载点/分段——
+// ListObjectsV2(docs/slices/26-s3-object-read-write.md §1.5)只需要展示
+// ETag,不需要判断内容当前是否可读,不能因为设备暂时不可用就让整个列表
+// 请求失败,所以不复用 ResolveContent。found=false 表示 contentID 本身
+// 不存在(理论上不会发生,files 行的 content_id 必然指向一行已提交的
+// zone_contents);md5Hex 为空字符串表示历史行(升级前写入,md5 是
+// NULL)。
+func (s *Service) MD5ForContent(ctx context.Context, contentID uint64) (md5Hex string, found bool, err error) {
+	cfg, err := s.resolve()
+	if err != nil {
+		return "", false, err
+	}
+	var v sql.NullString
+	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf("SELECT md5 FROM `%s` WHERE id = ?", cfg.zoneContentsTable), contentID)
+	if err := row.Scan(&v); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("lookup content %d md5: %w", contentID, err)
+	}
+	return v.String, true, nil
 }
 
 // WriteContent 把 loc 描述的内容真实字节按段顺序写进 w——调用方先用

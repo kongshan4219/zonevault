@@ -32,6 +32,12 @@ type Config struct {
 // 起第二个监听器——保持现有部署的暴露面不变是明确要求。
 type S3Config struct {
 	ListenAddr string `json:"listen_addr"`
+
+	// MaxObjectBytes 是单次 PutObject 的硬顶(docs/slices/26-s3-object-read-write.md
+	// §1.4 决策 2),0(未配置)时由 internal/s3api 取默认值,不在这里强制要求非零
+	// ——本节点整体是可选的(ListenAddr 为空即不启用协议层),不应该在没启用时
+	// 也要求配置这个字段。
+	MaxObjectBytes ByteSize `json:"max_object_bytes"`
 }
 
 // UploadCacheConfig 描述切片 09 上传缓存目录:上传的字节先落在这里,由后续
