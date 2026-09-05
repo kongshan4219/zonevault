@@ -188,6 +188,12 @@ func createFilesTable(t *testing.T, db *sql.DB, prefix string) {
 	if _, err := db.ExecContext(ctx, dropSoftDeleteDDL); err != nil {
 		t.Fatalf("apply files_drop_soft_delete migration against %sfiles: %v", prefix, err)
 	}
+
+	addIsPublic := find("files_add_is_public")
+	addIsPublicDDL := strings.ReplaceAll(addIsPublic.SQL, "`files`", "`"+prefix+"files`")
+	if _, err := db.ExecContext(ctx, addIsPublicDDL); err != nil {
+		t.Fatalf("apply files_add_is_public migration against %sfiles: %v", prefix, err)
+	}
 }
 
 var testEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

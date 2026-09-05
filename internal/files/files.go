@@ -98,6 +98,9 @@ type Node struct {
 	SizeBytes  int64
 	ContentID  *uint64
 	ModifiedAt time.Time
+	// IsPublic 仅 Type == TypeFile 时可能为 true(docs/slices/29-public-file-links.md
+	// §3.1);文件夹恒为 false，由 SetPublic 入口处校验保证，不加 DB 层 CHECK 约束。
+	IsPublic bool
 }
 
 // TrashRow 是 trashed_files 表的一行(docs/slices/23-recycle-bin.md §4 第二版
@@ -405,7 +408,7 @@ func (s *Service) LoadAll(ctx context.Context) error {
 
 func loadFilesTable(ctx context.Context, cfg *resolved) (map[uint64]Node, error) {
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT id, owner_id, parent_id, name, type, size_bytes, content_id, modified_at FROM `%s`",
+		"SELECT id, owner_id, parent_id, name, type, size_bytes, content_id, modified_at, is_public FROM `%s`",
 		cfg.filesTable))
 	if err != nil {
 		return nil, fmt.Errorf("files: load all: %w", err)
@@ -420,11 +423,12 @@ func loadFilesTable(ctx context.Context, cfg *resolved) (map[uint64]Node, error)
 			sizeBytes             int64
 			contentID             sql.NullInt64
 			modifiedAt            time.Time
+			isPublic              bool
 		)
-		if err := rows.Scan(&id, &ownerID, &parentID, &name, &typ, &sizeBytes, &contentID, &modifiedAt); err != nil {
+		if err := rows.Scan(&id, &ownerID, &parentID, &name, &typ, &sizeBytes, &contentID, &modifiedAt, &isPublic); err != nil {
 			return nil, fmt.Errorf("files: scan row: %w", err)
 		}
-		n := Node{ID: id, OwnerID: ownerID, Name: name, Type: NodeType(typ), SizeBytes: sizeBytes, ModifiedAt: modifiedAt}
+		n := Node{ID: id, OwnerID: ownerID, Name: name, Type: NodeType(typ), SizeBytes: sizeBytes, ModifiedAt: modifiedAt, IsPublic: isPublic}
 		if parentID != rootParentID {
 			pid := parentID
 			n.ParentID = &pid
@@ -963,6 +967,58 @@ func (s *Service) GetNode(_ context.Context, ownerID, id uint64) (Node, *Error) 
 	if !ok {
 		return Node{}, &Error{Code: CodeNotFound}
 	}
+	return n, nil
+}
+
+// GetPublic 返回 id 对应的、已公开的存活文件节点,给无认证的
+// GET /public/files/{id} 用(docs/slices/29-public-file-links.md §4.3)。不存在、
+// 是文件夹、存在但未公开三种情况统一返回 CodeNotFound,不区分——避免通过错误
+// 差异探测出"这个 id 存在但是私有的"(§1.6)。
+func (s *Service) GetPublic(_ context.Context, id uint64) (Node, *Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	n, ok := s.nodes[id]
+	if !ok || n.Type != TypeFile || !n.IsPublic {
+		return Node{}, &Error{Code: CodeNotFound}
+	}
+	return n, nil
+}
+
+// SetPublic 打开/关闭一个文件节点的公开状态(docs/slices/29-public-file-links.md
+// §4.1/§4.2)。幂等:目标状态和当前状态相同时直接返回、不写库、不报错——公开
+// 链接就是 files.id 本身,没有"重新生成链接"的概念。只允许 type=file,文件夹
+// 直接 400,不是"不适用"这类静默忽略。
+func (s *Service) SetPublic(ctx context.Context, ownerID, id uint64, public bool) (Node, *Error) {
+	cfg, err := s.resolve()
+	if err != nil {
+		return Node{}, &Error{Code: CodeInternal, Err: err}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	n, ok := s.findOwned(ownerID, id)
+	if !ok {
+		return Node{}, &Error{Code: CodeNotFound}
+	}
+	if n.Type != TypeFile {
+		return Node{}, &Error{Code: CodeInvalidRequest}
+	}
+	if n.IsPublic == public {
+		return n, nil
+	}
+
+	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
+		"UPDATE `%s` SET is_public = ? WHERE id = ?", cfg.filesTable),
+		public, id); err != nil {
+		return Node{}, &Error{Code: CodeInternal, Err: fmt.Errorf("set public: %w", err)}
+	}
+
+	n.IsPublic = public
+	s.nodes[id] = n
 	return n, nil
 }
 

@@ -8,12 +8,17 @@ export type FileNodeType = "folder" | "file";
 
 // docs/slices/16-defer-file-commit.md:文件节点不再有 pending 中间态——能
 // 出现在这里的文件必然已经写完 zone,不再带 status 字段。
+// docs/slices/29-public-file-links.md §3.2:isPublic/publicUrl 恒对文件夹是
+// false/null;publicUrl 由后端拼好完整地址,前端不需要知道 /public/files/
+// 这个路径前缀。
 export interface FileNode {
   id: number;
   name: string;
   type: FileNodeType;
   sizeBytes: number;
   modifiedAt: string;
+  isPublic: boolean;
+  publicUrl: string | null;
 }
 
 export interface FolderRef {
@@ -199,6 +204,20 @@ export async function moveFile(id: number, params: MoveFileParams): Promise<File
 
 export async function deleteFile(id: number): Promise<void> {
   const res = await adminFetch(`/api/v1/files/${id}`, { method: "DELETE" });
+  if (!res.ok) throw await toApiError(res);
+}
+
+// ---- docs/slices/29-public-file-links.md §4 的公开链接接口 ----
+// 只对文件生效,幂等——对已经处于目标状态的文件重复调用同样成功。
+
+export async function setFilePublic(id: number): Promise<FileNode> {
+  const res = await adminFetch(`/api/v1/files/${id}/public`, { method: "POST" });
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as FileNode;
+}
+
+export async function unsetFilePublic(id: number): Promise<void> {
+  const res = await adminFetch(`/api/v1/files/${id}/public`, { method: "DELETE" });
   if (!res.ok) throw await toApiError(res);
 }
 

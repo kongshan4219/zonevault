@@ -138,6 +138,7 @@ func setupFilesTable(t *testing.T, prefix string) {
 	// 保证 fixture 表经历和正式表完全一样的 DDL 序列。
 	applyPrefixedMigration(t, db, prefix, "files_add_deleted_at", "files")
 	applyPrefixedMigration(t, db, prefix, "files_drop_soft_delete", "files")
+	applyPrefixedMigration(t, db, prefix, "files_add_is_public", "files")
 }
 
 // setupTrashedFilesTable 建好一张专属的 trashed_files 表(docs/slices/
@@ -947,6 +948,174 @@ func TestMoveRenamesAndReturnsUpdatedNode(t *testing.T) {
 	updated := decodeFileNode(t, rec)
 	if updated.Name != "新名字" {
 		t.Fatalf("name = %q, want 新名字", updated.Name)
+	}
+}
+
+// ---- 公开链接(docs/slices/29-public-file-links.md) ----
+
+// doPublicFileContentRequest 直接调用 handlePublicFileContent,不经过真实
+// mux/NewPublicMux——道理和 doAdminRequest 一样,这条路由本身也不需要认证,
+// 不用带 cookie。
+func doPublicFileContentRequest(t *testing.T, s *Server, id string, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("GET", "/public/files/"+id, nil)
+	req.SetPathValue("id", id)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	s.handlePublicFileContent(rec, req)
+	return rec
+}
+
+func TestSetPublicThenPublicContentReturnsRealContentWithoutAuth(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	content := "这是真实的文件内容，不是占位文字。"
+	doMultipartUpload(t, s, cookie, "", "架构图.png", content)
+	drainQueue(t, s)
+	node := mustFindFileByName(t, s, cookie, "架构图.png")
+
+	setRec := doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", strconv.FormatUint(node.ID, 10))
+	if setRec.Code != 200 {
+		t.Fatalf("handleSetPublic status = %d, body = %s", setRec.Code, setRec.Body.String())
+	}
+	updated := decodeFileNode(t, setRec)
+	if !updated.IsPublic {
+		t.Fatalf("isPublic = false after handleSetPublic")
+	}
+	if updated.PublicURL == nil || !strings.Contains(*updated.PublicURL, "/public/files/"+strconv.FormatUint(node.ID, 10)) {
+		t.Fatalf("publicUrl = %v, want it to contain /public/files/%d", updated.PublicURL, node.ID)
+	}
+
+	// 无 cookie、不带任何认证信息,应该也能拿到真实内容。
+	contentRec := doPublicFileContentRequest(t, s, strconv.FormatUint(node.ID, 10), nil)
+	if contentRec.Code != 200 {
+		t.Fatalf("public content status = %d, body = %s", contentRec.Code, contentRec.Body.String())
+	}
+	if contentRec.Body.String() != content {
+		t.Errorf("public content body = %q, want %q", contentRec.Body.String(), content)
+	}
+	if got := contentRec.Header().Get("Content-Type"); got != "image/png" {
+		t.Errorf("Content-Type = %q, want image/png (图床场景要求真实 MIME 类型)", got)
+	}
+	disposition := contentRec.Header().Get("Content-Disposition")
+	if !strings.HasPrefix(disposition, "inline;") {
+		t.Errorf("Content-Disposition = %q, want an inline (not attachment) disposition", disposition)
+	}
+}
+
+func TestPublicFileContentRejectsPrivateFile(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	doMultipartUpload(t, s, cookie, "", "私有文件.txt", "内容")
+	drainQueue(t, s)
+	node := mustFindFileByName(t, s, cookie, "私有文件.txt")
+
+	rec := doPublicFileContentRequest(t, s, strconv.FormatUint(node.ID, 10), nil)
+	if rec.Code != 404 {
+		t.Fatalf("status = %d, want 404 for a never-published file", rec.Code)
+	}
+}
+
+func TestPublicFileContentRejectsMissingOrInvalidID(t *testing.T) {
+	db, prefix := newFixture(t)
+	s := newFileTestServer(t, db, prefix, epoch)
+
+	for _, id := range []string{"999999", "not-a-number"} {
+		rec := doPublicFileContentRequest(t, s, id, nil)
+		if rec.Code != 404 {
+			t.Errorf("id=%q status = %d, want 404", id, rec.Code)
+		}
+	}
+}
+
+func TestUnsetPublicRemovesPublicAccess(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	doMultipartUpload(t, s, cookie, "", "架构图.png", "内容")
+	drainQueue(t, s)
+	node := mustFindFileByName(t, s, cookie, "架构图.png")
+
+	doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", strconv.FormatUint(node.ID, 10))
+	if rec := doPublicFileContentRequest(t, s, strconv.FormatUint(node.ID, 10), nil); rec.Code != 200 {
+		t.Fatalf("status before unset = %d, want 200", rec.Code)
+	}
+
+	unsetRec := doAdminRequest(t, s, s.handleUnsetPublic, "DELETE", "/api/v1/files/{id}/public", cookie, "", strconv.FormatUint(node.ID, 10))
+	if unsetRec.Code != 204 {
+		t.Fatalf("handleUnsetPublic status = %d, body = %s", unsetRec.Code, unsetRec.Body.String())
+	}
+
+	if rec := doPublicFileContentRequest(t, s, strconv.FormatUint(node.ID, 10), nil); rec.Code != 404 {
+		t.Fatalf("status after unset = %d, want 404", rec.Code)
+	}
+}
+
+func TestSetPublicRejectsFolder(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	folder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"项目文档"}`, ""))
+
+	rec := doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", strconv.FormatUint(folder.ID, 10))
+	if rec.Code != 400 {
+		t.Fatalf("status = %d, want 400 for a folder", rec.Code)
+	}
+}
+
+func TestSetPublicIsIdempotentOverHTTP(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	doMultipartUpload(t, s, cookie, "", "架构图.png", "内容")
+	drainQueue(t, s)
+	node := mustFindFileByName(t, s, cookie, "架构图.png")
+
+	for i := 0; i < 2; i++ {
+		rec := doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", strconv.FormatUint(node.ID, 10))
+		if rec.Code != 200 {
+			t.Fatalf("call %d: status = %d, want 200", i, rec.Code)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		rec := doAdminRequest(t, s, s.handleUnsetPublic, "DELETE", "/api/v1/files/{id}/public", cookie, "", strconv.FormatUint(node.ID, 10))
+		if rec.Code != 204 {
+			t.Fatalf("call %d: status = %d, want 204", i, rec.Code)
+		}
+	}
+}
+
+func TestListFilesReflectsPublicState(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	doMultipartUpload(t, s, cookie, "", "架构图.png", "内容")
+	drainQueue(t, s)
+	node := mustFindFileByName(t, s, cookie, "架构图.png")
+	if node.IsPublic || node.PublicURL != nil {
+		t.Fatalf("newly uploaded file = %+v, want isPublic=false and publicUrl=nil", node)
+	}
+
+	doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", strconv.FormatUint(node.ID, 10))
+	updated := mustFindFileByName(t, s, cookie, "架构图.png")
+	if !updated.IsPublic || updated.PublicURL == nil {
+		t.Fatalf("after publishing = %+v, want isPublic=true and a non-nil publicUrl", updated)
 	}
 }
 

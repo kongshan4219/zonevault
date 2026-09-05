@@ -417,15 +417,22 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 {
   "folder": { "id": 12, "name": "项目文档", "parentId": null },
   "items": [
-    { "id": 15, "name": "2026-Q3", "type": "folder", "sizeBytes": 0, "modifiedAt": "2026-08-20T10:00:00Z" },
-    { "id": 16, "name": "会议纪要.docx", "type": "file", "sizeBytes": 90112, "modifiedAt": "2026-08-20T16:10:00Z" }
+    { "id": 15, "name": "2026-Q3", "type": "folder", "sizeBytes": 0, "modifiedAt": "2026-08-20T10:00:00Z", "isPublic": false, "publicUrl": null },
+    { "id": 16, "name": "会议纪要.docx", "type": "file", "sizeBytes": 90112, "modifiedAt": "2026-08-20T16:10:00Z", "isPublic": false, "publicUrl": null },
+    { "id": 17, "name": "架构图.png", "type": "file", "sizeBytes": 1150000, "modifiedAt": "2026-08-18T11:30:00Z", "isPublic": true, "publicUrl": "https://vault.example.com/public/files/17" }
   ],
-  "total": 2
+  "total": 3
 }
 ```
 
 根目录时 `"folder": null`。节点不带 `status` 字段——文件节点只在后台 worker 真正写完 zone
 之后才会出现在这里(见 §7.3),能列出来的文件必然可以下载,不存在"还在写入中"的中间态。
+
+`isPublic`/`publicUrl`(切片 [29-public-file-links](slices/29-public-file-links.md)
+§3.2):文件夹恒为 `false`/`null`;文件按 `files.is_public` 列,`true` 时
+`publicUrl` 是后端按请求的 scheme/host 拼好的完整地址(§16),`false` 时为
+`null`。这两个字段出现在所有返回"节点形状"的接口里,不止列表接口——§7.2 新建
+文件夹、§7.6 移动/重命名、§7.8/§7.11 批量移动/还原都是同一个响应元素形状。
 
 `total` 是当前目录下的条目总数。`pageSize` 省略或 `<=0` 时**不分页**,`items` 是目录下全部
 条目,`total === items.length`,和分页功能上线前的行为完全一致(是 §7.3
@@ -678,6 +685,28 @@ GC——底层内容引用消失之后由既有的浅/深 GC 流程(§9/§11)按
 
 无条件物理删除当前用户回收站里的**全部**项,不可撤销。回收站本来就是空的也一样成功
 (幂等)。无请求体,无响应体,成功 `204`。除 §7 开头的鉴权失败外没有其它失败态。
+
+### 7.14 `POST /api/v1/files/{id}/public`(开启公开,切片
+[29-public-file-links](slices/29-public-file-links.md))
+
+无请求体。成功 `200`,响应体形状同 §7.1 `items[]` 元素(`isPublic` 恒为 `true`)。
+只对文件生效,文件夹返回 `400`。幂等:对已经公开的文件再次调用直接返回当前状态,
+不重新生成链接——公开链接就是 `files.id` 本身,没有"刷新链接使旧链接失效"的
+概念。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 404 | `NOT_FOUND` | `{id}` 不存在或不属于当前用户 |
+| 400 | `INVALID_REQUEST` | `{id}` 指向一个文件夹 |
+
+### 7.15 `DELETE /api/v1/files/{id}/public`(取消公开)
+
+无请求体,成功 `204`。幂等:对已经是非公开状态的文件再次调用同样直接成功。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 404 | `NOT_FOUND` | `{id}` 不存在或不属于当前用户 |
+| 400 | `INVALID_REQUEST` | `{id}` 指向一个文件夹 |
 
 ## 8. 后台看板接口(`/api/v1/admin/overview`)
 
@@ -1122,3 +1151,35 @@ bug;`aws-cli`/`rclone` 等同步/备份场景的典型使用方式不依赖立�
 进制,双引号包裹,`zone_contents.md5` 列,切片 25 §2.1 遗留的空 ETag 缺口已在切片 26 补
 上);升级前已存在的历史内容没有 md5,`ListObjectsV2` 输出空字符串 `""` 作为 `ETag`,
 `GetObject`/`HeadObject` 则不带 `ETag` 响应头(不是带空字符串)。
+
+## 16. 公开文件访问(独立路由,非 `/api/v1/`)
+
+切片 [29-public-file-links](slices/29-public-file-links.md)。**这一节描述的端点
+不遵守第 1 节的通用约定**:无认证(不校验 `zv_session`),响应不是
+`{error:{code,message}}` JSON 信封而是标准 HTTP 状态+纯文本/二进制内容——这条路由
+面向的是浏览器地址栏、`<img>` 标签、CDN 回源,不是本项目自己的 API 客户端。和
+`/api/v1/`、Web UI 的 `/` 平级注册在同一个监听端口上(`config.json` 的顶层
+`listen_addr`),不需要像 S3 协议(§15)那样单独配置端口。
+
+| 方法 + 路径 | 说明 |
+| :--- | :--- |
+| `GET /public/files/{id}` | 仅当 `{id}` 指向一个存在的、`is_public=true` 的文件节点时返回内容 |
+
+`{id}` 不是合法数字、不存在、指向一个文件夹、或存在但未公开(`is_public=false`)—
+—这四种情况统一返回 `404`(标准库 `http.NotFound`,纯文本 `404 page not found`),
+不区分,避免通过响应差异探测出"这个 id 存在但是私有的"。内容所在设备当前不可用
+返回 `503`(纯文本)。
+
+成功响应:`Content-Type` 按文件名后缀用标准库 `mime.TypeByExtension` 猜真实 MIME
+类型(猜不出时回退 `application/octet-stream`),`Content-Disposition: inline;
+filename*=UTF-8''<真实文件名>`(**不是** `attachment`——图床场景要求浏览器直接
+内联展示图片,不弹下载框;和 §7.5 下载接口的"强制下载"语义刻意不同)。响应体是
+真实 zone 内容,按 `content_id` 从 zonefs 读出。
+
+支持标准 HTTP Range/条件请求,行为和 §7.5/§15 的 `GetObject` 完全一致(同样复用
+`net/http.ServeContent`,见切片 [28-range-reads](slices/28-range-reads.md)):带
+`Range`/`If-Range`/`If-Match`/`If-None-Match`/`If-Modified-Since`/
+`If-Unmodified-Since` 时可能返回 `206`/`304`/`412`/`416`,响应始终带
+`Accept-Ranges: bytes`。`416` 响应体是标准库纯文本 `Content-Range: bytes */<total>`,
+和 §15 `GetObject` 的已知遗留问题(§7.5 的实现记录)是同一个标准库行为,不是本切
+片新引入的缺口。
