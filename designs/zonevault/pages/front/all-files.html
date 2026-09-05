@@ -420,6 +420,9 @@
       .op-btn:hover { background: var(--bg-well); color: var(--text); }
       .op-btn.danger { color: var(--danger); }
       .op-btn.danger:hover { background: var(--danger-soft); }
+      /* 公开链接（切片 29）：已公开的文件用强调色标出，和"文件夹"标签同一个语义色 */
+      .op-btn.is-public { color: var(--accent); font-weight: 600; }
+      .op-btn.is-public:hover { background: var(--accent-soft); }
 
       /* ---- 网格视图 ---- */
       .grid-wrap {
@@ -1131,6 +1134,55 @@
       </div>
     </div>
 
+    <!-- 公开链接（切片 29）：只对文件生效，未公开/已公开两态共用一个弹窗，
+         按 node.isPublic 切换 body/foot 里的两组内容显隐。 -->
+    <div class="dialog-mask" id="publicDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title" id="publicDialogTitle">公开这个文件</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <div class="alert danger" id="publicError" style="display: none">
+            <span class="dot"></span>
+            <div id="publicErrorText"></div>
+          </div>
+          <div id="publicConfirmBody">
+            <p>
+              公开后，任何拿到链接的人都可以直接查看 / 下载
+              <span class="target-name" id="publicTargetName">架构图.png</span>
+              ，不需要登录 ZoneVault。适合把图片当图床贴到别处使用。
+            </p>
+          </div>
+          <div id="publicSuccessBody" style="display: none">
+            <div class="alert warning">
+              <span class="dot"></span>
+              <div><strong>这个文件现在任何人都能通过下面的链接直接查看</strong>，不需要登录。取消公开后链接立即失效。</div>
+            </div>
+            <div class="credential-row">
+              <label>公开链接</label>
+              <div class="credential-value-box">
+                <span class="mono" id="publicLinkText"></span>
+                <button type="button" class="copy-btn" id="publicCopyBtn">复制</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" id="publicCancelBtn" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-primary" id="confirmPublicBtn">
+            <span class="spinner" id="publicSpinner" style="display: none"></span>
+            <span id="publicConfirmBtnLabel">生成链接</span>
+          </button>
+          <button type="button" class="btn btn-danger" id="revokePublicBtn" style="display: none">
+            <span class="spinner" id="publicRevokeSpinner" style="display: none"></span>
+            <span id="publicRevokeBtnLabel">取消公开</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="publicCloseBtn" style="display: none" data-close-dialog>关闭</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 批量移动（切片 22） -->
     <div class="dialog-mask" id="batchMoveDialog">
       <div class="dialog-panel">
@@ -1231,7 +1283,7 @@
           "f-deploy": { id: "f-deploy", type: "file", name: "部署手册.pdf", parent: "root", size: "2.4 MB", modified: "2026-08-25 14:02" },
           "f-devlist": { id: "f-devlist", type: "file", name: "设备清单.xlsx", parent: "root", size: "340 KB", modified: "2026-08-28 09:41" },
           "f-minutes": { id: "f-minutes", type: "file", name: "会议纪要.docx", parent: "projdocs", size: "88 KB", modified: "2026-08-20 16:10" },
-          "f-arch": { id: "f-arch", type: "file", name: "架构图.png", parent: "projdocs", size: "1.1 MB", modified: "2026-08-18 11:30" },
+          "f-arch": { id: "f-arch", type: "file", name: "架构图.png", parent: "projdocs", size: "1.1 MB", modified: "2026-08-18 11:30", isPublic: true },
         };
 
         // ---- 演示"文件数量过多"目录：126 个生成的归档日志文件，专门用来触发
@@ -1442,6 +1494,7 @@
               var ops =
                 '<div class="row-ops">' +
                 (isFolder ? "" : '<button type="button" class="op-btn" data-download="' + node.id + '">下载</button>') +
+                (isFolder ? "" : '<button type="button" class="' + (node.isPublic ? "op-btn is-public" : "op-btn") + '" data-open-public="' + node.id + '">' + (node.isPublic ? "已公开" : "公开") + "</button>") +
                 '<button type="button" class="op-btn" data-open-move="' + node.id + '">重命名/移动</button>' +
                 '<button type="button" class="op-btn danger" data-open-delete="' + node.id + '">删除</button>' +
                 "</div>";
@@ -1470,6 +1523,7 @@
               var ops =
                 '<div class="row-ops">' +
                 (isFolder ? "" : '<button type="button" class="op-btn" data-download="' + node.id + '">下载</button>') +
+                (isFolder ? "" : '<button type="button" class="' + (node.isPublic ? "op-btn is-public" : "op-btn") + '" data-open-public="' + node.id + '">' + (node.isPublic ? "已公开" : "公开") + "</button>") +
                 '<button type="button" class="op-btn" data-open-move="' + node.id + '">重命名</button>' +
                 '<button type="button" class="op-btn danger" data-open-delete="' + node.id + '">删除</button>' +
                 "</div>";
@@ -1654,7 +1708,7 @@
         // ---- 弹窗开关 ----
         function openDialog(id) { document.getElementById(id).classList.add("is-open"); }
         function closeAllDialogs() {
-          ["newFolderDialog", "moveDialog", "deleteDialog", "batchMoveDialog", "batchDeleteDialog", "changePasswordDialog"].forEach(function (id) {
+          ["newFolderDialog", "moveDialog", "deleteDialog", "publicDialog", "batchMoveDialog", "batchDeleteDialog", "changePasswordDialog"].forEach(function (id) {
             document.getElementById(id).classList.remove("is-open");
           });
         }
@@ -1759,6 +1813,99 @@
           collectDescendants(deleteTargetId, []).forEach(function (id) { delete tree[id]; });
           closeAllDialogs();
           renderDir();
+        });
+
+        // ---- 公开链接（切片 29）----
+        // 只做单文件公开链接（不含文件夹），地址直接用 files.id（docs/slices/29-public-file-links.md §1.4）。
+        var publicTargetId = null;
+
+        function publicLinkFor(id) {
+          return "https://vault.example.com/public/files/" + id;
+        }
+
+        function setPublicBusy(busy) {
+          document.getElementById("publicSpinner").style.display = busy ? "" : "none";
+          document.getElementById("publicConfirmBtnLabel").textContent = busy ? "生成中…" : "生成链接";
+          document.getElementById("confirmPublicBtn").disabled = busy;
+          document.getElementById("publicCancelBtn").disabled = busy;
+        }
+
+        function setPublicRevokeBusy(busy) {
+          document.getElementById("publicRevokeSpinner").style.display = busy ? "" : "none";
+          document.getElementById("publicRevokeBtnLabel").textContent = busy ? "取消中…" : "取消公开";
+          document.getElementById("revokePublicBtn").disabled = busy;
+          document.getElementById("publicCloseBtn").disabled = busy;
+        }
+
+        function showPublicConfirmState() {
+          document.getElementById("publicDialogTitle").textContent = "公开这个文件";
+          document.getElementById("publicConfirmBody").style.display = "";
+          document.getElementById("publicSuccessBody").style.display = "none";
+          document.getElementById("publicCancelBtn").style.display = "";
+          document.getElementById("confirmPublicBtn").style.display = "";
+          document.getElementById("revokePublicBtn").style.display = "none";
+          document.getElementById("publicCloseBtn").style.display = "none";
+          setPublicBusy(false);
+        }
+
+        function showPublicSuccessState(node) {
+          document.getElementById("publicDialogTitle").textContent = "公开链接";
+          document.getElementById("publicConfirmBody").style.display = "none";
+          document.getElementById("publicSuccessBody").style.display = "";
+          document.getElementById("publicLinkText").textContent = publicLinkFor(node.id);
+          var copyBtn = document.getElementById("publicCopyBtn");
+          copyBtn.textContent = "复制";
+          copyBtn.classList.remove("is-copied");
+          document.getElementById("publicCancelBtn").style.display = "none";
+          document.getElementById("confirmPublicBtn").style.display = "none";
+          document.getElementById("revokePublicBtn").style.display = "";
+          document.getElementById("publicCloseBtn").style.display = "";
+          setPublicRevokeBusy(false);
+        }
+
+        function openPublicDialog(id) {
+          publicTargetId = id;
+          var node = tree[id];
+          document.getElementById("publicError").style.display = "none";
+          document.getElementById("publicTargetName").textContent = node.name;
+          if (node.isPublic) {
+            showPublicSuccessState(node);
+          } else {
+            showPublicConfirmState();
+          }
+          openDialog("publicDialog");
+        }
+
+        document.getElementById("confirmPublicBtn").addEventListener("click", function () {
+          document.getElementById("publicError").style.display = "none";
+          setPublicBusy(true);
+          window.setTimeout(function () {
+            var node = tree[publicTargetId];
+            node.isPublic = true;
+            showPublicSuccessState(node);
+            renderDir();
+          }, 700);
+        });
+
+        document.getElementById("revokePublicBtn").addEventListener("click", function () {
+          document.getElementById("publicError").style.display = "none";
+          setPublicRevokeBusy(true);
+          window.setTimeout(function () {
+            var node = tree[publicTargetId];
+            node.isPublic = false;
+            closeAllDialogs();
+            renderDir();
+          }, 700);
+        });
+
+        document.getElementById("publicCopyBtn").addEventListener("click", function () {
+          var btn = document.getElementById("publicCopyBtn");
+          btn.textContent = "已复制";
+          btn.classList.add("is-copied");
+          window.setTimeout(function () {
+            btn.textContent = "复制";
+            btn.classList.remove("is-copied");
+          }, 1400);
         });
 
         // ---- 批量移动（切片 22）----
@@ -2337,6 +2484,9 @@
           var openDelete = e.target.closest && e.target.closest("[data-open-delete]");
           if (openDelete) { openDeleteDialog(openDelete.getAttribute("data-open-delete")); return; }
 
+          var openPublic = e.target.closest && e.target.closest("[data-open-public]");
+          if (openPublic) { openPublicDialog(openPublic.getAttribute("data-open-public")); return; }
+
           var retryLoad = e.target.closest && e.target.closest("#retryLoadBtn");
           if (retryLoad) { forcedLoadError = false; renderDir(); return; }
 
@@ -2609,6 +2759,35 @@
             key: "delete-folder",
             label: "删除确认·非空文件夹",
             apply: function () { resetAll(); navigateTo("root"); openDeleteDialog("projdocs"); },
+          },
+          {
+            key: "public-confirm",
+            label: "公开·未公开·确认弹窗",
+            apply: function () { resetAll(); navigateTo("root"); openPublicDialog("f-devlist"); },
+          },
+          {
+            key: "public-generating",
+            label: "公开·生成中",
+            apply: function () { resetAll(); navigateTo("root"); openPublicDialog("f-devlist"); setPublicBusy(true); },
+          },
+          {
+            key: "public-success",
+            label: "公开·已公开·展示链接",
+            apply: function () { resetAll(); navigateTo("projdocs"); openPublicDialog("f-arch"); },
+          },
+          {
+            key: "public-revoking",
+            label: "公开·取消公开中",
+            apply: function () { resetAll(); navigateTo("projdocs"); openPublicDialog("f-arch"); setPublicRevokeBusy(true); },
+          },
+          {
+            key: "public-error",
+            label: "公开·生成失败",
+            apply: function () {
+              resetAll(); navigateTo("root"); openPublicDialog("f-devlist");
+              document.getElementById("publicErrorText").textContent = "网络异常，公开失败，请重试。";
+              document.getElementById("publicError").style.display = "";
+            },
           },
           {
             key: "change-password",
