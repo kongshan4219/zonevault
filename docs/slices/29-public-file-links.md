@@ -1,8 +1,8 @@
 # 切片 29：文件公开链接（图床场景）
 
-状态：验收通过，待合并 main。
+状态：验收通过，已合并 main（b6e19d0）。
 
-分支：`feature/slice-29-public-file-links`。
+分支：`feature/slice-29-public-file-links`（已合并，本地分支已删除）。
 
 ## 1. 可行性
 
