@@ -249,7 +249,7 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			fileName = part.FileName()
-			tp, serverSHA256, _, serr := s.UploadCache.StageFile(part, uint64(r.ContentLength))
+			tp, serverSHA256, _, _, serr := s.UploadCache.StageFile(part, uint64(r.ContentLength))
 			part.Close()
 			if serr != nil {
 				status := http.StatusInternalServerError

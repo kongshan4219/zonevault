@@ -137,14 +137,17 @@ func applyNamedMigration(t *testing.T, db *sql.DB, prefix, migrationName, tableN
 	}
 }
 
-// createUploadTasksTable 依次重放 upload_tasks 真实经历过的三次迁移
-// (0006 建表 → 0010 加 target_file_id → 0012 删 target_file_id,docs/slices/
-// 16-defer-file-commit.md §5.2),保证这个包的 fixture 表形状和正式表一致。
+// createUploadTasksTable 依次重放 upload_tasks 真实经历过的四次迁移
+// (0006 建表 → 0010 加 target_file_id → 0012 删 target_file_id → 0019 加
+// overwrite,docs/slices/16-defer-file-commit.md §5.2、
+// docs/slices/26-s3-object-read-write.md §5.1),保证这个包的 fixture 表形状
+// 和正式表一致。
 func createUploadTasksTable(t *testing.T, db *sql.DB, prefix string) {
 	t.Helper()
 	applyNamedMigration(t, db, prefix, "upload_tasks", "upload_tasks")
 	applyNamedMigration(t, db, prefix, "upload_tasks_add_target_file_id", "upload_tasks")
 	applyNamedMigration(t, db, prefix, "upload_tasks_drop_target_file_id", "upload_tasks")
+	applyNamedMigration(t, db, prefix, "upload_tasks_add_overwrite", "upload_tasks")
 }
 
 // newFixture 建好一张专属的 upload_tasks 表和一个专属的临时缓存目录,返回
@@ -183,7 +186,7 @@ func TestPathIsolatesByUser(t *testing.T) {
 func TestStageCommitDownloadRoundTrip(t *testing.T) {
 	s := newFixture(t, 1<<20)
 	content := "hello zone"
-	tmp, sha, size, err := s.StageFile(strings.NewReader(content), uint64(len(content)))
+	tmp, sha, _, size, err := s.StageFile(strings.NewReader(content), uint64(len(content)))
 	if err != nil {
 		t.Fatalf("StageFile: %v", err)
 	}
@@ -217,7 +220,7 @@ func TestStageCommitDownloadRoundTrip(t *testing.T) {
 
 func TestStageFileRejectsOversizedContent(t *testing.T) {
 	s := newFixture(t, 1<<20)
-	_, _, _, err := s.StageFile(strings.NewReader("this is too long"), 4)
+	_, _, _, _, err := s.StageFile(strings.NewReader("this is too long"), 4)
 	if !errors.Is(err, ErrSizeExceeded) {
 		t.Fatalf("err = %v, want ErrSizeExceeded", err)
 	}
@@ -229,7 +232,7 @@ func TestStageFileRejectsOversizedContent(t *testing.T) {
 
 func TestCommitStagedDedupesSameUserSameContent(t *testing.T) {
 	s := newFixture(t, 1<<20)
-	tmp1, sha, _, err := s.StageFile(strings.NewReader("same bytes"), 10)
+	tmp1, sha, _, _, err := s.StageFile(strings.NewReader("same bytes"), 10)
 	if err != nil {
 		t.Fatalf("StageFile 1: %v", err)
 	}
@@ -237,7 +240,7 @@ func TestCommitStagedDedupesSameUserSameContent(t *testing.T) {
 		t.Fatalf("CommitStaged 1: %v", err)
 	}
 
-	tmp2, sha2, _, err := s.StageFile(strings.NewReader("same bytes"), 10)
+	tmp2, sha2, _, _, err := s.StageFile(strings.NewReader("same bytes"), 10)
 	if err != nil {
 		t.Fatalf("StageFile 2: %v", err)
 	}
@@ -263,7 +266,7 @@ func TestCommitStagedDedupesSameUserSameContent(t *testing.T) {
 
 func TestDiscardStagedRemovesTempFile(t *testing.T) {
 	s := newFixture(t, 1<<20)
-	tmp, _, _, err := s.StageFile(strings.NewReader("discard me"), 20)
+	tmp, _, _, _, err := s.StageFile(strings.NewReader("discard me"), 20)
 	if err != nil {
 		t.Fatalf("StageFile: %v", err)
 	}
@@ -320,7 +323,7 @@ func TestReserveReleaseIsIdempotent(t *testing.T) {
 
 func TestInsertTaskAndReconcileMatchesRestoresUsedBytes(t *testing.T) {
 	s := newFixture(t, 1<<20)
-	tmp, sha, size, err := s.StageFile(strings.NewReader("persisted across restart"), 64)
+	tmp, sha, _, size, err := s.StageFile(strings.NewReader("persisted across restart"), 64)
 	if err != nil {
 		t.Fatalf("StageFile: %v", err)
 	}

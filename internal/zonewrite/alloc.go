@@ -10,6 +10,7 @@
 package zonewrite
 
 import (
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -139,21 +140,23 @@ func allocateContiguousSegment(mountPoint string, length, zoneSize uint64) (Segm
 // 文件:每段只写 Length 个逻辑字节。对齐补零、O_DIRECT 这些"怎么往 zonefs
 // 里写字节"的细节都在 storage.ZoneFS.AppendFrom 里,本包只决定"写哪几段"
 // ——补零不计入任何 Segment 记录,下一次分配靠 List 的真实文件大小自然跳过
-// 它,读取时只按 Length 取,补零永远读不到。sha256 用 io.TeeReader 在读 src
-// 的同时累积,覆盖跨多段的完整内容,不区分段边界。
+// 它,读取时只按 Length 取,补零永远读不到。sha256(去重键,不变)和 md5
+// (docs/slices/26-s3-object-read-write.md §1.5/§3.5,只给 S3 的 ETag 展示用)
+// 用 io.TeeReader + io.MultiWriter 在读 src 的同时一并累积,覆盖跨多段的
+// 完整内容,不区分段边界,不需要为 md5 单独再读一遍文件。
 //
 // 决策 7 的全局锁保证调用这个函数时不会有别的写入者并发追加到同一个 zone,
 // 这是 AppendFrom 的追加语义要求调用方保证的前提。
-func writeSegments(mountPoint string, segments []Segment, src io.Reader) (sha256Hex string, err error) {
+func writeSegments(mountPoint string, segments []Segment, src io.Reader) (sha256Hex, md5Hex string, err error) {
 	zfs := storage.NewZoneFS(mountPoint)
-	h := sha256.New()
-	tee := io.TeeReader(src, h)
+	sh, mh := sha256.New(), md5.New()
+	tee := io.TeeReader(src, io.MultiWriter(sh, mh))
 	for _, seg := range segments {
 		if err := zfs.AppendFrom(seg.Zone, tee, seg.Length); err != nil {
-			return "", fmt.Errorf("zonewrite: %w", err)
+			return "", "", fmt.Errorf("zonewrite: %w", err)
 		}
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(sh.Sum(nil)), hex.EncodeToString(mh.Sum(nil)), nil
 }
 
 // truncateSegments 是决策 4 的崩溃/失败回滚:把每个段涉及的 zone 文件

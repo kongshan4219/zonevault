@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -136,10 +137,17 @@ func handlerApplyMigration(t *testing.T, db *sql.DB, name, table, prefix string)
 	if !strings.Contains(ddl, "`"+prefix+table+"`") {
 		t.Fatalf("could not point the %s migration at %s%s", name, prefix, table)
 	}
+	// CHECK 约束名是整个 schema 级别唯一的,不是表级别的(和
+	// internal/zonewrite/zonewrite_test.go 的 checkConstraintNamePattern 同一个
+	// 处理方式)。s3_credentials/buckets/upload_tasks 都没有 CHECK 约束,这条
+	// 正则替换对它们是无操作,只有 zone_contents/trashed_files 真正需要。
+	ddl = checkConstraintNamePattern.ReplaceAllString(ddl, "`"+prefix+"$1`")
 	if _, err := db.ExecContext(ctx, ddl); err != nil {
 		t.Fatalf("apply %s migration against %s%s: %v", name, prefix, table, err)
 	}
 }
+
+var checkConstraintNamePattern = regexp.MustCompile("`(chk_[a-zA-Z0-9_]+)`")
 
 func handlerCreateFilesTable(t *testing.T, db *sql.DB, prefix string) {
 	t.Helper()
@@ -218,7 +226,7 @@ func newTestHandlerEnv(t *testing.T, now time.Time) testHandlerEnv {
 		CredentialsTable: prefix + "s3_credentials", BucketsTable: prefix + "buckets",
 		Now: func() time.Time { return now },
 	}
-	return testHandlerEnv{s3: s3Svc, files: filesSvc, handler: NewHandler(s3Svc)}
+	return testHandlerEnv{s3: s3Svc, files: filesSvc, handler: NewHandler(s3Svc, nil, nil, 0)}
 }
 
 // signedRequest 建一个签好名的请求,用真实创建出来的凭据(access key +
@@ -520,11 +528,16 @@ func TestHandleGetBucketAclReturnsNotImplemented(t *testing.T) {
 	}
 }
 
-func TestHandleUnsupportedObjectPathReturnsNotImplemented(t *testing.T) {
+// docs/slices/26-s3-object-read-write.md 实现了对象级 PUT/GET/HEAD/DELETE,
+// 切片 25 时期"对象路径统一 NotImplemented"的旧断言不再成立(见 objects_test.go
+// 里针对这几个端点的真实行为测试)。真正还没实现的是分段上传发起
+// (POST .../{key}?uploads,切片 27),POST 方法没有注册任何对象级路由,
+// 仍然落到 handleUnsupported 兜底。
+func TestHandleUnsupportedMultipartInitiateReturnsNotImplemented(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
 	accessKeyID, secret := mustCreateCredential(t, env, 1)
 
-	r := env.signedRequest(t, accessKeyID, secret, handlerTestEpoch, "GET", "http://s3.example.internal/backup-nas/some/object/key.txt")
+	r := env.signedRequest(t, accessKeyID, secret, handlerTestEpoch, "POST", "http://s3.example.internal/backup-nas/some/object/key.txt?uploads")
 	rec := httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, r)
 	if rec.Code != http.StatusNotImplemented {

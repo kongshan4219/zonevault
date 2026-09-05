@@ -5,7 +5,9 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -373,3 +375,114 @@ func TestAuthenticateRejectsTamperedChunkData(t *testing.T) {
 type httpNopCloser struct{ *strings.Reader }
 
 func (httpNopCloser) Close() error { return nil }
+
+// ---- docs/slices/26-s3-object-read-write.md §3.4:PendingAuth.Reader 是
+// PutObject 专用的流式验证路径,三种 payload 形态各自的边读边验行为要单独
+// 验证一遍——不能只信任 Authenticate/ReadBuffered 的黄金用例仍然通过就假定
+// 流式版本行为一致,两者是完全独立的两段代码。----
+
+func TestPendingAuthReaderPassesThroughUnsignedPayload(t *testing.T) {
+	signer := testSigner{accessKeyID: "AKZVTEST0010", secret: "s3cr3t", region: "us-east-1", now: time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)}
+	r := newSignedRequest(t, signer, "PUT", "http://s3.example.internal/bucket/key", unsignedPayload, nil)
+	r.Body = httpNopCloser{strings.NewReader("hello world")}
+
+	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, 1, 1)}
+	pending, authErr := v.AuthenticateHeaders(r)
+	if authErr != nil {
+		t.Fatalf("AuthenticateHeaders: %v", authErr)
+	}
+	got, err := io.ReadAll(pending.Reader(r))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(got) != "hello world" {
+		t.Errorf("body = %q, want %q", got, "hello world")
+	}
+}
+
+func TestPendingAuthReaderStreamsDirectlyHashedPayload(t *testing.T) {
+	signer := testSigner{accessKeyID: "AKZVTEST0011", secret: "s3cr3t", region: "us-east-1", now: time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)}
+	body := []byte("some object bytes")
+	hash := testHashHex(body)
+	r := newSignedRequest(t, signer, "PUT", "http://s3.example.internal/bucket/key", hash, nil)
+	r.Body = httpNopCloser{strings.NewReader(string(body))}
+
+	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, 1, 1)}
+	pending, authErr := v.AuthenticateHeaders(r)
+	if authErr != nil {
+		t.Fatalf("AuthenticateHeaders: %v", authErr)
+	}
+	got, err := io.ReadAll(pending.Reader(r))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(got) != string(body) {
+		t.Errorf("body = %q, want %q", got, body)
+	}
+}
+
+func TestPendingAuthReaderRejectsTamperedDirectHashBody(t *testing.T) {
+	signer := testSigner{accessKeyID: "AKZVTEST0012", secret: "s3cr3t", region: "us-east-1", now: time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)}
+	body := []byte("some object bytes")
+	hash := testHashHex(body)
+	r := newSignedRequest(t, signer, "PUT", "http://s3.example.internal/bucket/key", hash, nil)
+	r.Body = httpNopCloser{strings.NewReader("tampered after signing")}
+
+	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, 1, 1)}
+	pending, authErr := v.AuthenticateHeaders(r)
+	if authErr != nil {
+		t.Fatalf("AuthenticateHeaders: %v", authErr)
+	}
+	if _, err := io.ReadAll(pending.Reader(r)); !errors.Is(err, ErrBodyVerificationFailed) {
+		t.Fatalf("read error = %v, want ErrBodyVerificationFailed", err)
+	}
+}
+
+func TestPendingAuthReaderStreamsChunkedPayload(t *testing.T) {
+	signer := testSigner{accessKeyID: "AKZVTEST0013", secret: "s3cr3t", region: "us-east-1", now: time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)}
+	r := httptest.NewRequest("PUT", "http://s3.example.internal/bucket/key", nil)
+	r.Header.Set(amzDateHeader, signer.amzDate())
+	r.Header.Set(amzContentSHA256Header, streamingPayload)
+	signer.sign(r, []string{"host", amzDateHeaderLower, amzContentSHA256HeaderLower}, streamingPayload)
+
+	seedSig := r.Header.Get("Authorization")
+	seedSig = seedSig[strings.LastIndex(seedSig, "Signature=")+len("Signature="):]
+	body, _ := encodeChunkedForTest([][]byte{[]byte("hello "), []byte("streamed "), []byte("world")}, signer.signingKey(), signer.amzDate(), signer.scope(), seedSig)
+	r.Body = httpNopCloser{strings.NewReader(string(body))}
+
+	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, 1, 1)}
+	pending, authErr := v.AuthenticateHeaders(r)
+	if authErr != nil {
+		t.Fatalf("AuthenticateHeaders: %v", authErr)
+	}
+	got, err := io.ReadAll(pending.Reader(r))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(got) != "hello streamed world" {
+		t.Errorf("decoded body = %q, want %q", got, "hello streamed world")
+	}
+}
+
+func TestPendingAuthReaderRejectsTamperedChunkedPayload(t *testing.T) {
+	signer := testSigner{accessKeyID: "AKZVTEST0014", secret: "s3cr3t", region: "us-east-1", now: time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)}
+	r := httptest.NewRequest("PUT", "http://s3.example.internal/bucket/key", nil)
+	r.Header.Set(amzDateHeader, signer.amzDate())
+	r.Header.Set(amzContentSHA256Header, streamingPayload)
+	signer.sign(r, []string{"host", amzDateHeaderLower, amzContentSHA256HeaderLower}, streamingPayload)
+
+	seedSig := r.Header.Get("Authorization")
+	seedSig = seedSig[strings.LastIndex(seedSig, "Signature=")+len("Signature="):]
+	body, _ := encodeChunkedForTest([][]byte{[]byte("hello world")}, signer.signingKey(), signer.amzDate(), signer.scope(), seedSig)
+	tampered := strings.Replace(string(body), "hello world", "TAMPERED!!!!", 1)
+	r.Body = httpNopCloser{strings.NewReader(tampered)}
+
+	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, 1, 1)}
+	pending, authErr := v.AuthenticateHeaders(r)
+	if authErr != nil {
+		t.Fatalf("AuthenticateHeaders: %v", authErr)
+	}
+	if _, err := io.ReadAll(pending.Reader(r)); !errors.Is(err, ErrBodyVerificationFailed) {
+		t.Fatalf("read error = %v, want ErrBodyVerificationFailed", err)
+	}
+}

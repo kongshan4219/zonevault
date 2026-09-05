@@ -1,6 +1,6 @@
 # 切片 26：S3 对象读写
 
-状态：设计中（可行性待确认）。
+状态：已实现，自验证通过，待你黑盒验收（见第 7 节）。
 
 分支：`feature/slice-26-s3-object-read-write`。
 
@@ -387,3 +387,75 @@ S3 协议端点没有回写进 `HTTP_API.md`，那份文档目前只覆盖 `/api
 - 黑盒验收：你能用 `aws-cli`/`rclone` 完成"上传一批真实文件→在 Web UI 里看到→改动
   几个文件重新上传（覆盖）→删除几个→在 Web UI 回收站还原→用 `rclone` 重新拉取校验"
   的完整闭环。
+
+## 7. 实现与验收
+
+**实现范围。** 按第 3-5 节设计原样实现，外加两处实现期发现的调整：
+
+- `internal/files`：`FindChild`/`EnsureFolderPath`/`PutFile` 三个新方法，`NAME_IS_FILE`/
+  `NAME_IS_FOLDER` 两个新错误码（§3.1）。
+- `internal/uploadcache`：`Task.Overwrite`，`StageFile` 改成同时流式累积 `sha256`+`md5`
+  两个哈希（§3.2）。
+- `internal/zonewrite`：`ConsumeOne` 落地分支按 `Overwrite` 选 `CreateFile`/`PutFile`
+  （§3.3）；`writeAndVerify`/`writeSegments` 同步产出 `md5`；`commitContent` 把 `md5` 写进
+  `zone_contents`。
+- `internal/s3api`：`sigv4.go` 拆出 `AuthenticateHeaders`/`PendingAuth`（只验头，不吃
+  body），新增 `streambody.go` 的 `hashCheckedReader`/`chunkedReader` 把原来"整个 body 算完
+  哈希再返回"的验签逻辑改成流式验证（§3.4）；新增 `objects.go` 实现四个对象级 handler。
+- 两个新迁移：`0019_upload_tasks_add_overwrite.up.sql`、
+  `0020_zone_contents_add_md5.up.sql`（§5.1/§5.2）。
+- **和 §3.5 设计的一处偏差：不新增 `upload_tasks.md5` 列。** 原设计打算在暂存阶段
+  （`uploadcache.StageFile`）算好 `md5` 存进 `upload_tasks`，worker 落地时再原样搬进
+  `zone_contents.md5`。实现时发现没必要：worker 走真实写入（非去重命中）时本来就要重新
+  读一遍缓存文件算 `sha256` 校验（`writeAndVerify`/`writeSegments`），在这个已有的
+  `io.TeeReader` 上加一个 `io.MultiWriter` 分支同步算 `md5` 零额外 I/O，也不需要让
+  `upload_tasks` 多一列"跨进程重启也要保真"的中间值。所以只加了
+  `zone_contents.md5`，由 worker 在 `commitContent` 时一并写入，`uploadcache.StageFile`
+  仍然只是为了让 `PutObject` 能立刻拿到 `ETag`（响应给客户端）而在暂存阶段顺带算出
+  `md5`——两处 `md5` 计算各自独立、互不依赖，不是本来设计的"暂存算好→原样传递"。
+- **`ListObjectsV2` 的 `ETag` 补齐**（§1.5 已确认的非分歧项，实现时一并做完，不算新决策）：
+  `internal/s3api/listing.go` 的 `objectRecord` 带上 `contentID`，`handlers.go` 新增
+  `etagFor` helper，按 `contentID` 查 `zonewrite.Service.MD5ForContent`（新增的轻量方法，
+  只读 `zone_contents.md5` 一列，不像 `ResolveContent` 那样解析设备/挂载点/分段——列表操作
+  不该因为设备暂时不可用就整个请求失败）填 `ETag`，补上切片 25 §2.1 留下的空字符串缺口。
+
+**实现期发现并修复的一个和本切片无关的 Go 标准库行为：** `http.ServeMux` 对带 `//`/`/./`/
+`/../` 的请求路径会在分发到已注册 handler 之前先发 307 重定向（"clean path"），真实 S3
+客户端不会跟着重定向重新签名请求，会直接把 307（空 body）当协议错误处理，而不是我们想要的
+`400 InvalidArgument`。这个问题在切片 25 就已经存在（会影响任何带这类路径的桶级/对象级
+请求），本切片新增的 `key` 语法校验测试（`a//b.txt` 应该报 `400`）第一次把它测出来。修复：
+`handlers.go` 的 `withSigV4Auth` 中间件在验签之前先用 `path.Clean(r.URL.Path) !=
+r.URL.Path` 拦一道，命中就直接返回我们自己的 `InvalidArgument` XML 错误，不让请求走到
+`ServeMux` 的重定向逻辑。
+
+**自验证。**
+
+- `internal/files`（新增 7 个测试）、`internal/uploadcache`、`internal/zonewrite`、
+  `internal/s3api`（新增 `objects_test.go` 端到端测试 10 个 + `sigv4_test.go` 流式验签
+  测试 5 个）、`internal/httpapi` 相关包测试全部通过，真连 `config.json` 配置的 MySQL，
+  `zvtest_` 前缀隔离；对象读写在合成（非真实）HM-SMR 设备上端到端验证：`PutObject` →
+  排空队列 → `GetObject`/`HeadObject`/`ListObjectsV2`，字节和 `ETag` 逐一核对。
+- `env GOCACHE=/tmp/zonevault-go-build-cache go test ./...` 全量通过（14 个包）。
+- `go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd` 通过。
+
+**已知问题（不在本切片范围内，如实记录，呼应切片 24 §6 已经记录过的同一个问题）：**
+`internal/httpapi`/`internal/zonewrite`/`internal/s3api` 三个包默认 `go test`（600s 单包
+超时）在这次自验证过程中都单独触发过超时——不是死锁，是真的慢：每个测试各自独立调用
+`newFixture`/`applyMigration` 类 helper，从 `0000` 到最新版本重放全部迁移文件建一遍
+`zvtest_` 前缀表，每条 `CREATE`/`ALTER TABLE` 都是一次到远程 MySQL（`192.168.254.254`，
+非本机）的真实网络往返；本切片新增的两个迁移文件让这个"每个测试重放全部迁移"的固定开销
+又增加了两步，在原本已经卡在临界值的包上把耗时推过了 600s。用
+`SHOW FULL PROCESSLIST`/`information_schema.PROCESSLIST` 只读排查过，确认不是锁等待或
+死锁——`State` 显示的是 `committing alter table to storage engine`/`preparing for alter
+table` 等正常阶段，只是排队久；带 `-timeout=1800s` 重跑后三个包都能正常跑完并通过
+（`internal/httpapi` 1249s-1563s、`internal/zonewrite` 630s-1238s、`internal/s3api`
+157s-755s，视和其它包并发跑测试与否波动）。你已经在切片 24 确认过这类"共享 fixture 刻意
+不合并、总耗时换取每包测试独立可读"的取舍本切片范围不处理，这里补一笔：这不是新引入的
+死锁或回归，只是既有开销随迁移文件数量线性增长的自然结果。
+
+**未验证：** 没有操作过真实 HM-SMR/ZBD 设备、生产配置或活动服务；所有验证都在合成设备
+（fake sysfs + 临时目录当 zonefs `seq/N` 文件）上完成。本切片交付的"字节落缓存即算写入
+成功"这个异步写入模型，以及 `PutObject`/`GetObject`/`HeadObject`/`DeleteObject` 和真实
+`aws-cli`/`rclone`/`restic` 客户端的互操作性，都还没有做过黑盒验收——需要你按第 6 节的
+验收标准，用真实 S3 客户端对一个真实或你提供的设备走一遍完整闭环之后，这个切片才算
+真正验收通过。

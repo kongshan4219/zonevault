@@ -6,6 +6,7 @@ package uploadcache
 
 import (
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -54,6 +55,11 @@ type Task struct {
 	SHA256    string
 	Path      string // 目标虚拟路径,如 "/文档/收据/9月.pdf",worker 消费时用它定位落地位置
 	SizeBytes uint64
+
+	// Overwrite 为 true 时,落地使用 files.PutFile(覆盖写);false(Web 端上传
+	// 恒为此值)时使用 files.CreateFile(撞同名报错)。只有 S3 PutObject 路径
+	// (docs/slices/26-s3-object-read-write.md §3.2)传 true。
+	Overwrite bool
 }
 
 // Service 持有上传缓存目录的准入计数器和 upload_tasks 表的读写。Dir/MaxBytes/
@@ -182,36 +188,38 @@ func (s *Service) Reserve(size uint64) (release func(actualSize uint64), ok bool
 	}, true
 }
 
-// StageFile 把 r 的内容流式写进缓存目录里的一个临时文件,同时计算 sha256。
+// StageFile 把 r 的内容流式写进缓存目录里的一个临时文件,同时计算 sha256 和
+// md5(md5 只给 docs/slices/26-s3-object-read-write.md §1.5/§3.5 的 S3 ETag
+// 立即展示用,不参与去重/校验判断——Web 端调用方可以直接忽略这个返回值)。
 // limit 是硬顶(按 Content-Length 预占的声明字节数):实际读到超过 limit 的
 // 字节视为客户端撒谎,返回 ErrSizeExceeded 并清理临时文件。调用方随后决定
 // CommitStaged(校验通过)还是 DiscardStaged(校验失败/中止)。
-func (s *Service) StageFile(r io.Reader, limit uint64) (tmpPath, sha256Hex string, size uint64, err error) {
+func (s *Service) StageFile(r io.Reader, limit uint64) (tmpPath, sha256Hex, md5Hex string, size uint64, err error) {
 	if err := os.MkdirAll(s.Dir, 0o750); err != nil {
-		return "", "", 0, fmt.Errorf("uploadcache: create cache dir: %w", err)
+		return "", "", "", 0, fmt.Errorf("uploadcache: create cache dir: %w", err)
 	}
 	tmp, err := os.CreateTemp(s.Dir, "stage-*")
 	if err != nil {
-		return "", "", 0, fmt.Errorf("uploadcache: create temp file: %w", err)
+		return "", "", "", 0, fmt.Errorf("uploadcache: create temp file: %w", err)
 	}
 	tmpPath = tmp.Name()
 
-	h := sha256.New()
+	sh, mh := sha256.New(), md5.New()
 	limited := io.LimitReader(r, int64(limit)+1)
-	n, copyErr := io.Copy(io.MultiWriter(tmp, h), limited)
+	n, copyErr := io.Copy(io.MultiWriter(tmp, sh, mh), limited)
 	closeErr := tmp.Close()
 	if copyErr == nil {
 		copyErr = closeErr
 	}
 	if copyErr != nil {
 		os.Remove(tmpPath)
-		return "", "", 0, fmt.Errorf("uploadcache: write staged file: %w", copyErr)
+		return "", "", "", 0, fmt.Errorf("uploadcache: write staged file: %w", copyErr)
 	}
 	if uint64(n) > limit {
 		os.Remove(tmpPath)
-		return "", "", 0, ErrSizeExceeded
+		return "", "", "", 0, ErrSizeExceeded
 	}
-	return tmpPath, hex.EncodeToString(h.Sum(nil)), uint64(n), nil
+	return tmpPath, hex.EncodeToString(sh.Sum(nil)), hex.EncodeToString(mh.Sum(nil)), uint64(n), nil
 }
 
 // CommitStaged 把临时文件确定性地落到 Path(sha256Hex, userID):目标已存在
@@ -244,8 +252,8 @@ func (s *Service) InsertTask(ctx context.Context, t Task) error {
 		return err
 	}
 	_, err = cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"INSERT INTO `%s` (user_id, sha256, path, size_bytes, created_at) VALUES (?, ?, ?, ?, ?)", cfg.tasksTable),
-		t.UserID, t.SHA256, t.Path, t.SizeBytes, cfg.now())
+		"INSERT INTO `%s` (user_id, sha256, path, overwrite, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)", cfg.tasksTable),
+		t.UserID, t.SHA256, t.Path, t.Overwrite, t.SizeBytes, cfg.now())
 	if err != nil {
 		return fmt.Errorf("uploadcache: insert task: %w", err)
 	}

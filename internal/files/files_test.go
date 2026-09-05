@@ -1635,3 +1635,125 @@ func TestFullPathComputesCurrentLocation(t *testing.T) {
 		t.Fatalf("FullPath after move = %q, want /2026-Q3-归档", path)
 	}
 }
+
+func TestFindChildLocatesFileAndFolder(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	folder := mustFolder(t, s, 1, nil, "文档")
+	file := mustFile(t, s, 1, &folder.ID, "备注.txt", 10)
+
+	if n, ok := s.FindChild(context.Background(), 1, &folder.ID, "备注.txt"); !ok || n.ID != file.ID {
+		t.Fatalf("FindChild(备注.txt) = %+v, %v, want %+v, true", n, ok, file)
+	}
+	if _, ok := s.FindChild(context.Background(), 1, nil, "文档"); !ok {
+		t.Fatalf("FindChild(文档) at root = false, want true")
+	}
+	if _, ok := s.FindChild(context.Background(), 1, nil, "不存在"); ok {
+		t.Fatalf("FindChild(不存在) = true, want false")
+	}
+	if _, ok := s.FindChild(context.Background(), 2, nil, "文档"); ok {
+		t.Fatalf("FindChild for another owner = true, want false")
+	}
+}
+
+func TestEnsureFolderPathCreatesMissingSegments(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	parentID, ferr := s.EnsureFolderPath(context.Background(), 1, nil, []string{"a", "b", "c"})
+	if ferr != nil {
+		t.Fatalf("EnsureFolderPath: %v", ferr)
+	}
+	node, ferr := s.GetNode(context.Background(), 1, *parentID)
+	if ferr != nil {
+		t.Fatalf("GetNode: %v", ferr)
+	}
+	if node.Name != "c" || node.Type != TypeFolder {
+		t.Fatalf("leaf node = %+v, want folder named c", node)
+	}
+	path, ferr := s.FullPath(context.Background(), 1, *parentID)
+	if ferr != nil {
+		t.Fatalf("FullPath: %v", ferr)
+	}
+	if path != "/a/b/c" {
+		t.Fatalf("FullPath = %q, want /a/b/c", path)
+	}
+}
+
+func TestEnsureFolderPathReusesExistingFolders(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	a := mustFolder(t, s, 1, nil, "a")
+	b := mustFolder(t, s, 1, &a.ID, "b")
+
+	parentID, ferr := s.EnsureFolderPath(context.Background(), 1, nil, []string{"a", "b", "c"})
+	if ferr != nil {
+		t.Fatalf("EnsureFolderPath: %v", ferr)
+	}
+	node, ferr := s.GetNode(context.Background(), 1, *parentID)
+	if ferr != nil {
+		t.Fatalf("GetNode: %v", ferr)
+	}
+	if pid := node.ParentID; pid == nil || *pid != b.ID {
+		t.Fatalf("new folder c parent = %v, want %d", pid, b.ID)
+	}
+
+	// 确认 a/b 本身没有被重新创建(id 不变)。
+	again, ferr := s.EnsureFolderPath(context.Background(), 1, nil, []string{"a", "b"})
+	if ferr != nil {
+		t.Fatalf("EnsureFolderPath (existing): %v", ferr)
+	}
+	if *again != b.ID {
+		t.Fatalf("EnsureFolderPath reused id = %d, want %d", *again, b.ID)
+	}
+}
+
+func TestEnsureFolderPathRejectsFileInPath(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFile(t, s, 1, nil, "a", 10)
+
+	if _, ferr := s.EnsureFolderPath(context.Background(), 1, nil, []string{"a", "b"}); ferr == nil || ferr.Code != CodeNameIsFile {
+		t.Fatalf("EnsureFolderPath through a file = %v, want CodeNameIsFile", ferr)
+	}
+}
+
+func TestPutFileCreatesWhenMissing(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	node, ferr := s.PutFile(context.Background(), 1, nil, "obj.bin", 100, 5)
+	if ferr != nil {
+		t.Fatalf("PutFile: %v", ferr)
+	}
+	if node.SizeBytes != 100 || node.ContentID == nil || *node.ContentID != 5 {
+		t.Fatalf("PutFile node = %+v, want size=100 content=5", node)
+	}
+}
+
+func TestPutFileOverwritesInPlace(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	original := mustFile(t, s, 1, nil, "obj.bin", 100)
+
+	updated, ferr := s.PutFile(context.Background(), 1, nil, "obj.bin", 200, 9)
+	if ferr != nil {
+		t.Fatalf("PutFile overwrite: %v", ferr)
+	}
+	if updated.ID != original.ID {
+		t.Fatalf("PutFile overwrite changed id: got %d, want %d (same node)", updated.ID, original.ID)
+	}
+	if updated.SizeBytes != 200 || updated.ContentID == nil || *updated.ContentID != 9 {
+		t.Fatalf("PutFile overwrite = %+v, want size=200 content=9", updated)
+	}
+
+	// 内存镜像和 DB 都要反映新值——重新 Get 一次确认写穿透。
+	fetched, ferr := s.Get(context.Background(), 1, original.ID)
+	if ferr != nil {
+		t.Fatalf("Get after overwrite: %v", ferr)
+	}
+	if fetched.SizeBytes != 200 {
+		t.Fatalf("Get after overwrite SizeBytes = %d, want 200", fetched.SizeBytes)
+	}
+}
+
+func TestPutFileRejectsWhenTargetIsFolder(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFolder(t, s, 1, nil, "obj.bin")
+
+	if _, ferr := s.PutFile(context.Background(), 1, nil, "obj.bin", 100, 1); ferr == nil || ferr.Code != CodeNameIsFolder {
+		t.Fatalf("PutFile over folder = %v, want CodeNameIsFolder", ferr)
+	}
+}

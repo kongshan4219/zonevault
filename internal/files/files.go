@@ -45,6 +45,12 @@ const (
 	// 桶的绑定根目录,删除/移动会让桶悬空(docs/slices/25-s3-endpoint-and-buckets.md
 	// §3.4),一律拒绝。
 	CodeFolderBoundAsBucket = "FOLDER_BOUND_AS_BUCKET"
+	// CodeNameIsFile/CodeNameIsFolder 是切片 26(docs/slices/26-s3-object-read-write.md
+	// §3.1)新增,给 EnsureFolderPath/PutFile 用:S3 是扁平命名空间,不存在
+	// "这一段本该是文件夹但已经是文件"这类冲突,真实 S3 找不到对应的标准错误码,
+	// 这里各自命名,由 internal/s3api 统一翻译成标准 S3 的 400 InvalidArgument。
+	CodeNameIsFile   = "NAME_IS_FILE"
+	CodeNameIsFolder = "NAME_IS_FOLDER"
 	// CodeInternal 是本包变成 DB 支撑的节点表之后才可能出现的失败——纯内存
 	// 时代没有这个分支,现在数据库错误也要如实报给调用方(和 devices.CodeInternal
 	// 同一个精神)。
@@ -697,6 +703,157 @@ func (s *Service) CreateFile(ctx context.Context, ownerID uint64, parentID *uint
 			return Node{}, &Error{Code: CodeDuplicateName}
 		}
 		return Node{}, &Error{Code: CodeInternal, Err: fmt.Errorf("insert file: %w", err)}
+	}
+
+	cid := contentID
+	node := Node{
+		ID: id, OwnerID: ownerID, Name: cleanName, Type: TypeFile, ParentID: parentID,
+		SizeBytes: sizeBytes, ContentID: &cid, ModifiedAt: now,
+	}
+	s.nodes[id] = node
+	return node, nil
+}
+
+// FindChild 只读查找 parentID 目录下是否有叫 name 的存活节点(文件或文件夹都
+// 可能),供切片 26(docs/slices/26-s3-object-read-write.md §3.1)的
+// EnsureFolderPath/S3 对象解析复用,不用各自重新实现一遍 nameTaken 那套遍历。
+func (s *Service) FindChild(_ context.Context, ownerID uint64, parentID *uint64, name string) (Node, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	for _, n := range s.nodes {
+		if n.OwnerID == ownerID && sameParent(n.ParentID, parentID) && n.Name == name {
+			return n, true
+		}
+	}
+	return Node{}, false
+}
+
+// EnsureFolderPath 是 S3 PutObject 独有的隐式建目录("mkdir -p"，docs/slices/
+// 26-s3-object-read-write.md §1.5/§3.1):从 startParentID 开始，对 segments
+// 里每一段——已存在且是文件夹就下钻，已存在且是文件就报 CodeNameIsFile，不
+// 存在就新建。不在整个调用过程中持有一把锁跨段——每一段各自的查找/创建都是
+// 独立的原子操作，两个并发请求争抢同一段目录时，后到的一方会在 CreateFolder
+// 撞上 CodeDuplicateName 后重新 FindChild 一次，success 语义等同于"这段目录
+// 已经存在，直接复用"，不是新错误。Web 端 CreateFolder 本身的"必须先建父
+// 目录"语义不受影响，这个方法不给 Web 端用。
+func (s *Service) EnsureFolderPath(ctx context.Context, ownerID uint64, startParentID *uint64, segments []string) (*uint64, *Error) {
+	parentID := startParentID
+	for _, seg := range segments {
+		if node, ok := s.FindChild(ctx, ownerID, parentID, seg); ok {
+			if node.Type != TypeFolder {
+				return nil, &Error{Code: CodeNameIsFile}
+			}
+			id := node.ID
+			parentID = &id
+			continue
+		}
+
+		node, ferr := s.CreateFolder(ctx, ownerID, parentID, seg)
+		if ferr != nil {
+			if ferr.Code != CodeDuplicateName {
+				return nil, ferr
+			}
+			// 竞态:在 FindChild 没找到和 CreateFolder 之间，另一个请求先建好
+			// 了同名目录。重新查一次，能找到且是文件夹就当作复用成功。
+			existing, ok := s.FindChild(ctx, ownerID, parentID, seg)
+			if !ok || existing.Type != TypeFolder {
+				return nil, &Error{Code: CodeNameIsFile}
+			}
+			id := existing.ID
+			parentID = &id
+			continue
+		}
+		parentID = &node.ID
+	}
+	return parentID, nil
+}
+
+// PutFile 是 S3 PutObject 的覆盖写入口(docs/slices/26-s3-object-read-write.md
+// §1.4 决策 3/§3.1):目标不存在时行为等同 CreateFile；目标存在且是文件时
+// 原地 UPDATE size_bytes/content_id/modified_at，节点 id 不变，旧 content_id
+// 不特殊处理，变孤儿后交给既有 GC 回收(不进回收站，决策 3 已确认)；目标存在
+// 且是文件夹时报 CodeNameIsFolder。CreateFile 本身不改行为，继续给 Web 端用。
+func (s *Service) PutFile(ctx context.Context, ownerID uint64, parentID *uint64, name string, sizeBytes int64, contentID uint64) (Node, *Error) {
+	cleanName, verr := validateName(name)
+	if verr != nil {
+		return Node{}, verr
+	}
+	cfg, err := s.resolve()
+	if err != nil {
+		return Node{}, &Error{Code: CodeInternal, Err: err}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	if parentID != nil {
+		parent, ok := s.findOwned(ownerID, *parentID)
+		if !ok || parent.Type != TypeFolder {
+			return Node{}, &Error{Code: CodeParentNotFound}
+		}
+	}
+
+	var existing *Node
+	for _, n := range s.nodes {
+		if n.OwnerID == ownerID && sameParent(n.ParentID, parentID) && n.Name == cleanName {
+			cp := n
+			existing = &cp
+			break
+		}
+	}
+
+	now := s.now()
+	if existing != nil {
+		if existing.Type != TypeFile {
+			return Node{}, &Error{Code: CodeNameIsFolder}
+		}
+		if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
+			"UPDATE `%s` SET size_bytes = ?, content_id = ?, modified_at = ? WHERE id = ?", cfg.filesTable),
+			sizeBytes, contentID, now, existing.ID); err != nil {
+			return Node{}, &Error{Code: CodeInternal, Err: fmt.Errorf("put file: %w", err)}
+		}
+		existing.SizeBytes = sizeBytes
+		cid := contentID
+		existing.ContentID = &cid
+		existing.ModifiedAt = now
+		s.nodes[existing.ID] = *existing
+		return *existing, nil
+	}
+
+	id, err := insertFileRow(ctx, cfg.db, cfg.filesTable, ownerID, parentID, cleanName, TypeFile, sizeBytes, &contentID, now)
+	if err != nil {
+		if isDuplicateKeyErr(err) {
+			// 竞态:两个并发 PutObject 打到同一个 key，后到的一方在这里撞上
+			// DB 唯一索引——不是失败，重新走一次原地覆盖分支即可，S3 对并发
+			// 写同一个 key 本来就不承诺顺序，谁后落地谁生效。已经持有 s.mu，
+			// 不能再调用会自己加锁的 FindChild(会自锁死锁)，直接查内存 map。
+			var node Node
+			var ok bool
+			for _, n := range s.nodes {
+				if n.OwnerID == ownerID && sameParent(n.ParentID, parentID) && n.Name == cleanName {
+					node, ok = n, true
+					break
+				}
+			}
+			if !ok || node.Type != TypeFile {
+				return Node{}, &Error{Code: CodeNameIsFolder}
+			}
+			if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
+				"UPDATE `%s` SET size_bytes = ?, content_id = ?, modified_at = ? WHERE id = ?", cfg.filesTable),
+				sizeBytes, contentID, now, node.ID); err != nil {
+				return Node{}, &Error{Code: CodeInternal, Err: fmt.Errorf("put file: retry after race: %w", err)}
+			}
+			cid := contentID
+			node.SizeBytes = sizeBytes
+			node.ContentID = &cid
+			node.ModifiedAt = now
+			s.nodes[node.ID] = node
+			return node, nil
+		}
+		return Node{}, &Error{Code: CodeInternal, Err: fmt.Errorf("put file: %w", err)}
 	}
 
 	cid := contentID

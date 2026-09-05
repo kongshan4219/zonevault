@@ -1058,17 +1058,16 @@ Web UI"全部文件"页面对桶根目录的删除/移动按钮呈禁用态并�
 
 ## 15. S3 原生协议端点(独立监听器,非 `/api/v1/`)
 
-切片 [25-s3-endpoint-and-buckets](slices/25-s3-endpoint-and-buckets.md)。**这一节描述的
-端点不遵守第 1 节的通用约定**:不在 `/api/v1/` 之下,监听在 `config.json` 的
-`s3.listen_addr` 配置的独立端口上(不配置则完全不监听,见 DEPLOYMENT.md §3),请求/响应体
-是 S3 标准 XML 信封而不是 JSON,鉴权是 AWS Signature Version 4(SigV4)而不是
-`zv_session` Cookie。目标是让 `aws-cli`/`rclone`/备份软件/应用 SDK 等标准 S3 客户端可以
-直接读写 ZoneVault。
+切片 [25-s3-endpoint-and-buckets](slices/25-s3-endpoint-and-buckets.md)(桶级操作、
+只读对象列表)和 [26-s3-object-read-write](slices/26-s3-object-read-write.md)
+(`PutObject`/`GetObject`/`HeadObject`/`DeleteObject`)。**这一节描述的端点不遵守第 1
+节的通用约定**:不在 `/api/v1/` 之下,监听在 `config.json` 的 `s3.listen_addr` 配置的
+独立端口上(不配置则完全不监听,见 DEPLOYMENT.md §3),请求/响应体是 S3 标准 XML 信封而
+不是 JSON,鉴权是 AWS Signature Version 4(SigV4)而不是 `zv_session` Cookie。目标是让
+`aws-cli`/`rclone`/备份软件/应用 SDK 等标准 S3 客户端可以直接读写 ZoneVault。
 
 **架构**:一个桶绑定一个已存在的目录(14.5 节),桶内对象就是该目录下的 `files` 树节点
-本身——同一份数据,S3 客户端传进来的文件在 Web UI 里直接可见,反之亦然。本切片只实现桶
-级操作和只读的对象列表(元数据),不实现对象读写(`PutObject`/`GetObject`/`HeadObject`/
-`DeleteObject`),留给后续切片。
+本身——同一份数据,S3 客户端传进来的文件在 Web UI 里直接可见,反之亦然。
 
 **鉴权**:`Authorization` 头按 SigV4 解出 `access key id` → 查 14.1 节的密钥表拿
 `user_id`+`secret_access_key` 明文 → 按标准算法重算签名并比对。支持三种请求体声明形态:
@@ -1093,8 +1092,23 @@ Web UI"全部文件"页面对桶根目录的删除/移动按钮呈禁用态并�
 | `GET /{bucket}?location` | `GetBucketLocation`——固定返回空 region(本地部署没有区域概念) |
 | `GET /{bucket}?versioning` | `GetBucketVersioning`——固定返回"未启用"的合法空文档 |
 | `GET /{bucket}?acl` 等其它子资源 | `acl`/`cors`/`lifecycle`/`policy`/`tagging`/`notification`/`replication`/`encryption`/`website`/`logging`/`requestPayment`/`accelerate`/`uploads`/`versions` 等统一返回标准 `501 NotImplemented`,不静默返回 200 空文档 |
-| 对象级路径(`/{bucket}/{key}`)及其它未识别的路径/方法组合 | 统一返回标准 `501 NotImplemented`(对象读写留给后续切片) |
+| `PUT /{bucket}/{key}` | `PutObject`——见下方"对象写入模型"。目标路径中间目录不存在时隐式创建;`key` 校验规则见 14.5 节(`a//b`、开头 `/`、单段超 255 字符 `400 InvalidArgument`;和已存在的同名文件/文件夹冲突同样 `400 InvalidArgument`) |
+| `GET /{bucket}/{key}` | `GetObject`——完整下载对象内容,响应头带 `ETag`/`Content-Length`/`Last-Modified`。目标不存在或是一个目录前缀返回 `404 NoSuchKey`;内容所在设备当前不可用返回 `503 ServiceUnavailable`。**不支持 HTTP Range**(明确的本切片非目标,一律返回完整对象) |
+| `HEAD /{bucket}/{key}` | `HeadObject`——同 `GetObject` 的错误/响应头语义,不返回响应体 |
+| `DELETE /{bucket}/{key}` | `DeleteObject`——复用 Web UI 同一套回收站(`Files.Delete`),删除的对象可在 Web UI 里还原。目标 key 不存在按 S3 规范静默返回 `204`(天然幂等,不是 `404`) |
+| 分段上传(`?uploads`/`?partNumber=` 等)及其它未识别的路径/方法组合 | 统一返回标准 `501 NotImplemented` |
 
-`ListObjectsV2` 响应里的 `ETag` 字段目前固定是空字符串:本切片只读 `files` 树的元数据,
-不涉及 zone 内容层,还没有真正的对象内容 MD5 可用(`zone_contents` 加 `md5` 列留给后续
-切片),这是已知的、明确记录的限制,不是遗漏。
+**对象写入模型(`PutObject`,切片 26 §1.4 决策 1)**:请求体流式落本地上传缓存(边落盘边
+算 `sha256`/`md5`)、插入 `upload_tasks` 队列任务(`overwrite=true`,见 SCHEMA.md §3.5)
+后立即对客户端
+返回 `200`+`ETag`,**不等待后台 worker 真正把字节写进 zone**——把"字节落进本地缓存"视为
+S3 协议层面的写入成功。这意味着紧接着的 `GetObject`/`HeadObject`/`ListObjectsV2` 存在一个
+短暂(通常 1-2 秒,理论上在队列积压时无上界)的读己之写不一致窗口:写完之后立刻读可能还看
+不到刚写的内容。这是已知的、明确记录的权衡(复用既有异步队列,不新增同步写入路径),不是
+bug;`aws-cli`/`rclone` 等同步/备份场景的典型使用方式不依赖立即读到刚写的内容。PUT 覆盖一
+个已存在的 key 时,被覆盖的旧内容不进回收站,直接变成孤儿内容交给既有 GC 机制回收。
+
+`ListObjectsV2`/`PutObject`/`GetObject`/`HeadObject` 的 `ETag` 都是内容的 MD5(小写十六
+进制,双引号包裹,`zone_contents.md5` 列,切片 25 §2.1 遗留的空 ETag 缺口已在切片 26 补
+上);升级前已存在的历史内容没有 md5,`ListObjectsV2` 输出空字符串 `""` 作为 `ETag`,
+`GetObject`/`HeadObject` 则不带 `ETag` 响应头(不是带空字符串)。

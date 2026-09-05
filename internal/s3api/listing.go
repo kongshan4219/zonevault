@@ -1,6 +1,8 @@
 // listing.go 实现 docs/slices/25-s3-endpoint-and-buckets.md §4.2 的
-// ListObjectsV2:桶内对象就是绑定目录下的 files 树节点(§2 架构),这里只读
-// 树的元数据,不涉及 zone 内容层——本切片没有真正的对象读写。
+// ListObjectsV2:桶内对象就是绑定目录下的 files 树节点(§2 架构)。这里只读
+// 树的元数据算 key/size/修改时间,ETag 需要的 md5 通过 contentID 交给
+// handlers.go 的 etagFor 另外查(docs/slices/26-s3-object-read-write.md
+// §1.5),不在这个文件里引入 zonewrite 依赖。
 package s3api
 
 import (
@@ -18,6 +20,11 @@ type objectRecord struct {
 	key        string
 	sizeBytes  int64
 	modifiedAt time.Time
+	// contentID 对应 files.Node.ContentID,ListObjectsV2 据此查
+	// zone_contents.md5 填 ETag(docs/slices/26-s3-object-read-write.md
+	// §1.5);理论上文件节点必然有值,这里仍用指针只是原样保留
+	// files.Node 的类型形状。
+	contentID *uint64
 }
 
 // walkBucketKeys 递归遍历 rootFileID 整棵子树,把每一个文件节点转成一条
@@ -45,7 +52,7 @@ func walkBucketKeys(ctx context.Context, filesSvc *files.Service, ownerID, rootF
 				}
 				continue
 			}
-			out = append(out, objectRecord{key: key, sizeBytes: n.SizeBytes, modifiedAt: n.ModifiedAt})
+			out = append(out, objectRecord{key: key, sizeBytes: n.SizeBytes, modifiedAt: n.ModifiedAt, contentID: n.ContentID})
 		}
 		return nil
 	}
