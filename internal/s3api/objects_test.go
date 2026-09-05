@@ -304,6 +304,77 @@ func TestHandlePutObjectThenGetObjectRoundTrip(t *testing.T) {
 	}
 }
 
+func TestHandleGetObjectSupportsRange(t *testing.T) {
+	env := newObjectTestEnv(t, handlerTestEpoch)
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, 1)
+	root := mustHandlerFolder(t, env.files, 1, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", root.ID); err != nil {
+		t.Fatalf("CreateBucket: %v", err)
+	}
+
+	content := []byte("0123456789abcdefghij")
+	putReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "PUT", "http://s3.example.internal/backup-nas/range.txt", content)
+	putRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d, body = %s", putRec.Code, putRec.Body.String())
+	}
+	env.drainQueue(t)
+
+	getReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "GET", "http://s3.example.internal/backup-nas/range.txt", nil)
+	getReq.Header.Set("Range", "bytes=3-7")
+	getRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusPartialContent {
+		t.Fatalf("GET Range status = %d, want 206, body = %s", getRec.Code, getRec.Body.String())
+	}
+	if want := fmt.Sprintf("bytes 3-7/%d", len(content)); getRec.Header().Get("Content-Range") != want {
+		t.Errorf("Content-Range = %q, want %q", getRec.Header().Get("Content-Range"), want)
+	}
+	if getRec.Body.String() != string(content[3:8]) {
+		t.Errorf("range body = %q, want %q", getRec.Body.String(), content[3:8])
+	}
+	if getRec.Header().Get("Accept-Ranges") != "bytes" {
+		t.Errorf("Accept-Ranges = %q, want %q", getRec.Header().Get("Accept-Ranges"), "bytes")
+	}
+
+	// 越界 Range 返回 416,不是 200/206。
+	oobReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "GET", "http://s3.example.internal/backup-nas/range.txt", nil)
+	oobReq.Header.Set("Range", "bytes=999999-")
+	oobRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(oobRec, oobReq)
+	if oobRec.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Fatalf("out-of-range GET status = %d, want 416, body = %s", oobRec.Code, oobRec.Body.String())
+	}
+
+	// HEAD 带 Range 头,状态码/Content-Range 和对应的 GET 一致,不写 body
+	// (net/http.ServeContent 的既定行为,docs/slices/28-range-reads.md §1.5)。
+	headReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "HEAD", "http://s3.example.internal/backup-nas/range.txt", nil)
+	headReq.Header.Set("Range", "bytes=3-7")
+	headRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(headRec, headReq)
+	if headRec.Code != http.StatusPartialContent {
+		t.Fatalf("HEAD Range status = %d, want 206", headRec.Code)
+	}
+	if headRec.Body.Len() != 0 {
+		t.Errorf("HEAD body length = %d, want 0", headRec.Body.Len())
+	}
+
+	// If-Range 带一个不匹配的 ETag 时退化成完整 200,不是 206(docs/slices/
+	// 28-range-reads.md §1.5/§1.6)。
+	staleReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "GET", "http://s3.example.internal/backup-nas/range.txt", nil)
+	staleReq.Header.Set("Range", "bytes=3-7")
+	staleReq.Header.Set("If-Range", `"not-the-real-etag"`)
+	staleRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(staleRec, staleReq)
+	if staleRec.Code != http.StatusOK {
+		t.Fatalf("stale If-Range status = %d, want 200 (full content), body = %s", staleRec.Code, staleRec.Body.String())
+	}
+	if staleRec.Body.String() != string(content) {
+		t.Errorf("stale If-Range body = %q, want full content %q", staleRec.Body.String(), content)
+	}
+}
+
 func TestHandlePutObjectOverwritesExistingKey(t *testing.T) {
 	env := newObjectTestEnv(t, handlerTestEpoch)
 	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, 1)

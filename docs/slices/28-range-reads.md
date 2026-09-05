@@ -1,6 +1,6 @@
 # 切片 28：Range 部分读取
 
-状态：可行性已确认，设计字段/接口/数据中。
+状态：验收通过。
 
 分支：`feature/slice-28-range-reads`。
 
@@ -224,3 +224,58 @@ ZoneVault 自定义扩展）：
   `internal/s3api`/`internal/httpapi` 相关包测试 + 全量 `go test ./...` 通过;
   `go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd` 通过。
 - 黑盒验收:你用 `curl`/`rclone`/浏览器实际发 Range 请求验证上述场景。
+
+## 7. 实现与验收
+
+**实现范围。** 按第 3-5 节设计原样实现:
+
+- `internal/zonewrite` 新增 `segmentreader.go`(`SegmentReader` 类型 + `NewSegmentReader`
+  构造函数),实现 `io.ReadSeeker`/`io.Closer`。
+- `internal/s3api/objects.go`:`handleGetObject`/`handleHeadObject` 改成构造
+  `SegmentReader` 后调用 `http.ServeContent`,原来的 `writeObjectHeaders` 收窄成新的
+  `serveObjectContent`(只设 `Content-Type`/`ETag`,其余头交给 `ServeContent`)。
+- `internal/httpapi/file_handlers.go`:`handleDownloadFile` 同样的改法,
+  `Content-Disposition` 不受影响。
+
+**和 §3.1 设计的一处偏差:保留 `WriteContent`/`copySegment`,没有删除。** 设计阶段只检查了
+生产代码里的调用方(确认只有这两个 handler),据此判断"改造后没有调用方了,可以删除"；
+实现时发现 `internal/zonewrite` 自己的测试(`service_test.go`/`deepgc_test.go`,一共 4 处)
+一直在用 `WriteContent` 把内容整个读进一个 `bytes.Buffer` 做字节级断言,是这些测试里现成、
+好用的"读回全部内容"手段。删除会牵连着改一批和本切片无关的既有测试,不删除也不影响本切片
+的任何目标——`WriteContent` 继续留着当一个通用的"整份读出"辅助函数,`SegmentReader` 是
+"支持 Seek/部分读"的独立能力,两者并存没有冲突。
+
+**自验证。**
+
+- `internal/zonewrite` 新增 7 个 `SegmentReader` 单元测试(含跨多个 zone 分段边界读取、
+  空内容、越界 Seek 等场景),`internal/s3api`/`internal/httpapi` 新增的 Range/多段
+  Range/`If-Range`/无 Range 头回归等测试全部通过,真连 `config.json` 配置的 MySQL、
+  `zvtest_` 前缀隔离表,对象/文件内容在合成(非真实)HM-SMR 设备上写入后验证。
+- `internal/zonewrite`(784s)/`internal/s3api`(439s)/`internal/httpapi`(1168s)三个包
+  单独用 `-timeout=1800s` 跑通过——延续切片 26 已经记录过的已知现象
+  ([[feedback-go-test-timeout-is-migration-replay-not-hang]]):默认 600s 超时对这几个
+  包本来就偏紧,不是本切片引入的新问题。
+- `go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd` 通过。
+- **全量 `go test ./...` 没有跑成功**:自验证过程中这台机器同时开着 GoLand/PyCharm/
+  Chrome 等,系统级可用内存不足,全量测试(含 `-p 1` 降并发、只跑本切片未单独验证过的
+  剩余包两种变体)连续 3 次被系统杀掉,不是测试本身失败,是环境资源不足,如实记录不
+  掩盖——本切片实际改动到的三个包(`zonewrite`/`s3api`/`httpapi`)已经各自单独跑通过
+  (见上一条),未改动的其它包在切片 26 交付时的全量跑里已经通过、本切片没有碰它们的
+  代码。
+- **黑盒验收:你用真实(重启过的)`zonevaultd` + `boto3` 脚本
+  (`/home/kongshan/Documents/project/python/script/zonevault_range_test.py`)验证了 S3
+  `GetObject`/`HeadObject` 的单段/后缀/开放式/越界/多段 Range 和无 Range 头回归,
+  9/9 通过,字节级比对正确(含多段 Range 按 boundary 拆开后逐段核对)。**
+
+**已知问题(不修,如实记录):** S3 `GetObject`/`HeadObject` 的 `416` 响应体是纯文本
+(`net/http.ServeContent` 内部走的是标准库自己的 `http.Error`,不知道 ZoneVault 的 S3 XML
+错误信封约定),不是本切片其它错误路径统一用的 `writeXMLError` 那种
+`<Error><Code>...</Code>...</Error>` 形状——状态码 `416` 本身是对的,只是错误体格式和
+S3 端点其它地方不一致。你确认验收时知情但选择不在本切片修——需要更严格的 S3 协议一致性
+时再单独处理。
+
+**未验证:** 没有操作过真实 HM-SMR/ZBD 设备;Web `/api/v1/files/{id}/content` 下载接口的
+Range 支持(测试脚本里对应的部分,因为 `WEB_USERNAME`/`WEB_PASSWORD` 没填而跳过了)和
+`rclone mount` 随机读、真实播放器拖动进度条这些场景还没有做过黑盒验收——`internal/httpapi`
+的自动化测试已经覆盖了这部分(见上方自验证记录),但和 S3 那一半不同,没有再额外做一轮
+真实服务器黑盒验证。

@@ -8,11 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -647,6 +650,132 @@ func TestDownloadFileReturnsRealContent(t *testing.T) {
 	list := decodeListFiles(t, listRec)
 	if len(list.Items) != 1 || list.Items[0].Name != "架构图.png" {
 		t.Fatalf("items = %+v, want the single file after draining the queue", list.Items)
+	}
+}
+
+// doRangeDownloadRequest 和 doAdminRequest 类似,但支持带任意请求头(Range/
+// If-Range 等)——docs/slices/28-range-reads.md 的测试需要这个能力,
+// doAdminRequest 本身不支持自定义头,不改动它的签名(避免影响其它调用方)。
+func doRangeDownloadRequest(t *testing.T, s *Server, cookie *http.Cookie, fileID uint64, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("GET", "/api/v1/files/{id}/content", nil)
+	req.AddCookie(cookie)
+	req.SetPathValue("id", strconv.FormatUint(fileID, 10))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	s.handleDownloadFile(rec, req)
+	return rec
+}
+
+func TestDownloadFileSupportsRange(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	content := "0123456789abcdefghij"
+	doMultipartUpload(t, s, cookie, "", "range.txt", content)
+	drainQueue(t, s)
+	node := mustFindFileByName(t, s, cookie, "range.txt")
+
+	rec := doRangeDownloadRequest(t, s, cookie, node.ID, map[string]string{"Range": "bytes=3-7"})
+	if rec.Code != http.StatusPartialContent {
+		t.Fatalf("status = %d, want 206, body = %s", rec.Code, rec.Body.String())
+	}
+	if want := fmt.Sprintf("bytes 3-7/%d", len(content)); rec.Header().Get("Content-Range") != want {
+		t.Errorf("Content-Range = %q, want %q", rec.Header().Get("Content-Range"), want)
+	}
+	if rec.Body.String() != content[3:8] {
+		t.Errorf("range body = %q, want %q", rec.Body.String(), content[3:8])
+	}
+	if rec.Header().Get("Accept-Ranges") != "bytes" {
+		t.Errorf("Accept-Ranges = %q, want %q", rec.Header().Get("Accept-Ranges"), "bytes")
+	}
+}
+
+func TestDownloadFileRangeOutOfBoundsReturns416(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	content := "short content"
+	doMultipartUpload(t, s, cookie, "", "range.txt", content)
+	drainQueue(t, s)
+	node := mustFindFileByName(t, s, cookie, "range.txt")
+
+	rec := doRangeDownloadRequest(t, s, cookie, node.ID, map[string]string{"Range": "bytes=999999-"})
+	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Fatalf("status = %d, want 416, body = %s", rec.Code, rec.Body.String())
+	}
+	if want := fmt.Sprintf("bytes */%d", len(content)); rec.Header().Get("Content-Range") != want {
+		t.Errorf("Content-Range = %q, want %q", rec.Header().Get("Content-Range"), want)
+	}
+}
+
+func TestDownloadFileSupportsMultiRange(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	content := "0123456789abcdefghij"
+	doMultipartUpload(t, s, cookie, "", "multirange.txt", content)
+	drainQueue(t, s)
+	node := mustFindFileByName(t, s, cookie, "multirange.txt")
+
+	rec := doRangeDownloadRequest(t, s, cookie, node.ID, map[string]string{"Range": "bytes=0-2,10-12"})
+	if rec.Code != http.StatusPartialContent {
+		t.Fatalf("status = %d, want 206, body = %s", rec.Code, rec.Body.String())
+	}
+	ct := rec.Header().Get("Content-Type")
+	if !strings.HasPrefix(ct, "multipart/byteranges; boundary=") {
+		t.Fatalf("Content-Type = %q, want a multipart/byteranges boundary", ct)
+	}
+	mediaType, params, err := mime.ParseMediaType(ct)
+	if err != nil || mediaType != "multipart/byteranges" {
+		t.Fatalf("ParseMediaType(%q) = %q, %v", ct, mediaType, err)
+	}
+	mr := multipart.NewReader(rec.Body, params["boundary"])
+	var parts []string
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("NextPart: %v", err)
+		}
+		data, err := io.ReadAll(part)
+		if err != nil {
+			t.Fatalf("read part: %v", err)
+		}
+		parts = append(parts, string(data))
+	}
+	if want := []string{content[0:3], content[10:13]}; !reflect.DeepEqual(parts, want) {
+		t.Fatalf("multipart/byteranges parts = %q, want %q", parts, want)
+	}
+}
+
+func TestDownloadFileWithoutRangeHeaderReturnsFullContent(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	content := "no range header here"
+	doMultipartUpload(t, s, cookie, "", "full.txt", content)
+	drainQueue(t, s)
+	node := mustFindFileByName(t, s, cookie, "full.txt")
+
+	rec := doRangeDownloadRequest(t, s, cookie, node.ID, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (no Range header), body = %s", rec.Code, rec.Body.String())
+	}
+	if rec.Body.String() != content {
+		t.Errorf("body = %q, want full content %q", rec.Body.String(), content)
 	}
 }
 
