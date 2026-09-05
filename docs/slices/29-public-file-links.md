@@ -1,6 +1,6 @@
 # 切片 29：文件公开链接（图床场景）
 
-状态：设计中（原型已确认，进入字段/接口/数据设计）。
+状态：设计中（字段/接口/数据设计已完成，待你确认后进入实现）。
 
 分支：`feature/slice-29-public-file-links`。
 
@@ -110,3 +110,153 @@
   操作，不是"这次不让点"）。
 - 链接生成/取消公开都建模成有短暂网络延迟的异步操作（按钮禁用+spinner），不是
   纯前端瞬间完成——为后续接口设计留出"这是一次真实的后端请求"的空间。
+
+## 3. 字段与状态
+
+### 3.1 `internal/files.Node` 新增字段
+
+```go
+type Node struct {
+    // ...既有字段不变...
+    IsPublic bool // 仅 Type == TypeFile 时可能为 true；文件夹恒为 false
+}
+```
+
+内存镜像（`Service.nodes map[uint64]Node`）和 DB 行一样多一列，`LoadAll` 一并读出来，
+和 `ContentID` 一样"应用层维护，不加 DB 层 CHECK 约束"——文件夹永远不会被设成
+`true`，由 §4.1/§4.2 两个接口入口处校验，不依赖数据库约束兜底。
+
+### 3.2 `GET /api/v1/files`、移动/新建等既有接口的响应形状
+
+`items[]` 每个元素新增两个字段：
+
+```json
+{ "id": 16, "name": "架构图.png", "type": "file", "sizeBytes": 1150000,
+  "modifiedAt": "2026-08-18T11:30:00Z",
+  "isPublic": true,
+  "publicUrl": "https://vault.example.com/public/files/16" }
+```
+
+- `isPublic`：文件夹恒为 `false`；文件按 `is_public` 列。
+- `publicUrl`：`isPublic=false` 时为 `null`；`isPublic=true` 时是完整 URL（后端按
+  请求的 `Host`/协议拼出来，不要求前端自己知道公开路由的路径前缀）。文件夹恒为
+  `null`。
+- 这两个字段出现在所有返回"节点形状"的响应里：`GET /api/v1/files`、
+  `POST /api/v1/files/folders`（恒 `false`/`null`）、`POST /api/v1/files/{id}/move`
+  （搬运既有值，不受影响）——復用同一个序列化函数，不是只在列表接口加。
+
+前端 Web UI 拿到 `isPublic`/`publicUrl` 后不需要额外请求就能在"点击已公开按钮"
+时立即展示链接（对应 §2 原型里"点开已公开文件立刻看到链接"的交互）。
+
+### 3.3 前端弹窗状态
+
+```ts
+type PublicDialogState =
+  | null
+  | { fileId: number; phase: "confirm" | "loading"; errorText: string | null }
+  | { fileId: number; phase: "success" | "revoking"; errorText: string | null };
+```
+
+四个可见态由 `phase` 决定（`confirm`/`loading` 共用确认表单骨架，`success`/
+`revoking` 共用链接展示骨架），和 §2 原型的 `all-files.html` 状态机完全一致，
+实现时把原型里的 `setPublicBusy`/`showPublicConfirmState`/`showPublicSuccessState`
+几个函数原样搬进 `HomeShell.tsx`（React state 替代直接 DOM 操作）。
+
+## 4. 接口
+
+### 4.1 `POST /api/v1/files/{id}/public`（开启公开）
+
+无请求体。成功 `200`，响应体形状同 §7.1 `items[]` 元素（含 §3.2 的两个新字段，
+`isPublic` 恒为 `true`）。
+
+幂等：对已经是 `is_public=true` 的文件再次调用直接返回当前状态，不重新生成/不
+报错——链接本身就是 `files.id`，没有"刷新链接"的概念（和分享 token 方案不同，
+以后如果要支持"生成新链接使旧链接失效"，只能是往方案 A 迁移，不是这个接口的
+增量能力）。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 404 | `NOT_FOUND` | `{id}` 不存在或不属于当前用户 |
+| 400 | `INVALID_REQUEST` | `{id}` 指向一个文件夹（文件夹不支持公开，见 §1.3） |
+
+### 4.2 `DELETE /api/v1/files/{id}/public`（取消公开）
+
+无请求体，成功 `204`。幂等：对已经是 `is_public=false` 的文件再次调用同样直接
+成功。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 404 | `NOT_FOUND` | `{id}` 不存在或不属于当前用户 |
+| 400 | `INVALID_REQUEST` | `{id}` 指向一个文件夹 |
+
+### 4.3 `GET /public/files/{id}`（新增，无认证，独立于 `/api/v1/`）
+
+不挂在 `httpapi.NewMux()` 返回的 `/api/v1/` 子树下（那棵子树整体只会被
+`cmd/zonevaultd/main.go` 挂到 `/api/v1/` 前缀，挂在里面这条路由实际地址会变成
+`/api/v1/public/files/{id}`，不是预期的顶级路径）。改为 `internal/httpapi`
+新增一个 `NewPublicMux(filesService, zoneWriteService) http.Handler` 构造函数，
+`main.go` 里和 `/api/v1/`、`/`（SPA）平级注册：
+
+```go
+mux.Handle("/api/v1/", httpapi.NewMux(...))
+mux.Handle("/public/files/", httpapi.NewPublicMux(filesService, zoneWrite))
+mux.Handle("/", ui) // spaFallback，不该吞掉上面两条
+```
+
+Go 1.22+ `http.ServeMux` 按最长匹配前缀选路由，三条注册顺序无关，`/public/files/`
+不会被 `/` 的 SPA fallback 吞成 200+HTML（对应切片 25 §1.5 记录过的同类陷阱）。
+
+处理逻辑（`internal/files.Service` 新增 `GetPublic(ctx, id) (Node, *Error)`，
+不区分"不存在"/"是文件夹"/"未公开"，统一返回 `CodeNotFound`，对应 §1.6）：
+
+1. `{id}` 解析失败 / 查不到 / 是文件夹 / `is_public=false` → `404`，纯文本
+   `http.NotFound`，**不是** `/api/v1/` 那套 `{error:{code,message}}` JSON
+   信封——这条路由面向的是浏览器地址栏/`<img>`/CDN 回源，不是本项目自己的 API
+   客户端，不需要遵守内部 JSON 错误契约。
+2. 找到内容位置失败 / 设备不可用 → `503`，同样是纯文本（`http.Error`），不是
+   JSON。
+3. 成功：`Content-Type` 用 `mime.TypeByExtension(filepath.Ext(node.Name))`
+   （取不到时 `application/octet-stream`），
+   `Content-Disposition: inline; filename*=UTF-8''<真实文件名>`，复用
+   `zonewrite.SegmentReader` + `http.ServeContent`（Range/条件请求见 §1.7，
+   `416` 响应体是标准库纯文本，和切片 28 s3api 端点已知的同一个遗留问题，不在
+   本切片重复解决）。
+
+| HTTP 状态 | 触发条件 |
+| :--- | :--- |
+| 404 | `{id}` 不是合法数字 / 不存在 / 是文件夹 / `is_public=false`（四种情况完全相同的响应，见 §1.6） |
+| 503 | 内容所在设备当前不可用 |
+| 200/206/304/412/416 | 正常内容响应及标准 Range/条件请求分支，行为同 `ServeContent`（见切片 28） |
+
+## 5. 数据
+
+`files` 表新增一列：
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `is_public` | `TINYINT(1) NOT NULL DEFAULT 0` | 仅 `type='file'` 的行可能是 `1`；`type='folder'` 恒为 `0`，应用层保证，不加 DB 层 CHECK（和 `content_id` 现有做法一致） |
+
+不加索引——公开路由用主键 `id` 查询（`WHERE id = ?`），`is_public` 只是查出来
+之后在应用层判断的一个字段，不是查询入口，没有索引价值。
+
+新增迁移 `internal/migrate/sql/0021_files_add_is_public.up.sql`：
+
+```sql
+ALTER TABLE files ADD COLUMN is_public TINYINT(1) NOT NULL DEFAULT 0;
+```
+
+## 6. 验收标准
+
+- 私有文件：`GET /public/files/{id}` 返回 `404`。
+- 点击"公开"生成链接后：同一个 `GET /public/files/{id}` 无需任何 Cookie 即可
+  `200`；至少验证 `.png`/`.pdf` 两种常见类型的 `Content-Type` 正确、
+  `Content-Disposition` 是 `inline`，浏览器直接打开图片能内联显示而不是弹下载框。
+- 点击"取消公开"后：同一个 `GET /public/files/{id}` 立刻变回 `404`。
+- 文件被删除（移入回收站）后，若之前是公开的：`GET /public/files/{id}` 变回
+  `404`——验证这是 `files` 表物理删除的自然结果，不是靠额外补的清理代码。
+- 文件夹没有"公开"按钮；直接拼 `POST /api/v1/files/{folderId}/public` 返回
+  `400 INVALID_REQUEST`。
+- `GET /public/files/{id}` 支持 `Range` 请求（冒烟一条 `bytes=0-9` 即可，完整
+  行为已由切片 28 覆盖，不重新跑全套）。
+- Web UI 黑盒：私有 → 点击"公开" → 复制链接 → 新开一个无痕窗口访问该链接确认
+  能看到内容 → 回到原窗口"取消公开" → 无痕窗口刷新变 `404`。
