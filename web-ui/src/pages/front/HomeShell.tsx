@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from "react";
-import { useNavigate, useOutletContext } from "react-router-dom";
+import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useOutletContext } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import { logout } from "../../api/auth";
 import {
@@ -17,8 +17,7 @@ import {
 } from "../../api/files";
 import { listS3Buckets } from "../../api/s3";
 import type { AuthOutletContext } from "../../App";
-import ChangePasswordDialog from "../../components/ChangePasswordDialog";
-import FailureMessages from "../../components/FailureMessages";
+import FrontSidebar from "./FrontSidebar";
 import { useUpload, type DirUploadNode, type UploadItem } from "./useUpload";
 
 // 真实实现,对应 docs/slices/08-file-browser.md 确认过的设计和
@@ -29,11 +28,6 @@ import { useUpload, type DirUploadNode, type UploadItem } from "./useUpload";
 
 type LoadState = "loading" | "loaded" | "error";
 type ViewMode = "list" | "grid";
-
-function avatarInitial(username: string): string {
-  const first = Array.from(username.trim())[0] ?? "?";
-  return first.toUpperCase();
-}
 
 function errorMessage(err: unknown): string {
   return err instanceof ApiError && err.message ? err.message : "操作失败，请稍后重试";
@@ -355,14 +349,10 @@ function DirUploadTreeNode({
 }
 
 export default function HomeShell() {
-  const { username, isAdmin, onLoggedOut } = useOutletContext<AuthOutletContext>();
-  const navigate = useNavigate();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const { onLoggedOut } = useOutletContext<AuthOutletContext>();
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
-  const menuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dirInputRef = useRef<HTMLInputElement>(null);
 
@@ -529,23 +519,6 @@ export default function HomeShell() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  useEffect(() => {
-    function onDocClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    }
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setMenuOpen(false);
-    }
-    document.addEventListener("click", onDocClick);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("click", onDocClick);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, []);
-
   async function handleLogout() {
     setLoggingOut(true);
     setLogoutError(null);
@@ -557,16 +530,6 @@ export default function HomeShell() {
     } finally {
       setLoggingOut(false);
     }
-  }
-
-  function handleOpenAdmin() {
-    setMenuOpen(false);
-    navigate("/admin");
-  }
-
-  function handleOpenChangePassword() {
-    setMenuOpen(false);
-    setChangePasswordOpen(true);
   }
 
   function goToRoot() {
@@ -825,153 +788,44 @@ export default function HomeShell() {
     if (e.dataTransfer.files) startUploads(e.dataTransfer.files);
   }
 
-  const initial = avatarInitial(username);
-
   return (
     <div className="shell">
-      <aside className="sidebar">
-        <div className="sidebar-brand">
-          <div className="mark">Z</div>
-          <div className="name">ZoneVault</div>
-          <FailureMessages />
-        </div>
-
-        <div className="upload-menu">
-          <button className="upload-cta" type="button" onClick={() => fileInputRef.current?.click()}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 16V4"></path>
-              <polyline points="6 10 12 4 18 10"></polyline>
-              <path d="M4 20h16"></path>
-            </svg>
-            上传
-          </button>
-          <div className="upload-dropdown" role="menu">
-            <button className="menu-item" type="button" role="menuitem" onClick={() => fileInputRef.current?.click()}>
-              <FileIcon />
-              上传文件
-            </button>
-            <button className="menu-item" type="button" role="menuitem" onClick={() => dirInputRef.current?.click()}>
-              <FolderIcon />
-              上传目录
-            </button>
-          </div>
-        </div>
-        <input ref={fileInputRef} type="file" multiple style={{ display: "none" }} onChange={handleFileInputChange} />
-        <input
-          ref={dirInputRef}
-          type="file"
-          multiple
-          style={{ display: "none" }}
-          onChange={handleDirInputChange}
-          {...({ webkitdirectory: "" } as Record<string, string>)}
-        />
-
-        <nav className="side-nav" aria-label="文件导航">
-          <button type="button" className="side-nav-item is-active" onClick={goToRoot}>
-            <FolderIcon />
-            全部文件
-          </button>
-          <button type="button" className="side-nav-item" onClick={() => navigate("/trash")}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <polyline points="4 6 20 6"></polyline>
-              <path d="M18 6l-1 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 6"></path>
-              <path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"></path>
-            </svg>
-            回收站
-          </button>
-          <div className="side-nav-group">
-            <div className="side-nav-label">S3</div>
-            <button type="button" className="side-nav-item" onClick={() => navigate("/s3-credentials")}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="7.5" cy="15.5" r="4.5"></circle>
-                <path d="M11 12l9-9"></path>
-                <path d="M15 8l3 3"></path>
-                <path d="M18 5l3 3"></path>
+      <FrontSidebar
+        onHomeClick={goToRoot}
+        loggingOut={loggingOut}
+        onLogout={handleLogout}
+        uploadArea={
+          <>
+            <button className="upload-cta" type="button" onClick={() => fileInputRef.current?.click()}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 16V4"></path>
+                <polyline points="6 10 12 4 18 10"></polyline>
+                <path d="M4 20h16"></path>
               </svg>
-              访问密钥
+              上传
             </button>
-            <button type="button" className="side-nav-item" onClick={() => navigate("/s3-buckets")}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M5 8h14l-1.4 11.2a2 2 0 0 1-2 1.8H8.4a2 2 0 0 1-2-1.8L5 8z"></path>
-                <path d="M8 8a4 4 0 0 1 8 0"></path>
-              </svg>
-              存储桶
-            </button>
-          </div>
-        </nav>
-
-        <div className="storage-meter">
-          <div className="storage-bar">
-            <i style={{ "--pct": "0%" } as CSSProperties} />
-          </div>
-          <div className="storage-text">存储用量统计 · 即将开放</div>
-        </div>
-
-        <div className="user-menu" ref={menuRef}>
-          <button
-            className={"user-trigger" + (menuOpen ? " is-open" : "")}
-            type="button"
-            aria-haspopup="true"
-            aria-expanded={menuOpen}
-            onClick={(e) => {
-              e.stopPropagation();
-              setMenuOpen((v) => !v);
-            }}
-          >
-            <span className="avatar">{initial}</span>
-            <span className="username">{username}</span>
-            <svg className="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </button>
-
-          <div className={"user-dropdown" + (menuOpen ? " is-open" : "")} role="menu">
-            <div className="dropdown-header">
-              <span className="avatar" aria-hidden="true">{initial}</span>
-              <div>
-                <div className="dropdown-username">{username}</div>
-                <div className="dropdown-role">{isAdmin ? "管理员" : "普通用户"}</div>
-              </div>
+            <div className="upload-dropdown" role="menu">
+              <button className="menu-item" type="button" role="menuitem" onClick={() => fileInputRef.current?.click()}>
+                <FileIcon />
+                上传文件
+              </button>
+              <button className="menu-item" type="button" role="menuitem" onClick={() => dirInputRef.current?.click()}>
+                <FolderIcon />
+                上传目录
+              </button>
             </div>
-            {isAdmin && (
-              <>
-                <div className="menu-divider"></div>
-                <button className="menu-item" type="button" role="menuitem" onClick={handleOpenAdmin}>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="3"></circle>
-                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-                  </svg>
-                  后台管理
-                </button>
-              </>
-            )}
-            <div className="menu-divider"></div>
-            <button className="menu-item" type="button" role="menuitem" onClick={handleOpenChangePassword}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="5" y="11" width="14" height="9" rx="2"></rect>
-                <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
-              </svg>
-              修改密码
-            </button>
-            <div className="menu-divider"></div>
-            <button className="menu-item" type="button" role="menuitem" disabled={loggingOut} onClick={handleLogout}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-                <polyline points="16 17 21 12 16 7"></polyline>
-                <line x1="21" y1="12" x2="9" y2="12"></line>
-              </svg>
-              {loggingOut ? (
-                <>
-                  <span className="spinner" aria-hidden="true" />
-                  登出中…
-                </>
-              ) : (
-                "登出"
-              )}
-            </button>
-          </div>
-        </div>
-      </aside>
+          </>
+        }
+      />
+      <input ref={fileInputRef} type="file" multiple style={{ display: "none" }} onChange={handleFileInputChange} />
+      <input
+        ref={dirInputRef}
+        type="file"
+        multiple
+        style={{ display: "none" }}
+        onChange={handleDirInputChange}
+        {...({ webkitdirectory: "" } as Record<string, string>)}
+      />
 
       <div className="main">
         <header className="top-row">
@@ -1439,8 +1293,6 @@ export default function HomeShell() {
           </div>
         </div>
       )}
-
-      {changePasswordOpen && <ChangePasswordDialog onClose={() => setChangePasswordOpen(false)} />}
 
       {newFolderOpen && (
         <div
