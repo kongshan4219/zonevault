@@ -179,7 +179,7 @@ func serve(cfg *config.Config, out io.Writer) error {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}, devicesService, filesService, uploadCache, zoneWrite, messagesService, s3Service))
+	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}, devicesService, filesService, uploadCache, zoneWrite, messagesService, s3Service, cfg.CookieSecure))
 	// docs/slices/29-public-file-links.md §4.3:无认证的公开文件路由,和
 	// "/api/v1/"、"/"(SPA)平级单独注册,不能挂在 httpapi.NewMux 返回的
 	// /api/v1/ 子树里(那样实际地址会变成 "/api/v1/public/files/{id}")。

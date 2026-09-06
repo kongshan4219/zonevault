@@ -236,7 +236,7 @@ func TestS3RoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
 	s := newS3TestServer(t, db, prefix, epoch)
-	mux := NewMux(s.Auth, s.Devices, s.Files, s.UploadCache, s.ZoneWrite, s.Messages, s.S3)
+	mux := NewMux(s.Auth, s.Devices, s.Files, s.UploadCache, s.ZoneWrite, s.Messages, s.S3, false)
 
 	loginReq := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"username":"member","password":"correct horse"}`))
 	loginRec := httptest.NewRecorder()

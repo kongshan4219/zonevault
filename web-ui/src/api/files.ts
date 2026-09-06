@@ -3,6 +3,7 @@
 // 存储引擎留给后续切片。这组函数是"我的文件"页面(HomeShell)的数据来源。
 
 import { ApiError, adminFetch, toApiError, type ErrorEnvelope } from "./client";
+import { sha256HexOf } from "../lib/sha256";
 
 export type FileNodeType = "folder" | "file";
 
@@ -62,14 +63,6 @@ export async function createFolder(parentId: string | null, name: string): Promi
 // 上传分两步:先在浏览器本地算出 sha256 并试探"免传"快速路径(不传一个
 // 字节);未命中(CACHE_MISS)再回退到走真实字节的完整上传。两条路径的
 // sha256 都由前端算出、服务端独立复算校验(§3.5/§4.2)。
-
-async function sha256HexOf(file: File): Promise<string> {
-  const buf = await file.arrayBuffer();
-  const digest = await crypto.subtle.digest("SHA-256", buf);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
 
 // UploadAccepted 是上传接口的成功响应(docs/slices/16-defer-file-commit.md
 // §4):这一刻还没有真正的文件节点,只是回显请求参数,确认"已经排队等待

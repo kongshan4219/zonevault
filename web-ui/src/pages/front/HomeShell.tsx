@@ -1,3 +1,4 @@
+import { copyText } from "../../lib/clipboard";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { useOutletContext } from "react-router-dom";
 import { ApiError } from "../../api/client";
@@ -679,20 +680,16 @@ export default function HomeShell() {
     }
   }
 
-  // handleCopyPublicLink 和 S3 密钥页 CopyButton 同一套交互:点击后短暂显示
-  // "已复制"再变回来,即使 Clipboard API 不可用也照样进入"已复制"态(降级
-  // 时用户仍然能从选中的文本手动复制,不阻塞这个视觉反馈)。
+  // 与密钥页共用 HTTP 兼容复制，仅成功后展示“已复制”。
   function handleCopyPublicLink() {
     if (!publicTarget?.publicUrl) return;
     const mark = () => {
       setPublicCopied(true);
       window.setTimeout(() => setPublicCopied(false), 1400);
     };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(publicTarget.publicUrl).then(mark, mark);
-    } else {
-      mark();
-    }
+    void copyText(publicTarget.publicUrl).then((ok) => {
+      if (ok) mark();
+    });
   }
 
   // ---- 批量操作(docs/slices/22-batch-file-operations.md) ----

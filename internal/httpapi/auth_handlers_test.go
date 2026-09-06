@@ -271,8 +271,8 @@ func TestHandleLoginSuccessSetsSessionCookie(t *testing.T) {
 	if c.Name != "zv_session" || c.Value == "" {
 		t.Errorf("cookie = %+v, want a non-empty zv_session", c)
 	}
-	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode {
-		t.Errorf("cookie attrs HttpOnly=%v Secure=%v SameSite=%v, want true/true/Lax", c.HttpOnly, c.Secure, c.SameSite)
+	if !c.HttpOnly || c.Secure || c.SameSite != http.SameSiteLaxMode {
+		t.Errorf("cookie attrs HttpOnly=%v Secure=%v SameSite=%v, want true/false/Lax", c.HttpOnly, c.Secure, c.SameSite)
 	}
 	if c.Path != "/" {
 		t.Errorf("cookie Path = %q, want /", c.Path)

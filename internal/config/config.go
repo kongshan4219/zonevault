@@ -20,10 +20,12 @@ const Collation = "utf8mb4_bin"
 // Config 只镜像 config.json 中已确认切片需要的那部分字段。未知字段会被忽略,
 // 这样后续切片新增自己的配置段时,不会影响已经在用的字段。
 type Config struct {
-	MySQL       MySQLConfig       `json:"mysql"`
-	ListenAddr  string            `json:"listen_addr"`
-	UploadCache UploadCacheConfig `json:"upload_cache"`
-	S3          S3Config          `json:"s3"`
+	// CookieSecure 在 HTTPS 反向代理部署时显式开启；缺省允许开发阶段 HTTP。
+	CookieSecure bool              `json:"cookie_secure"`
+	MySQL        MySQLConfig       `json:"mysql"`
+	ListenAddr   string            `json:"listen_addr"`
+	UploadCache  UploadCacheConfig `json:"upload_cache"`
+	S3           S3Config          `json:"s3"`
 }
 
 // S3Config 描述切片 25 的独立 S3 协议监听器

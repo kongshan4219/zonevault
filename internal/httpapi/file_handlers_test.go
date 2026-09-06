@@ -1340,7 +1340,7 @@ func TestFileRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 		ZoneContentSegmentsTable: prefix + "zone_content_segments",
 		UploadCache:              uploadCacheSvc, Files: filesSvc, Devices: devicesSvc, Now: func() time.Time { return epoch },
 	}
-	mux := NewMux(authSvc, devicesSvc, filesSvc, uploadCacheSvc, zoneWriteSvc, &messages.Service{}, &s3.Service{})
+	mux := NewMux(authSvc, devicesSvc, filesSvc, uploadCacheSvc, zoneWriteSvc, &messages.Service{}, &s3.Service{}, false)
 
 	loginReq := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"username":"member","password":"correct horse"}`))
 	loginRec := httptest.NewRecorder()
@@ -1653,7 +1653,7 @@ func TestTrashRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testing
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
 	s := newFileTestServer(t, db, prefix, epoch)
-	mux := NewMux(s.Auth, s.Devices, s.Files, s.UploadCache, s.ZoneWrite, s.Messages, s.S3)
+	mux := NewMux(s.Auth, s.Devices, s.Files, s.UploadCache, s.ZoneWrite, s.Messages, s.S3, false)
 
 	loginReq := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"username":"member","password":"correct horse"}`))
 	loginRec := httptest.NewRecorder()

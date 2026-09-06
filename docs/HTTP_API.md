@@ -15,7 +15,7 @@
 
   `code` 是稳定的 ASCII 值,前端按 `code` 分支处理;`message` 是人类可读文案,仅作兜底展示。
   部分错误在 `error` 对象里附加额外字段(例如 `ACCOUNT_LOCKED` 附 `lockedUntil`)。
-- 认证方式是单一 Session Cookie(`zv_session`),`HttpOnly; Secure; SameSite=Lax`;`GET
+- 认证方式是单一 Session Cookie(`zv_session`),`HttpOnly; SameSite=Lax`（`Secure` 由下述传输策略决定）;`GET
   /api/v1/auth/session`(见 §3)可以校验这个 Cookie 当前是否能定位到未过期会话。
 - 请求体大小上限 4096 字节,超出的请求按格式错误处理。
 
@@ -40,7 +40,12 @@
 
 | Cookie | 属性 |
 | :--- | :--- |
-| `zv_session` | `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=43200`(12 小时,不支持刷新) |
+| `zv_session` | `HttpOnly; SameSite=Lax; Path=/; Max-Age=43200`（12 小时，不支持刷新；`Secure` 见下文） |
+
+Cookie 传输策略（切片 30，待用户验收）：`config.json` 的 `cookie_secure` 缺省或
+`false` 时支持普通 HTTP；显式 `true` 或 Go 收到直接 TLS 请求时附加 `Secure`。
+登录和退出清除 Cookie 使用相同策略，不根据 `X-Forwarded-Proto` 判断。
+Nginx HTTPS 部署须设为 `true`；HTTP 开发须设为 `false`。
 
 `users.must_change_password=TRUE` **不影响能否登录**——正常签发会话,只是响应体里
 `mustChangePassword` 为 `true`(切片 19 之前这里会返回 `403 PASSWORD_RESET_REQUIRED`

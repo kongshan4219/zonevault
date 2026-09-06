@@ -45,6 +45,9 @@ func TestLoadReadsMySQLSectionAndIgnoresUnknownKeys(t *testing.T) {
 		Host: "db.example.invalid", Port: 32351, User: "zonevault",
 		Password: "secret", Database: "zonevault", TLS: "preferred",
 	}
+	if !cfg.CookieSecure {
+		t.Error("cookie_secure=true was not loaded")
+	}
 	if cfg.MySQL != want {
 		t.Errorf("MySQL = %+v, want %+v", cfg.MySQL, want)
 	}
@@ -60,12 +63,12 @@ func TestLoadUploadCacheMaxBytesAcceptsUnitSuffixes(t *testing.T) {
 		raw  string
 		want ByteSize
 	}{
-		"lowercase g": {`"1g"`, 1 << 30},
-		"uppercase G": {`"1G"`, 1 << 30},
-		"uppercase M": {`"512M"`, 512 << 20},
-		"lowercase m": {`"512m"`, 512 << 20},
-		"lowercase k": {`"2k"`, 2 << 10},
-		"uppercase T": {`"1T"`, 1 << 40},
+		"lowercase g":         {`"1g"`, 1 << 30},
+		"uppercase G":         {`"1G"`, 1 << 30},
+		"uppercase M":         {`"512M"`, 512 << 20},
+		"lowercase m":         {`"512m"`, 512 << 20},
+		"lowercase k":         {`"2k"`, 2 << 10},
+		"uppercase T":         {`"1T"`, 1 << 40},
 		"plain number string": {`"1073741824"`, 1073741824},
 		"json number":         {`1073741824`, 1073741824},
 	}
@@ -169,5 +172,33 @@ func TestDSNOmitsTLSWhenUnset(t *testing.T) {
 	m := MySQLConfig{Host: "h", Port: 3306, User: "u", Database: "d"}
 	if got := m.DSN(false); strings.Contains(got, "tls=") {
 		t.Errorf("DSN = %q, want no tls parameter", got)
+	}
+}
+
+// 缺省与显式 false 均支持 LAN HTTP，true 留给 HTTPS 反向代理。
+func TestLoadCookieSecure(t *testing.T) {
+	base := `"listen_addr":":28282","mysql":{"host":"h","port":3306,"user":"u","database":"d"},"upload_cache":{"dir":"/tmp/cache","max_bytes":1}`
+	for _, tc := range []struct {
+		field         string
+		want, invalid bool
+	}{
+		{"", false, false},
+		{`,"cookie_secure":false`, false, false},
+		{`,"cookie_secure":true`, true, false},
+		{`,"cookie_secure":"false"`, false, true},
+	} {
+		cfg, err := Load(writeConfig(t, `{`+base+tc.field+`}`))
+		if tc.invalid {
+			if err == nil {
+				t.Error("string cookie_secure accepted")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.CookieSecure != tc.want {
+			t.Errorf("CookieSecure = %v, want %v", cfg.CookieSecure, tc.want)
+		}
 	}
 }

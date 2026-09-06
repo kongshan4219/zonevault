@@ -22,6 +22,7 @@ make build
 ```json
 {
   "listen_addr": ":28282",
+  "cookie_secure": false,
   "mysql": {
     "host": "...", "port": 3306,
     "user": "...", "password": "...",
@@ -34,9 +35,13 @@ make build
 }
 ```
 
-登录失败锁定阈值/时长(5 次、15 分钟)和 Cookie 的 `Secure`/有效期目前是
-`internal/auth`、`internal/httpapi` 里的固定常量,还没有开放成 config.json
-配置项;未知字段会被忽略,不影响解析。
+个人开发阶段可用局域网 HTTP：`cookie_secure` 缺省或 `false` 时允许 HTTP 会话，
+直接 TLS 请求仍设置 `Secure`。以后通过 Nginx 提供 HTTPS 时设为 `true`，并从 HTTPS
+入口访问；该配置不依赖 `X-Forwarded-Proto`。旧配置中若已经写了 `true`，开发阶段
+需显式改成 `false`。HTTP 会明文传输密码、会话和文件。
+
+登录失败锁定阈值/时长（5 次、15 分钟）及 Cookie 的 12 小时有效期仍为固定值。
+详见 [HTTP 兼容修复记录](docs/slices/30-lan-http-support.md)。
 
 初始管理员账号由 `0002_users_seed_admin.up.sql` 播种,首次登录后应尽快用 CLI 换掉初始密码:
 

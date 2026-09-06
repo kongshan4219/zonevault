@@ -1,3 +1,4 @@
+import { copyText } from "../../lib/clipboard";
 import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { ApiError } from "../../api/client";
@@ -47,11 +48,9 @@ function CopyButton({ value }: { value: string }) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1400);
     };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(value).then(mark, mark);
-    } else {
-      mark();
-    }
+    void copyText(value).then((ok) => {
+      if (ok) mark();
+    });
   }
 
   return (

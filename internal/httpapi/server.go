@@ -26,19 +26,22 @@ const maxBodyBytes = 4096
 
 // Server 持有 HTTP handler 需要用到的依赖。
 type Server struct {
-	Auth        *auth.Service
-	Devices     *devices.Service
-	Files       *files.Service
-	UploadCache *uploadcache.Service
-	ZoneWrite   *zonewrite.Service
-	Messages    *messages.Service
-	S3          *s3.Service
+	CookieSecure bool
+	Auth         *auth.Service
+	Devices      *devices.Service
+	Files        *files.Service
+	UploadCache  *uploadcache.Service
+	ZoneWrite    *zonewrite.Service
+	Messages     *messages.Service
+	S3           *s3.Service
 }
 
 // NewMux 构建这套版本化 API 的 HTTP handler。方法+路径的路由用标准库
 // ServeMux 自带的模式匹配语法(Go 1.22+),不需要额外引入路由库。
-func NewMux(authService *auth.Service, devicesService *devices.Service, filesService *files.Service, uploadCacheService *uploadcache.Service, zoneWriteService *zonewrite.Service, messagesService *messages.Service, s3Service *s3.Service) http.Handler {
+// cookieSecure 由配置显式控制 HTTPS 代理部署，不信任客户端的转发头。
+func NewMux(authService *auth.Service, devicesService *devices.Service, filesService *files.Service, uploadCacheService *uploadcache.Service, zoneWriteService *zonewrite.Service, messagesService *messages.Service, s3Service *s3.Service, cookieSecure bool) http.Handler {
 	s := &Server{Auth: authService, Devices: devicesService, Files: filesService, UploadCache: uploadCacheService, ZoneWrite: zoneWriteService, Messages: messagesService, S3: s3Service}
+	s.CookieSecure = cookieSecure
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("GET /api/v1/auth/session", s.handleSession)
