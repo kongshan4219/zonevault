@@ -8,10 +8,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"zonevault/internal/auth"
 	"zonevault/internal/devices"
@@ -51,6 +52,25 @@ func setupDevicesTable(t *testing.T, prefix string) {
 	}
 	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
 		t.Fatalf("apply devices migration against %sdevices: %v", prefix, err)
+	}
+
+	var idsToUUID migrate.Migration
+	var idsToUUIDFound bool
+	for _, cand := range source {
+		if cand.Name == "devices_ids_to_uuid" {
+			idsToUUID, idsToUUIDFound = cand, true
+			break
+		}
+	}
+	if !idsToUUIDFound {
+		t.Fatalf("embedded migration %q not found", "devices_ids_to_uuid")
+	}
+	idsToUUIDDDL := strings.ReplaceAll(stripBackfill(idsToUUID.SQL), "`devices`", "`"+prefix+"devices`")
+	if _, err := db.ExecContext(testCtx(t), idsToUUIDDDL); err != nil {
+		t.Fatalf("apply devices_ids_to_uuid migration against %sdevices: %v", prefix, err)
+	}
+	if _, err := db.ExecContext(testCtx(t), "ALTER TABLE `"+prefix+"devices` DROP COLUMN `id_old`"); err != nil {
+		t.Fatalf("drop id_old from %sdevices: %v", prefix, err)
 	}
 }
 
@@ -227,7 +247,7 @@ func TestHandleFormatDeviceCoversConfirmedResponseTable(t *testing.T) {
 	if devErr != nil {
 		t.Fatalf("RegisterDevice: %v", devErr)
 	}
-	id := strconv.FormatUint(d.ID, 10)
+	id := d.ID.String()
 
 	assertError := func(rec *httptest.ResponseRecorder, wantStatus int, wantCode string) errorEnvelope {
 		t.Helper()
@@ -247,7 +267,7 @@ func TestHandleFormatDeviceCoversConfirmedResponseTable(t *testing.T) {
 		t.Errorf("forbidden message = %q", forbidden.Error.Message)
 	}
 	assertError(doDeviceRequest(t, s, s.handleFormatDevice, "POST", "/api/v1/admin/devices/{id}/format", admin, `{not json`, id), http.StatusBadRequest, devices.CodeInvalidRequest)
-	assertError(doDeviceRequest(t, s, s.handleFormatDevice, "POST", "/api/v1/admin/devices/{id}/format", admin, `{"label":"archive"}`, "999999"), http.StatusNotFound, devices.CodeDeviceNotFound)
+	assertError(doDeviceRequest(t, s, s.handleFormatDevice, "POST", "/api/v1/admin/devices/{id}/format", admin, `{"label":"archive"}`, uuid.New().String()), http.StatusNotFound, devices.CodeDeviceNotFound)
 	assertError(doDeviceRequest(t, s, s.handleFormatDevice, "POST", "/api/v1/admin/devices/{id}/format", admin, `{"label":"archive"}`, id), http.StatusConflict, devices.CodeDeviceNotEligibleForFormat)
 
 	// 从这里开始模拟设备处于未挂载状态;PATH 里的文件只是让 LookPath 通过,
@@ -467,7 +487,7 @@ func TestHandleGetDeviceReturnsChecksAndUnregisterDeletesIt(t *testing.T) {
 		`{"devicePath":"/dev/sda","deviceId":"`+deviceID+`"}`, "")
 	var created deviceResponse
 	json.Unmarshal(rec.Body.Bytes(), &created)
-	id := strconv.FormatUint(created.ID, 10)
+	id := created.ID
 
 	detailRec := doDeviceRequest(t, s, s.handleGetDevice, "GET", "/api/v1/admin/devices/{id}", cookie, "", id)
 	if detailRec.Code != 200 {
@@ -507,7 +527,7 @@ func TestHandleGetDeviceUnknownID(t *testing.T) {
 	s := newDeviceTestServer(prefix, &storage.Scanner{})
 	cookie := adminCookie(t, s, prefix)
 
-	rec := doDeviceRequest(t, s, s.handleGetDevice, "GET", "/api/v1/admin/devices/{id}", cookie, "", "999999")
+	rec := doDeviceRequest(t, s, s.handleGetDevice, "GET", "/api/v1/admin/devices/{id}", cookie, "", uuid.New().String())
 	if rec.Code != 404 {
 		t.Fatalf("status = %d, want 404", rec.Code)
 	}
@@ -521,7 +541,7 @@ func TestHandleUnregisterDeviceUnknownID(t *testing.T) {
 	s := newDeviceTestServer(prefix, &storage.Scanner{})
 	cookie := adminCookie(t, s, prefix)
 
-	rec := doDeviceRequest(t, s, s.handleUnregisterDevice, "DELETE", "/api/v1/admin/devices/{id}", cookie, "", "999999")
+	rec := doDeviceRequest(t, s, s.handleUnregisterDevice, "DELETE", "/api/v1/admin/devices/{id}", cookie, "", uuid.New().String())
 	if rec.Code != 404 {
 		t.Fatalf("status = %d, want 404", rec.Code)
 	}
@@ -586,7 +606,7 @@ func TestDeviceRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testin
 	var created deviceResponse
 	json.Unmarshal(registerRec.Body.Bytes(), &created)
 
-	getReq := httptest.NewRequest("GET", "/api/v1/admin/devices/"+strconv.FormatUint(created.ID, 10), nil)
+	getReq := httptest.NewRequest("GET", "/api/v1/admin/devices/"+created.ID, nil)
 	getReq.AddCookie(cookie)
 	getRec := httptest.NewRecorder()
 	mux.ServeHTTP(getRec, getReq)
@@ -594,7 +614,7 @@ func TestDeviceRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testin
 		t.Fatalf("get by id via real mux: status = %d, body = %s", getRec.Code, getRec.Body.String())
 	}
 
-	formatReq := httptest.NewRequest("POST", "/api/v1/admin/devices/"+strconv.FormatUint(created.ID, 10)+"/format", strings.NewReader(`{"label":"archive"}`))
+	formatReq := httptest.NewRequest("POST", "/api/v1/admin/devices/"+created.ID+"/format", strings.NewReader(`{"label":"archive"}`))
 	formatReq.AddCookie(cookie)
 	formatRec := httptest.NewRecorder()
 	mux.ServeHTTP(formatRec, formatReq)
@@ -605,7 +625,7 @@ func TestDeviceRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testin
 		t.Fatalf("format via real mux code = %s, want %s", env.Error.Code, devices.CodeDeviceNotEligibleForFormat)
 	}
 
-	deleteReq := httptest.NewRequest("DELETE", "/api/v1/admin/devices/"+strconv.FormatUint(created.ID, 10), nil)
+	deleteReq := httptest.NewRequest("DELETE", "/api/v1/admin/devices/"+created.ID, nil)
 	deleteReq.AddCookie(cookie)
 	deleteRec := httptest.NewRecorder()
 	mux.ServeHTTP(deleteRec, deleteReq)

@@ -9,6 +9,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/storage"
 )
 
@@ -100,16 +102,19 @@ func scanZoneWriteProgress(mountPoint string, zoneSizeBytes uint64) (idle int, p
 // 只查本包自己的两张账本表,存活判定问 internal/files 要(理由见 gc.go
 // deadContentIDs)。只统计 committed 内容:一个 zone 里若只有 pending 段,
 // 它压根不该被算成"可回收",和 gc.go 的实际行为保持一致。
-func (cfg *resolved) reclaimableZoneCount(ctx context.Context, deviceRowID uint64) (int, error) {
+func (cfg *resolved) reclaimableZoneCount(ctx context.Context, deviceRowID uuid.UUID) (int, error) {
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
 		"SELECT s.zone, c.id FROM `%s` s JOIN `%s` c ON c.id = s.content_id"+
 			" WHERE c.device_id = ? AND c.status = 'committed'",
-		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), deviceRowID)
+		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), deviceRowID[:])
 	if err != nil {
 		return 0, fmt.Errorf("query committed zone segments: %w", err)
 	}
 	defer rows.Close()
-	type zoneContent struct{ zone, contentID uint64 }
+	type zoneContent struct {
+		zone      uint64
+		contentID uuid.UUID
+	}
 	var pairs []zoneContent
 	for rows.Next() {
 		var p zoneContent

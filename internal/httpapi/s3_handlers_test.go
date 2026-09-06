@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"zonevault/internal/files"
 	"zonevault/internal/migrate"
@@ -41,6 +42,11 @@ func newS3TestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *Se
 		ddl := strings.ReplaceAll(m.SQL, "`"+table+"`", "`"+prefix+table+"`")
 		if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
 			t.Fatalf("apply %s migration against %s%s: %v", table, prefix, table, err)
+		}
+		idsToUUID := find(table + "_ids_to_uuid")
+		idsToUUIDDDL := strings.ReplaceAll(stripBackfill(idsToUUID.SQL), "`"+table+"`", "`"+prefix+table+"`")
+		if _, err := db.ExecContext(testCtx(t), idsToUUIDDDL); err != nil {
+			t.Fatalf("apply %s_ids_to_uuid migration against %s%s: %v", table, prefix, table, err)
 		}
 	}
 
@@ -111,12 +117,13 @@ func TestHandleRevokeS3Credential(t *testing.T) {
 	var created createS3CredentialResponse
 	json.Unmarshal(createRec.Body.Bytes(), &created)
 
-	revokeRec := doAdminRequest(t, s, s.handleRevokeS3Credential, "DELETE", "/api/v1/s3/credentials/"+strconv.FormatUint(created.ID, 10), cookie, "", strconv.FormatUint(created.ID, 10))
+	revokeRec := doAdminRequest(t, s, s.handleRevokeS3Credential, "DELETE", "/api/v1/s3/credentials/"+created.ID.String(), cookie, "", created.ID.String())
 	if revokeRec.Code != http.StatusNoContent {
 		t.Fatalf("revoke status = %d, body = %s", revokeRec.Code, revokeRec.Body.String())
 	}
 
-	missingRec := doAdminRequest(t, s, s.handleRevokeS3Credential, "DELETE", "/api/v1/s3/credentials/999", cookie, "", "999")
+	missingID := uuid.New().String()
+	missingRec := doAdminRequest(t, s, s.handleRevokeS3Credential, "DELETE", "/api/v1/s3/credentials/"+missingID, cookie, "", missingID)
 	if missingRec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", missingRec.Code)
 	}
@@ -128,12 +135,12 @@ func TestHandleCreateAndListS3Buckets(t *testing.T) {
 	s := newS3TestServer(t, db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
 
-	folder, ferr := s.Files.CreateFolder(testCtx(t), 1, nil, "备份")
+	folder, ferr := s.Files.CreateFolder(testCtx(t), idOf(t, db, prefix, "member"), nil, "备份")
 	if ferr != nil {
 		t.Fatalf("CreateFolder: %v", ferr)
 	}
 
-	body := `{"name":"backup-nas","rootFileId":` + strconv.FormatUint(folder.ID, 10) + `}`
+	body := `{"name":"backup-nas","rootFileId":"` + folder.ID.String() + `"}`
 	createRec := doAdminRequest(t, s, s.handleCreateS3Bucket, "POST", "/api/v1/s3/buckets", cookie, body, "")
 	if createRec.Code != http.StatusCreated {
 		t.Fatalf("create status = %d, body = %s", createRec.Code, createRec.Body.String())
@@ -141,7 +148,7 @@ func TestHandleCreateAndListS3Buckets(t *testing.T) {
 	var created s3BucketResponse
 	json.Unmarshal(createRec.Body.Bytes(), &created)
 	if created.Name != "backup-nas" || created.RootFileID != folder.ID || created.RootPath != "/备份" {
-		t.Fatalf("created = %+v, want name=backup-nas rootFileId=%d rootPath=/备份", created, folder.ID)
+		t.Fatalf("created = %+v, want name=backup-nas rootFileId=%s rootPath=/备份", created, folder.ID)
 	}
 
 	listRec := doAdminRequest(t, s, s.handleListS3Buckets, "GET", "/api/v1/s3/buckets", cookie, "", "")
@@ -158,7 +165,7 @@ func TestHandleCreateS3BucketMapsErrorCodes(t *testing.T) {
 	s := newS3TestServer(t, db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
 
-	badNameRec := doAdminRequest(t, s, s.handleCreateS3Bucket, "POST", "/api/v1/s3/buckets", cookie, `{"name":"AB","rootFileId":1}`, "")
+	badNameRec := doAdminRequest(t, s, s.handleCreateS3Bucket, "POST", "/api/v1/s3/buckets", cookie, `{"name":"AB","rootFileId":"`+uuid.New().String()+`"}`, "")
 	if badNameRec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", badNameRec.Code)
 	}
@@ -166,7 +173,7 @@ func TestHandleCreateS3BucketMapsErrorCodes(t *testing.T) {
 		t.Errorf("code = %s, want %s", env.Error.Code, s3.CodeInvalidBucketName)
 	}
 
-	missingFolderRec := doAdminRequest(t, s, s.handleCreateS3Bucket, "POST", "/api/v1/s3/buckets", cookie, `{"name":"backup-nas","rootFileId":999}`, "")
+	missingFolderRec := doAdminRequest(t, s, s.handleCreateS3Bucket, "POST", "/api/v1/s3/buckets", cookie, `{"name":"backup-nas","rootFileId":"`+uuid.New().String()+`"}`, "")
 	if missingFolderRec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", missingFolderRec.Code)
 	}
@@ -181,24 +188,25 @@ func TestHandleDeleteS3Bucket(t *testing.T) {
 	s := newS3TestServer(t, db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
 
-	folder, ferr := s.Files.CreateFolder(testCtx(t), 1, nil, "备份")
+	memberID := idOf(t, db, prefix, "member")
+	folder, ferr := s.Files.CreateFolder(testCtx(t), memberID, nil, "备份")
 	if ferr != nil {
 		t.Fatalf("CreateFolder: %v", ferr)
 	}
-	mustFileForHTTPTest(t, s.Files, folder.ID)
+	mustFileForHTTPTest(t, s.Files, memberID, folder.ID)
 
 	createRec := doAdminRequest(t, s, s.handleCreateS3Bucket, "POST", "/api/v1/s3/buckets", cookie,
-		`{"name":"backup-nas","rootFileId":`+strconv.FormatUint(folder.ID, 10)+`}`, "")
+		`{"name":"backup-nas","rootFileId":"`+folder.ID.String()+`"}`, "")
 	var created s3BucketResponse
 	json.Unmarshal(createRec.Body.Bytes(), &created)
 
-	deleteRec := doAdminRequest(t, s, s.handleDeleteS3Bucket, "DELETE", "/api/v1/s3/buckets/"+strconv.FormatUint(created.ID, 10), cookie, "", strconv.FormatUint(created.ID, 10))
+	deleteRec := doAdminRequest(t, s, s.handleDeleteS3Bucket, "DELETE", "/api/v1/s3/buckets/"+created.ID.String(), cookie, "", created.ID.String())
 	if deleteRec.Code != http.StatusNoContent {
 		t.Fatalf("delete status = %d, body = %s", deleteRec.Code, deleteRec.Body.String())
 	}
 
 	// 解绑不要求目录为空,文件应该原样保留在"全部文件"里。
-	node, gerr := s.Files.GetNode(testCtx(t), 1, folder.ID)
+	node, gerr := s.Files.GetNode(testCtx(t), memberID, folder.ID)
 	if gerr != nil {
 		t.Fatalf("GetNode(folder) after unbind: %v, want folder to survive", gerr)
 	}
@@ -206,15 +214,16 @@ func TestHandleDeleteS3Bucket(t *testing.T) {
 		t.Fatalf("node = %+v, want the same folder to survive unbind", node)
 	}
 
-	missingRec := doAdminRequest(t, s, s.handleDeleteS3Bucket, "DELETE", "/api/v1/s3/buckets/999", cookie, "", "999")
+	missingID := uuid.New().String()
+	missingRec := doAdminRequest(t, s, s.handleDeleteS3Bucket, "DELETE", "/api/v1/s3/buckets/"+missingID, cookie, "", missingID)
 	if missingRec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", missingRec.Code)
 	}
 }
 
-func mustFileForHTTPTest(t *testing.T, filesSvc *files.Service, parentID uint64) {
+func mustFileForHTTPTest(t *testing.T, filesSvc *files.Service, ownerID, parentID uuid.UUID) {
 	t.Helper()
-	if _, err := filesSvc.CreateFile(testCtx(t), 1, &parentID, "a.txt", 10, 1); err != nil {
+	if _, err := filesSvc.CreateFile(testCtx(t), ownerID, &parentID, "a.txt", 10, uuid.New()); err != nil {
 		t.Fatalf("CreateFile: %v", err)
 	}
 }

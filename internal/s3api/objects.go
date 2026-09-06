@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/files"
 	"zonevault/internal/s3"
 	"zonevault/internal/uploadcache"
@@ -70,7 +72,7 @@ func declaredObjectSize(r *http.Request) (uint64, bool) {
 // 里目录只是 key 前缀的产物,不是真实对象(§1.5)。key 语法不合法也归入
 // "不存在",GetObject/HeadObject/DeleteObject 三个入口对这两种情况的响应
 // 恰好一致(404/404/204),不需要在这一层区分。
-func (h *handler) resolveObject(ctx context.Context, userID uint64, b s3.Bucket, key string) (files.Node, bool) {
+func (h *handler) resolveObject(ctx context.Context, userID uuid.UUID, b s3.Bucket, key string) (files.Node, bool) {
 	segments, ok := splitObjectKey(key)
 	if !ok {
 		return files.Node{}, false

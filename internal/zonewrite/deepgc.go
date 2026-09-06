@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/storage"
 )
 
@@ -196,7 +198,7 @@ func toZoneSet(zones []uint64) map[uint64]struct{} {
 //
 // 返回顺序:孤儿 zone 分组排最前面,其后是第 2 类候选,组内都按存活字节从
 // 少到多排序(决策 5:搬移成本最低的优先)。
-func (cfg *resolved) deepGCCandidateZones(ctx context.Context, deviceRowID uint64, mountPoint string,
+func (cfg *resolved) deepGCCandidateZones(ctx context.Context, deviceRowID uuid.UUID, mountPoint string,
 	sizes map[uint64]uint64, fullZones map[uint64]struct{}, thresholdPercent int, zoneSizeBytes uint64) (zones []uint64, liveBytes map[uint64]uint64, err error) {
 
 	// 只查本包自己的两张账本表,存活判定问 internal/files 要(理由见 gc.go
@@ -205,15 +207,16 @@ func (cfg *resolved) deepGCCandidateZones(ctx context.Context, deviceRowID uint6
 		"SELECT s.zone, s.`offset`, s.length, c.id, c.status"+
 			" FROM `%s` s JOIN `%s` c ON c.id = s.content_id"+
 			" WHERE c.device_id = ?",
-		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), deviceRowID)
+		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), deviceRowID[:])
 	if err != nil {
 		return nil, nil, fmt.Errorf("query zone segments: %w", err)
 	}
 	defer rows.Close()
 
 	type segRow struct {
-		zone, offset, length, contentID uint64
-		status                          string
+		zone, offset, length uint64
+		contentID            uuid.UUID
+		status               string
 	}
 	var segs []segRow
 	for rows.Next() {
@@ -282,16 +285,16 @@ func (cfg *resolved) deepGCCandidateZones(ctx context.Context, deviceRowID uint6
 
 // zoneSegmentRow 是 migrateZoneSegments 逐段搬迁要用到的最小字段集。
 type zoneSegmentRow struct {
-	ID     uint64
+	ID     uuid.UUID
 	Offset uint64
 	Length uint64
 }
 
-func (cfg *resolved) segmentsInZone(ctx context.Context, deviceRowID, zone uint64) ([]zoneSegmentRow, error) {
+func (cfg *resolved) segmentsInZone(ctx context.Context, deviceRowID uuid.UUID, zone uint64) ([]zoneSegmentRow, error) {
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
 		"SELECT s.id, s.`offset`, s.length FROM `%s` s JOIN `%s` c ON c.id = s.content_id"+
 			" WHERE s.zone = ? AND c.device_id = ?",
-		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), zone, deviceRowID)
+		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), zone, deviceRowID[:])
 	if err != nil {
 		return nil, fmt.Errorf("list zone %d segments: %w", zone, err)
 	}
@@ -313,7 +316,7 @@ func (cfg *resolved) segmentsInZone(ctx context.Context, deviceRowID, zone uint6
 // migrateZoneSegments 是 §3.4 第 3 步对单个候选 zone 的处理:把这个 zone
 // 现存的每个段逐一搬到别处。任一段失败即返回 error,已经切换成功的段不受
 // 影响(§1 决策 5)。
-func (cfg *resolved) migrateZoneSegments(ctx context.Context, deviceRowID uint64, mountPoint string, zone, zoneSizeBytes uint64) error {
+func (cfg *resolved) migrateZoneSegments(ctx context.Context, deviceRowID uuid.UUID, mountPoint string, zone, zoneSizeBytes uint64) error {
 	segs, err := cfg.segmentsInZone(ctx, deviceRowID, zone)
 	if err != nil {
 		return fmt.Errorf("zonewrite: deep gc list zone %d segments: %w", zone, err)
@@ -332,18 +335,18 @@ func (cfg *resolved) migrateZoneSegments(ctx context.Context, deviceRowID uint64
 func (cfg *resolved) migrateOneSegment(ctx context.Context, mountPoint string, oldZone uint64, seg zoneSegmentRow, zoneSizeBytes uint64) error {
 	newSeg, err := allocateContiguousSegment(mountPoint, seg.Length, zoneSizeBytes)
 	if err != nil {
-		return fmt.Errorf("zonewrite: allocate migration target for segment %d: %w", seg.ID, err)
+		return fmt.Errorf("zonewrite: allocate migration target for segment %s: %w", seg.ID, err)
 	}
 
 	zfs := storage.NewZoneFS(mountPoint)
 	src, err := zfs.OpenSection(oldZone, seg.Offset, seg.Length)
 	if err != nil {
-		return fmt.Errorf("zonewrite: read source segment %d: %w", seg.ID, err)
+		return fmt.Errorf("zonewrite: read source segment %s: %w", seg.ID, err)
 	}
 	werr := zfs.AppendFrom(newSeg.Zone, src, newSeg.Length)
 	closeErr := src.Close()
 	if werr != nil {
-		return fmt.Errorf("zonewrite: write migrated segment %d: %w", seg.ID, werr)
+		return fmt.Errorf("zonewrite: write migrated segment %s: %w", seg.ID, werr)
 	}
 	if closeErr != nil {
 		return fmt.Errorf("zonewrite: close source zone %d after read: %w", oldZone, closeErr)
@@ -351,8 +354,8 @@ func (cfg *resolved) migrateOneSegment(ctx context.Context, mountPoint string, o
 
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET zone = ?, `offset` = ? WHERE id = ?", cfg.zoneContentSegmentsTable),
-		newSeg.Zone, newSeg.Offset, seg.ID); err != nil {
-		return fmt.Errorf("zonewrite: switch segment %d to new location: %w", seg.ID, err)
+		newSeg.Zone, newSeg.Offset, seg.ID[:]); err != nil {
+		return fmt.Errorf("zonewrite: switch segment %s to new location: %w", seg.ID, err)
 	}
 	return nil
 }

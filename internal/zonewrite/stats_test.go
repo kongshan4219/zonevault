@@ -3,6 +3,8 @@ package zonewrite
 import (
 	"strings"
 	"testing"
+
+	"zonevault/internal/idgen"
 )
 
 func TestContentStatsOnEmptyFixture(t *testing.T) {
@@ -34,10 +36,11 @@ func TestContentStatsCountsOnlyCommittedContent(t *testing.T) {
 	// 额外插一行 pending 的 zone_contents(崩溃/写入中途残留的形状),
 	// ContentStats 只统计 committed,这一行不应该被计入。
 	pendingSHA256 := strings.Repeat("0", 64)
+	pendingID := idgen.New()
 	if _, err := fx.db.ExecContext(ctx,
-		"INSERT INTO `"+fx.prefix+"zone_contents` (sha256, size_bytes, device_id, status, created_at)"+
-			" VALUES (?, ?, ?, 'pending', ?)",
-		pendingSHA256, 999, fx.deviceRowID, fx.now); err != nil {
+		"INSERT INTO `"+fx.prefix+"zone_contents` (id, sha256, size_bytes, device_id, status, created_at)"+
+			" VALUES (?, ?, ?, ?, 'pending', ?)",
+		pendingID[:], pendingSHA256, 999, fx.deviceRowID[:], fx.now); err != nil {
 		t.Fatalf("insert pending zone_contents row: %v", err)
 	}
 

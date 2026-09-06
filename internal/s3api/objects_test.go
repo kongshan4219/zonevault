@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
 	"zonevault/internal/s3"
@@ -30,7 +32,7 @@ import (
 
 type fakeDevice struct {
 	name, zoned, size, model, vendor, serial, deviceWWID string
-	nrZones, chunkSectors, maxOpenZones, logicalBlock     string
+	nrZones, chunkSectors, maxOpenZones, logicalBlock    string
 }
 
 func writeFakeDevice(t *testing.T, root string, d fakeDevice) {
@@ -116,20 +118,17 @@ func newRegisterableDevice(t *testing.T, nrSeqZones int) (scanner *storage.Scann
 	return &storage.Scanner{SysBlockRoot: root, ProcMountsPath: mountsPath}, deviceID, "/dev/sda", mountPoint
 }
 
-func insertDevice(t *testing.T, db *sql.DB, prefix, deviceID, devicePath string, now time.Time) uint64 {
+func insertDevice(t *testing.T, db *sql.DB, prefix, deviceID, devicePath string, now time.Time) uuid.UUID {
 	t.Helper()
-	res, err := db.ExecContext(handlerTestCtx(t), fmt.Sprintf(
-		"INSERT INTO `%sdevices` (device_id, device_path, capacity_bytes, zone_size_bytes, nr_zones, max_open_zones, logical_block_size, registered_at)"+
-			" VALUES (?, ?, ?, ?, ?, ?, ?, ?)", prefix),
-		deviceID, devicePath, uint64(27344764928), uint64(testDeviceZoneSizeBytes), uint32(4), uint32(128), uint32(4096), now)
+	id := uuid.New()
+	_, err := db.ExecContext(handlerTestCtx(t), fmt.Sprintf(
+		"INSERT INTO `%sdevices` (id, device_id, device_path, capacity_bytes, zone_size_bytes, nr_zones, max_open_zones, logical_block_size, registered_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", prefix),
+		id[:], deviceID, devicePath, uint64(27344764928), uint64(testDeviceZoneSizeBytes), uint32(4), uint32(128), uint32(4096), now)
 	if err != nil {
 		t.Fatalf("insert device: %v", err)
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		t.Fatalf("last insert id: %v", err)
-	}
-	return uint64(id)
+	return id
 }
 
 // objectTestEnv 打包对象读写测试需要的全部依赖:testHandlerEnv(桶/密钥/
@@ -173,17 +172,30 @@ func newObjectTestEnvWithMaxBytes(t *testing.T, now time.Time, maxObjectBytes ui
 	prefix := fmt.Sprintf("zvtest_%d_%d_", os.Getpid(), handlerPrefixSeq.Add(1))
 	handlerDropPrefixed(t, db, prefix)
 	handlerApplyMigration(t, db, "s3_credentials", "s3_credentials", prefix)
+	handlerApplyMigration(t, db, "s3_credentials_ids_to_uuid", "s3_credentials", prefix)
 	handlerApplyMigration(t, db, "buckets", "buckets", prefix)
+	handlerApplyMigration(t, db, "buckets_ids_to_uuid", "buckets", prefix)
 	handlerCreateFilesTable(t, db, prefix)
 	handlerApplyMigration(t, db, "trashed_files", "trashed_files", prefix)
+	handlerApplyMigration(t, db, "trashed_files_ids_to_uuid", "trashed_files", prefix)
 	handlerApplyMigration(t, db, "upload_tasks", "upload_tasks", prefix)
 	handlerApplyMigration(t, db, "upload_tasks_add_target_file_id", "upload_tasks", prefix)
 	handlerApplyMigration(t, db, "upload_tasks_drop_target_file_id", "upload_tasks", prefix)
 	handlerApplyMigration(t, db, "upload_tasks_add_overwrite", "upload_tasks", prefix)
+	handlerApplyMigration(t, db, "upload_tasks_ids_to_uuid", "upload_tasks", prefix)
 	handlerApplyMigration(t, db, "zone_contents", "zone_contents", prefix)
 	handlerApplyMigration(t, db, "zone_content_segments", "zone_content_segments", prefix)
 	handlerApplyMigration(t, db, "zone_contents_add_md5", "zone_contents", prefix)
+	handlerApplyMigration(t, db, "zone_contents_ids_to_uuid", "zone_contents", prefix)
+	if _, err := db.ExecContext(handlerTestCtx(t), "ALTER TABLE `"+prefix+"zone_contents` DROP COLUMN `id_old`"); err != nil {
+		t.Fatalf("drop id_old from %szone_contents: %v", prefix, err)
+	}
+	handlerApplyMigration(t, db, "zone_content_segments_ids_to_uuid", "zone_content_segments", prefix)
 	handlerApplyMigration(t, db, "devices", "devices", prefix)
+	handlerApplyMigration(t, db, "devices_ids_to_uuid", "devices", prefix)
+	if _, err := db.ExecContext(handlerTestCtx(t), "ALTER TABLE `"+prefix+"devices` DROP COLUMN `id_old`"); err != nil {
+		t.Fatalf("drop id_old from %sdevices: %v", prefix, err)
+	}
 	t.Cleanup(func() { handlerDropPrefixed(t, db, prefix) })
 
 	nowFn := func() time.Time { return now }
@@ -236,9 +248,9 @@ func (env objectTestEnv) signedObjectRequest(t *testing.T, accessKeyID, secret s
 
 func TestHandlePutObjectThenGetObjectRoundTrip(t *testing.T) {
 	env := newObjectTestEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, 1)
-	root := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", root.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
+	root := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", root.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
@@ -282,7 +294,7 @@ func TestHandlePutObjectThenGetObjectRoundTrip(t *testing.T) {
 	}
 
 	// 隐式建出的中间目录在 Web 文件树里应该真实存在。
-	docsFolder, ok := env.files.FindChild(context.Background(), 1, &root.ID, "docs")
+	docsFolder, ok := env.files.FindChild(context.Background(), testOwnerID, &root.ID, "docs")
 	if !ok || docsFolder.Type != files.TypeFolder {
 		t.Fatalf("FindChild(docs) = %+v, %v, want an existing folder", docsFolder, ok)
 	}
@@ -306,9 +318,9 @@ func TestHandlePutObjectThenGetObjectRoundTrip(t *testing.T) {
 
 func TestHandleGetObjectSupportsRange(t *testing.T) {
 	env := newObjectTestEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, 1)
-	root := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", root.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
+	root := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", root.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
@@ -377,9 +389,9 @@ func TestHandleGetObjectSupportsRange(t *testing.T) {
 
 func TestHandlePutObjectOverwritesExistingKey(t *testing.T) {
 	env := newObjectTestEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, 1)
-	root := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", root.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
+	root := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", root.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
@@ -393,18 +405,18 @@ func TestHandlePutObjectOverwritesExistingKey(t *testing.T) {
 		env.drainQueue(t)
 	}
 	put("version one")
-	before, ok := env.files.FindChild(context.Background(), 1, &root.ID, "a.txt")
+	before, ok := env.files.FindChild(context.Background(), testOwnerID, &root.ID, "a.txt")
 	if !ok {
 		t.Fatalf("a.txt not found after first PUT")
 	}
 	put("version two, longer than before")
 
-	after, ok := env.files.FindChild(context.Background(), 1, &root.ID, "a.txt")
+	after, ok := env.files.FindChild(context.Background(), testOwnerID, &root.ID, "a.txt")
 	if !ok {
 		t.Fatalf("a.txt not found after overwrite")
 	}
 	if after.ID != before.ID {
-		t.Errorf("overwrite changed node id: before=%d after=%d, want same node", before.ID, after.ID)
+		t.Errorf("overwrite changed node id: before=%s after=%s, want same node", before.ID, after.ID)
 	}
 	if after.SizeBytes != int64(len("version two, longer than before")) {
 		t.Errorf("SizeBytes after overwrite = %d, want %d", after.SizeBytes, len("version two, longer than before"))
@@ -420,9 +432,9 @@ func TestHandlePutObjectOverwritesExistingKey(t *testing.T) {
 
 func TestHandlePutObjectRejectsInvalidKey(t *testing.T) {
 	env := newObjectTestEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, 1)
-	root := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", root.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
+	root := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", root.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
@@ -443,12 +455,12 @@ func TestHandlePutObjectRejectsInvalidKey(t *testing.T) {
 
 func TestHandlePutObjectRejectsPathThroughExistingFile(t *testing.T) {
 	env := newObjectTestEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, 1)
-	root := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", root.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
+	root := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", root.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
-	mustHandlerFile(t, env.files, 1, &root.ID, "a", 1)
+	mustHandlerFile(t, env.files, testOwnerID, &root.ID, "a", 1)
 
 	r := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "PUT", "http://s3.example.internal/backup-nas/a/b.txt", []byte("x"))
 	rec := httptest.NewRecorder()
@@ -467,9 +479,9 @@ func TestHandlePutObjectRejectsPathThroughExistingFile(t *testing.T) {
 
 func TestHandlePutObjectRejectsOversizedObject(t *testing.T) {
 	env := newObjectTestEnvWithMaxBytes(t, handlerTestEpoch, 4)
-	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, 1)
-	root := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", root.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
+	root := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", root.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
@@ -486,14 +498,14 @@ func TestHandlePutObjectRejectsOversizedObject(t *testing.T) {
 	if xerr.Code != "EntityTooLarge" {
 		t.Errorf("Code = %q, want EntityTooLarge", xerr.Code)
 	}
-	if _, ok := env.files.FindChild(context.Background(), 1, &root.ID, "a.txt"); ok {
+	if _, ok := env.files.FindChild(context.Background(), testOwnerID, &root.ID, "a.txt"); ok {
 		t.Errorf("a.txt should not exist after a rejected oversized PUT")
 	}
 }
 
 func TestHandlePutObjectToUnknownBucketReturnsNoSuchBucket(t *testing.T) {
 	env := newObjectTestEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, 1)
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
 
 	r := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "PUT", "http://s3.example.internal/no-such-bucket/a.txt", []byte("x"))
 	rec := httptest.NewRecorder()
@@ -512,9 +524,9 @@ func TestHandlePutObjectToUnknownBucketReturnsNoSuchBucket(t *testing.T) {
 
 func TestHandleGetObjectMissingKeyReturnsNoSuchKey(t *testing.T) {
 	env := newObjectTestEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, 1)
-	root := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", root.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
+	root := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", root.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
@@ -538,13 +550,13 @@ func TestHandleGetObjectMissingKeyReturnsNoSuchKey(t *testing.T) {
 // 26-s3-object-read-write.md §1.5)。
 func TestHandleGetObjectOnFolderPrefixReturnsNoSuchKey(t *testing.T) {
 	env := newObjectTestEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, 1)
-	root := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", root.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
+	root := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", root.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
-	sub := mustHandlerFolder(t, env.files, 1, &root.ID, "a")
-	mustHandlerFile(t, env.files, 1, &sub.ID, "b.txt", 1)
+	sub := mustHandlerFolder(t, env.files, testOwnerID, &root.ID, "a")
+	mustHandlerFile(t, env.files, testOwnerID, &sub.ID, "b.txt", 1)
 
 	r := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "GET", "http://s3.example.internal/backup-nas/a", nil)
 	rec := httptest.NewRecorder()
@@ -556,9 +568,9 @@ func TestHandleGetObjectOnFolderPrefixReturnsNoSuchKey(t *testing.T) {
 
 func TestHandleDeleteObjectMovesToTrashAndIsIdempotent(t *testing.T) {
 	env := newObjectTestEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, 1)
-	root := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", root.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
+	root := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", root.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
@@ -577,10 +589,10 @@ func TestHandleDeleteObjectMovesToTrashAndIsIdempotent(t *testing.T) {
 		t.Fatalf("DELETE status = %d, body = %s", delRec.Code, delRec.Body.String())
 	}
 
-	if _, ok := env.files.FindChild(context.Background(), 1, &root.ID, "a.txt"); ok {
+	if _, ok := env.files.FindChild(context.Background(), testOwnerID, &root.ID, "a.txt"); ok {
 		t.Fatalf("a.txt still present in files tree after DeleteObject")
 	}
-	trashed, _, ferr := env.files.ListTrash(context.Background(), 1, files.ListTrashParams{})
+	trashed, _, ferr := env.files.ListTrash(context.Background(), testOwnerID, files.ListTrashParams{})
 	if ferr != nil {
 		t.Fatalf("ListTrash: %v", ferr)
 	}
@@ -598,7 +610,7 @@ func TestHandleDeleteObjectMovesToTrashAndIsIdempotent(t *testing.T) {
 
 func TestHandleDeleteObjectOnUnknownBucketReturnsNoSuchBucket(t *testing.T) {
 	env := newObjectTestEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, 1)
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
 
 	r := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "DELETE", "http://s3.example.internal/no-such-bucket/a.txt", nil)
 	rec := httptest.NewRecorder()

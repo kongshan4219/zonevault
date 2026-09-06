@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	"zonevault/internal/auth"
@@ -26,6 +28,12 @@ import (
 	"zonevault/internal/messages"
 	"zonevault/internal/migrate"
 )
+
+var backfillBlockPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n?`)
+
+func stripBackfill(sql string) string {
+	return backfillBlockPattern.ReplaceAllString(sql, "")
+}
 
 // 和 internal/auth/auth_test.go、internal/migrate/migrate_test.go 用的是同一套
 // 工具:只连一次 config.json 里的 MySQL,每个 fixture 用自己专属的
@@ -138,7 +146,9 @@ func createUsersAndSessions(t *testing.T, db *sql.DB, prefix string) {
 	for _, spec := range []struct{ migrationName, table string }{
 		{"users", "users"},
 		{"users_add_is_admin", "users"},
+		{"users_ids_to_uuid", "users"},
 		{"sessions", "sessions"},
+		{"sessions_user_id_to_uuid", "sessions"},
 	} {
 		var m migrate.Migration
 		var found bool
@@ -151,7 +161,7 @@ func createUsersAndSessions(t *testing.T, db *sql.DB, prefix string) {
 		if !found {
 			t.Fatalf("embedded migration %q not found", spec.migrationName)
 		}
-		ddl := strings.ReplaceAll(m.SQL, "`"+spec.table+"`", "`"+prefix+spec.table+"`")
+		ddl := strings.ReplaceAll(stripBackfill(m.SQL), "`"+spec.table+"`", "`"+prefix+spec.table+"`")
 		if !strings.Contains(ddl, "`"+prefix+spec.table+"`") {
 			t.Fatalf("could not point the %s migration at %s%s", spec.migrationName, prefix, spec.table)
 		}
@@ -162,6 +172,9 @@ func createUsersAndSessions(t *testing.T, db *sql.DB, prefix string) {
 		if _, err := db.ExecContext(ctx, ddl); err != nil {
 			t.Fatalf("apply %s against %s%s: %v", spec.migrationName, prefix, spec.table, err)
 		}
+	}
+	if _, err := db.ExecContext(ctx, "ALTER TABLE `"+prefix+"users` DROP COLUMN `id_old`"); err != nil {
+		t.Fatalf("drop id_old from %susers: %v", prefix, err)
 	}
 }
 
@@ -175,10 +188,11 @@ func insertUser(t *testing.T, db *sql.DB, prefix, username, password string, opt
 	if err != nil {
 		t.Fatalf("hash password: %v", err)
 	}
+	id := uuid.New()
 	_, err = db.ExecContext(testCtx(t), fmt.Sprintf(
-		"INSERT INTO `%susers` (username, password_hash, state, must_change_password, is_admin, failed_login_count, created_at, updated_at)"+
-			" VALUES (?, ?, ?, ?, ?, ?, NOW(3), NOW(3))", prefix),
-		username, string(hash), o.state, o.mustChange, o.isAdmin, o.failedCount)
+		"INSERT INTO `%susers` (id, username, password_hash, state, must_change_password, is_admin, failed_login_count, created_at, updated_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, NOW(3), NOW(3))", prefix),
+		id[:], username, string(hash), o.state, o.mustChange, o.isAdmin, o.failedCount)
 	if err != nil {
 		t.Fatalf("insert user %s: %v", username, err)
 	}

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/s3"
 	"zonevault/internal/uploadcache"
 	"zonevault/internal/zonewrite"
@@ -28,7 +30,7 @@ func NewHandler(s3Service *s3.Service, uploadCache *uploadcache.Service, zoneWri
 	}
 	h := &handler{s3: s3Service, uploadCache: uploadCache, zoneWrite: zoneWrite, maxObjectBytes: maxObjectBytes}
 	v := &Verifier{
-		LookupCredential: func(ctx context.Context, accessKeyID string) (id, userID uint64, secret string, found bool, err error) {
+		LookupCredential: func(ctx context.Context, accessKeyID string) (id, userID uuid.UUID, secret string, found bool, err error) {
 			return s3Service.LookupForAuth(ctx, accessKeyID)
 		},
 	}
@@ -65,8 +67,8 @@ type handler struct {
 type userIDContextKey struct{}
 type pendingAuthContextKey struct{}
 
-func userIDFromContext(ctx context.Context) uint64 {
-	v, _ := ctx.Value(userIDContextKey{}).(uint64)
+func userIDFromContext(ctx context.Context) uuid.UUID {
+	v, _ := ctx.Value(userIDContextKey{}).(uuid.UUID)
 	return v
 }
 
@@ -284,7 +286,7 @@ func (h *handler) handleGetBucket(w http.ResponseWriter, r *http.Request) {
 // 场景,见 handlers_test.go)或 contentID 为 nil、查询出错、历史行 md5 为
 // NULL 时统一退化成空字符串——列表操作不应该因为查一个 ETag 失败或设备
 // 暂时不可用就让整个请求 500,ETag 本来就只是展示字段。
-func (h *handler) etagFor(ctx context.Context, contentID *uint64) string {
+func (h *handler) etagFor(ctx context.Context, contentID *uuid.UUID) string {
 	if h.zoneWrite == nil || contentID == nil {
 		return `""`
 	}

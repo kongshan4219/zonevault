@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/auth"
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
@@ -82,6 +84,7 @@ func setupUploadTasksTable(t *testing.T, prefix string) {
 			t.Fatalf("apply %s migration against %supload_tasks: %v", migrationName, prefix, err)
 		}
 	}
+	applyPrefixedMigration(t, db, prefix, "upload_tasks_ids_to_uuid", "upload_tasks")
 }
 
 // applyPrefixedMigration 是 setupUploadTasksTable/setupDevicesTable 那套
@@ -105,7 +108,7 @@ func applyPrefixedMigration(t *testing.T, db *sql.DB, prefix, migrationName, tab
 	if !found {
 		t.Fatalf("embedded migration %q not found", migrationName)
 	}
-	ddl := strings.ReplaceAll(m.SQL, "`"+tableName+"`", "`"+prefix+tableName+"`")
+	ddl := strings.ReplaceAll(stripBackfill(m.SQL), "`"+tableName+"`", "`"+prefix+tableName+"`")
 	if !strings.Contains(ddl, "`"+prefix+tableName+"`") {
 		t.Fatalf("could not point the %s migration at %s%s", migrationName, prefix, tableName)
 	}
@@ -139,6 +142,10 @@ func setupFilesTable(t *testing.T, prefix string) {
 	applyPrefixedMigration(t, db, prefix, "files_add_deleted_at", "files")
 	applyPrefixedMigration(t, db, prefix, "files_drop_soft_delete", "files")
 	applyPrefixedMigration(t, db, prefix, "files_add_is_public", "files")
+	applyPrefixedMigration(t, db, prefix, "files_ids_to_uuid", "files")
+	if _, err := db.ExecContext(testCtx(t), "ALTER TABLE `"+prefix+"files` DROP COLUMN `id_old`"); err != nil {
+		t.Fatalf("drop id_old from %sfiles: %v", prefix, err)
+	}
 }
 
 // setupTrashedFilesTable 建好一张专属的 trashed_files 表(docs/slices/
@@ -147,6 +154,7 @@ func setupTrashedFilesTable(t *testing.T, prefix string) {
 	t.Helper()
 	db := testDB(t)
 	applyPrefixedMigration(t, db, prefix, "trashed_files", "trashed_files")
+	applyPrefixedMigration(t, db, prefix, "trashed_files_ids_to_uuid", "trashed_files")
 }
 
 func setupZoneContentsTables(t *testing.T, prefix string) {
@@ -155,6 +163,11 @@ func setupZoneContentsTables(t *testing.T, prefix string) {
 	applyPrefixedMigration(t, db, prefix, "zone_contents", "zone_contents")
 	applyPrefixedMigration(t, db, prefix, "zone_content_segments", "zone_content_segments")
 	applyPrefixedMigration(t, db, prefix, "zone_contents_add_md5", "zone_contents")
+	applyPrefixedMigration(t, db, prefix, "zone_contents_ids_to_uuid", "zone_contents")
+	if _, err := db.ExecContext(testCtx(t), "ALTER TABLE `"+prefix+"zone_contents` DROP COLUMN `id_old`"); err != nil {
+		t.Fatalf("drop id_old from %szone_contents: %v", prefix, err)
+	}
+	applyPrefixedMigration(t, db, prefix, "zone_content_segments_ids_to_uuid", "zone_content_segments")
 }
 
 const testDeviceZoneSizeBytes = 524288 * 512 // chunk_sectors(524288) × 512,和 chunkSectors 字段保持一致
@@ -204,20 +217,17 @@ func newRegisterableDevice(t *testing.T, nrSeqZones int) (scanner *storage.Scann
 	return &storage.Scanner{SysBlockRoot: root, ProcMountsPath: mountsPath}, "naa.testdeviceid0001", "/dev/sda", mountPoint
 }
 
-func insertRegisteredDevice(t *testing.T, db *sql.DB, prefix, deviceID, devicePath string, now time.Time) uint64 {
+func insertRegisteredDevice(t *testing.T, db *sql.DB, prefix, deviceID, devicePath string, now time.Time) uuid.UUID {
 	t.Helper()
-	res, err := db.ExecContext(testCtx(t), fmt.Sprintf(
-		"INSERT INTO `%sdevices` (device_id, device_path, capacity_bytes, zone_size_bytes, nr_zones, max_open_zones, logical_block_size, registered_at)"+
-			" VALUES (?, ?, ?, ?, ?, ?, ?, ?)", prefix),
-		deviceID, devicePath, uint64(27344764928), uint64(testDeviceZoneSizeBytes), uint32(4), uint32(128), uint32(4096), now)
+	id := uuid.New()
+	_, err := db.ExecContext(testCtx(t), fmt.Sprintf(
+		"INSERT INTO `%sdevices` (id, device_id, device_path, capacity_bytes, zone_size_bytes, nr_zones, max_open_zones, logical_block_size, registered_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", prefix),
+		id[:], deviceID, devicePath, uint64(27344764928), uint64(testDeviceZoneSizeBytes), uint32(4), uint32(128), uint32(4096), now)
 	if err != nil {
 		t.Fatalf("insert registered device: %v", err)
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		t.Fatalf("last insert id: %v", err)
-	}
-	return uint64(id)
+	return id
 }
 
 // drainQueue 反复调用 ConsumeOne 直到队列空了,供测试在断言 committed 状态/
@@ -632,7 +642,7 @@ func TestDownloadFileReturnsRealContent(t *testing.T) {
 	drainQueue(t, s)
 	node := mustFindFileByName(t, s, cookie, "架构图.png")
 
-	rec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", cookie, "", strconv.FormatUint(node.ID, 10))
+	rec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", cookie, "", node.ID.String())
 	if rec.Code != 200 {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -657,11 +667,11 @@ func TestDownloadFileReturnsRealContent(t *testing.T) {
 // doRangeDownloadRequest 和 doAdminRequest 类似,但支持带任意请求头(Range/
 // If-Range 等)——docs/slices/28-range-reads.md 的测试需要这个能力,
 // doAdminRequest 本身不支持自定义头,不改动它的签名(避免影响其它调用方)。
-func doRangeDownloadRequest(t *testing.T, s *Server, cookie *http.Cookie, fileID uint64, headers map[string]string) *httptest.ResponseRecorder {
+func doRangeDownloadRequest(t *testing.T, s *Server, cookie *http.Cookie, fileID uuid.UUID, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest("GET", "/api/v1/files/{id}/content", nil)
 	req.AddCookie(cookie)
-	req.SetPathValue("id", strconv.FormatUint(fileID, 10))
+	req.SetPathValue("id", fileID.String())
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -789,7 +799,7 @@ func TestDownloadRejectsFolder(t *testing.T) {
 	folderRec := doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"备份"}`, "")
 	folder := decodeFileNode(t, folderRec)
 
-	rec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", cookie, "", strconv.FormatUint(folder.ID, 10))
+	rec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", cookie, "", folder.ID.String())
 	if rec.Code != 404 {
 		t.Fatalf("status = %d, want 404", rec.Code)
 	}
@@ -923,11 +933,11 @@ func TestQueueDedupsSameContentAcrossUsersIntoOneZoneContentRow(t *testing.T) {
 	// 双方下载各自应该拿到真实、完全一致的内容,即使物理内容只存了一份。
 	for _, tc := range []struct {
 		cookie *http.Cookie
-		id     uint64
+		id     uuid.UUID
 	}{{aliceCookie, aliceNode.ID}, {bobCookie, bobNode.ID}} {
-		rec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", tc.cookie, "", strconv.FormatUint(tc.id, 10))
+		rec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", tc.cookie, "", tc.id.String())
 		if rec.Code != 200 || rec.Body.String() != content {
-			t.Errorf("download for node %d: status = %d, body = %q, want 200 and %q", tc.id, rec.Code, rec.Body.String(), content)
+			t.Errorf("download for node %s: status = %d, body = %q, want 200 and %q", tc.id, rec.Code, rec.Body.String(), content)
 		}
 	}
 }
@@ -941,7 +951,7 @@ func TestMoveRenamesAndReturnsUpdatedNode(t *testing.T) {
 	created := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"旧名字"}`, ""))
 
 	rec := doAdminRequest(t, s, s.handleMoveFile, "POST", "/api/v1/files/{id}/move", cookie,
-		`{"name":"新名字","parentId":null}`, strconv.FormatUint(created.ID, 10))
+		`{"name":"新名字","parentId":null}`, created.ID.String())
 	if rec.Code != 200 {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -979,7 +989,7 @@ func TestSetPublicThenPublicContentReturnsRealContentWithoutAuth(t *testing.T) {
 	drainQueue(t, s)
 	node := mustFindFileByName(t, s, cookie, "架构图.png")
 
-	setRec := doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", strconv.FormatUint(node.ID, 10))
+	setRec := doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", node.ID.String())
 	if setRec.Code != 200 {
 		t.Fatalf("handleSetPublic status = %d, body = %s", setRec.Code, setRec.Body.String())
 	}
@@ -987,12 +997,12 @@ func TestSetPublicThenPublicContentReturnsRealContentWithoutAuth(t *testing.T) {
 	if !updated.IsPublic {
 		t.Fatalf("isPublic = false after handleSetPublic")
 	}
-	if updated.PublicURL == nil || !strings.Contains(*updated.PublicURL, "/public/files/"+strconv.FormatUint(node.ID, 10)) {
-		t.Fatalf("publicUrl = %v, want it to contain /public/files/%d", updated.PublicURL, node.ID)
+	if updated.PublicURL == nil || !strings.Contains(*updated.PublicURL, "/public/files/"+node.ID.String()) {
+		t.Fatalf("publicUrl = %v, want it to contain /public/files/%s", updated.PublicURL, node.ID)
 	}
 
 	// 无 cookie、不带任何认证信息,应该也能拿到真实内容。
-	contentRec := doPublicFileContentRequest(t, s, strconv.FormatUint(node.ID, 10), nil)
+	contentRec := doPublicFileContentRequest(t, s, node.ID.String(), nil)
 	if contentRec.Code != 200 {
 		t.Fatalf("public content status = %d, body = %s", contentRec.Code, contentRec.Body.String())
 	}
@@ -1018,7 +1028,7 @@ func TestPublicFileContentRejectsPrivateFile(t *testing.T) {
 	drainQueue(t, s)
 	node := mustFindFileByName(t, s, cookie, "私有文件.txt")
 
-	rec := doPublicFileContentRequest(t, s, strconv.FormatUint(node.ID, 10), nil)
+	rec := doPublicFileContentRequest(t, s, node.ID.String(), nil)
 	if rec.Code != 404 {
 		t.Fatalf("status = %d, want 404 for a never-published file", rec.Code)
 	}
@@ -1046,17 +1056,17 @@ func TestUnsetPublicRemovesPublicAccess(t *testing.T) {
 	drainQueue(t, s)
 	node := mustFindFileByName(t, s, cookie, "架构图.png")
 
-	doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", strconv.FormatUint(node.ID, 10))
-	if rec := doPublicFileContentRequest(t, s, strconv.FormatUint(node.ID, 10), nil); rec.Code != 200 {
+	doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", node.ID.String())
+	if rec := doPublicFileContentRequest(t, s, node.ID.String(), nil); rec.Code != 200 {
 		t.Fatalf("status before unset = %d, want 200", rec.Code)
 	}
 
-	unsetRec := doAdminRequest(t, s, s.handleUnsetPublic, "DELETE", "/api/v1/files/{id}/public", cookie, "", strconv.FormatUint(node.ID, 10))
+	unsetRec := doAdminRequest(t, s, s.handleUnsetPublic, "DELETE", "/api/v1/files/{id}/public", cookie, "", node.ID.String())
 	if unsetRec.Code != 204 {
 		t.Fatalf("handleUnsetPublic status = %d, body = %s", unsetRec.Code, unsetRec.Body.String())
 	}
 
-	if rec := doPublicFileContentRequest(t, s, strconv.FormatUint(node.ID, 10), nil); rec.Code != 404 {
+	if rec := doPublicFileContentRequest(t, s, node.ID.String(), nil); rec.Code != 404 {
 		t.Fatalf("status after unset = %d, want 404", rec.Code)
 	}
 }
@@ -1069,7 +1079,7 @@ func TestSetPublicRejectsFolder(t *testing.T) {
 
 	folder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"项目文档"}`, ""))
 
-	rec := doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", strconv.FormatUint(folder.ID, 10))
+	rec := doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", folder.ID.String())
 	if rec.Code != 400 {
 		t.Fatalf("status = %d, want 400 for a folder", rec.Code)
 	}
@@ -1086,13 +1096,13 @@ func TestSetPublicIsIdempotentOverHTTP(t *testing.T) {
 	node := mustFindFileByName(t, s, cookie, "架构图.png")
 
 	for i := 0; i < 2; i++ {
-		rec := doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", strconv.FormatUint(node.ID, 10))
+		rec := doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", node.ID.String())
 		if rec.Code != 200 {
 			t.Fatalf("call %d: status = %d, want 200", i, rec.Code)
 		}
 	}
 	for i := 0; i < 2; i++ {
-		rec := doAdminRequest(t, s, s.handleUnsetPublic, "DELETE", "/api/v1/files/{id}/public", cookie, "", strconv.FormatUint(node.ID, 10))
+		rec := doAdminRequest(t, s, s.handleUnsetPublic, "DELETE", "/api/v1/files/{id}/public", cookie, "", node.ID.String())
 		if rec.Code != 204 {
 			t.Fatalf("call %d: status = %d, want 204", i, rec.Code)
 		}
@@ -1112,7 +1122,7 @@ func TestListFilesReflectsPublicState(t *testing.T) {
 		t.Fatalf("newly uploaded file = %+v, want isPublic=false and publicUrl=nil", node)
 	}
 
-	doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", strconv.FormatUint(node.ID, 10))
+	doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", node.ID.String())
 	updated := mustFindFileByName(t, s, cookie, "架构图.png")
 	if !updated.IsPublic || updated.PublicURL == nil {
 		t.Fatalf("after publishing = %+v, want isPublic=true and a non-nil publicUrl", updated)
@@ -1136,7 +1146,7 @@ func TestDeleteRemovesNodeButNotUnrelatedQueuedTask(t *testing.T) {
 
 	doMultipartUpload(t, s, cookie, "", "还在排队.txt", "另一份内容")
 
-	rec := doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(created.ID, 10))
+	rec := doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", created.ID.String())
 	if rec.Code != 204 {
 		t.Fatalf("status = %d, want 204", rec.Code)
 	}
@@ -1168,7 +1178,7 @@ func TestBatchMoveFilesMovesAllIntoTarget(t *testing.T) {
 	b := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"子目录B"}`, ""))
 
 	rec := doAdminRequest(t, s, s.handleBatchMoveFiles, "POST", "/api/v1/files/batch/move", cookie,
-		fmt.Sprintf(`{"ids":[%d,%d],"parentId":%d}`, a.ID, b.ID, dest.ID), "")
+		fmt.Sprintf(`{"ids":["%s","%s"],"parentId":"%s"}`, a.ID, b.ID, dest.ID), "")
 	if rec.Code != 200 {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -1180,7 +1190,7 @@ func TestBatchMoveFilesMovesAllIntoTarget(t *testing.T) {
 		t.Fatalf("nodes = %+v, want 2", nodes)
 	}
 
-	destList := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files?parentId="+strconv.FormatUint(dest.ID, 10), cookie, "", ""))
+	destList := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files?parentId="+dest.ID.String(), cookie, "", ""))
 	if len(destList.Items) != 2 {
 		t.Fatalf("items under dest = %+v, want 2", destList.Items)
 	}
@@ -1196,11 +1206,11 @@ func TestBatchMoveFilesReportsConflictingName(t *testing.T) {
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
 
 	dest := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"备份"}`, ""))
-	doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, fmt.Sprintf(`{"name":"冲突名","parentId":%d}`, dest.ID), "")
+	doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, fmt.Sprintf(`{"name":"冲突名","parentId":"%s"}`, dest.ID), "")
 	moving := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"冲突名"}`, ""))
 
 	rec := doAdminRequest(t, s, s.handleBatchMoveFiles, "POST", "/api/v1/files/batch/move", cookie,
-		fmt.Sprintf(`{"ids":[%d],"parentId":%d}`, moving.ID, dest.ID), "")
+		fmt.Sprintf(`{"ids":["%s"],"parentId":"%s"}`, moving.ID, dest.ID), "")
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -1231,7 +1241,7 @@ func TestBatchDeleteFilesRemovesEachTarget(t *testing.T) {
 	b := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"文件夹B"}`, ""))
 
 	rec := doAdminRequest(t, s, s.handleBatchDeleteFiles, "POST", "/api/v1/files/batch/delete", cookie,
-		fmt.Sprintf(`{"ids":[%d,%d]}`, a.ID, b.ID), "")
+		fmt.Sprintf(`{"ids":["%s","%s"]}`, a.ID, b.ID), "")
 	if rec.Code != 204 {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -1255,7 +1265,7 @@ func TestBatchDeleteFilesIgnoresForeignAndMissingIDs(t *testing.T) {
 	bobFolder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", bobCookie, `{"name":"Bob的文件夹"}`, ""))
 
 	rec := doAdminRequest(t, s, s.handleBatchDeleteFiles, "POST", "/api/v1/files/batch/delete", aliceCookie,
-		fmt.Sprintf(`{"ids":[%d,999]}`, bobFolder.ID), "")
+		fmt.Sprintf(`{"ids":["%s","%s"]}`, bobFolder.ID, uuid.New()), "")
 	if rec.Code != 204 {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -1389,8 +1399,8 @@ func TestFileRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 
 	// docs/slices/22-batch-file-operations.md §4:确认 "batch/move"/"batch/delete"
 	// 这两个字面量路径同样不会被 "POST .../files/{id}/move" 通配符抢先匹配。
-	var folderID uint64
-	var fileIDs []uint64
+	var folderID uuid.UUID
+	var fileIDs []uuid.UUID
 	for _, it := range list.Items {
 		if it.Type == "folder" {
 			folderID = it.ID
@@ -1398,12 +1408,12 @@ func TestFileRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 			fileIDs = append(fileIDs, it.ID)
 		}
 	}
-	if folderID == 0 || len(fileIDs) != 2 {
+	if folderID == uuid.Nil || len(fileIDs) != 2 {
 		t.Fatalf("unexpected list = %+v", list.Items)
 	}
 
 	batchMoveReq := httptest.NewRequest("POST", "/api/v1/files/batch/move", strings.NewReader(
-		fmt.Sprintf(`{"ids":[%d,%d],"parentId":%d}`, fileIDs[0], fileIDs[1], folderID)))
+		fmt.Sprintf(`{"ids":["%s","%s"],"parentId":"%s"}`, fileIDs[0], fileIDs[1], folderID)))
 	batchMoveReq.AddCookie(cookie)
 	batchMoveRec := httptest.NewRecorder()
 	mux.ServeHTTP(batchMoveRec, batchMoveReq)
@@ -1412,7 +1422,7 @@ func TestFileRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	}
 
 	batchDeleteReq := httptest.NewRequest("POST", "/api/v1/files/batch/delete", strings.NewReader(
-		fmt.Sprintf(`{"ids":[%d]}`, folderID)))
+		fmt.Sprintf(`{"ids":["%s"]}`, folderID)))
 	batchDeleteReq.AddCookie(cookie)
 	batchDeleteRec := httptest.NewRecorder()
 	mux.ServeHTTP(batchDeleteRec, batchDeleteReq)
@@ -1433,10 +1443,10 @@ func TestListTrashReturnsTopLevelSoftDeletedItems(t *testing.T) {
 	// 回收站第二版设计(docs/slices/23-recycle-bin.md §4):完全空的文件夹删除后
 	// 不产生任何回收站行,这里放一个文件进去,保证删除这个文件夹能在回收站
 	// 里留下一条合并显示的条目。
-	if _, ferr := s.Files.CreateFile(context.Background(), 1, &folder.ID, "内部.txt", 5, 1); ferr != nil {
+	if _, ferr := s.Files.CreateFile(context.Background(), idOf(t, db, prefix, "member"), &folder.ID, "内部.txt", 5, uuid.New()); ferr != nil {
 		t.Fatalf("CreateFile: %v", ferr)
 	}
-	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(folder.ID, 10))
+	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", folder.ID.String())
 
 	rec := doAdminRequest(t, s, s.handleListTrash, "GET", "/api/v1/files/trash", cookie, "", "")
 	if rec.Code != 200 {
@@ -1465,13 +1475,13 @@ func TestRestoreFilesBringsBackNode(t *testing.T) {
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
 
 	folder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"待恢复"}`, ""))
-	if _, ferr := s.Files.CreateFile(context.Background(), 1, &folder.ID, "内部.txt", 5, 1); ferr != nil {
+	if _, ferr := s.Files.CreateFile(context.Background(), idOf(t, db, prefix, "member"), &folder.ID, "内部.txt", 5, uuid.New()); ferr != nil {
 		t.Fatalf("CreateFile: %v", ferr)
 	}
-	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(folder.ID, 10))
+	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", folder.ID.String())
 
 	rec := doAdminRequest(t, s, s.handleRestoreFiles, "POST", "/api/v1/files/trash/restore", cookie,
-		fmt.Sprintf(`{"ids":[%d]}`, folder.ID), "")
+		fmt.Sprintf(`{"ids":["%s"]}`, folder.ID), "")
 	if rec.Code != 200 {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -1508,19 +1518,19 @@ func TestRestoreFilesReportsConflictingName(t *testing.T) {
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
 
 	original := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"冲突名"}`, ""))
-	if _, ferr := s.Files.CreateFile(context.Background(), 1, &original.ID, "内部.txt", 5, 1); ferr != nil {
+	if _, ferr := s.Files.CreateFile(context.Background(), idOf(t, db, prefix, "member"), &original.ID, "内部.txt", 5, uuid.New()); ferr != nil {
 		t.Fatalf("CreateFile: %v", ferr)
 	}
-	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(original.ID, 10))
+	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", original.ID.String())
 	// 删除之后名字立刻可以重新使用(docs/slices/23-recycle-bin.md §4),这里连
 	// 叶子文件名也重新占用,制造一个真正的还原冲突。
 	recreated := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"冲突名"}`, ""))
-	if _, ferr := s.Files.CreateFile(context.Background(), 1, &recreated.ID, "内部.txt", 99, 1); ferr != nil {
+	if _, ferr := s.Files.CreateFile(context.Background(), idOf(t, db, prefix, "member"), &recreated.ID, "内部.txt", 99, uuid.New()); ferr != nil {
 		t.Fatalf("CreateFile: %v", ferr)
 	}
 
 	rec := doAdminRequest(t, s, s.handleRestoreFiles, "POST", "/api/v1/files/trash/restore", cookie,
-		fmt.Sprintf(`{"ids":[%d]}`, original.ID), "")
+		fmt.Sprintf(`{"ids":["%s"]}`, original.ID), "")
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -1548,17 +1558,17 @@ func TestPurgeFilesRemovesPermanently(t *testing.T) {
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
 
 	folder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"彻底删除"}`, ""))
-	if _, ferr := s.Files.CreateFile(context.Background(), 1, &folder.ID, "内部.txt", 5, 1); ferr != nil {
+	if _, ferr := s.Files.CreateFile(context.Background(), idOf(t, db, prefix, "member"), &folder.ID, "内部.txt", 5, uuid.New()); ferr != nil {
 		t.Fatalf("CreateFile: %v", ferr)
 	}
-	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(folder.ID, 10))
+	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", folder.ID.String())
 	trashBeforePurge := decodeListTrash(t, doAdminRequest(t, s, s.handleListTrash, "GET", "/api/v1/files/trash", cookie, "", ""))
 	if len(trashBeforePurge.Items) != 1 {
 		t.Fatalf("trash before purge = %+v, want 1 item", trashBeforePurge.Items)
 	}
 
 	rec := doAdminRequest(t, s, s.handlePurgeFiles, "POST", "/api/v1/files/trash/purge", cookie,
-		fmt.Sprintf(`{"ids":[%d]}`, folder.ID), "")
+		fmt.Sprintf(`{"ids":["%s"]}`, folder.ID), "")
 	if rec.Code != 204 {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -1569,7 +1579,7 @@ func TestPurgeFilesRemovesPermanently(t *testing.T) {
 
 	// 再次还原应该找不到——物理行已经没了。
 	restoreRec := doAdminRequest(t, s, s.handleRestoreFiles, "POST", "/api/v1/files/trash/restore", cookie,
-		fmt.Sprintf(`{"ids":[%d]}`, folder.ID), "")
+		fmt.Sprintf(`{"ids":["%s"]}`, folder.ID), "")
 	if restoreRec.Code != http.StatusNotFound {
 		t.Fatalf("restore after purge: status = %d, want 404", restoreRec.Code)
 	}
@@ -1583,14 +1593,14 @@ func TestEmptyTrashClearsAllForOwner(t *testing.T) {
 
 	a := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"甲"}`, ""))
 	b := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"乙"}`, ""))
-	if _, ferr := s.Files.CreateFile(context.Background(), 1, &a.ID, "甲内部.txt", 5, 1); ferr != nil {
+	if _, ferr := s.Files.CreateFile(context.Background(), idOf(t, db, prefix, "member"), &a.ID, "甲内部.txt", 5, uuid.New()); ferr != nil {
 		t.Fatalf("CreateFile: %v", ferr)
 	}
-	if _, ferr := s.Files.CreateFile(context.Background(), 1, &b.ID, "乙内部.txt", 5, 1); ferr != nil {
+	if _, ferr := s.Files.CreateFile(context.Background(), idOf(t, db, prefix, "member"), &b.ID, "乙内部.txt", 5, uuid.New()); ferr != nil {
 		t.Fatalf("CreateFile: %v", ferr)
 	}
 	doAdminRequest(t, s, s.handleBatchDeleteFiles, "POST", "/api/v1/files/batch/delete", cookie,
-		fmt.Sprintf(`{"ids":[%d,%d]}`, a.ID, b.ID), "")
+		fmt.Sprintf(`{"ids":["%s","%s"]}`, a.ID, b.ID), "")
 	trashBeforeEmpty := decodeListTrash(t, doAdminRequest(t, s, s.handleListTrash, "GET", "/api/v1/files/trash", cookie, "", ""))
 	if len(trashBeforeEmpty.Items) != 2 {
 		t.Fatalf("trash before empty = %+v, want 2 items", trashBeforeEmpty.Items)
@@ -1661,11 +1671,11 @@ func TestTrashRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testing
 		t.Fatalf("create via real mux: status = %d, body = %s", createRec.Code, createRec.Body.String())
 	}
 	created := decodeFileNode(t, createRec)
-	if _, ferr := s.Files.CreateFile(context.Background(), 1, &created.ID, "内部.txt", 5, 1); ferr != nil {
+	if _, ferr := s.Files.CreateFile(context.Background(), idOf(t, db, prefix, "member"), &created.ID, "内部.txt", 5, uuid.New()); ferr != nil {
 		t.Fatalf("CreateFile: %v", ferr)
 	}
 
-	deleteReq := httptest.NewRequest("DELETE", fmt.Sprintf("/api/v1/files/%d", created.ID), nil)
+	deleteReq := httptest.NewRequest("DELETE", "/api/v1/files/"+created.ID.String(), nil)
 	deleteReq.AddCookie(cookie)
 	deleteRec := httptest.NewRecorder()
 	mux.ServeHTTP(deleteRec, deleteReq)
@@ -1685,7 +1695,7 @@ func TestTrashRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testing
 		t.Fatalf("trash = %+v, want the deleted folder", trash.Items)
 	}
 
-	restoreReq := httptest.NewRequest("POST", "/api/v1/files/trash/restore", strings.NewReader(fmt.Sprintf(`{"ids":[%d]}`, created.ID)))
+	restoreReq := httptest.NewRequest("POST", "/api/v1/files/trash/restore", strings.NewReader(fmt.Sprintf(`{"ids":["%s"]}`, created.ID)))
 	restoreReq.AddCookie(cookie)
 	restoreRec := httptest.NewRecorder()
 	mux.ServeHTTP(restoreRec, restoreReq)
@@ -1700,7 +1710,7 @@ func TestTrashRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testing
 	}
 	restoredID := restoredNodes[0].ID
 
-	deleteReq2 := httptest.NewRequest("DELETE", fmt.Sprintf("/api/v1/files/%d", restoredID), nil)
+	deleteReq2 := httptest.NewRequest("DELETE", "/api/v1/files/"+restoredID.String(), nil)
 	deleteReq2.AddCookie(cookie)
 	deleteRec2 := httptest.NewRecorder()
 	mux.ServeHTTP(deleteRec2, deleteReq2)
@@ -1708,7 +1718,7 @@ func TestTrashRoutesAreRegisteredOnTheRealMuxWithoutWildcardCollision(t *testing
 		t.Fatalf("re-delete via real mux: status = %d, body = %s", deleteRec2.Code, deleteRec2.Body.String())
 	}
 
-	purgeReq := httptest.NewRequest("POST", "/api/v1/files/trash/purge", strings.NewReader(fmt.Sprintf(`{"ids":[%d]}`, restoredID)))
+	purgeReq := httptest.NewRequest("POST", "/api/v1/files/trash/purge", strings.NewReader(fmt.Sprintf(`{"ids":["%s"]}`, restoredID)))
 	purgeReq.AddCookie(cookie)
 	purgeRec := httptest.NewRecorder()
 	mux.ServeHTTP(purgeRec, purgeReq)

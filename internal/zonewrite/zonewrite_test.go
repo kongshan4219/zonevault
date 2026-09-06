@@ -26,6 +26,7 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/google/uuid"
 
 	"zonevault/internal/config"
 	"zonevault/internal/devices"
@@ -137,7 +138,8 @@ func applyMigration(t *testing.T, db *sql.DB, prefix, migrationName, tableName s
 	if !found {
 		t.Fatalf("embedded migration %q not found", migrationName)
 	}
-	ddl := strings.ReplaceAll(m.SQL, "`"+tableName+"`", "`"+prefix+tableName+"`")
+	ddl := stripBackfill(m.SQL)
+	ddl = strings.ReplaceAll(ddl, "`"+tableName+"`", "`"+prefix+tableName+"`")
 	if !strings.Contains(ddl, "`"+prefix+tableName+"`") {
 		t.Fatalf("could not point the %s migration at %s%s", migrationName, prefix, tableName)
 	}
@@ -155,6 +157,32 @@ func applyMigration(t *testing.T, db *sql.DB, prefix, migrationName, tableName s
 
 var checkConstraintNamePattern = regexp.MustCompile("`(chk_[a-zA-Z0-9_]+)`")
 
+// backfillBlockPattern 匹配 UUID 迁移里 "-- BEGIN BACKFILL ... -- END BACKFILL"
+// 之间的跨表回填语句:对一张全新的空 fixture 表没有意义,而且可能引用当前
+// fixture 根本没建出来的其它表,重放前必须去掉。
+var backfillBlockPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n?`)
+
+func stripBackfill(sql string) string {
+	return backfillBlockPattern.ReplaceAllString(sql, "")
+}
+
+// dropIDOld 手写 0033(drop_legacy_integer_ids)对单张表的效果:那份迁移把
+// users/devices/zone_contents/files 四张表的 DROP COLUMN 挤在一个文件里,不能
+// 整份重放(会指向其它没加前缀的真表)。不这样做的话 id_old 会留着 NOT NULL
+// 且没有默认值,后续 INSERT 会报 Error 1364。
+func dropIDOld(t *testing.T, db *sql.DB, prefix, table string) {
+	t.Helper()
+	if _, err := db.ExecContext(testCtx(t), "ALTER TABLE `"+prefix+table+"` DROP COLUMN `id_old`"); err != nil {
+		t.Fatalf("drop id_old from %s%s: %v", prefix, table, err)
+	}
+}
+
+// testOwnerID/testOwnerID2 是本包测试里代表"当前用户"的固定 id——原来的整数
+// 版本里字面量 1/2 就是这个角色,换成 UUID 之后包级变量能让全文件的调用点
+// 保持同一个可读的名字,而不是到处散落 uuid.New() 调用。
+var testOwnerID = uuid.New()
+var testOwnerID2 = uuid.New()
+
 // fixture 建好这个包测试要用的全部表(devices/files/upload_tasks(+
 // target_file_id)/zone_contents/zone_content_segments),返回一个已经接好
 // 依赖、指向合成设备的 Service,以及可以直接操作各表的 DB 句柄+前缀。
@@ -168,7 +196,7 @@ type fixture struct {
 
 	// deviceRowID 是预先登记好的合成设备在 devices 表里的主键;
 	// deviceScanner 指向它的合成 sysfs/mounts 树。
-	deviceRowID   uint64
+	deviceRowID   uuid.UUID
 	deviceScanner *storage.Scanner
 	mountPoint    string
 }
@@ -183,6 +211,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { dropPrefixed(t, db, prefix) })
 
 	applyMigration(t, db, prefix, "devices", "devices")
+	applyMigration(t, db, prefix, "devices_ids_to_uuid", "devices")
 	applyMigration(t, db, prefix, "files", "files")
 	applyMigration(t, db, prefix, "files_drop_status", "files")
 	// docs/slices/23-recycle-bin.md §5:0013 加 deleted_at/active_name(第一版
@@ -192,14 +221,24 @@ func newFixture(t *testing.T) *fixture {
 	applyMigration(t, db, prefix, "files_add_deleted_at", "files")
 	applyMigration(t, db, prefix, "files_drop_soft_delete", "files")
 	applyMigration(t, db, prefix, "files_add_is_public", "files")
+	applyMigration(t, db, prefix, "files_ids_to_uuid", "files")
 	applyMigration(t, db, prefix, "trashed_files", "trashed_files")
+	applyMigration(t, db, prefix, "trashed_files_ids_to_uuid", "trashed_files")
 	applyMigration(t, db, prefix, "upload_tasks", "upload_tasks")
 	applyMigration(t, db, prefix, "upload_tasks_add_target_file_id", "upload_tasks")
 	applyMigration(t, db, prefix, "upload_tasks_drop_target_file_id", "upload_tasks")
 	applyMigration(t, db, prefix, "upload_tasks_add_overwrite", "upload_tasks")
+	applyMigration(t, db, prefix, "upload_tasks_ids_to_uuid", "upload_tasks")
 	applyMigration(t, db, prefix, "zone_contents", "zone_contents")
 	applyMigration(t, db, prefix, "zone_content_segments", "zone_content_segments")
 	applyMigration(t, db, prefix, "zone_contents_add_md5", "zone_contents")
+	applyMigration(t, db, prefix, "zone_contents_ids_to_uuid", "zone_contents")
+	applyMigration(t, db, prefix, "zone_content_segments_ids_to_uuid", "zone_content_segments")
+	// devices/files/zone_contents 是 0033(drop_legacy_integer_ids)清理的
+	// id_old 归档列所属的四张表里的三张(第四张 users 本包不涉及)。
+	dropIDOld(t, db, prefix, "devices")
+	dropIDOld(t, db, prefix, "files")
+	dropIDOld(t, db, prefix, "zone_contents")
 
 	nowFn := func() time.Time { return epoch }
 
@@ -229,7 +268,7 @@ func newFixture(t *testing.T) *fixture {
 // internal/devices/devices_test.go 的 newRegisterableSDA 是同一个思路。
 type fakeDevice struct {
 	name, zoned, size, model, vendor, serial, deviceWWID string
-	nrZones, chunkSectors, maxOpenZones, logicalBlock     string
+	nrZones, chunkSectors, maxOpenZones, logicalBlock    string
 }
 
 func writeFakeDevice(t *testing.T, root string, d fakeDevice) {
@@ -317,20 +356,17 @@ func newRegisterableDevice(t *testing.T, nrSeqZones int) (scanner *storage.Scann
 	return &storage.Scanner{SysBlockRoot: root, ProcMountsPath: mountsPath}, deviceID, "/dev/sda", mountPoint
 }
 
-func insertDevice(t *testing.T, db *sql.DB, prefix, deviceID, devicePath string, now time.Time) uint64 {
+func insertDevice(t *testing.T, db *sql.DB, prefix, deviceID, devicePath string, now time.Time) uuid.UUID {
 	t.Helper()
-	res, err := db.ExecContext(testCtx(t), fmt.Sprintf(
-		"INSERT INTO `%sdevices` (device_id, device_path, capacity_bytes, zone_size_bytes, nr_zones, max_open_zones, logical_block_size, registered_at)"+
-			" VALUES (?, ?, ?, ?, ?, ?, ?, ?)", prefix),
-		deviceID, devicePath, uint64(27344764928), uint64(testDeviceZoneSizeBytes), uint32(4), uint32(128), uint32(4096), now)
+	id := uuid.New()
+	_, err := db.ExecContext(testCtx(t), fmt.Sprintf(
+		"INSERT INTO `%sdevices` (id, device_id, device_path, capacity_bytes, zone_size_bytes, nr_zones, max_open_zones, logical_block_size, registered_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", prefix),
+		id[:], deviceID, devicePath, uint64(27344764928), uint64(testDeviceZoneSizeBytes), uint32(4), uint32(128), uint32(4096), now)
 	if err != nil {
 		t.Fatalf("insert device: %v", err)
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		t.Fatalf("last insert id: %v", err)
-	}
-	return uint64(id)
+	return id
 }
 
 // uploadOne 走一遍和真实 HTTP handler 等价的最小上传流程(docs/slices/
@@ -340,12 +376,12 @@ func insertDevice(t *testing.T, db *sql.DB, prefix, deviceID, devicePath string,
 func uploadOne(t *testing.T, fx *fixture, name, content string) {
 	t.Helper()
 	sum := sha256Sum(content)
-	dest := fx.uc.Path(sum, 1)
+	dest := fx.uc.Path(sum, testOwnerID)
 	if err := os.WriteFile(dest, []byte(content), 0o644); err != nil {
 		t.Fatalf("seed cache file: %v", err)
 	}
 	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{
-		UserID: 1, SHA256: sum, Path: "/" + name, SizeBytes: uint64(len(content)),
+		UserID: testOwnerID, SHA256: sum, Path: "/" + name, SizeBytes: uint64(len(content)),
 	}); err != nil {
 		t.Fatalf("InsertTask: %v", err)
 	}
@@ -353,7 +389,7 @@ func uploadOne(t *testing.T, fx *fixture, name, content string) {
 
 // mustGetByName 在 ownerID 的根目录下按名字找一个节点,供 ConsumeOne 处理完
 // 之后取回真正创建出的文件行(创建前没有可预知的 id,见 uploadOne)。
-func mustGetByName(t *testing.T, fx *fixture, ownerID uint64, name string) files.Node {
+func mustGetByName(t *testing.T, fx *fixture, ownerID uuid.UUID, name string) files.Node {
 	t.Helper()
 	_, items, _, ferr := fx.files.ListChildren(testCtx(t), ownerID, nil, files.ListChildrenParams{})
 	if ferr != nil {
@@ -364,7 +400,7 @@ func mustGetByName(t *testing.T, fx *fixture, ownerID uint64, name string) files
 			return it
 		}
 	}
-	t.Fatalf("no node named %q found under owner %d's root", name, ownerID)
+	t.Fatalf("no node named %q found under owner %s's root", name, ownerID)
 	return files.Node{}
 }
 

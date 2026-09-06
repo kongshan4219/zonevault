@@ -20,8 +20,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
+	"zonevault/internal/idgen"
 	"zonevault/internal/messages"
 	"zonevault/internal/storage"
 	"zonevault/internal/uploadcache"
@@ -151,7 +154,7 @@ func (cfg *resolved) rollbackPendingContents(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	type pendingContent struct{ id, deviceID uint64 }
+	type pendingContent struct{ id, deviceID uuid.UUID }
 	var list []pendingContent
 	for rows.Next() {
 		var p pendingContent
@@ -178,15 +181,15 @@ func (cfg *resolved) rollbackPendingContents(ctx context.Context) error {
 		}
 		if ok {
 			if terr := truncateSegments(mountPoint, segments); terr != nil {
-				log.Printf("zonewrite: reconcile: truncate 遗留内容行 %d 失败: %v", p.id, terr)
+				log.Printf("zonewrite: reconcile: truncate 遗留内容行 %s 失败: %v", p.id, terr)
 			}
 		} else {
-			log.Printf("zonewrite: reconcile: 设备 %d 当前定位不到或状态不是 ok,遗留 zone_contents 行 %d 的物理空间无法 truncate 回滚,只清理数据库记录", p.deviceID, p.id)
+			log.Printf("zonewrite: reconcile: 设备 %s 当前定位不到或状态不是 ok,遗留 zone_contents 行 %s 的物理空间无法 truncate 回滚,只清理数据库记录", p.deviceID, p.id)
 		}
 		if err := cfg.deleteContent(ctx, p.id); err != nil {
 			return err
 		}
-		log.Printf("zonewrite: reconcile: 回滚了遗留的 pending 内容行 %d", p.id)
+		log.Printf("zonewrite: reconcile: 回滚了遗留的 pending 内容行 %s", p.id)
 	}
 	return nil
 }
@@ -195,7 +198,7 @@ func (cfg *resolved) rollbackPendingContents(ctx context.Context) error {
 // 表示这个设备定位不到或状态不是 ok(取消登记、卸载、布局/权限异常都算),
 // 不是错误——调用方据此决定是拒绝写入还是映射成"内容当前不可访问"。
 // 判定本身由 internal/devices 完成,本包只认识 devices.id。
-func (cfg *resolved) mountPointFor(ctx context.Context, deviceRowID uint64) (mountPoint string, ok bool, err error) {
+func (cfg *resolved) mountPointFor(ctx context.Context, deviceRowID uuid.UUID) (mountPoint string, ok bool, err error) {
 	mountPoint, ok, derr := cfg.devices.MountPointOf(ctx, deviceRowID)
 	if derr != nil {
 		return "", false, derr
@@ -221,8 +224,8 @@ func (cfg *resolved) findSingleActiveDevice(ctx context.Context) (chosen devices
 // docs/slices/16-defer-file-commit.md §3.2:Path 恢复成落地时的权威字段,
 // 不再有 TargetFileID。
 type uploadTask struct {
-	ID        uint64
-	UserID    uint64
+	ID        uuid.UUID
+	UserID    uuid.UUID
 	SHA256    string
 	Path      string
 	Overwrite bool
@@ -242,8 +245,8 @@ func (cfg *resolved) nextTask(ctx context.Context) (uploadTask, bool, error) {
 	return t, true, nil
 }
 
-func (cfg *resolved) deleteTask(ctx context.Context, taskID uint64) error {
-	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.uploadTasksTable), taskID); err != nil {
+func (cfg *resolved) deleteTask(ctx context.Context, taskID uuid.UUID) error {
+	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.uploadTasksTable), taskID[:]); err != nil {
 		return fmt.Errorf("delete task: %w", err)
 	}
 	return nil
@@ -258,46 +261,43 @@ func (cfg *resolved) recordFailureMessage(ctx context.Context, task uploadTask) 
 		return
 	}
 	if err := cfg.messages.RecordFailure(ctx, task.UserID, task.Path); err != nil {
-		log.Printf("zonewrite: 任务 %d 记录失败消息失败: %v", task.ID, err)
+		log.Printf("zonewrite: 任务 %s 记录失败消息失败: %v", task.ID, err)
 	}
 }
 
-func (cfg *resolved) findCommittedContent(ctx context.Context, sha256Hex string, sizeBytes uint64) (contentID uint64, found bool, err error) {
+func (cfg *resolved) findCommittedContent(ctx context.Context, sha256Hex string, sizeBytes uint64) (contentID uuid.UUID, found bool, err error) {
 	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
 		"SELECT id FROM `%s` WHERE sha256 = ? AND size_bytes = ? AND status = 'committed'", cfg.zoneContentsTable),
 		sha256Hex, sizeBytes)
 	if err := row.Scan(&contentID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return 0, false, nil
+			return uuid.UUID{}, false, nil
 		}
-		return 0, false, fmt.Errorf("find committed content: %w", err)
+		return uuid.UUID{}, false, fmt.Errorf("find committed content: %w", err)
 	}
 	return contentID, true, nil
 }
 
-func (cfg *resolved) insertPendingContent(ctx context.Context, sha256Hex string, sizeBytes, deviceRowID uint64, segments []Segment) (uint64, error) {
-	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"INSERT INTO `%s` (sha256, size_bytes, device_id, status, created_at) VALUES (?, ?, ?, 'pending', ?)",
-		cfg.zoneContentsTable), sha256Hex, sizeBytes, deviceRowID, cfg.now())
+func (cfg *resolved) insertPendingContent(ctx context.Context, sha256Hex string, sizeBytes uint64, deviceRowID uuid.UUID, segments []Segment) (uuid.UUID, error) {
+	contentID := idgen.New()
+	_, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
+		"INSERT INTO `%s` (id, sha256, size_bytes, device_id, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
+		cfg.zoneContentsTable), contentID[:], sha256Hex, sizeBytes, deviceRowID[:], cfg.now())
 	if err != nil {
-		return 0, fmt.Errorf("insert pending content: %w", err)
+		return uuid.UUID{}, fmt.Errorf("insert pending content: %w", err)
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, fmt.Errorf("insert pending content last id: %w", err)
-	}
-	contentID := uint64(id)
 	if err := cfg.insertSegments(ctx, contentID, segments); err != nil {
-		return 0, err
+		return uuid.UUID{}, err
 	}
 	return contentID, nil
 }
 
-func (cfg *resolved) insertSegments(ctx context.Context, contentID uint64, segments []Segment) error {
+func (cfg *resolved) insertSegments(ctx context.Context, contentID uuid.UUID, segments []Segment) error {
 	for i, seg := range segments {
+		id := idgen.New()
 		if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-			"INSERT INTO `%s` (content_id, segment_order, zone, `offset`, length) VALUES (?, ?, ?, ?, ?)",
-			cfg.zoneContentSegmentsTable), contentID, i, seg.Zone, seg.Offset, seg.Length); err != nil {
+			"INSERT INTO `%s` (id, content_id, segment_order, zone, `offset`, length) VALUES (?, ?, ?, ?, ?, ?)",
+			cfg.zoneContentSegmentsTable), id[:], contentID[:], i, seg.Zone, seg.Offset, seg.Length); err != nil {
 			return fmt.Errorf("insert content segment: %w", err)
 		}
 	}
@@ -308,30 +308,30 @@ func (cfg *resolved) insertSegments(ctx context.Context, contentID uint64, segme
 // (docs/slices/26-s3-object-read-write.md §1.5/§3.5,只给 S3 的 ETag 展示用)
 // ——写入时机放在这里而不是 insertPendingContent,是因为 md5 要等
 // writeAndVerify 真正读完源字节才能算出来,和 sha256 是同一个时序。
-func (cfg *resolved) commitContent(ctx context.Context, contentID uint64, md5Hex string) error {
+func (cfg *resolved) commitContent(ctx context.Context, contentID uuid.UUID, md5Hex string) error {
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"UPDATE `%s` SET status = 'committed', md5 = ? WHERE id = ?", cfg.zoneContentsTable), md5Hex, contentID); err != nil {
+		"UPDATE `%s` SET status = 'committed', md5 = ? WHERE id = ?", cfg.zoneContentsTable), md5Hex, contentID[:]); err != nil {
 		return fmt.Errorf("commit content: %w", err)
 	}
 	return nil
 }
 
-func (cfg *resolved) deleteContent(ctx context.Context, contentID uint64) error {
+func (cfg *resolved) deleteContent(ctx context.Context, contentID uuid.UUID) error {
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"DELETE FROM `%s` WHERE content_id = ?", cfg.zoneContentSegmentsTable), contentID); err != nil {
+		"DELETE FROM `%s` WHERE content_id = ?", cfg.zoneContentSegmentsTable), contentID[:]); err != nil {
 		return fmt.Errorf("delete content segments: %w", err)
 	}
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"DELETE FROM `%s` WHERE id = ?", cfg.zoneContentsTable), contentID); err != nil {
+		"DELETE FROM `%s` WHERE id = ?", cfg.zoneContentsTable), contentID[:]); err != nil {
 		return fmt.Errorf("delete content: %w", err)
 	}
 	return nil
 }
 
-func (cfg *resolved) segmentsOf(ctx context.Context, contentID uint64) ([]Segment, error) {
+func (cfg *resolved) segmentsOf(ctx context.Context, contentID uuid.UUID) ([]Segment, error) {
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
 		"SELECT zone, `offset`, length FROM `%s` WHERE content_id = ? ORDER BY segment_order ASC",
-		cfg.zoneContentSegmentsTable), contentID)
+		cfg.zoneContentSegmentsTable), contentID[:])
 	if err != nil {
 		return nil, fmt.Errorf("list segments: %w", err)
 	}
@@ -350,7 +350,7 @@ func (cfg *resolved) segmentsOf(ctx context.Context, contentID uint64) ([]Segmen
 	return segs, nil
 }
 
-func (cfg *resolved) writeAndVerify(mountPoint string, segments []Segment, expectedSHA256 string, uc *uploadcache.Service, userID uint64) (md5Hex string, err error) {
+func (cfg *resolved) writeAndVerify(mountPoint string, segments []Segment, expectedSHA256 string, uc *uploadcache.Service, userID uuid.UUID) (md5Hex string, err error) {
 	f, err := uc.OpenCached(expectedSHA256, userID)
 	if err != nil {
 		return "", fmt.Errorf("open cached source: %w", err)
@@ -404,14 +404,14 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 			return false, err
 		}
 		if !ok {
-			log.Printf("zonewrite: 跳过任务 %d:需要恰好一个 status=ok 的已登记设备才能写入,当前不满足这个条件", task.ID)
+			log.Printf("zonewrite: 跳过任务 %s:需要恰好一个 status=ok 的已登记设备才能写入,当前不满足这个条件", task.ID)
 			return false, nil
 		}
 
 		var aerr error
 		segments, aerr = AllocateSegments(mountPoint, task.SizeBytes, device.ZoneSizeBytes)
 		if aerr != nil {
-			log.Printf("zonewrite: 跳过任务 %d:分配 zone 空间失败: %v", task.ID, aerr)
+			log.Printf("zonewrite: 跳过任务 %s:分配 zone 空间失败: %v", task.ID, aerr)
 			return false, nil
 		}
 
@@ -423,12 +423,12 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 		md5Hex, werr := cfg.writeAndVerify(mountPoint, segments, task.SHA256, s.UploadCache, task.UserID)
 		if werr != nil {
 			if terr := truncateSegments(mountPoint, segments); terr != nil {
-				log.Printf("zonewrite: 任务 %d 回滚 truncate 失败: %v(真实磁盘占用可能和分配器认知不一致)", task.ID, terr)
+				log.Printf("zonewrite: 任务 %s 回滚 truncate 失败: %v(真实磁盘占用可能和分配器认知不一致)", task.ID, terr)
 			}
 			if derr := cfg.deleteContent(ctx, newContentID); derr != nil {
-				log.Printf("zonewrite: 清理任务 %d 的失败内容行 %d 失败: %v", task.ID, newContentID, derr)
+				log.Printf("zonewrite: 清理任务 %s 的失败内容行 %s 失败: %v", task.ID, newContentID, derr)
 			}
-			log.Printf("zonewrite: 任务 %d 写入失败,静默丢弃: %v", task.ID, werr)
+			log.Printf("zonewrite: 任务 %s 写入失败,静默丢弃: %v", task.ID, werr)
 			cfg.recordFailureMessage(ctx, task)
 			cfg.cleanupTask(ctx, s, task)
 			return true, nil
@@ -458,13 +458,13 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 		}
 	}
 	if ferr != nil {
-		log.Printf("zonewrite: 任务 %d 无法按路径 %q 落地为可见文件,静默丢弃: %v", task.ID, task.Path, ferr)
+		log.Printf("zonewrite: 任务 %s 无法按路径 %q 落地为可见文件,静默丢弃: %v", task.ID, task.Path, ferr)
 		if freshlyWritten {
 			if terr := truncateSegments(mountPoint, segments); terr != nil {
-				log.Printf("zonewrite: 任务 %d 回滚 truncate 失败: %v(真实磁盘占用可能和分配器认知不一致)", task.ID, terr)
+				log.Printf("zonewrite: 任务 %s 回滚 truncate 失败: %v(真实磁盘占用可能和分配器认知不一致)", task.ID, terr)
 			}
 			if derr := cfg.deleteContent(ctx, contentID); derr != nil {
-				log.Printf("zonewrite: 清理任务 %d 的内容行 %d 失败: %v", task.ID, contentID, derr)
+				log.Printf("zonewrite: 清理任务 %s 的内容行 %s 失败: %v", task.ID, contentID, derr)
 			}
 		}
 		cfg.recordFailureMessage(ctx, task)
@@ -483,7 +483,7 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 func (cfg *resolved) cleanupTask(ctx context.Context, s *Service, task uploadTask) {
 	removed, rerr := s.UploadCache.RemoveFileIfExists(task.SHA256, task.UserID)
 	if rerr != nil {
-		log.Printf("zonewrite: 任务 %d 删除缓存文件失败: %v", task.ID, rerr)
+		log.Printf("zonewrite: 任务 %s 删除缓存文件失败: %v", task.ID, rerr)
 	} else if removed {
 		// 只有真的删除了物理文件才释放配额:同一个 (sha256, userID) 可能
 		// 有多行 upload_tasks 共享同一份缓存文件(用户把同一份内容传到了
@@ -493,7 +493,7 @@ func (cfg *resolved) cleanupTask(ctx context.Context, s *Service, task uploadTas
 	}
 
 	if err := cfg.deleteTask(ctx, task.ID); err != nil {
-		log.Printf("zonewrite: 任务 %d 删除队列行失败: %v", task.ID, err)
+		log.Printf("zonewrite: 任务 %s 删除队列行失败: %v", task.ID, err)
 	}
 }
 
@@ -542,20 +542,20 @@ type ContentLocation struct {
 // I/O。found=false 表示 contentID 本身不存在;ok=false(found=true)表示
 // 这份内容所在设备当前定位不到或状态不是 ok——调用方应该把这两种情况分别
 // 映射成 404/503,不是 500。
-func (s *Service) ResolveContent(ctx context.Context, contentID uint64) (loc ContentLocation, found, ok bool, err error) {
+func (s *Service) ResolveContent(ctx context.Context, contentID uuid.UUID) (loc ContentLocation, found, ok bool, err error) {
 	cfg, err := s.resolve()
 	if err != nil {
 		return ContentLocation{}, false, false, err
 	}
 
-	var deviceRowID uint64
+	var deviceRowID uuid.UUID
 	var md5Hex sql.NullString
-	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf("SELECT device_id, md5 FROM `%s` WHERE id = ?", cfg.zoneContentsTable), contentID)
+	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf("SELECT device_id, md5 FROM `%s` WHERE id = ?", cfg.zoneContentsTable), contentID[:])
 	if err := row.Scan(&deviceRowID, &md5Hex); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ContentLocation{}, false, false, nil
 		}
-		return ContentLocation{}, false, false, fmt.Errorf("lookup content %d: %w", contentID, err)
+		return ContentLocation{}, false, false, fmt.Errorf("lookup content %s: %w", contentID, err)
 	}
 
 	mountPoint, mok, err := cfg.mountPointFor(ctx, deviceRowID)
@@ -584,18 +584,18 @@ func (s *Service) ResolveContent(ctx context.Context, contentID uint64) (loc Con
 // 不存在(理论上不会发生,files 行的 content_id 必然指向一行已提交的
 // zone_contents);md5Hex 为空字符串表示历史行(升级前写入,md5 是
 // NULL)。
-func (s *Service) MD5ForContent(ctx context.Context, contentID uint64) (md5Hex string, found bool, err error) {
+func (s *Service) MD5ForContent(ctx context.Context, contentID uuid.UUID) (md5Hex string, found bool, err error) {
 	cfg, err := s.resolve()
 	if err != nil {
 		return "", false, err
 	}
 	var v sql.NullString
-	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf("SELECT md5 FROM `%s` WHERE id = ?", cfg.zoneContentsTable), contentID)
+	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf("SELECT md5 FROM `%s` WHERE id = ?", cfg.zoneContentsTable), contentID[:])
 	if err := row.Scan(&v); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", false, nil
 		}
-		return "", false, fmt.Errorf("lookup content %d md5: %w", contentID, err)
+		return "", false, fmt.Errorf("lookup content %s md5: %w", contentID, err)
 	}
 	return v.String, true, nil
 }

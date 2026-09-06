@@ -12,7 +12,7 @@ export type UserState = "ACTIVE" | "DISABLED";
 export type UserStatusFilter = "all" | "active" | "disabled" | "locked";
 
 export interface AdminUser {
-  id: number;
+  id: string;
   username: string;
   isAdmin: boolean;
   state: UserState;
@@ -62,14 +62,14 @@ export async function createUser(params: CreateUserParams): Promise<AdminUser> {
   return (await res.json()) as AdminUser;
 }
 
-export async function setUserEnabled(id: number, enabled: boolean): Promise<void> {
+export async function setUserEnabled(id: string, enabled: boolean): Promise<void> {
   const res = await adminFetch(`/api/v1/admin/users/${id}/${enabled ? "enable" : "disable"}`, {
     method: "POST",
   });
   if (!res.ok) throw await toApiError(res);
 }
 
-export async function setUserRole(id: number, isAdmin: boolean): Promise<void> {
+export async function setUserRole(id: string, isAdmin: boolean): Promise<void> {
   const res = await adminFetch(`/api/v1/admin/users/${id}/role`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -80,7 +80,7 @@ export async function setUserRole(id: number, isAdmin: boolean): Promise<void> {
 
 // resetUserPassword 返回后端新生成的一次性明文密码(docs/slices/04-admin-console.md
 // §4.6):只在这一次调用里出现,调用方展示给管理员一次后不再能找回。
-export async function resetUserPassword(id: number): Promise<string> {
+export async function resetUserPassword(id: string): Promise<string> {
   const res = await adminFetch(`/api/v1/admin/users/${id}/reset-password`, {
     method: "POST",
   });
@@ -91,7 +91,7 @@ export async function resetUserPassword(id: number): Promise<string> {
 
 // unlockUser 同时清零锁定截止时间和失败次数(docs/slices/12-admin-unlock.md §5),
 // 与账号自然到期后的既有行为一致。
-export async function unlockUser(id: number): Promise<void> {
+export async function unlockUser(id: string): Promise<void> {
   const res = await adminFetch(`/api/v1/admin/users/${id}/unlock`, {
     method: "POST",
   });

@@ -4,7 +4,7 @@
 import { adminFetch, toApiError } from "./client";
 
 export interface FailureMessage {
-  id: number;
+  id: string;
   path: string;
   createdAt: string;
   read: boolean;

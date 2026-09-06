@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/files"
 	"zonevault/internal/uploadcache"
 	"zonevault/internal/zonewrite"
@@ -33,7 +35,7 @@ const codeContentUnavailable = "CONTENT_UNAVAILABLE"
 // requireAuthenticated 校验请求带有效会话,不检查 is_admin——和
 // requireAdmin/requireSuperAdmin(admin_handlers.go)共用同一次 CheckSession
 // 查询,只是少一道权限判断。
-func (s *Server) requireAuthenticated(w http.ResponseWriter, r *http.Request) (userID uint64, ok bool) {
+func (s *Server) requireAuthenticated(w http.ResponseWriter, r *http.Request) (userID uuid.UUID, ok bool) {
 	var token string
 	if c, err := r.Cookie(cookieName); err == nil {
 		token = c.Value
@@ -42,50 +44,50 @@ func (s *Server) requireAuthenticated(w http.ResponseWriter, r *http.Request) (u
 	if sessErr != nil {
 		status, message := mapSessionError(sessErr)
 		writeError(w, status, sessErr.Code, message, time.Time{})
-		return 0, false
+		return uuid.UUID{}, false
 	}
 	if result.MustChangePassword {
 		writePasswordResetRequired(w)
-		return 0, false
+		return uuid.UUID{}, false
 	}
 	return result.UserID, true
 }
 
 // parseFilePathID 和 device_handlers.go 的 parseDevicePathID 是同一个思路:
-// 找不到时映射的错误码换成 files.CodeNotFound——一个不是合法数字的 id 必然
+// 找不到时映射的错误码换成 files.CodeNotFound——一个不是合法 UUID 的 id 必然
 // 查不到任何行,没必要单独区分成 400。
-func parseFilePathID(w http.ResponseWriter, r *http.Request) (uint64, bool) {
-	id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
+func parseFilePathID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, files.CodeNotFound, "找不到指定的文件或文件夹", time.Time{})
-		return 0, false
+		return uuid.UUID{}, false
 	}
 	return id, true
 }
 
 // parseOptionalParentID 解析可选的 ?parentId= 查询参数;省略或空字符串表示
 // 根目录(nil)。
-func parseOptionalParentID(w http.ResponseWriter, r *http.Request) (*uint64, bool) {
+func parseOptionalParentID(w http.ResponseWriter, r *http.Request) (*uuid.UUID, bool) {
 	raw := r.URL.Query().Get("parentId")
 	if raw == "" {
 		return nil, true
 	}
-	id, err := strconv.ParseUint(raw, 10, 64)
+	id, err := uuid.Parse(raw)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "parentId 不是合法的数字", time.Time{})
+		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "parentId 不是合法的 UUID", time.Time{})
 		return nil, false
 	}
 	return &id, true
 }
 
 type fileNodeResponse struct {
-	ID         uint64  `json:"id"`
-	Name       string  `json:"name"`
-	Type       string  `json:"type"`
-	SizeBytes  int64   `json:"sizeBytes"`
-	ModifiedAt string  `json:"modifiedAt"`
-	IsPublic   bool    `json:"isPublic"`
-	PublicURL  *string `json:"publicUrl"`
+	ID         uuid.UUID `json:"id"`
+	Name       string    `json:"name"`
+	Type       string    `json:"type"`
+	SizeBytes  int64     `json:"sizeBytes"`
+	ModifiedAt string    `json:"modifiedAt"`
+	IsPublic   bool      `json:"isPublic"`
+	PublicURL  *string   `json:"publicUrl"`
 }
 
 // toFileNodeResponse 把一个已经落库的节点(文件夹,或已经写完 zone 的文件)
@@ -116,27 +118,27 @@ func toFileNodeResponse(r *http.Request, n files.Node) fileNodeResponse {
 // 只能靠反向代理转发的 X-Forwarded-Proto 才能拼出正确的 https 外部地址,
 // 否则生成的公开链接会带错 scheme。Host 不需要同样处理:反向代理默认原样
 // 转发客户端的 Host 头,r.Host 已经是外部可见的域名。
-func publicFileURL(r *http.Request, id uint64) string {
+func publicFileURL(r *http.Request, id uuid.UUID) string {
 	scheme := "http"
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 		scheme = "https"
 	}
-	return fmt.Sprintf("%s://%s/public/files/%d", scheme, r.Host, id)
+	return fmt.Sprintf("%s://%s/public/files/%s", scheme, r.Host, id)
 }
 
 // uploadAcceptedResponse 是 handleUploadFile/handleUploadCommit 的成功响应
 // (docs/slices/16-defer-file-commit.md §4):这一刻还没有真正的 files
 // 节点——只是回显请求参数,确认"已经排队等待写入",不冒充一个已创建的节点。
 type uploadAcceptedResponse struct {
-	Name      string  `json:"name"`
-	ParentID  *uint64 `json:"parentId"`
-	SizeBytes int64   `json:"sizeBytes"`
+	Name      string     `json:"name"`
+	ParentID  *uuid.UUID `json:"parentId"`
+	SizeBytes int64      `json:"sizeBytes"`
 }
 
 type folderRefResponse struct {
-	ID       uint64  `json:"id"`
-	Name     string  `json:"name"`
-	ParentID *uint64 `json:"parentId"`
+	ID       uuid.UUID  `json:"id"`
+	Name     string     `json:"name"`
+	ParentID *uuid.UUID `json:"parentId"`
 }
 
 type listFilesResponse struct {
@@ -182,8 +184,8 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 type createFolderRequest struct {
-	ParentID *uint64 `json:"parentId"`
-	Name     string  `json:"name"`
+	ParentID *uuid.UUID `json:"parentId"`
+	Name     string     `json:"name"`
 }
 
 // handleCreateFolder 实现 §4.2 POST /api/v1/files/folders。
@@ -237,7 +239,7 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var parentID *uint64
+	var parentID *uuid.UUID
 	var declaredSHA256 string
 	var fileName string
 	var tmpPath string
@@ -259,10 +261,10 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 		case "parentId":
 			buf, _ := io.ReadAll(io.LimitReader(part, 64))
 			if val := string(buf); val != "" {
-				id, perr := strconv.ParseUint(val, 10, 64)
+				id, perr := uuid.Parse(val)
 				if perr != nil {
 					part.Close()
-					writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "parentId 不是合法的数字", time.Time{})
+					writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "parentId 不是合法的 UUID", time.Time{})
 					return
 				}
 				parentID = &id
@@ -344,9 +346,9 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 }
 
 type uploadCommitRequest struct {
-	SHA256   string  `json:"sha256"`
-	ParentID *uint64 `json:"parentId"`
-	Name     string  `json:"name"`
+	SHA256   string     `json:"sha256"`
+	ParentID *uuid.UUID `json:"parentId"`
+	Name     string     `json:"name"`
 }
 
 // handleUploadCommit 实现 docs/slices/09-upload-cache.md §4.1 POST
@@ -452,15 +454,15 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
 	defer func() {
 		if cerr := segReader.Close(); cerr != nil {
-			log.Printf("httpapi: close segment reader for file %d: %v", id, cerr)
+			log.Printf("httpapi: close segment reader for file %s: %v", id, cerr)
 		}
 	}()
 	http.ServeContent(w, r, "", node.ModifiedAt, segReader)
 }
 
 type moveFileRequest struct {
-	Name     string  `json:"name"`
-	ParentID *uint64 `json:"parentId"`
+	Name     string     `json:"name"`
+	ParentID *uuid.UUID `json:"parentId"`
 }
 
 // handleMoveFile 实现 §4.5 POST /api/v1/files/{id}/move。
@@ -548,8 +550,8 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 }
 
 type batchMoveRequest struct {
-	IDs      []uint64 `json:"ids"`
-	ParentID *uint64  `json:"parentId"`
+	IDs      []uuid.UUID `json:"ids"`
+	ParentID *uuid.UUID  `json:"parentId"`
 }
 
 // handleBatchMoveFiles 实现 docs/slices/22-batch-file-operations.md §4.1
@@ -587,7 +589,7 @@ func (s *Server) handleBatchMoveFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 type batchDeleteRequest struct {
-	IDs []uint64 `json:"ids"`
+	IDs []uuid.UUID `json:"ids"`
 }
 
 // handleBatchDeleteFiles 实现 §4.2 POST /api/v1/files/batch/delete。
@@ -613,13 +615,13 @@ func (s *Server) handleBatchDeleteFiles(w http.ResponseWriter, r *http.Request) 
 }
 
 type trashEntryResponse struct {
-	ID         uint64 `json:"id"`
-	Name       string `json:"name"`
-	Type       string `json:"type"`
-	SizeBytes  int64  `json:"sizeBytes"`
-	ModifiedAt string `json:"modifiedAt"`
-	DeletedAt  string `json:"deletedAt"`
-	ParentPath string `json:"parentPath"`
+	ID         uuid.UUID `json:"id"`
+	Name       string    `json:"name"`
+	Type       string    `json:"type"`
+	SizeBytes  int64     `json:"sizeBytes"`
+	ModifiedAt string    `json:"modifiedAt"`
+	DeletedAt  string    `json:"deletedAt"`
+	ParentPath string    `json:"parentPath"`
 }
 
 func toTrashEntryResponse(e files.TrashEntry) trashEntryResponse {
@@ -667,7 +669,7 @@ func (s *Server) handleListTrash(w http.ResponseWriter, r *http.Request) {
 }
 
 type trashIDsRequest struct {
-	IDs []uint64 `json:"ids"`
+	IDs []uuid.UUID `json:"ids"`
 }
 
 // handleRestoreFiles 实现 docs/slices/23-recycle-bin.md §4 POST

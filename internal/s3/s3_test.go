@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,12 +19,25 @@ import (
 
 	"database/sql"
 
+	"github.com/google/uuid"
+
 	_ "github.com/go-sql-driver/mysql"
 
 	"zonevault/internal/config"
 	"zonevault/internal/files"
 	"zonevault/internal/migrate"
 )
+
+// backfillBlockPattern 匹配迁移文件里 "-- BEGIN BACKFILL ... -- END BACKFILL"
+// 之间的整段(含首尾标记行)。这些 UPDATE 语句是跨表回填,针对的是刚建出来、
+// 本来就是空的 fixture 表毫无意义,而且部分回填语句引用的表在这里的窄
+// fixture 里根本没建出来;重放这批 UUID 迁移时统一先剥掉这一段,只留纯粹
+// 描述表结构变化的 ALTER TABLE 语句。
+var backfillBlockPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n`)
+
+func stripBackfill(sql string) string {
+	return backfillBlockPattern.ReplaceAllString(sql, "")
+}
 
 var (
 	testDBOnce   sync.Once
@@ -110,9 +124,9 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
 	}
 }
 
-// applyMigration 找到嵌入迁移里名字为 name 的那一份 SQL,把它涉及的表名
-// 换成 prefix+table 后原样执行——和 internal/files/files_test.go 的
-// createFilesTable 是同一个思路。s3_credentials/buckets 两张表都没有
+// applyMigration 找到嵌入迁移里名字为 name 的那一份 SQL,剥掉跨表回填段后
+// 把它涉及的表名换成 prefix+table 再原样执行——和 internal/files/files_test.go
+// 的 createFilesTable 是同一个思路。s3_credentials/buckets 两张表都没有
 // CHECK 约束,不需要额外重命名 schema 级别的约束名。
 func applyMigration(t *testing.T, db *sql.DB, name, table, prefix string) {
 	t.Helper()
@@ -132,7 +146,8 @@ func applyMigration(t *testing.T, db *sql.DB, name, table, prefix string) {
 	if !found {
 		t.Fatalf("embedded migration %q not found", name)
 	}
-	ddl := strings.ReplaceAll(m.SQL, "`"+table+"`", "`"+prefix+table+"`")
+	ddl := stripBackfill(m.SQL)
+	ddl = strings.ReplaceAll(ddl, "`"+table+"`", "`"+prefix+table+"`")
 	if !strings.Contains(ddl, "`"+prefix+table+"`") {
 		t.Fatalf("could not point the %s migration at %s%s", name, prefix, table)
 	}
@@ -194,6 +209,21 @@ func createFilesTable(t *testing.T, db *sql.DB, prefix string) {
 	if _, err := db.ExecContext(ctx, addIsPublicDDL); err != nil {
 		t.Fatalf("apply files_add_is_public migration against %sfiles: %v", prefix, err)
 	}
+
+	idsToUUID := find("files_ids_to_uuid")
+	idsToUUIDDDL := stripBackfill(idsToUUID.SQL)
+	idsToUUIDDDL = strings.ReplaceAll(idsToUUIDDDL, "`files`", "`"+prefix+"files`")
+	if _, err := db.ExecContext(ctx, idsToUUIDDDL); err != nil {
+		t.Fatalf("apply files_ids_to_uuid migration against %sfiles: %v", prefix, err)
+	}
+	// files 是 0033(drop_legacy_integer_ids)清理的四张表之一,那份迁移把
+	// 四张表的 DROP COLUMN 挤在一个文件里,不能整份重放(会指向其它三张没加
+	// 前缀的真表)。手写同等效果的单表语句,让 fixture 表结构追上生产环境的
+	// 最终形态——不然 id_old 会留着 NOT NULL 且没有默认值,后续 INSERT 会报
+	// Error 1364。
+	if _, err := db.ExecContext(ctx, "ALTER TABLE `"+prefix+"files` DROP COLUMN `id_old`"); err != nil {
+		t.Fatalf("drop id_old from %sfiles: %v", prefix, err)
+	}
 }
 
 var testEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -206,7 +236,9 @@ func newTestService(t *testing.T, now time.Time) *Service {
 	prefix := fmt.Sprintf("zvtest_%d_%d_", os.Getpid(), prefixSeq.Add(1))
 	dropPrefixed(t, db, prefix)
 	applyMigration(t, db, "s3_credentials", "s3_credentials", prefix)
+	applyMigration(t, db, "s3_credentials_ids_to_uuid", "s3_credentials", prefix)
 	applyMigration(t, db, "buckets", "buckets", prefix)
+	applyMigration(t, db, "buckets_ids_to_uuid", "buckets", prefix)
 	createFilesTable(t, db, prefix)
 	t.Cleanup(func() { dropPrefixed(t, db, prefix) })
 
@@ -226,7 +258,7 @@ func newTestService(t *testing.T, now time.Time) *Service {
 	}
 }
 
-func mustFolder(t *testing.T, filesSvc *files.Service, ownerID uint64, parentID *uint64, name string) files.Node {
+func mustFolder(t *testing.T, filesSvc *files.Service, ownerID uuid.UUID, parentID *uuid.UUID, name string) files.Node {
 	t.Helper()
 	n, err := filesSvc.CreateFolder(context.Background(), ownerID, parentID, name)
 	if err != nil {
@@ -235,9 +267,9 @@ func mustFolder(t *testing.T, filesSvc *files.Service, ownerID uint64, parentID 
 	return n
 }
 
-func mustFile(t *testing.T, filesSvc *files.Service, ownerID uint64, parentID *uint64, name string, size int64) files.Node {
+func mustFile(t *testing.T, filesSvc *files.Service, ownerID uuid.UUID, parentID *uuid.UUID, name string, size int64) files.Node {
 	t.Helper()
-	n, err := filesSvc.CreateFile(context.Background(), ownerID, parentID, name, size, 1)
+	n, err := filesSvc.CreateFile(context.Background(), ownerID, parentID, name, size, uuid.New())
 	if err != nil {
 		t.Fatalf("CreateFile(%q): %v", name, err)
 	}

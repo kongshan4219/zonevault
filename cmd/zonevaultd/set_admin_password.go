@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	"zonevault/internal/config"
@@ -75,7 +76,7 @@ func updateAdminPassword(ctx context.Context, db *sql.DB, usersTable, password s
 		return fmt.Errorf("invalid users table name %q", usersTable)
 	}
 
-	var id uint64
+	var id uuid.UUID
 	err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT id FROM `%s` WHERE username = 'admin'", usersTable)).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errors.New(`用户 "admin" 不存在`)
@@ -91,7 +92,7 @@ func updateAdminPassword(ctx context.Context, db *sql.DB, usersTable, password s
 
 	_, err = db.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET password_hash = ?, must_change_password = FALSE, updated_at = NOW(3) WHERE id = ?", usersTable),
-		string(hash), id)
+		string(hash), id[:])
 	if err != nil {
 		return fmt.Errorf("update admin password: %w", err)
 	}

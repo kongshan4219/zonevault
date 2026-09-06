@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func installFakeMkzonefs(t *testing.T) {
@@ -37,7 +39,7 @@ func TestFormatDeviceOrchestratesValidationAndTranslatesErrors(t *testing.T) {
 	}
 
 	// 查设备必须早于卷标校验:不存在的 id 即使卷标为空也返回 DEVICE_NOT_FOUND。
-	if got := s.FormatDevice(testCtx(t), FormatDeviceParams{ID: d.ID + 999, Label: ""}); got == nil || got.Code != CodeDeviceNotFound {
+	if got := s.FormatDevice(testCtx(t), FormatDeviceParams{ID: uuid.New(), Label: ""}); got == nil || got.Code != CodeDeviceNotFound {
 		t.Fatalf("unknown id error = %v, want %s", got, CodeDeviceNotFound)
 	}
 	for _, label := range []string{"", "   ", strings.Repeat("界", 33)} {

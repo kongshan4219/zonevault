@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/auth"
 )
 
@@ -148,7 +150,7 @@ func writePasswordResetRequired(w http.ResponseWriter) {
 // 专给 handleChangePassword 用:账号处于"需要先改密"状态时必须还能调通这一
 // 个接口,否则就会自锁。额外返回原始 token,改密成功后 ChangePassword 要用
 // 它在清理其它会话时排除当前这一行。
-func (s *Server) requireAnySession(w http.ResponseWriter, r *http.Request) (userID uint64, token string, ok bool) {
+func (s *Server) requireAnySession(w http.ResponseWriter, r *http.Request) (userID uuid.UUID, token string, ok bool) {
 	if c, err := r.Cookie(cookieName); err == nil {
 		token = c.Value
 	}
@@ -156,7 +158,7 @@ func (s *Server) requireAnySession(w http.ResponseWriter, r *http.Request) (user
 	if sessErr != nil {
 		status, message := mapSessionError(sessErr)
 		writeError(w, status, sessErr.Code, message, time.Time{})
-		return 0, "", false
+		return uuid.UUID{}, "", false
 	}
 	return result.UserID, token, true
 }

@@ -4,7 +4,7 @@
 import { adminFetch, toApiError } from "./client";
 
 export interface S3Credential {
-  id: number;
+  id: string;
   accessKeyId: string;
   note: string;
   createdAt: string;
@@ -32,15 +32,15 @@ export async function createS3Credential(note: string): Promise<S3CredentialCrea
   return (await res.json()) as S3CredentialCreated;
 }
 
-export async function revokeS3Credential(id: number): Promise<void> {
+export async function revokeS3Credential(id: string): Promise<void> {
   const res = await adminFetch(`/api/v1/s3/credentials/${id}`, { method: "DELETE" });
   if (!res.ok) throw await toApiError(res);
 }
 
 export interface S3Bucket {
-  id: number;
+  id: string;
   name: string;
-  rootFileId: number;
+  rootFileId: string;
   rootPath: string;
   createdAt: string;
 }
@@ -52,7 +52,7 @@ export async function listS3Buckets(): Promise<S3Bucket[]> {
   return body.items;
 }
 
-export async function createS3Bucket(name: string, rootFileId: number): Promise<S3Bucket> {
+export async function createS3Bucket(name: string, rootFileId: string): Promise<S3Bucket> {
   const res = await adminFetch("/api/v1/s3/buckets", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -62,7 +62,7 @@ export async function createS3Bucket(name: string, rootFileId: number): Promise<
   return (await res.json()) as S3Bucket;
 }
 
-export async function deleteS3Bucket(id: number): Promise<void> {
+export async function deleteS3Bucket(id: string): Promise<void> {
   const res = await adminFetch(`/api/v1/s3/buckets/${id}`, { method: "DELETE" });
   if (!res.ok) throw await toApiError(res);
 }

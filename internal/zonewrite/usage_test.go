@@ -47,8 +47,8 @@ func TestZoneUsageClassifiesWriteProgress(t *testing.T) {
 func TestZoneUsageReclaimsableForFullyDeadZone(t *testing.T) {
 	fx := newFixture(t)
 	contentID := seedCommittedContent(t, fx, "dead-only-content", [][3]uint64{{0, 0, 4096}})
-	fileID := seedLiveFileFor(t, fx, 1, "a.txt", contentID)
-	dropFileFor(t, fx, 1, fileID)
+	fileID := seedLiveFileFor(t, fx, testOwnerID, "a.txt", contentID)
+	dropFileFor(t, fx, testOwnerID, fileID)
 	sizeBefore := zoneFileSize(t, fx.mountPoint, 0)
 
 	result, available, err := fx.svc.ZoneUsage(testCtx(t))
@@ -76,9 +76,9 @@ func TestZoneUsageNotReclaimableWhenZoneHasLiveContent(t *testing.T) {
 	fx := newFixture(t)
 	deadContentID := seedCommittedContent(t, fx, "dead-in-shared-zone", [][3]uint64{{0, 0, 4096}})
 	liveContentID := seedCommittedContent(t, fx, "live-in-shared-zone", [][3]uint64{{0, 4096, 4096}})
-	seedLiveFileFor(t, fx, 1, "keep.txt", liveContentID)
-	deadFileID := seedLiveFileFor(t, fx, 1, "drop.txt", deadContentID)
-	dropFileFor(t, fx, 1, deadFileID)
+	seedLiveFileFor(t, fx, testOwnerID, "keep.txt", liveContentID)
+	deadFileID := seedLiveFileFor(t, fx, testOwnerID, "drop.txt", deadContentID)
+	dropFileFor(t, fx, testOwnerID, deadFileID)
 
 	result, available, err := fx.svc.ZoneUsage(testCtx(t))
 	if err != nil {
@@ -98,11 +98,11 @@ func TestZoneUsageNotReclaimableWhenZoneHasLiveContent(t *testing.T) {
 func TestZoneUsageReclaimablePredictionMatchesGCAcrossZones(t *testing.T) {
 	fx := newFixture(t)
 	liveD := seedCommittedContent(t, fx, "live-D", [][3]uint64{{0, 0, 4096}})
-	seedLiveFileFor(t, fx, 1, "d.txt", liveD)
+	seedLiveFileFor(t, fx, testOwnerID, "d.txt", liveD)
 
 	contentC := seedCommittedContent(t, fx, "dead-C-spans-zones", [][3]uint64{{0, 4096, 4096}, {1, 0, 4096}})
-	cFileID := seedLiveFileFor(t, fx, 1, "c.txt", contentC)
-	dropFileFor(t, fx, 1, cFileID)
+	cFileID := seedLiveFileFor(t, fx, testOwnerID, "c.txt", contentC)
+	dropFileFor(t, fx, testOwnerID, cFileID)
 
 	result, available, err := fx.svc.ZoneUsage(testCtx(t))
 	if err != nil {

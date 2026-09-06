@@ -5,11 +5,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestCreateCredentialGeneratesAccessKeyAndSecret(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	cred, secret, err := s.CreateCredential(context.Background(), 1, "备份服务器")
+	cred, secret, err := s.CreateCredential(context.Background(), uuid.New(), "备份服务器")
 	if err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
@@ -29,7 +31,7 @@ func TestCreateCredentialGeneratesAccessKeyAndSecret(t *testing.T) {
 
 func TestCreateCredentialAllowsEmptyNote(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	cred, _, err := s.CreateCredential(context.Background(), 1, "  ")
+	cred, _, err := s.CreateCredential(context.Background(), uuid.New(), "  ")
 	if err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
@@ -41,23 +43,24 @@ func TestCreateCredentialAllowsEmptyNote(t *testing.T) {
 func TestCreateCredentialRejectsNoteTooLong(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	long := strings.Repeat("a", maxCredentialNoteLength+1)
-	if _, _, err := s.CreateCredential(context.Background(), 1, long); err == nil || err.Code != CodeInvalidRequest {
+	if _, _, err := s.CreateCredential(context.Background(), uuid.New(), long); err == nil || err.Code != CodeInvalidRequest {
 		t.Fatalf("err = %v, want CodeInvalidRequest", err)
 	}
 }
 
 func TestListCredentialsOrdersByCreatedAtDescAndExcludesSecret(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	if _, _, err := s.CreateCredential(context.Background(), 1, "第一个"); err != nil {
+	owner := uuid.New()
+	if _, _, err := s.CreateCredential(context.Background(), owner, "第一个"); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
 	later := testEpoch.Add(time.Hour)
 	s.Now = func() time.Time { return later }
-	if _, _, err := s.CreateCredential(context.Background(), 1, "第二个"); err != nil {
+	if _, _, err := s.CreateCredential(context.Background(), owner, "第二个"); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
 
-	items, err := s.ListCredentials(context.Background(), 1)
+	items, err := s.ListCredentials(context.Background(), owner)
 	if err != nil {
 		t.Fatalf("ListCredentials: %v", err)
 	}
@@ -71,13 +74,14 @@ func TestListCredentialsOrdersByCreatedAtDescAndExcludesSecret(t *testing.T) {
 
 func TestListCredentialsOnlyReturnsOwnUser(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	if _, _, err := s.CreateCredential(context.Background(), 1, "用户1的密钥"); err != nil {
+	owner1, owner2 := uuid.New(), uuid.New()
+	if _, _, err := s.CreateCredential(context.Background(), owner1, "用户1的密钥"); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if _, _, err := s.CreateCredential(context.Background(), 2, "用户2的密钥"); err != nil {
+	if _, _, err := s.CreateCredential(context.Background(), owner2, "用户2的密钥"); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	items, err := s.ListCredentials(context.Background(), 1)
+	items, err := s.ListCredentials(context.Background(), owner1)
 	if err != nil {
 		t.Fatalf("ListCredentials: %v", err)
 	}
@@ -88,14 +92,15 @@ func TestListCredentialsOnlyReturnsOwnUser(t *testing.T) {
 
 func TestRevokeCredentialRemovesRow(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	cred, _, err := s.CreateCredential(context.Background(), 1, "")
+	owner := uuid.New()
+	cred, _, err := s.CreateCredential(context.Background(), owner, "")
 	if err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if err := s.RevokeCredential(context.Background(), 1, cred.ID); err != nil {
+	if err := s.RevokeCredential(context.Background(), owner, cred.ID); err != nil {
 		t.Fatalf("RevokeCredential: %v", err)
 	}
-	items, lerr := s.ListCredentials(context.Background(), 1)
+	items, lerr := s.ListCredentials(context.Background(), owner)
 	if lerr != nil {
 		t.Fatalf("ListCredentials: %v", lerr)
 	}
@@ -106,25 +111,26 @@ func TestRevokeCredentialRemovesRow(t *testing.T) {
 
 func TestRevokeCredentialRejectsOtherUsersCredential(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	cred, _, err := s.CreateCredential(context.Background(), 1, "")
+	cred, _, err := s.CreateCredential(context.Background(), uuid.New(), "")
 	if err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if err := s.RevokeCredential(context.Background(), 2, cred.ID); err == nil || err.Code != CodeNotFound {
+	if err := s.RevokeCredential(context.Background(), uuid.New(), cred.ID); err == nil || err.Code != CodeNotFound {
 		t.Fatalf("err = %v, want CodeNotFound", err)
 	}
 }
 
 func TestRevokeCredentialRejectsMissingID(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	if err := s.RevokeCredential(context.Background(), 1, 999); err == nil || err.Code != CodeNotFound {
+	if err := s.RevokeCredential(context.Background(), uuid.New(), uuid.New()); err == nil || err.Code != CodeNotFound {
 		t.Fatalf("err = %v, want CodeNotFound", err)
 	}
 }
 
 func TestLookupForAuthFindsCredential(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	cred, secret, err := s.CreateCredential(context.Background(), 7, "")
+	owner := uuid.New()
+	cred, secret, err := s.CreateCredential(context.Background(), owner, "")
 	if err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
@@ -135,8 +141,8 @@ func TestLookupForAuthFindsCredential(t *testing.T) {
 	if !found {
 		t.Fatalf("found = false, want true")
 	}
-	if id != cred.ID || userID != 7 || gotSecret != secret {
-		t.Fatalf("LookupForAuth = (%d, %d, %q), want (%d, 7, %q)", id, userID, gotSecret, cred.ID, secret)
+	if id != cred.ID || userID != owner || gotSecret != secret {
+		t.Fatalf("LookupForAuth = (%s, %s, %q), want (%s, %s, %q)", id, userID, gotSecret, cred.ID, owner, secret)
 	}
 }
 
@@ -153,7 +159,8 @@ func TestLookupForAuthMissingReturnsNotFoundWithoutError(t *testing.T) {
 
 func TestTouchLastUsedUpdatesTimestamp(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	cred, _, err := s.CreateCredential(context.Background(), 1, "")
+	owner := uuid.New()
+	cred, _, err := s.CreateCredential(context.Background(), owner, "")
 	if err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
@@ -162,7 +169,7 @@ func TestTouchLastUsedUpdatesTimestamp(t *testing.T) {
 	if err := s.TouchLastUsed(context.Background(), cred.ID); err != nil {
 		t.Fatalf("TouchLastUsed: %v", err)
 	}
-	items, lerr := s.ListCredentials(context.Background(), 1)
+	items, lerr := s.ListCredentials(context.Background(), owner)
 	if lerr != nil {
 		t.Fatalf("ListCredentials: %v", lerr)
 	}

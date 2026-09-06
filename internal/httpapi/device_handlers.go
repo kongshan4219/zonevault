@@ -6,19 +6,20 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"time"
+
+	"github.com/google/uuid"
 
 	"zonevault/internal/devices"
 )
 
 // parseDevicePathID 和 admin_handlers.go 的 parsePathID 是同一个思路,只是
 // 找不到时映射的错误码换成设备资源自己的 DEVICE_NOT_FOUND。
-func parseDevicePathID(w http.ResponseWriter, r *http.Request) (uint64, bool) {
-	id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
+func parseDevicePathID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, devices.CodeDeviceNotFound, "找不到指定的设备", time.Time{})
-		return 0, false
+		return uuid.UUID{}, false
 	}
 	return id, true
 }
@@ -108,7 +109,7 @@ func (s *Server) handleProbeDevice(w http.ResponseWriter, r *http.Request) {
 // deviceResponse 是已登记设备一行的形状,GET .../devices 和
 // POST .../devices(登记成功)共用。
 type deviceResponse struct {
-	ID               uint64  `json:"id"`
+	ID               string  `json:"id"`
 	DeviceID         string  `json:"deviceId"`
 	DevicePath       string  `json:"devicePath"`
 	Serial           *string `json:"serial"`
@@ -125,7 +126,7 @@ type deviceResponse struct {
 
 func toDeviceResponse(d devices.RegisteredDevice) deviceResponse {
 	return deviceResponse{
-		ID:               d.ID,
+		ID:               d.ID.String(),
 		DeviceID:         d.DeviceID,
 		DevicePath:       d.DevicePath,
 		Serial:           d.Serial,

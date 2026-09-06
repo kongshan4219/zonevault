@@ -99,7 +99,7 @@
 ## 5. 后台管理接口(`/api/v1/admin/*`)
 
 切片 [04-admin-console](slices/04-admin-console.md)。这组接口在 §1 的会话校验之外,额外要求
-`users.is_admin = TRUE`;用户资源用 `users.id`(`BIGINT`)定位,不用 `username`(`username`
+`users.is_admin = TRUE`;用户资源用 `users.id`(UUID 字符串)定位,不用 `username`(`username`
 允许任意 Unicode,不适合塞进 URL 路径)。
 
 每个接口都可能返回下面两种鉴权失败,以下各节不再重复列出:
@@ -119,7 +119,7 @@
 ```json
 {
   "items": [
-    { "id": 1, "username": "admin", "isAdmin": true, "state": "ACTIVE",
+    { "id": "01926e42-7c9a-7b21-8f3d-1a2b3c4d5e6f", "username": "admin", "isAdmin": true, "state": "ACTIVE",
       "locked": false, "lockedUntil": null,
       "lastLoginAt": "2026-08-28T01:12:00Z", "createdAt": "2026-08-20T00:00:00Z" }
   ],
@@ -223,7 +223,7 @@
 
 切片 [06-device-discovery](slices/06-device-discovery.md)。前缀 `/api/v1/admin/devices`,
 和 §5 一样在 §1 的会话校验之外,额外要求 `users.is_admin = TRUE`。设备资源用 `id`
-(`BIGINT`)定位。
+(UUID 字符串)定位。
 
 每个接口都可能返回下面两种鉴权失败,以下各节不再重复列出:
 
@@ -278,7 +278,7 @@
 ```json
 {
   "items": [
-    { "id": 1, "deviceId": "naa.5000cca274c1e7e1", "devicePath": "/dev/sda",
+    { "id": "01926e42-8d3b-7c41-9a2e-2b3c4d5e6f70", "deviceId": "naa.5000cca274c1e7e1", "devicePath": "/dev/sda",
       "serial": "VFG45YYC", "model": "HSH721414ALN6M0", "vendor": "ATA",
       "capacityBytes": 14000519643136, "zoneSizeBytes": 268435456,
       "nrZones": 52156, "maxOpenZones": 128, "logicalBlockSize": 4096,
@@ -318,7 +318,7 @@
 
 ```json
 {
-  "id": 1, "deviceId": "naa.5000cca274c1e7e1", "devicePath": "/dev/sda",
+  "id": "01926e42-8d3b-7c41-9a2e-2b3c4d5e6f70", "deviceId": "naa.5000cca274c1e7e1", "devicePath": "/dev/sda",
   "serial": "VFG45YYC", "model": "HSH721414ALN6M0", "vendor": "ATA",
   "capacityBytes": 14000519643136, "zoneSizeBytes": 268435456,
   "nrZones": 52156, "maxOpenZones": 128, "logicalBlockSize": 4096,
@@ -405,7 +405,7 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 | :--- | :--- | :--- |
 | 401 | `NOT_AUTHENTICATED` | 未带 `zv_session` Cookie,或会话不存在/已过期 |
 
-节点(文件或文件夹)用服务端生成的整数 `id` 定位,`parentId` 为 `null` 表示直属根目录;
+节点(文件或文件夹)用服务端生成的 UUID 字符串 `id` 定位,`parentId` 为 `null` 表示直属根目录;
 根目录本身不作为一个节点存在或返回。
 
 ### 7.1 `GET /api/v1/files`
@@ -415,11 +415,11 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 
 ```json
 {
-  "folder": { "id": 12, "name": "项目文档", "parentId": null },
+  "folder": { "id": "01926e42-9e4c-7d51-ab3f-3c4d5e6f7081", "name": "项目文档", "parentId": null },
   "items": [
-    { "id": 15, "name": "2026-Q3", "type": "folder", "sizeBytes": 0, "modifiedAt": "2026-08-20T10:00:00Z", "isPublic": false, "publicUrl": null },
-    { "id": 16, "name": "会议纪要.docx", "type": "file", "sizeBytes": 90112, "modifiedAt": "2026-08-20T16:10:00Z", "isPublic": false, "publicUrl": null },
-    { "id": 17, "name": "架构图.png", "type": "file", "sizeBytes": 1150000, "modifiedAt": "2026-08-18T11:30:00Z", "isPublic": true, "publicUrl": "https://vault.example.com/public/files/17" }
+    { "id": "01926e42-af5d-7e61-bc40-4d5e6f708192", "name": "2026-Q3", "type": "folder", "sizeBytes": 0, "modifiedAt": "2026-08-20T10:00:00Z", "isPublic": false, "publicUrl": null },
+    { "id": "01926e42-c06e-7f71-cd51-5e6f708192a3", "name": "会议纪要.docx", "type": "file", "sizeBytes": 90112, "modifiedAt": "2026-08-20T16:10:00Z", "isPublic": false, "publicUrl": null },
+    { "id": "01926e42-d17f-7081-de62-6f708192a3b4", "name": "架构图.png", "type": "file", "sizeBytes": 1150000, "modifiedAt": "2026-08-18T11:30:00Z", "isPublic": true, "publicUrl": "https://vault.example.com/public/files/01926e42-d17f-7081-de62-6f708192a3b4" }
   ],
   "total": 3
 }
@@ -443,7 +443,7 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
-| 400 | `INVALID_REQUEST` | `parentId` 不是合法数字 |
+| 400 | `INVALID_REQUEST` | `parentId` 不是合法 UUID |
 | 404 | `NOT_FOUND` | `parentId` 不存在、不属于当前用户,或指向一个文件而非文件夹 |
 
 ### 7.2 `POST /api/v1/files/folders`(新建文件夹)
@@ -483,7 +483,7 @@ worker 把字节写完 zone 之后才会创建,见 [16-defer-file-commit.md §3]
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
-| 400 | `INVALID_REQUEST` | 请求不是合法的 `multipart/form-data`,缺少 `file`/`sha256` 字段,`sha256` 格式不对,或 `parentId` 不是合法数字 |
+| 400 | `INVALID_REQUEST` | 请求不是合法的 `multipart/form-data`,缺少 `file`/`sha256` 字段,`sha256` 格式不对,或 `parentId` 不是合法 UUID |
 | 404 | `PARENT_NOT_FOUND` | `parentId` 不存在或不属于当前用户 |
 | 409 | `DUPLICATE_NAME` | 目标目录下已存在同名文件或文件夹,或已经有其它任务排队指向同一个虚拟路径 |
 | 422 | `CHECKSUM_MISMATCH` | 服务端计算的 sha256 与客户端声明值不一致 |
@@ -492,7 +492,7 @@ worker 把字节写完 zone 之后才会创建,见 [16-defer-file-commit.md §3]
 ### 7.4 `POST /api/v1/files/upload/commit`(免传快速路径)
 
 ```json
-{ "sha256": "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d", "parentId": 12, "name": "员工手册.pdf" }
+{ "sha256": "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d", "parentId": "01926e42-9e4c-7d51-ab3f-3c4d5e6f7081", "name": "员工手册.pdf" }
 ```
 
 客户端已经在本地算出 `sha256`,先用这个接口试探"这个用户"是否已经在缓存里有这份内容——
@@ -533,7 +533,7 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 同一个操作同时覆盖改名和换目录:
 
 ```json
-{ "name": "架构图.png", "parentId": 12 }
+{ "name": "架构图.png", "parentId": "01926e42-9e4c-7d51-ab3f-3c4d5e6f7081" }
 ```
 
 成功 `200`,响应体形状同 §7.1 `items[]` 元素。
@@ -569,7 +569,7 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 都不生效,不做部分成功。
 
 ```json
-{ "ids": [12, 13], "parentId": 8 }
+{ "ids": ["01926e42-af5d-7e61-bc40-4d5e6f708192", "01926e42-f391-72a1-f084-8192a3b4c5d6"], "parentId": "01926e42-e280-7191-ef73-708192a3b4c5" }
 ```
 
 `parentId` 为 `null` 或省略表示移到根目录。成功 `200`,响应体是节点数组,每个元素形状同
@@ -591,7 +591,7 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 `upload_tasks` 行。
 
 ```json
-{ "ids": [12, 13] }
+{ "ids": ["01926e42-af5d-7e61-bc40-4d5e6f708192", "01926e42-f391-72a1-f084-8192a3b4c5d6"] }
 ```
 
 无响应体,成功 `204`(行为变化对调用方透明)。
@@ -612,7 +612,7 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 {
   "items": [
     {
-      "id": 16, "name": "2026-Q3", "type": "folder", "sizeBytes": 90112,
+      "id": "01926e42-c06e-7f71-cd51-5e6f708192a3", "name": "2026-Q3", "type": "folder", "sizeBytes": 90112,
       "modifiedAt": "2026-08-20T16:10:00Z", "deletedAt": "2026-09-01T09:00:00Z",
       "parentPath": "/项目文档"
     }
@@ -650,7 +650,7 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 真正冲突。**
 
 ```json
-{ "ids": [16] }
+{ "ids": ["01926e42-c06e-7f71-cd51-5e6f708192a3"] }
 ```
 
 成功 `200`,响应体是节点数组,顺序对应请求 `ids` 去重后的顺序;每个元素是这个批次的
@@ -672,7 +672,7 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 GC——底层内容引用消失之后由既有的浅/深 GC 流程(§9/§11)按既定节奏回收。
 
 ```json
-{ "ids": [16] }
+{ "ids": ["01926e42-c06e-7f71-cd51-5e6f708192a3"] }
 ```
 
 无响应体,成功 `204`。
@@ -971,7 +971,7 @@ PASSWORD_RESET_REQUIRED`("该账号需要先修改密码后才能继续"),不再
 ```json
 {
   "items": [
-    { "id": 3, "path": "/项目归档/2024Q3 季度报表.xlsx", "createdAt": "2026-09-04T02:32:00Z", "read": false }
+    { "id": "01926e43-37d5-76e1-b4c8-c5d6e7f8091a", "path": "/项目归档/2024Q3 季度报表.xlsx", "createdAt": "2026-09-04T02:32:00Z", "read": false }
   ],
   "unreadCount": 1
 }
@@ -1005,7 +1005,7 @@ NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
 ```json
 {
   "items": [
-    { "id": 3, "accessKeyId": "AKZV1A2B3C4D5E6F", "note": "备份服务器", "createdAt": "2026-09-04T02:32:00Z", "lastUsedAt": "2026-09-04T10:00:00Z" }
+    { "id": "01926e43-04a2-73b1-8195-92a3b4c5d6e7", "accessKeyId": "AKZV1A2B3C4D5E6F", "note": "备份服务器", "createdAt": "2026-09-04T02:32:00Z", "lastUsedAt": "2026-09-04T10:00:00Z" }
   ]
 }
 ```
@@ -1023,7 +1023,7 @@ NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
 成功 `201`,响应体**唯一一次**包含明文 `secretAccessKey`:
 
 ```json
-{ "id": 3, "accessKeyId": "AKZV1A2B3C4D5E6F", "secretAccessKey": "…64 位十六进制…", "note": "备份服务器", "createdAt": "2026-09-04T02:32:00Z" }
+{ "id": "01926e43-04a2-73b1-8195-92a3b4c5d6e7", "accessKeyId": "AKZV1A2B3C4D5E6F", "secretAccessKey": "…64 位十六进制…", "note": "备份服务器", "createdAt": "2026-09-04T02:32:00Z" }
 ```
 
 失败:`400 INVALID_REQUEST`(`note` 超过 64 字符)。
@@ -1042,7 +1042,7 @@ NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
 ```json
 {
   "items": [
-    { "id": 1, "name": "backup-nas", "rootFileId": 42, "rootPath": "/备份", "createdAt": "2026-09-04T02:32:00Z" }
+    { "id": "01926e43-15b3-74c1-92a6-a3b4c5d6e7f8", "name": "backup-nas", "rootFileId": "01926e43-26c4-75d1-a3b7-b4c5d6e7f809", "rootPath": "/备份", "createdAt": "2026-09-04T02:32:00Z" }
   ]
 }
 ```
@@ -1052,13 +1052,13 @@ NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
 把一个**已存在**的目录绑定成一个新桶。`rootFileId` 是该目录在"全部文件"里的 `files.id`。
 
 ```json
-{ "name": "backup-nas", "rootFileId": 42 }
+{ "name": "backup-nas", "rootFileId": "01926e43-26c4-75d1-a3b7-b4c5d6e7f809" }
 ```
 
 成功 `201`:
 
 ```json
-{ "id": 1, "name": "backup-nas", "rootFileId": 42, "rootPath": "/备份", "createdAt": "2026-09-04T02:32:00Z" }
+{ "id": "01926e43-15b3-74c1-92a6-a3b4c5d6e7f8", "name": "backup-nas", "rootFileId": "01926e43-26c4-75d1-a3b7-b4c5d6e7f809", "rootPath": "/备份", "createdAt": "2026-09-04T02:32:00Z" }
 ```
 
 失败:
@@ -1165,7 +1165,7 @@ bug;`aws-cli`/`rclone` 等同步/备份场景的典型使用方式不依赖立�
 | :--- | :--- |
 | `GET /public/files/{id}` | 仅当 `{id}` 指向一个存在的、`is_public=true` 的文件节点时返回内容 |
 
-`{id}` 不是合法数字、不存在、指向一个文件夹、或存在但未公开(`is_public=false`)—
+`{id}` 不是合法 UUID、不存在、指向一个文件夹、或存在但未公开(`is_public=false`)—
 —这四种情况统一返回 `404`(标准库 `http.NotFound`,纯文本 `404 page not found`),
 不区分,避免通过响应差异探测出"这个 id 存在但是私有的"。内容所在设备当前不可用
 返回 `503`(纯文本)。

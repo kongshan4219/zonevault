@@ -23,12 +23,19 @@ import (
 	"database/sql"
 
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/google/uuid"
 
 	"zonevault/internal/config"
 	"zonevault/internal/files"
 	"zonevault/internal/migrate"
 	"zonevault/internal/s3"
 )
+
+var backfillBlockPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n?`)
+
+func stripBackfill(sql string) string {
+	return backfillBlockPattern.ReplaceAllString(sql, "")
+}
 
 var (
 	handlerTestDBOnce   sync.Once
@@ -133,7 +140,7 @@ func handlerApplyMigration(t *testing.T, db *sql.DB, name, table, prefix string)
 	if !found {
 		t.Fatalf("embedded migration %q not found", name)
 	}
-	ddl := strings.ReplaceAll(m.SQL, "`"+table+"`", "`"+prefix+table+"`")
+	ddl := strings.ReplaceAll(stripBackfill(m.SQL), "`"+table+"`", "`"+prefix+table+"`")
 	if !strings.Contains(ddl, "`"+prefix+table+"`") {
 		t.Fatalf("could not point the %s migration at %s%s", name, prefix, table)
 	}
@@ -199,6 +206,15 @@ func handlerCreateFilesTable(t *testing.T, db *sql.DB, prefix string) {
 	if _, err := db.ExecContext(ctx, addIsPublicDDL); err != nil {
 		t.Fatalf("apply files_add_is_public migration against %sfiles: %v", prefix, err)
 	}
+
+	idsToUUID := find("files_ids_to_uuid")
+	idsToUUIDDDL := strings.ReplaceAll(stripBackfill(idsToUUID.SQL), "`files`", "`"+prefix+"files`")
+	if _, err := db.ExecContext(ctx, idsToUUIDDDL); err != nil {
+		t.Fatalf("apply files_ids_to_uuid migration against %sfiles: %v", prefix, err)
+	}
+	if _, err := db.ExecContext(ctx, "ALTER TABLE `"+prefix+"files` DROP COLUMN `id_old`"); err != nil {
+		t.Fatalf("drop id_old from %sfiles: %v", prefix, err)
+	}
 }
 
 var handlerTestEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -218,7 +234,9 @@ func newTestHandlerEnv(t *testing.T, now time.Time) testHandlerEnv {
 	prefix := fmt.Sprintf("zvtest_%d_%d_", os.Getpid(), handlerPrefixSeq.Add(1))
 	handlerDropPrefixed(t, db, prefix)
 	handlerApplyMigration(t, db, "s3_credentials", "s3_credentials", prefix)
+	handlerApplyMigration(t, db, "s3_credentials_ids_to_uuid", "s3_credentials", prefix)
 	handlerApplyMigration(t, db, "buckets", "buckets", prefix)
+	handlerApplyMigration(t, db, "buckets_ids_to_uuid", "buckets", prefix)
 	handlerCreateFilesTable(t, db, prefix)
 	t.Cleanup(func() { handlerDropPrefixed(t, db, prefix) })
 
@@ -248,7 +266,7 @@ func (env testHandlerEnv) signedRequest(t *testing.T, accessKeyID, secret string
 	return r
 }
 
-func mustCreateCredential(t *testing.T, env testHandlerEnv, userID uint64) (accessKeyID, secret string) {
+func mustCreateCredential(t *testing.T, env testHandlerEnv, userID uuid.UUID) (accessKeyID, secret string) {
 	t.Helper()
 	cred, secret, err := env.s3.CreateCredential(context.Background(), userID, "")
 	if err != nil {
@@ -257,7 +275,7 @@ func mustCreateCredential(t *testing.T, env testHandlerEnv, userID uint64) (acce
 	return cred.AccessKeyID, secret
 }
 
-func mustHandlerFolder(t *testing.T, filesSvc *files.Service, ownerID uint64, parentID *uint64, name string) files.Node {
+func mustHandlerFolder(t *testing.T, filesSvc *files.Service, ownerID uuid.UUID, parentID *uuid.UUID, name string) files.Node {
 	t.Helper()
 	n, err := filesSvc.CreateFolder(context.Background(), ownerID, parentID, name)
 	if err != nil {
@@ -266,25 +284,28 @@ func mustHandlerFolder(t *testing.T, filesSvc *files.Service, ownerID uint64, pa
 	return n
 }
 
-func mustHandlerFile(t *testing.T, filesSvc *files.Service, ownerID uint64, parentID *uint64, name string, size int64) files.Node {
+func mustHandlerFile(t *testing.T, filesSvc *files.Service, ownerID uuid.UUID, parentID *uuid.UUID, name string, size int64) files.Node {
 	t.Helper()
-	n, err := filesSvc.CreateFile(context.Background(), ownerID, parentID, name, size, 1)
+	n, err := filesSvc.CreateFile(context.Background(), ownerID, parentID, name, size, uuid.New())
 	if err != nil {
 		t.Fatalf("CreateFile(%q): %v", name, err)
 	}
 	return n
 }
 
+var testOwnerID = uuid.New()
+var testOwnerID2 = uuid.New()
+
 func TestHandleListBucketsReturnsOnlyOwnBuckets(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env, 1)
+	accessKeyID, secret := mustCreateCredential(t, env, testOwnerID)
 
-	folder1 := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", folder1.ID); err != nil {
+	folder1 := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", folder1.ID); err != nil {
 		t.Fatalf("CreateBucket(1): %v", err)
 	}
-	folder2 := mustHandlerFolder(t, env.files, 2, nil, "别人的目录")
-	if _, err := env.s3.CreateBucket(context.Background(), 2, "someone-elses-bucket", folder2.ID); err != nil {
+	folder2 := mustHandlerFolder(t, env.files, testOwnerID2, nil, "别人的目录")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID2, "someone-elses-bucket", folder2.ID); err != nil {
 		t.Fatalf("CreateBucket(2): %v", err)
 	}
 
@@ -305,7 +326,7 @@ func TestHandleListBucketsReturnsOnlyOwnBuckets(t *testing.T) {
 
 func TestHandleCreateBucketViaPutAndIdempotentRepeat(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env, 1)
+	accessKeyID, secret := mustCreateCredential(t, env, testOwnerID)
 
 	r1 := env.signedRequest(t, accessKeyID, secret, handlerTestEpoch, "PUT", "http://s3.example.internal/new-bucket")
 	rec1 := httptest.NewRecorder()
@@ -324,7 +345,7 @@ func TestHandleCreateBucketViaPutAndIdempotentRepeat(t *testing.T) {
 
 func TestHandleCreateBucketRejectsInvalidNameAsXMLError(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env, 1)
+	accessKeyID, secret := mustCreateCredential(t, env, testOwnerID)
 
 	r := env.signedRequest(t, accessKeyID, secret, handlerTestEpoch, "PUT", "http://s3.example.internal/AB")
 	rec := httptest.NewRecorder()
@@ -343,11 +364,11 @@ func TestHandleCreateBucketRejectsInvalidNameAsXMLError(t *testing.T) {
 
 func TestHandleCreateBucketRejectsNameOwnedByAnotherUser(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
-	_, _ = mustCreateCredential(t, env, 1)
-	accessKeyID2, secret2 := mustCreateCredential(t, env, 2)
+	_, _ = mustCreateCredential(t, env, testOwnerID)
+	accessKeyID2, secret2 := mustCreateCredential(t, env, testOwnerID2)
 
-	folder1 := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "shared-name", folder1.ID); err != nil {
+	folder1 := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "shared-name", folder1.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
@@ -366,9 +387,9 @@ func TestHandleCreateBucketRejectsNameOwnedByAnotherUser(t *testing.T) {
 
 func TestHandleHeadBucket(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env, 1)
-	folder := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", folder.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env, testOwnerID)
+	folder := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", folder.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
@@ -389,10 +410,10 @@ func TestHandleHeadBucket(t *testing.T) {
 
 func TestHandleDeleteBucketRequiresEmpty(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env, 1)
-	folder := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	mustHandlerFile(t, env.files, 1, &folder.ID, "a.txt", 10)
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", folder.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env, testOwnerID)
+	folder := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	mustHandlerFile(t, env.files, testOwnerID, &folder.ID, "a.txt", 10)
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", folder.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
@@ -411,9 +432,9 @@ func TestHandleDeleteBucketRequiresEmpty(t *testing.T) {
 
 func TestHandleDeleteBucketSucceedsWhenEmpty(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env, 1)
-	folder := mustHandlerFolder(t, env.files, 1, nil, "归档")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "media-archive", folder.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env, testOwnerID)
+	folder := mustHandlerFolder(t, env.files, testOwnerID, nil, "归档")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "media-archive", folder.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
@@ -424,7 +445,7 @@ func TestHandleDeleteBucketSucceedsWhenEmpty(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
-	items, err := env.s3.ListBuckets(context.Background(), 1)
+	items, err := env.s3.ListBuckets(context.Background(), testOwnerID)
 	if err != nil {
 		t.Fatalf("ListBuckets: %v", err)
 	}
@@ -435,15 +456,15 @@ func TestHandleDeleteBucketSucceedsWhenEmpty(t *testing.T) {
 
 func TestHandleGetBucketListObjectsV2WithPrefixAndDelimiter(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env, 1)
-	root := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", root.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env, testOwnerID)
+	root := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", root.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
-	mustHandlerFile(t, env.files, 1, &root.ID, "root.txt", 5)
-	sub := mustHandlerFolder(t, env.files, 1, &root.ID, "2026")
-	mustHandlerFile(t, env.files, 1, &sub.ID, "a.txt", 10)
-	mustHandlerFile(t, env.files, 1, &sub.ID, "b.txt", 20)
+	mustHandlerFile(t, env.files, testOwnerID, &root.ID, "root.txt", 5)
+	sub := mustHandlerFolder(t, env.files, testOwnerID, &root.ID, "2026")
+	mustHandlerFile(t, env.files, testOwnerID, &sub.ID, "a.txt", 10)
+	mustHandlerFile(t, env.files, testOwnerID, &sub.ID, "b.txt", 20)
 
 	r := env.signedRequest(t, accessKeyID, secret, handlerTestEpoch, "GET", "http://s3.example.internal/backup-nas?list-type=2&delimiter=/")
 	rec := httptest.NewRecorder()
@@ -478,9 +499,9 @@ func TestHandleGetBucketListObjectsV2WithPrefixAndDelimiter(t *testing.T) {
 
 func TestHandleGetBucketLocation(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env, 1)
-	folder := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", folder.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env, testOwnerID)
+	folder := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", folder.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
@@ -499,9 +520,9 @@ func TestHandleGetBucketLocation(t *testing.T) {
 
 func TestHandleGetBucketVersioningReturnsUnsetConfiguration(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env, 1)
-	folder := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", folder.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env, testOwnerID)
+	folder := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", folder.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
@@ -515,9 +536,9 @@ func TestHandleGetBucketVersioningReturnsUnsetConfiguration(t *testing.T) {
 
 func TestHandleGetBucketAclReturnsNotImplemented(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env, 1)
-	folder := mustHandlerFolder(t, env.files, 1, nil, "备份")
-	if _, err := env.s3.CreateBucket(context.Background(), 1, "backup-nas", folder.ID); err != nil {
+	accessKeyID, secret := mustCreateCredential(t, env, testOwnerID)
+	folder := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", folder.ID); err != nil {
 		t.Fatalf("CreateBucket: %v", err)
 	}
 
@@ -541,7 +562,7 @@ func TestHandleGetBucketAclReturnsNotImplemented(t *testing.T) {
 // 仍然落到 handleUnsupported 兜底。
 func TestHandleUnsupportedMultipartInitiateReturnsNotImplemented(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
-	accessKeyID, secret := mustCreateCredential(t, env, 1)
+	accessKeyID, secret := mustCreateCredential(t, env, testOwnerID)
 
 	r := env.signedRequest(t, accessKeyID, secret, handlerTestEpoch, "POST", "http://s3.example.internal/backup-nas/some/object/key.txt?uploads")
 	rec := httptest.NewRecorder()

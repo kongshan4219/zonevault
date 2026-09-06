@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/google/uuid"
 
 	"zonevault/internal/config"
 	"zonevault/internal/migrate"
@@ -107,6 +109,15 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
 			t.Fatalf("drop %s: %v", name, err)
 		}
 	}
+}
+
+// backfillBlockPattern 匹配 UUID 迁移里 "-- BEGIN BACKFILL ... -- END BACKFILL"
+// 之间的跨表回填语句:对一张全新的空 fixture 表没有意义,而且可能引用当前
+// fixture 根本没建出来的其它表,重放前必须去掉。
+var backfillBlockPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n?`)
+
+func stripBackfill(sql string) string {
+	return backfillBlockPattern.ReplaceAllString(sql, "")
 }
 
 func createFilesTable(t *testing.T, db *sql.DB, prefix string) {
@@ -217,6 +228,33 @@ func createFilesTable(t *testing.T, db *sql.DB, prefix string) {
 	if _, err := db.ExecContext(ctx, addIsPublicDDL); err != nil {
 		t.Fatalf("apply files_add_is_public migration against %sfiles: %v", prefix, err)
 	}
+
+	// 0027(files_ids_to_uuid)把 id/owner_id/parent_id/content_id 都换成
+	// UUID,剥掉跨表回填段后重放,保证 fixture 表结构和生产环境最终形态一致。
+	var idsToUUID migrate.Migration
+	var idsToUUIDFound bool
+	for _, cand := range source {
+		if cand.Name == "files_ids_to_uuid" {
+			idsToUUID, idsToUUIDFound = cand, true
+			break
+		}
+	}
+	if !idsToUUIDFound {
+		t.Fatalf("embedded migration %q not found", "files_ids_to_uuid")
+	}
+	idsToUUIDDDL := stripBackfill(idsToUUID.SQL)
+	idsToUUIDDDL = strings.ReplaceAll(idsToUUIDDDL, "`files`", "`"+prefix+"files`")
+	if _, err := db.ExecContext(ctx, idsToUUIDDDL); err != nil {
+		t.Fatalf("apply files_ids_to_uuid migration against %sfiles: %v", prefix, err)
+	}
+	// files 是 0033(drop_legacy_integer_ids)清理的四张表之一,那份迁移把
+	// 四张表的 DROP COLUMN 挤在一个文件里,不能整份重放(会指向其它没加前缀
+	// 的真表)。手写同等效果的单表语句,让 fixture 表结构追上生产环境的最终
+	// 形态——不然 id_old 会留着 NOT NULL 且没有默认值,后续 INSERT 会报
+	// Error 1364。
+	if _, err := db.ExecContext(ctx, "ALTER TABLE `"+prefix+"files` DROP COLUMN `id_old`"); err != nil {
+		t.Fatalf("drop id_old from %sfiles: %v", prefix, err)
+	}
 }
 
 // createTrashedFilesTable 建好一张专属的 trashed_files 表(docs/slices/
@@ -247,6 +285,23 @@ func createTrashedFilesTable(t *testing.T, db *sql.DB, prefix string) {
 	if _, err := db.ExecContext(ctx, ddl); err != nil {
 		t.Fatalf("apply trashed_files migration against %strashed_files: %v", prefix, err)
 	}
+
+	var idsToUUID migrate.Migration
+	var idsToUUIDFound bool
+	for _, cand := range source {
+		if cand.Name == "trashed_files_ids_to_uuid" {
+			idsToUUID, idsToUUIDFound = cand, true
+			break
+		}
+	}
+	if !idsToUUIDFound {
+		t.Fatalf("embedded migration %q not found", "trashed_files_ids_to_uuid")
+	}
+	idsToUUIDDDL := stripBackfill(idsToUUID.SQL)
+	idsToUUIDDDL = strings.ReplaceAll(idsToUUIDDDL, "`trashed_files`", "`"+prefix+"trashed_files`")
+	if _, err := db.ExecContext(ctx, idsToUUIDDDL); err != nil {
+		t.Fatalf("apply trashed_files_ids_to_uuid migration against %strashed_files: %v", prefix, err)
+	}
 }
 
 // newTestService 建好一张专属的 files 表和 trashed_files 表,返回一个可直接
@@ -270,7 +325,14 @@ func newTestService(t *testing.T, now time.Time) *Service {
 
 var testEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-func mustFolder(t *testing.T, s *Service, ownerID uint64, parentID *uint64, name string) Node {
+// testOwnerID/testOwnerID2/testContentID 是本包测试里代表"当前用户"/"另一个
+// 用户"/"一份内容账本"的固定 id——原来的整数版本里字面量 1/2 就是这些角色,
+// 换成 UUID 之后包级变量能让全文件的调用点保持同一个可读的名字。
+var testOwnerID = uuid.New()
+var testOwnerID2 = uuid.New()
+var testContentID = uuid.New()
+
+func mustFolder(t *testing.T, s *Service, ownerID uuid.UUID, parentID *uuid.UUID, name string) Node {
 	t.Helper()
 	n, err := s.CreateFolder(context.Background(), ownerID, parentID, name)
 	if err != nil {
@@ -279,12 +341,12 @@ func mustFolder(t *testing.T, s *Service, ownerID uint64, parentID *uint64, name
 	return n
 }
 
-// mustFile 用一个固定的占位 contentID(1)创建文件节点——大多数测试只关心
+// mustFile 用一个固定的占位 contentID 创建文件节点——大多数测试只关心
 // "这个文件存在",不关心具体的内容账本 id,需要特定 contentID 的测试直接调用
 // s.CreateFile。
-func mustFile(t *testing.T, s *Service, ownerID uint64, parentID *uint64, name string, size int64) Node {
+func mustFile(t *testing.T, s *Service, ownerID uuid.UUID, parentID *uuid.UUID, name string, size int64) Node {
 	t.Helper()
-	n, err := s.CreateFile(context.Background(), ownerID, parentID, name, size, 1)
+	n, err := s.CreateFile(context.Background(), ownerID, parentID, name, size, testContentID)
 	if err != nil {
 		t.Fatalf("CreateFile(%q): %v", name, err)
 	}
@@ -293,7 +355,7 @@ func mustFile(t *testing.T, s *Service, ownerID uint64, parentID *uint64, name s
 
 func TestListChildrenRootStartsEmpty(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	folder, items, _, err := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	folder, items, _, err := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{})
 	if err != nil {
 		t.Fatalf("ListChildren: %v", err)
 	}
@@ -307,9 +369,9 @@ func TestListChildrenRootStartsEmpty(t *testing.T) {
 
 func TestCreateFolderThenListsUnderRoot(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	created := mustFolder(t, s, 1, nil, "项目文档")
+	created := mustFolder(t, s, testOwnerID, nil, "项目文档")
 
-	_, items, _, err := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	_, items, _, err := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{})
 	if err != nil {
 		t.Fatalf("ListChildren: %v", err)
 	}
@@ -320,15 +382,15 @@ func TestCreateFolderThenListsUnderRoot(t *testing.T) {
 
 func TestCreateFolderRejectsEmptyName(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	if _, err := s.CreateFolder(context.Background(), 1, nil, "   "); err == nil || err.Code != CodeInvalidRequest {
+	if _, err := s.CreateFolder(context.Background(), testOwnerID, nil, "   "); err == nil || err.Code != CodeInvalidRequest {
 		t.Fatalf("err = %v, want CodeInvalidRequest", err)
 	}
 }
 
 func TestCreateFolderRejectsDuplicateNameInSameParent(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	mustFolder(t, s, 1, nil, "项目文档")
-	if _, err := s.CreateFolder(context.Background(), 1, nil, "项目文档"); err == nil || err.Code != CodeDuplicateName {
+	mustFolder(t, s, testOwnerID, nil, "项目文档")
+	if _, err := s.CreateFolder(context.Background(), testOwnerID, nil, "项目文档"); err == nil || err.Code != CodeDuplicateName {
 		t.Fatalf("err = %v, want CodeDuplicateName", err)
 	}
 }
@@ -338,80 +400,82 @@ func TestCreateFolderRejectsDuplicateNameInSameParent(t *testing.T) {
 // 而在唯一索引层面失效(docs/slices/10-zone-write.md §3.2)。
 func TestCreateFolderRejectsDuplicateNameAtRoot(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	mustFolder(t, s, 7, nil, "根目录同名")
-	if _, err := s.CreateFolder(context.Background(), 7, nil, "根目录同名"); err == nil || err.Code != CodeDuplicateName {
+	owner := uuid.New()
+	mustFolder(t, s, owner, nil, "根目录同名")
+	if _, err := s.CreateFolder(context.Background(), owner, nil, "根目录同名"); err == nil || err.Code != CodeDuplicateName {
 		t.Fatalf("err = %v, want CodeDuplicateName at root", err)
 	}
 }
 
 func TestCreateFolderAllowsSameNameForDifferentOwners(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	mustFolder(t, s, 1, nil, "项目文档")
-	if _, err := s.CreateFolder(context.Background(), 2, nil, "项目文档"); err != nil {
+	mustFolder(t, s, testOwnerID, nil, "项目文档")
+	if _, err := s.CreateFolder(context.Background(), testOwnerID2, nil, "项目文档"); err != nil {
 		t.Fatalf("owner 2 CreateFolder: %v, want success (per-owner isolation)", err)
 	}
 }
 
 func TestCreateFolderRejectsMissingParent(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	bogus := uint64(999)
-	if _, err := s.CreateFolder(context.Background(), 1, &bogus, "子目录"); err == nil || err.Code != CodeParentNotFound {
+	bogus := uuid.New()
+	if _, err := s.CreateFolder(context.Background(), testOwnerID, &bogus, "子目录"); err == nil || err.Code != CodeParentNotFound {
 		t.Fatalf("err = %v, want CodeParentNotFound", err)
 	}
 }
 
 func TestCreateFolderRejectsParentBelongingToAnotherOwner(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	other := mustFolder(t, s, 2, nil, "别人的目录")
-	if _, err := s.CreateFolder(context.Background(), 1, &other.ID, "子目录"); err == nil || err.Code != CodeParentNotFound {
+	other := mustFolder(t, s, testOwnerID2, nil, "别人的目录")
+	if _, err := s.CreateFolder(context.Background(), testOwnerID, &other.ID, "子目录"); err == nil || err.Code != CodeParentNotFound {
 		t.Fatalf("err = %v, want CodeParentNotFound", err)
 	}
 }
 
 func TestCreateFolderRejectsFileAsParent(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
-	if _, err := s.CreateFolder(context.Background(), 1, &f.ID, "子目录"); err == nil || err.Code != CodeParentNotFound {
+	f := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
+	if _, err := s.CreateFolder(context.Background(), testOwnerID, &f.ID, "子目录"); err == nil || err.Code != CodeParentNotFound {
 		t.Fatalf("err = %v, want CodeParentNotFound", err)
 	}
 }
 
 func TestCreateFileRecordsSizeContentIDAndModifiedAt(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	n, err := s.CreateFile(context.Background(), 1, nil, "部署手册.pdf", 2048, 99)
+	contentID := uuid.New()
+	n, err := s.CreateFile(context.Background(), testOwnerID, nil, "部署手册.pdf", 2048, contentID)
 	if err != nil {
 		t.Fatalf("CreateFile: %v", err)
 	}
 	if n.SizeBytes != 2048 || n.Type != TypeFile || !n.ModifiedAt.Equal(testEpoch) {
 		t.Fatalf("node = %+v, want size=2048 type=file modifiedAt=%v", n, testEpoch)
 	}
-	if n.ContentID == nil || *n.ContentID != 99 {
-		t.Errorf("contentID = %v, want 99 at creation", n.ContentID)
+	if n.ContentID == nil || *n.ContentID != contentID {
+		t.Errorf("contentID = %v, want %v at creation", n.ContentID, contentID)
 	}
 }
 
 func TestGetRejectsFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	folder := mustFolder(t, s, 1, nil, "项目文档")
-	if _, err := s.Get(context.Background(), 1, folder.ID); err == nil || err.Code != CodeNotFound {
+	folder := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	if _, err := s.Get(context.Background(), testOwnerID, folder.ID); err == nil || err.Code != CodeNotFound {
 		t.Fatalf("err = %v, want CodeNotFound for a folder", err)
 	}
 }
 
 func TestGetRejectsOtherOwnersFile(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
-	if _, err := s.Get(context.Background(), 2, f.ID); err == nil || err.Code != CodeNotFound {
+	f := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
+	if _, err := s.Get(context.Background(), testOwnerID2, f.ID); err == nil || err.Code != CodeNotFound {
 		t.Fatalf("err = %v, want CodeNotFound across owners", err)
 	}
 }
 
 func TestMoveRenameInPlace(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "旧名.txt", 10)
+	f := mustFile(t, s, testOwnerID, nil, "旧名.txt", 10)
 	moved := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 	s.Now = func() time.Time { return moved }
-	updated, err := s.Move(context.Background(), 1, f.ID, "新名.txt", nil)
+	updated, err := s.Move(context.Background(), testOwnerID, f.ID, "新名.txt", nil)
 	if err != nil {
 		t.Fatalf("Move: %v", err)
 	}
@@ -422,17 +486,17 @@ func TestMoveRenameInPlace(t *testing.T) {
 
 func TestMoveIntoAnotherFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	dest := mustFolder(t, s, 1, nil, "备份")
-	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
+	dest := mustFolder(t, s, testOwnerID, nil, "备份")
+	f := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
 
-	updated, err := s.Move(context.Background(), 1, f.ID, "笔记.txt", &dest.ID)
+	updated, err := s.Move(context.Background(), testOwnerID, f.ID, "笔记.txt", &dest.ID)
 	if err != nil {
 		t.Fatalf("Move: %v", err)
 	}
 	if updated.ParentID == nil || *updated.ParentID != dest.ID {
 		t.Fatalf("parentId = %v, want %d", updated.ParentID, dest.ID)
 	}
-	_, items, _, _ := s.ListChildren(context.Background(), 1, &dest.ID, ListChildrenParams{})
+	_, items, _, _ := s.ListChildren(context.Background(), testOwnerID, &dest.ID, ListChildrenParams{})
 	if len(items) != 1 || items[0].ID != f.ID {
 		t.Fatalf("items under dest = %+v, want just the moved file", items)
 	}
@@ -443,14 +507,14 @@ func TestMoveIntoAnotherFolder(t *testing.T) {
 // 自己的 parent_id,子孙节点的 id/parent_id 不应该发生任何变化。
 func TestMoveFolderDoesNotRewriteDescendantRows(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	src := mustFolder(t, s, 1, nil, "旧位置")
-	dest := mustFolder(t, s, 1, nil, "新位置")
-	leaf := mustFile(t, s, 1, &src.ID, "笔记.txt", 10)
+	src := mustFolder(t, s, testOwnerID, nil, "旧位置")
+	dest := mustFolder(t, s, testOwnerID, nil, "新位置")
+	leaf := mustFile(t, s, testOwnerID, &src.ID, "笔记.txt", 10)
 
-	if _, err := s.Move(context.Background(), 1, src.ID, "旧位置", &dest.ID); err != nil {
+	if _, err := s.Move(context.Background(), testOwnerID, src.ID, "旧位置", &dest.ID); err != nil {
 		t.Fatalf("Move folder: %v", err)
 	}
-	got, err := s.Get(context.Background(), 1, leaf.ID)
+	got, err := s.Get(context.Background(), testOwnerID, leaf.ID)
 	if err != nil {
 		t.Fatalf("Get leaf after parent move: %v", err)
 	}
@@ -461,11 +525,11 @@ func TestMoveFolderDoesNotRewriteDescendantRows(t *testing.T) {
 
 func TestMoveRejectsDuplicateNameAtTarget(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	dest := mustFolder(t, s, 1, nil, "备份")
-	mustFile(t, s, 1, &dest.ID, "笔记.txt", 5)
-	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
+	dest := mustFolder(t, s, testOwnerID, nil, "备份")
+	mustFile(t, s, testOwnerID, &dest.ID, "笔记.txt", 5)
+	f := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
 
-	if _, err := s.Move(context.Background(), 1, f.ID, "笔记.txt", &dest.ID); err == nil || err.Code != CodeDuplicateName {
+	if _, err := s.Move(context.Background(), testOwnerID, f.ID, "笔记.txt", &dest.ID); err == nil || err.Code != CodeDuplicateName {
 		t.Fatalf("err = %v, want CodeDuplicateName", err)
 	}
 }
@@ -474,52 +538,52 @@ func TestMoveAllowsNoOpRename(t *testing.T) {
 	// 改成和自己一样的名字、留在原目录,不应该被自己的重名检测拦下来
 	// (nameTaken 排除 excludeID)。
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
-	if _, err := s.Move(context.Background(), 1, f.ID, "笔记.txt", nil); err != nil {
+	f := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
+	if _, err := s.Move(context.Background(), testOwnerID, f.ID, "笔记.txt", nil); err != nil {
 		t.Fatalf("no-op rename: %v", err)
 	}
 }
 
 func TestMoveRejectsIntoSelf(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	folder := mustFolder(t, s, 1, nil, "项目文档")
-	if _, err := s.Move(context.Background(), 1, folder.ID, "项目文档", &folder.ID); err == nil || err.Code != CodeCannotMoveIntoDescendant {
+	folder := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	if _, err := s.Move(context.Background(), testOwnerID, folder.ID, "项目文档", &folder.ID); err == nil || err.Code != CodeCannotMoveIntoDescendant {
 		t.Fatalf("err = %v, want CodeCannotMoveIntoDescendant", err)
 	}
 }
 
 func TestMoveRejectsIntoOwnDescendant(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	parent := mustFolder(t, s, 1, nil, "项目文档")
-	child := mustFolder(t, s, 1, &parent.ID, "2026-Q3")
-	if _, err := s.Move(context.Background(), 1, parent.ID, "项目文档", &child.ID); err == nil || err.Code != CodeCannotMoveIntoDescendant {
+	parent := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	child := mustFolder(t, s, testOwnerID, &parent.ID, "2026-Q3")
+	if _, err := s.Move(context.Background(), testOwnerID, parent.ID, "项目文档", &child.ID); err == nil || err.Code != CodeCannotMoveIntoDescendant {
 		t.Fatalf("err = %v, want CodeCannotMoveIntoDescendant", err)
 	}
 }
 
 func TestMoveRejectsMissingTargetParent(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
-	bogus := uint64(999)
-	if _, err := s.Move(context.Background(), 1, f.ID, "笔记.txt", &bogus); err == nil || err.Code != CodeNotFound {
+	f := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
+	bogus := uuid.New()
+	if _, err := s.Move(context.Background(), testOwnerID, f.ID, "笔记.txt", &bogus); err == nil || err.Code != CodeNotFound {
 		t.Fatalf("err = %v, want CodeNotFound", err)
 	}
 }
 
 func TestMoveRejectsMissingNode(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	if _, err := s.Move(context.Background(), 1, 999, "新名字", nil); err == nil || err.Code != CodeNotFound {
+	if _, err := s.Move(context.Background(), testOwnerID, uuid.New(), "新名字", nil); err == nil || err.Code != CodeNotFound {
 		t.Fatalf("err = %v, want CodeNotFound", err)
 	}
 }
 
 func TestDeleteFileRemovesIt(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
-	if err := s.Delete(context.Background(), 1, f.ID); err != nil {
+	f := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
+	if err := s.Delete(context.Background(), testOwnerID, f.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	_, items, _, _ := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	_, items, _, _ := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{})
 	if len(items) != 0 {
 		t.Fatalf("items = %v, want empty after delete", items)
 	}
@@ -527,19 +591,19 @@ func TestDeleteFileRemovesIt(t *testing.T) {
 
 func TestDeleteFolderRecursivelyRemovesDescendants(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	parent := mustFolder(t, s, 1, nil, "项目文档")
-	child := mustFolder(t, s, 1, &parent.ID, "2026-Q3")
-	leaf := mustFile(t, s, 1, &child.ID, "会议纪要.docx", 88)
+	parent := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	child := mustFolder(t, s, testOwnerID, &parent.ID, "2026-Q3")
+	leaf := mustFile(t, s, testOwnerID, &child.ID, "会议纪要.docx", 88)
 
-	if err := s.Delete(context.Background(), 1, parent.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, parent.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	for _, id := range []uint64{parent.ID, child.ID, leaf.ID} {
-		if _, err := s.Get(context.Background(), 1, id); err == nil {
+	for _, id := range []uuid.UUID{parent.ID, child.ID, leaf.ID} {
+		if _, err := s.Get(context.Background(), testOwnerID, id); err == nil {
 			t.Errorf("node %d still gettable as file after recursive delete", id)
 		}
 	}
-	_, rootItems, _, _ := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	_, rootItems, _, _ := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{})
 	if len(rootItems) != 0 {
 		t.Fatalf("root items = %v, want empty after deleting the only folder", rootItems)
 	}
@@ -547,31 +611,31 @@ func TestDeleteFolderRecursivelyRemovesDescendants(t *testing.T) {
 
 func TestDeleteRejectsMissingOrOtherOwnerNode(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
-	if err := s.Delete(context.Background(), 2, f.ID); err == nil || err.Code != CodeNotFound {
+	f := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
+	if err := s.Delete(context.Background(), testOwnerID2, f.ID); err == nil || err.Code != CodeNotFound {
 		t.Fatalf("err = %v, want CodeNotFound across owners", err)
 	}
-	if err := s.Delete(context.Background(), 1, 999); err == nil || err.Code != CodeNotFound {
+	if err := s.Delete(context.Background(), testOwnerID, uuid.New()); err == nil || err.Code != CodeNotFound {
 		t.Fatalf("err = %v, want CodeNotFound for missing id", err)
 	}
 }
 
 func TestBatchMoveRejectsEmptyIDs(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	if _, err := s.BatchMove(context.Background(), 1, nil, nil); err == nil || err.Code != CodeInvalidRequest {
+	if _, err := s.BatchMove(context.Background(), testOwnerID, nil, nil); err == nil || err.Code != CodeInvalidRequest {
 		t.Fatalf("err = %v, want CodeInvalidRequest", err)
 	}
 }
 
 func TestBatchMoveMovesAllIntoSameTarget(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	dest := mustFolder(t, s, 1, nil, "备份")
-	a := mustFile(t, s, 1, nil, "笔记A.txt", 10)
-	b := mustFile(t, s, 1, nil, "笔记B.txt", 20)
+	dest := mustFolder(t, s, testOwnerID, nil, "备份")
+	a := mustFile(t, s, testOwnerID, nil, "笔记A.txt", 10)
+	b := mustFile(t, s, testOwnerID, nil, "笔记B.txt", 20)
 	moved := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 	s.Now = func() time.Time { return moved }
 
-	nodes, err := s.BatchMove(context.Background(), 1, []uint64{a.ID, b.ID}, &dest.ID)
+	nodes, err := s.BatchMove(context.Background(), testOwnerID, []uuid.UUID{a.ID, b.ID}, &dest.ID)
 	if err != nil {
 		t.Fatalf("BatchMove: %v", err)
 	}
@@ -583,7 +647,7 @@ func TestBatchMoveMovesAllIntoSameTarget(t *testing.T) {
 			t.Fatalf("node = %+v, want parentId=%d modifiedAt=%v", n, dest.ID, moved)
 		}
 	}
-	_, items, _, _ := s.ListChildren(context.Background(), 1, &dest.ID, ListChildrenParams{})
+	_, items, _, _ := s.ListChildren(context.Background(), testOwnerID, &dest.ID, ListChildrenParams{})
 	if len(items) != 2 {
 		t.Fatalf("items under dest = %+v, want 2", items)
 	}
@@ -593,19 +657,19 @@ func TestBatchMoveMovesAllIntoSameTarget(t *testing.T) {
 // 因为重名失败,已经检查通过的其它项也不应该被移动。
 func TestBatchMoveIsAllOrNothingOnDuplicateName(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	dest := mustFolder(t, s, 1, nil, "备份")
-	mustFile(t, s, 1, &dest.ID, "笔记B.txt", 5)
-	a := mustFile(t, s, 1, nil, "笔记A.txt", 10)
-	b := mustFile(t, s, 1, nil, "笔记B.txt", 20)
+	dest := mustFolder(t, s, testOwnerID, nil, "备份")
+	mustFile(t, s, testOwnerID, &dest.ID, "笔记B.txt", 5)
+	a := mustFile(t, s, testOwnerID, nil, "笔记A.txt", 10)
+	b := mustFile(t, s, testOwnerID, nil, "笔记B.txt", 20)
 
-	_, err := s.BatchMove(context.Background(), 1, []uint64{a.ID, b.ID}, &dest.ID)
+	_, err := s.BatchMove(context.Background(), testOwnerID, []uuid.UUID{a.ID, b.ID}, &dest.ID)
 	if err == nil || err.Code != CodeDuplicateName {
 		t.Fatalf("err = %v, want CodeDuplicateName", err)
 	}
 	if err.ConflictName != "笔记B.txt" {
 		t.Fatalf("ConflictName = %q, want 笔记B.txt", err.ConflictName)
 	}
-	got, getErr := s.Get(context.Background(), 1, a.ID)
+	got, getErr := s.Get(context.Background(), testOwnerID, a.ID)
 	if getErr != nil {
 		t.Fatalf("Get a after failed batch move: %v", getErr)
 	}
@@ -616,48 +680,48 @@ func TestBatchMoveIsAllOrNothingOnDuplicateName(t *testing.T) {
 
 func TestBatchMoveRejectsIntoOwnDescendant(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	parent := mustFolder(t, s, 1, nil, "项目文档")
-	child := mustFolder(t, s, 1, &parent.ID, "2026-Q3")
-	if _, err := s.BatchMove(context.Background(), 1, []uint64{parent.ID}, &child.ID); err == nil || err.Code != CodeCannotMoveIntoDescendant {
+	parent := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	child := mustFolder(t, s, testOwnerID, &parent.ID, "2026-Q3")
+	if _, err := s.BatchMove(context.Background(), testOwnerID, []uuid.UUID{parent.ID}, &child.ID); err == nil || err.Code != CodeCannotMoveIntoDescendant {
 		t.Fatalf("err = %v, want CodeCannotMoveIntoDescendant", err)
 	}
 }
 
 func TestBatchMoveRejectsMissingNode(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
-	if _, err := s.BatchMove(context.Background(), 1, []uint64{f.ID, 999}, nil); err == nil || err.Code != CodeNotFound {
+	f := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
+	if _, err := s.BatchMove(context.Background(), testOwnerID, []uuid.UUID{f.ID, uuid.New()}, nil); err == nil || err.Code != CodeNotFound {
 		t.Fatalf("err = %v, want CodeNotFound", err)
 	}
 }
 
 func TestBatchMoveRejectsMissingTargetParent(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
-	bogus := uint64(999)
-	if _, err := s.BatchMove(context.Background(), 1, []uint64{f.ID}, &bogus); err == nil || err.Code != CodeNotFound {
+	f := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
+	bogus := uuid.New()
+	if _, err := s.BatchMove(context.Background(), testOwnerID, []uuid.UUID{f.ID}, &bogus); err == nil || err.Code != CodeNotFound {
 		t.Fatalf("err = %v, want CodeNotFound", err)
 	}
 }
 
 func TestBatchDeleteRejectsEmptyIDs(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	if err := s.BatchDelete(context.Background(), 1, nil); err == nil || err.Code != CodeInvalidRequest {
+	if err := s.BatchDelete(context.Background(), testOwnerID, nil); err == nil || err.Code != CodeInvalidRequest {
 		t.Fatalf("err = %v, want CodeInvalidRequest", err)
 	}
 }
 
 func TestBatchDeleteRemovesEachTargetRecursively(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	parent := mustFolder(t, s, 1, nil, "项目文档")
-	child := mustFile(t, s, 1, &parent.ID, "会议纪要.docx", 88)
-	lone := mustFile(t, s, 1, nil, "笔记.txt", 10)
+	parent := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	child := mustFile(t, s, testOwnerID, &parent.ID, "会议纪要.docx", 88)
+	lone := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
 
-	if err := s.BatchDelete(context.Background(), 1, []uint64{parent.ID, lone.ID}); err != nil {
+	if err := s.BatchDelete(context.Background(), testOwnerID, []uuid.UUID{parent.ID, lone.ID}); err != nil {
 		t.Fatalf("BatchDelete: %v", err)
 	}
-	for _, id := range []uint64{parent.ID, child.ID, lone.ID} {
-		if _, err := s.Get(context.Background(), 1, id); err == nil {
+	for _, id := range []uuid.UUID{parent.ID, child.ID, lone.ID} {
+		if _, err := s.Get(context.Background(), testOwnerID, id); err == nil {
 			t.Errorf("node %d still gettable as file after batch delete", id)
 		}
 	}
@@ -667,16 +731,16 @@ func TestBatchDeleteRemovesEachTargetRecursively(t *testing.T) {
 // 或不属于当前用户的 id 静默跳过,不影响其余合法项被删除。
 func TestBatchDeleteIgnoresMissingAndForeignIDs(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	mine := mustFile(t, s, 1, nil, "笔记.txt", 10)
-	other := mustFile(t, s, 2, nil, "别人的.txt", 5)
+	mine := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
+	other := mustFile(t, s, testOwnerID2, nil, "别人的.txt", 5)
 
-	if err := s.BatchDelete(context.Background(), 1, []uint64{mine.ID, other.ID, 999}); err != nil {
+	if err := s.BatchDelete(context.Background(), testOwnerID, []uuid.UUID{mine.ID, other.ID, uuid.New()}); err != nil {
 		t.Fatalf("BatchDelete: %v", err)
 	}
-	if _, err := s.Get(context.Background(), 1, mine.ID); err == nil {
+	if _, err := s.Get(context.Background(), testOwnerID, mine.ID); err == nil {
 		t.Fatalf("mine still gettable after batch delete")
 	}
-	if _, err := s.Get(context.Background(), 2, other.ID); err != nil {
+	if _, err := s.Get(context.Background(), testOwnerID2, other.ID); err != nil {
 		t.Fatalf("other owner's file should be untouched: %v", err)
 	}
 }
@@ -686,30 +750,31 @@ func TestBatchDeleteIgnoresMissingAndForeignIDs(t *testing.T) {
 // 拿回完全一致的树,包括文件夹(docs/slices/10-zone-write.md §3.1)。
 func TestLoadAllRebuildsTreeAcrossServiceInstances(t *testing.T) {
 	s1 := newTestService(t, testEpoch)
-	folder := mustFolder(t, s1, 1, nil, "项目文档")
-	leaf, cerr := s1.CreateFile(context.Background(), 1, &folder.ID, "会议纪要.docx", 88, 7)
+	folder := mustFolder(t, s1, testOwnerID, nil, "项目文档")
+	contentID := uuid.New()
+	leaf, cerr := s1.CreateFile(context.Background(), testOwnerID, &folder.ID, "会议纪要.docx", 88, contentID)
 	if cerr != nil {
 		t.Fatalf("CreateFile: %v", cerr)
 	}
-	emptyFolder := mustFolder(t, s1, 1, nil, "空文件夹")
+	emptyFolder := mustFolder(t, s1, testOwnerID, nil, "空文件夹")
 
 	s2 := &Service{DB: s1.DB, FilesTable: s1.FilesTable, TrashTable: s1.TrashTable, Now: s1.Now}
 	if err := s2.LoadAll(context.Background()); err != nil {
 		t.Fatalf("LoadAll: %v", err)
 	}
 
-	gotFolder, err := s2.Get(context.Background(), 1, folder.ID)
+	gotFolder, err := s2.Get(context.Background(), testOwnerID, folder.ID)
 	if err == nil {
 		t.Fatalf("Get(folder) via Get() unexpectedly succeeded: %+v (Get only returns files)", gotFolder)
 	}
-	_, items, _, ferr := s2.ListChildren(context.Background(), 1, &folder.ID, ListChildrenParams{})
+	_, items, _, ferr := s2.ListChildren(context.Background(), testOwnerID, &folder.ID, ListChildrenParams{})
 	if ferr != nil {
 		t.Fatalf("ListChildren after LoadAll: %v", ferr)
 	}
-	if len(items) != 1 || items[0].ID != leaf.ID || items[0].ContentID == nil || *items[0].ContentID != 7 {
-		t.Fatalf("items = %+v, want the leaf with contentID=7", items)
+	if len(items) != 1 || items[0].ID != leaf.ID || items[0].ContentID == nil || *items[0].ContentID != contentID {
+		t.Fatalf("items = %+v, want the leaf with contentID=%v", items, contentID)
 	}
-	_, rootItems, _, ferr := s2.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	_, rootItems, _, ferr := s2.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{})
 	if ferr != nil {
 		t.Fatalf("ListChildren(root) after LoadAll: %v", ferr)
 	}
@@ -726,10 +791,10 @@ func TestLoadAllRebuildsTreeAcrossServiceInstances(t *testing.T) {
 
 func TestVirtualPathBuildsFromRootToLeaf(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	docs := mustFolder(t, s, 1, nil, "文档")
-	receipts := mustFolder(t, s, 1, &docs.ID, "收据")
+	docs := mustFolder(t, s, testOwnerID, nil, "文档")
+	receipts := mustFolder(t, s, testOwnerID, &docs.ID, "收据")
 
-	got, ferr := s.TargetAvailable(context.Background(), 1, &receipts.ID, "9月.pdf")
+	got, ferr := s.TargetAvailable(context.Background(), testOwnerID, &receipts.ID, "9月.pdf")
 	if ferr != nil {
 		t.Fatalf("TargetAvailable: %v", ferr)
 	}
@@ -740,7 +805,7 @@ func TestVirtualPathBuildsFromRootToLeaf(t *testing.T) {
 
 func TestVirtualPathAtRoot(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	got, ferr := s.TargetAvailable(context.Background(), 1, nil, "笔记.txt")
+	got, ferr := s.TargetAvailable(context.Background(), testOwnerID, nil, "笔记.txt")
 	if ferr != nil {
 		t.Fatalf("TargetAvailable: %v", ferr)
 	}
@@ -751,13 +816,13 @@ func TestVirtualPathAtRoot(t *testing.T) {
 
 func TestVirtualPathRejectsMissingOrOtherOwnerParent(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	other := mustFolder(t, s, 2, nil, "别人的文件夹")
+	other := mustFolder(t, s, testOwnerID2, nil, "别人的文件夹")
 
-	if _, ferr := s.TargetAvailable(context.Background(), 1, &other.ID, "x.txt"); ferr == nil || ferr.Code != CodeParentNotFound {
+	if _, ferr := s.TargetAvailable(context.Background(), testOwnerID, &other.ID, "x.txt"); ferr == nil || ferr.Code != CodeParentNotFound {
 		t.Errorf("TargetAvailable(other owner's folder) = %v, want CodeParentNotFound", ferr)
 	}
-	missing := other.ID + 999
-	if _, ferr := s.TargetAvailable(context.Background(), 1, &missing, "x.txt"); ferr == nil || ferr.Code != CodeParentNotFound {
+	missing := uuid.New()
+	if _, ferr := s.TargetAvailable(context.Background(), testOwnerID, &missing, "x.txt"); ferr == nil || ferr.Code != CodeParentNotFound {
 		t.Errorf("TargetAvailable(missing folder) = %v, want CodeParentNotFound", ferr)
 	}
 }
@@ -768,18 +833,18 @@ func TestVirtualPathRejectsMissingOrOtherOwnerParent(t *testing.T) {
 // 现在 CreateFile 挪到了 worker 阶段,前置校验必须自己补上)。
 func TestTargetAvailableRejectsExistingName(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	mustFile(t, s, 1, nil, "笔记.txt", 10)
-	if _, ferr := s.TargetAvailable(context.Background(), 1, nil, "笔记.txt"); ferr == nil || ferr.Code != CodeDuplicateName {
+	mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
+	if _, ferr := s.TargetAvailable(context.Background(), testOwnerID, nil, "笔记.txt"); ferr == nil || ferr.Code != CodeDuplicateName {
 		t.Fatalf("err = %v, want CodeDuplicateName", ferr)
 	}
 }
 
 func TestResolvePathFindsParentAndName(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	docs := mustFolder(t, s, 1, nil, "文档")
-	receipts := mustFolder(t, s, 1, &docs.ID, "收据")
+	docs := mustFolder(t, s, testOwnerID, nil, "文档")
+	receipts := mustFolder(t, s, testOwnerID, &docs.ID, "收据")
 
-	parentID, name, ferr := s.ResolvePath(context.Background(), 1, "/文档/收据/9月.pdf")
+	parentID, name, ferr := s.ResolvePath(context.Background(), testOwnerID, "/文档/收据/9月.pdf")
 	if ferr != nil {
 		t.Fatalf("ResolvePath: %v", ferr)
 	}
@@ -790,7 +855,7 @@ func TestResolvePathFindsParentAndName(t *testing.T) {
 
 func TestResolvePathAtRoot(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	parentID, name, ferr := s.ResolvePath(context.Background(), 1, "/笔记.txt")
+	parentID, name, ferr := s.ResolvePath(context.Background(), testOwnerID, "/笔记.txt")
 	if ferr != nil {
 		t.Fatalf("ResolvePath: %v", ferr)
 	}
@@ -804,18 +869,18 @@ func TestResolvePathAtRoot(t *testing.T) {
 // 16-defer-file-commit.md §3.3)。
 func TestResolvePathRejectsMissingFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	if _, _, ferr := s.ResolvePath(context.Background(), 1, "/已删除的文件夹/x.txt"); ferr == nil || ferr.Code != CodeParentNotFound {
+	if _, _, ferr := s.ResolvePath(context.Background(), testOwnerID, "/已删除的文件夹/x.txt"); ferr == nil || ferr.Code != CodeParentNotFound {
 		t.Fatalf("err = %v, want CodeParentNotFound", ferr)
 	}
 }
 
 func TestStatsCountsFilesIgnoringFolders(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	mustFolder(t, s, 1, nil, "文件夹") // 文件夹不计入 Stats
+	mustFolder(t, s, testOwnerID, nil, "文件夹") // 文件夹不计入 Stats
 
-	mustFile(t, s, 1, nil, "文件一.pdf", 100)
-	mustFile(t, s, 1, nil, "文件二.pdf", 40)
-	mustFile(t, s, 2, nil, "另一个用户的文件.pdf", 10) // 跨用户也要计入,Stats 是全局聚合
+	mustFile(t, s, testOwnerID, nil, "文件一.pdf", 100)
+	mustFile(t, s, testOwnerID, nil, "文件二.pdf", 40)
+	mustFile(t, s, testOwnerID2, nil, "另一个用户的文件.pdf", 10) // 跨用户也要计入,Stats 是全局聚合
 
 	st := s.Stats(context.Background())
 	if st.Total != 3 {
@@ -839,10 +904,10 @@ func TestStatsOnEmptyService(t *testing.T) {
 func TestListChildrenNoPageSizeReturnsAllUnpaginated(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	for i := 0; i < 5; i++ {
-		mustFile(t, s, 1, nil, fmt.Sprintf("文件-%02d.txt", i), 1)
+		mustFile(t, s, testOwnerID, nil, fmt.Sprintf("文件-%02d.txt", i), 1)
 	}
 
-	_, items, total, ferr := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	_, items, total, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{})
 	if ferr != nil {
 		t.Fatalf("ListChildren: %v", ferr)
 	}
@@ -852,7 +917,7 @@ func TestListChildrenNoPageSizeReturnsAllUnpaginated(t *testing.T) {
 
 	// Page 单独传、PageSize 仍然缺省(<=0)时也不分页——只有显式传了
 	// PageSize 才会分页,这是 uploadLanded 等零改动调用点的兼容前提。
-	_, items, total, ferr = s.ListChildren(context.Background(), 1, nil, ListChildrenParams{Page: 3})
+	_, items, total, ferr = s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{Page: 3})
 	if ferr != nil {
 		t.Fatalf("ListChildren: %v", ferr)
 	}
@@ -864,10 +929,10 @@ func TestListChildrenNoPageSizeReturnsAllUnpaginated(t *testing.T) {
 func TestListChildrenPaginatesAndClampsPageSize(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	for i := 0; i < 5; i++ {
-		mustFile(t, s, 1, nil, fmt.Sprintf("文件-%02d.txt", i), 1)
+		mustFile(t, s, testOwnerID, nil, fmt.Sprintf("文件-%02d.txt", i), 1)
 	}
 
-	_, page1, total, ferr := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{Page: 1, PageSize: 2})
+	_, page1, total, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{Page: 1, PageSize: 2})
 	if ferr != nil {
 		t.Fatalf("ListChildren page1: %v", ferr)
 	}
@@ -875,7 +940,7 @@ func TestListChildrenPaginatesAndClampsPageSize(t *testing.T) {
 		t.Fatalf("page1 = %+v, total = %d, want [文件-00.txt 文件-01.txt]/5", page1, total)
 	}
 
-	_, page3, total, ferr := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{Page: 3, PageSize: 2})
+	_, page3, total, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{Page: 3, PageSize: 2})
 	if ferr != nil {
 		t.Fatalf("ListChildren page3: %v", ferr)
 	}
@@ -883,7 +948,7 @@ func TestListChildrenPaginatesAndClampsPageSize(t *testing.T) {
 		t.Fatalf("page3(最后一页,不满) = %+v, total = %d, want [文件-04.txt]/5", page3, total)
 	}
 
-	_, page4, total, ferr := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{Page: 4, PageSize: 2})
+	_, page4, total, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{Page: 4, PageSize: 2})
 	if ferr != nil {
 		t.Fatalf("ListChildren page4: %v", ferr)
 	}
@@ -892,7 +957,7 @@ func TestListChildrenPaginatesAndClampsPageSize(t *testing.T) {
 	}
 
 	// Page <= 0 按 1 处理。
-	_, pageZero, _, ferr := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{Page: 0, PageSize: 2})
+	_, pageZero, _, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{Page: 0, PageSize: 2})
 	if ferr != nil {
 		t.Fatalf("ListChildren page0: %v", ferr)
 	}
@@ -901,7 +966,7 @@ func TestListChildrenPaginatesAndClampsPageSize(t *testing.T) {
 	}
 
 	// PageSize 超过上限时静默截断到 maxChildrenPageSize,不报错。
-	_, allByHugePageSize, total, ferr := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{Page: 1, PageSize: 10_000})
+	_, allByHugePageSize, total, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{Page: 1, PageSize: 10_000})
 	if ferr != nil {
 		t.Fatalf("ListChildren huge pageSize: %v", ferr)
 	}
@@ -912,10 +977,10 @@ func TestListChildrenPaginatesAndClampsPageSize(t *testing.T) {
 
 func TestListChildrenPaginationSortsFoldersFirst(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	mustFile(t, s, 1, nil, "a-文件.txt", 1)
-	mustFolder(t, s, 1, nil, "z-文件夹")
+	mustFile(t, s, testOwnerID, nil, "a-文件.txt", 1)
+	mustFolder(t, s, testOwnerID, nil, "z-文件夹")
 
-	_, page1, total, ferr := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{Page: 1, PageSize: 1})
+	_, page1, total, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{Page: 1, PageSize: 1})
 	if ferr != nil {
 		t.Fatalf("ListChildren: %v", ferr)
 	}
@@ -932,18 +997,18 @@ func TestListChildrenPaginationSortsFoldersFirst(t *testing.T) {
 // 回收站里按原 id 当作 batch_id 找到。
 func TestDeleteRemovesFromFilesTableAllowsImmediateSameNameReuse(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
-	if err := s.Delete(context.Background(), 1, f.ID); err != nil {
+	f := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
+	if err := s.Delete(context.Background(), testOwnerID, f.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if _, err := s.Get(context.Background(), 1, f.ID); err == nil {
+	if _, err := s.Get(context.Background(), testOwnerID, f.ID); err == nil {
 		t.Fatalf("deleted file still gettable")
 	}
-	if _, ok := s.findOwned(1, f.ID); ok {
+	if _, ok := s.findOwned(testOwnerID, f.ID); ok {
 		t.Fatalf("deleted file should be physically gone from files table")
 	}
 
-	recreated, cerr := s.CreateFile(context.Background(), 1, nil, "笔记.txt", 20, 1)
+	recreated, cerr := s.CreateFile(context.Background(), testOwnerID, nil, "笔记.txt", 20, uuid.New())
 	if cerr != nil {
 		t.Fatalf("recreate same name after delete: %v", cerr)
 	}
@@ -951,7 +1016,7 @@ func TestDeleteRemovesFromFilesTableAllowsImmediateSameNameReuse(t *testing.T) {
 		t.Fatalf("recreated should be a new row, got same id %d", recreated.ID)
 	}
 
-	items, total, ferr := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	items, total, ferr := s.ListTrash(context.Background(), testOwnerID, ListTrashParams{})
 	if ferr != nil {
 		t.Fatalf("ListTrash: %v", ferr)
 	}
@@ -965,14 +1030,14 @@ func TestDeleteRemovesFromFilesTableAllowsImmediateSameNameReuse(t *testing.T) {
 // trashed_files 行——回收站里看不到它,也无法还原。
 func TestDeleteEmptyFolderLeavesNoTrashTrace(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	empty := mustFolder(t, s, 1, nil, "空文件夹")
-	if err := s.Delete(context.Background(), 1, empty.ID); err != nil {
+	empty := mustFolder(t, s, testOwnerID, nil, "空文件夹")
+	if err := s.Delete(context.Background(), testOwnerID, empty.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if _, ok := s.findOwned(1, empty.ID); ok {
+	if _, ok := s.findOwned(testOwnerID, empty.ID); ok {
 		t.Fatalf("empty folder should be physically gone from files table")
 	}
-	_, total, ferr := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	_, total, ferr := s.ListTrash(context.Background(), testOwnerID, ListTrashParams{})
 	if ferr != nil {
 		t.Fatalf("ListTrash: %v", ferr)
 	}
@@ -986,19 +1051,19 @@ func TestDeleteEmptyFolderLeavesNoTrashTrace(t *testing.T) {
 // (=文件夹原来的 id),前台按 batch_id 分组只会看到一条"文件夹"条目。
 func TestDeleteFolderRecursivelyFlattensFilesIntoOneTrashEntry(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	parent := mustFolder(t, s, 1, nil, "项目文档")
-	child := mustFolder(t, s, 1, &parent.ID, "2026-Q3")
-	leaf := mustFile(t, s, 1, &child.ID, "会议纪要.docx", 88)
+	parent := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	child := mustFolder(t, s, testOwnerID, &parent.ID, "2026-Q3")
+	leaf := mustFile(t, s, testOwnerID, &child.ID, "会议纪要.docx", 88)
 
-	if err := s.Delete(context.Background(), 1, parent.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, parent.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	for _, id := range []uint64{parent.ID, child.ID, leaf.ID} {
-		if _, ok := s.findOwned(1, id); ok {
+	for _, id := range []uuid.UUID{parent.ID, child.ID, leaf.ID} {
+		if _, ok := s.findOwned(testOwnerID, id); ok {
 			t.Errorf("node %d still present in files table after recursive delete", id)
 		}
 	}
-	items, total, ferr := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	items, total, ferr := s.ListTrash(context.Background(), testOwnerID, ListTrashParams{})
 	if ferr != nil {
 		t.Fatalf("ListTrash: %v", ferr)
 	}
@@ -1015,16 +1080,16 @@ func TestDeleteFolderRecursivelyFlattensFilesIntoOneTrashEntry(t *testing.T) {
 // 目录已经被物理清空,新建的节点必然是新 id。
 func TestRestoreRecreatesFolderStructureFromFullPath(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	parent := mustFolder(t, s, 1, nil, "项目文档")
-	child := mustFolder(t, s, 1, &parent.ID, "2026-Q3")
-	leaf := mustFile(t, s, 1, &child.ID, "会议纪要.docx", 88)
-	if err := s.Delete(context.Background(), 1, parent.ID); err != nil {
+	parent := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	child := mustFolder(t, s, testOwnerID, &parent.ID, "2026-Q3")
+	leaf := mustFile(t, s, testOwnerID, &child.ID, "会议纪要.docx", 88)
+	if err := s.Delete(context.Background(), testOwnerID, parent.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 
 	restored := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
 	s.Now = func() time.Time { return restored }
-	nodes, rerr := s.Restore(context.Background(), 1, []uint64{parent.ID})
+	nodes, rerr := s.Restore(context.Background(), testOwnerID, []uuid.UUID{parent.ID})
 	if rerr != nil {
 		t.Fatalf("Restore: %v", rerr)
 	}
@@ -1032,7 +1097,7 @@ func TestRestoreRecreatesFolderStructureFromFullPath(t *testing.T) {
 		t.Fatalf("restored representative = %+v, want a root-level folder named 项目文档", nodes)
 	}
 
-	_, rootItems, _, err := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	_, rootItems, _, err := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{})
 	if err != nil {
 		t.Fatalf("ListChildren root: %v", err)
 	}
@@ -1048,14 +1113,14 @@ func TestRestoreRecreatesFolderStructureFromFullPath(t *testing.T) {
 	if newParent.ID == parent.ID {
 		t.Fatalf("recreated folder should be a new row, got the original id %d", parent.ID)
 	}
-	_, childItems, _, err := s.ListChildren(context.Background(), 1, &newParent.ID, ListChildrenParams{})
+	_, childItems, _, err := s.ListChildren(context.Background(), testOwnerID, &newParent.ID, ListChildrenParams{})
 	if err != nil {
 		t.Fatalf("ListChildren new parent: %v", err)
 	}
 	if len(childItems) != 1 || childItems[0].Name != "2026-Q3" || childItems[0].Type != TypeFolder {
 		t.Fatalf("children of recreated 项目文档 = %+v, want a single 2026-Q3 folder", childItems)
 	}
-	_, leafItems, _, err := s.ListChildren(context.Background(), 1, &childItems[0].ID, ListChildrenParams{})
+	_, leafItems, _, err := s.ListChildren(context.Background(), testOwnerID, &childItems[0].ID, ListChildrenParams{})
 	if err != nil {
 		t.Fatalf("ListChildren new child: %v", err)
 	}
@@ -1063,7 +1128,7 @@ func TestRestoreRecreatesFolderStructureFromFullPath(t *testing.T) {
 		t.Fatalf("children of recreated 2026-Q3 = %+v, want 会议纪要.docx/88 bytes", leafItems)
 	}
 
-	_, total, _ := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	_, total, _ := s.ListTrash(context.Background(), testOwnerID, ListTrashParams{})
 	if total != 0 {
 		t.Fatalf("trash total = %d, want 0 after restoring the only item", total)
 	}
@@ -1074,29 +1139,29 @@ func TestRestoreRecreatesFolderStructureFromFullPath(t *testing.T) {
 // 从 full_path 逐级重建出多层目录,不要求任何一级祖先当前存活。
 func TestRestoreRecreatesMissingAncestorFoldersAcrossMultipleLevels(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	top := mustFolder(t, s, 1, nil, "顶层目录")
-	mid := mustFolder(t, s, 1, &top.ID, "中间目录")
-	leaf := mustFile(t, s, 1, &mid.ID, "旧笔记.txt", 10)
+	top := mustFolder(t, s, testOwnerID, nil, "顶层目录")
+	mid := mustFolder(t, s, testOwnerID, &top.ID, "中间目录")
+	leaf := mustFile(t, s, testOwnerID, &mid.ID, "旧笔记.txt", 10)
 
-	if err := s.Delete(context.Background(), 1, leaf.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, leaf.ID); err != nil {
 		t.Fatalf("Delete leaf: %v", err)
 	}
 	// mid、top 依次删除时都已经不再有任何存活文件,各自不产生 trashed_files
 	// 行,直接从 files 表彻底消失——还原 leaf 时不能指望它们还在。
-	if err := s.Delete(context.Background(), 1, mid.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, mid.ID); err != nil {
 		t.Fatalf("Delete mid: %v", err)
 	}
-	if err := s.Delete(context.Background(), 1, top.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, top.ID); err != nil {
 		t.Fatalf("Delete top: %v", err)
 	}
-	if _, ok := s.findOwned(1, top.ID); ok {
+	if _, ok := s.findOwned(testOwnerID, top.ID); ok {
 		t.Fatalf("top should be physically gone before restore")
 	}
-	if _, ok := s.findOwned(1, mid.ID); ok {
+	if _, ok := s.findOwned(testOwnerID, mid.ID); ok {
 		t.Fatalf("mid should be physically gone before restore")
 	}
 
-	nodes, rerr := s.Restore(context.Background(), 1, []uint64{leaf.ID})
+	nodes, rerr := s.Restore(context.Background(), testOwnerID, []uuid.UUID{leaf.ID})
 	if rerr != nil {
 		t.Fatalf("Restore: %v", rerr)
 	}
@@ -1104,21 +1169,21 @@ func TestRestoreRecreatesMissingAncestorFoldersAcrossMultipleLevels(t *testing.T
 		t.Fatalf("restored representative = %+v, want the file itself", nodes)
 	}
 
-	_, topItems, _, err := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	_, topItems, _, err := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{})
 	if err != nil {
 		t.Fatalf("ListChildren root: %v", err)
 	}
 	if len(topItems) != 1 || topItems[0].Name != "顶层目录" || topItems[0].Type != TypeFolder {
 		t.Fatalf("root items = %+v, want a single recreated 顶层目录", topItems)
 	}
-	_, midItems, _, err := s.ListChildren(context.Background(), 1, &topItems[0].ID, ListChildrenParams{})
+	_, midItems, _, err := s.ListChildren(context.Background(), testOwnerID, &topItems[0].ID, ListChildrenParams{})
 	if err != nil {
 		t.Fatalf("ListChildren 顶层目录: %v", err)
 	}
 	if len(midItems) != 1 || midItems[0].Name != "中间目录" || midItems[0].Type != TypeFolder {
 		t.Fatalf("children of 顶层目录 = %+v, want a single recreated 中间目录", midItems)
 	}
-	_, leafItems, _, err := s.ListChildren(context.Background(), 1, &midItems[0].ID, ListChildrenParams{})
+	_, leafItems, _, err := s.ListChildren(context.Background(), testOwnerID, &midItems[0].ID, ListChildrenParams{})
 	if err != nil {
 		t.Fatalf("ListChildren 中间目录: %v", err)
 	}
@@ -1132,23 +1197,23 @@ func TestRestoreRecreatesMissingAncestorFoldersAcrossMultipleLevels(t *testing.T
 // 重复建出好几个同名文件夹。
 func TestRestoreReusesSharedAncestorFolderAcrossBatches(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	shared := mustFolder(t, s, 1, nil, "共享目录")
-	a := mustFile(t, s, 1, &shared.ID, "A.txt", 5)
-	b := mustFile(t, s, 1, &shared.ID, "B.txt", 7)
+	shared := mustFolder(t, s, testOwnerID, nil, "共享目录")
+	a := mustFile(t, s, testOwnerID, &shared.ID, "A.txt", 5)
+	b := mustFile(t, s, testOwnerID, &shared.ID, "B.txt", 7)
 
-	if err := s.Delete(context.Background(), 1, a.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, a.ID); err != nil {
 		t.Fatalf("Delete a: %v", err)
 	}
-	if err := s.Delete(context.Background(), 1, b.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, b.ID); err != nil {
 		t.Fatalf("Delete b: %v", err)
 	}
 	// 两个文件都已独立删除,共享目录现在没有任何存活子节点,顺带删除它本身
 	// (不产生 trashed_files 行,直接从 files 表消失)。
-	if err := s.Delete(context.Background(), 1, shared.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, shared.ID); err != nil {
 		t.Fatalf("Delete shared: %v", err)
 	}
 
-	nodes, rerr := s.Restore(context.Background(), 1, []uint64{a.ID, b.ID})
+	nodes, rerr := s.Restore(context.Background(), testOwnerID, []uuid.UUID{a.ID, b.ID})
 	if rerr != nil {
 		t.Fatalf("Restore: %v", rerr)
 	}
@@ -1156,14 +1221,14 @@ func TestRestoreReusesSharedAncestorFolderAcrossBatches(t *testing.T) {
 		t.Fatalf("restored = %+v, want 2 representatives", nodes)
 	}
 
-	_, rootItems, _, err := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	_, rootItems, _, err := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{})
 	if err != nil {
 		t.Fatalf("ListChildren root: %v", err)
 	}
 	if len(rootItems) != 1 || rootItems[0].Name != "共享目录" || rootItems[0].Type != TypeFolder {
 		t.Fatalf("root items = %+v, want exactly one recreated 共享目录 folder", rootItems)
 	}
-	_, children, _, err := s.ListChildren(context.Background(), 1, &rootItems[0].ID, ListChildrenParams{})
+	_, children, _, err := s.ListChildren(context.Background(), testOwnerID, &rootItems[0].ID, ListChildrenParams{})
 	if err != nil {
 		t.Fatalf("ListChildren 共享目录: %v", err)
 	}
@@ -1176,15 +1241,15 @@ func TestRestoreReusesSharedAncestorFolderAcrossBatches(t *testing.T) {
 // 整批都不生效(类比 BatchMove),已经在事务里成功插入的行也要跟着回滚。
 func TestRestoreIsAllOrNothingOnDuplicateName(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	a := mustFile(t, s, 1, nil, "笔记A.txt", 10)
-	b := mustFile(t, s, 1, nil, "笔记B.txt", 20)
-	if err := s.BatchDelete(context.Background(), 1, []uint64{a.ID, b.ID}); err != nil {
+	a := mustFile(t, s, testOwnerID, nil, "笔记A.txt", 10)
+	b := mustFile(t, s, testOwnerID, nil, "笔记B.txt", 20)
+	if err := s.BatchDelete(context.Background(), testOwnerID, []uuid.UUID{a.ID, b.ID}); err != nil {
 		t.Fatalf("BatchDelete: %v", err)
 	}
 	// 笔记B.txt 删除之后,原位置又冒出一个同名的新文件。
-	mustFile(t, s, 1, nil, "笔记B.txt", 99)
+	mustFile(t, s, testOwnerID, nil, "笔记B.txt", 99)
 
-	_, rerr := s.Restore(context.Background(), 1, []uint64{a.ID, b.ID})
+	_, rerr := s.Restore(context.Background(), testOwnerID, []uuid.UUID{a.ID, b.ID})
 	if rerr == nil || rerr.Code != CodeDuplicateName {
 		t.Fatalf("err = %v, want CodeDuplicateName", rerr)
 	}
@@ -1192,11 +1257,11 @@ func TestRestoreIsAllOrNothingOnDuplicateName(t *testing.T) {
 		t.Fatalf("ConflictName = %q, want 笔记B.txt", rerr.ConflictName)
 	}
 
-	_, total, _ := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	_, total, _ := s.ListTrash(context.Background(), testOwnerID, ListTrashParams{})
 	if total != 2 {
 		t.Fatalf("trash total = %d, want 2 (restore must not partially apply)", total)
 	}
-	_, rootItems, _, err := s.ListChildren(context.Background(), 1, nil, ListChildrenParams{})
+	_, rootItems, _, err := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{})
 	if err != nil {
 		t.Fatalf("ListChildren root: %v", err)
 	}
@@ -1207,32 +1272,32 @@ func TestRestoreIsAllOrNothingOnDuplicateName(t *testing.T) {
 
 func TestRestoreRejectsMissingForeignOrLiveID(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	live := mustFile(t, s, 1, nil, "存活.txt", 10)
-	other := mustFile(t, s, 2, nil, "别人的.txt", 5)
-	if err := s.Delete(context.Background(), 2, other.ID); err != nil {
+	live := mustFile(t, s, testOwnerID, nil, "存活.txt", 10)
+	other := mustFile(t, s, testOwnerID2, nil, "别人的.txt", 5)
+	if err := s.Delete(context.Background(), testOwnerID2, other.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if _, rerr := s.Restore(context.Background(), 1, []uint64{live.ID}); rerr == nil || rerr.Code != CodeNotFound {
+	if _, rerr := s.Restore(context.Background(), testOwnerID, []uuid.UUID{live.ID}); rerr == nil || rerr.Code != CodeNotFound {
 		t.Fatalf("err = %v, want CodeNotFound restoring a live node's id as a batch id", rerr)
 	}
-	if _, rerr := s.Restore(context.Background(), 1, []uint64{other.ID}); rerr == nil || rerr.Code != CodeNotFound {
+	if _, rerr := s.Restore(context.Background(), testOwnerID, []uuid.UUID{other.ID}); rerr == nil || rerr.Code != CodeNotFound {
 		t.Fatalf("err = %v, want CodeNotFound restoring another owner's trashed batch", rerr)
 	}
-	if _, rerr := s.Restore(context.Background(), 1, []uint64{999}); rerr == nil || rerr.Code != CodeNotFound {
+	if _, rerr := s.Restore(context.Background(), testOwnerID, []uuid.UUID{uuid.New()}); rerr == nil || rerr.Code != CodeNotFound {
 		t.Fatalf("err = %v, want CodeNotFound for missing batch id", rerr)
 	}
 }
 
 func TestPurgeDeletedRemovesRowsPermanently(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "笔记.txt", 10)
-	if err := s.Delete(context.Background(), 1, f.ID); err != nil {
+	f := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
+	if err := s.Delete(context.Background(), testOwnerID, f.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
-	if err := s.PurgeDeleted(context.Background(), 1, []uint64{f.ID}); err != nil {
+	if err := s.PurgeDeleted(context.Background(), testOwnerID, []uuid.UUID{f.ID}); err != nil {
 		t.Fatalf("PurgeDeleted: %v", err)
 	}
-	_, total, _ := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	_, total, _ := s.ListTrash(context.Background(), testOwnerID, ListTrashParams{})
 	if total != 0 {
 		t.Fatalf("trash total = %d, want 0 after purge", total)
 	}
@@ -1243,10 +1308,10 @@ func TestPurgeDeletedRemovesRowsPermanently(t *testing.T) {
 	if err := s2.LoadAll(context.Background()); err != nil {
 		t.Fatalf("LoadAll: %v", err)
 	}
-	if _, ok := s2.findOwned(1, f.ID); ok {
+	if _, ok := s2.findOwned(testOwnerID, f.ID); ok {
 		t.Fatalf("row %d still present in files table after purge", f.ID)
 	}
-	if _, _, ferr := s2.ListTrash(context.Background(), 1, ListTrashParams{}); ferr != nil {
+	if _, _, ferr := s2.ListTrash(context.Background(), testOwnerID, ListTrashParams{}); ferr != nil {
 		t.Fatalf("ListTrash after reload: %v", ferr)
 	}
 	for _, r := range s2.trash {
@@ -1260,16 +1325,16 @@ func TestPurgeDeletedRemovesRowsPermanently(t *testing.T) {
 // 还存活的(未进回收站的)id,或者不存在/不属于当前用户的 id,都静默跳过。
 func TestPurgeDeletedIsIdempotentOnLiveOrMissingIDs(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	live := mustFile(t, s, 1, nil, "存活.txt", 10)
-	other := mustFile(t, s, 2, nil, "别人的.txt", 5)
+	live := mustFile(t, s, testOwnerID, nil, "存活.txt", 10)
+	other := mustFile(t, s, testOwnerID2, nil, "别人的.txt", 5)
 
-	if err := s.PurgeDeleted(context.Background(), 1, []uint64{live.ID, other.ID, 999}); err != nil {
+	if err := s.PurgeDeleted(context.Background(), testOwnerID, []uuid.UUID{live.ID, other.ID, uuid.New()}); err != nil {
 		t.Fatalf("PurgeDeleted: %v", err)
 	}
-	if _, err := s.Get(context.Background(), 1, live.ID); err != nil {
+	if _, err := s.Get(context.Background(), testOwnerID, live.ID); err != nil {
 		t.Fatalf("live file should survive purging an id that isn't trashed: %v", err)
 	}
-	if _, err := s.Get(context.Background(), 2, other.ID); err != nil {
+	if _, err := s.Get(context.Background(), testOwnerID2, other.ID); err != nil {
 		t.Fatalf("other owner's file should survive: %v", err)
 	}
 }
@@ -1278,16 +1343,16 @@ func TestPurgeDeletedIsIdempotentOnLiveOrMissingIDs(t *testing.T) {
 // 回收站里其它独立的 batch。
 func TestPurgeDeletedOnlyAffectsRequestedBatch(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	a := mustFile(t, s, 1, nil, "笔记A.txt", 10)
-	b := mustFile(t, s, 1, nil, "笔记B.txt", 20)
-	if err := s.BatchDelete(context.Background(), 1, []uint64{a.ID, b.ID}); err != nil {
+	a := mustFile(t, s, testOwnerID, nil, "笔记A.txt", 10)
+	b := mustFile(t, s, testOwnerID, nil, "笔记B.txt", 20)
+	if err := s.BatchDelete(context.Background(), testOwnerID, []uuid.UUID{a.ID, b.ID}); err != nil {
 		t.Fatalf("BatchDelete: %v", err)
 	}
 
-	if err := s.PurgeDeleted(context.Background(), 1, []uint64{a.ID}); err != nil {
+	if err := s.PurgeDeleted(context.Background(), testOwnerID, []uuid.UUID{a.ID}); err != nil {
 		t.Fatalf("PurgeDeleted a: %v", err)
 	}
-	items, total, ferr := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	items, total, ferr := s.ListTrash(context.Background(), testOwnerID, ListTrashParams{})
 	if ferr != nil {
 		t.Fatalf("ListTrash: %v", ferr)
 	}
@@ -1298,64 +1363,64 @@ func TestPurgeDeletedOnlyAffectsRequestedBatch(t *testing.T) {
 
 func TestPurgeDeletedRejectsEmptyIDs(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	if err := s.PurgeDeleted(context.Background(), 1, nil); err == nil || err.Code != CodeInvalidRequest {
+	if err := s.PurgeDeleted(context.Background(), testOwnerID, nil); err == nil || err.Code != CodeInvalidRequest {
 		t.Fatalf("err = %v, want CodeInvalidRequest", err)
 	}
 }
 
 func TestEmptyTrashRemovesAllForOwnerOnly(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	a := mustFile(t, s, 1, nil, "笔记A.txt", 10)
-	b := mustFolder(t, s, 1, nil, "旧文件夹")
-	mustFile(t, s, 1, &b.ID, "内部.txt", 5)
-	otherTrashed := mustFile(t, s, 2, nil, "别人也删的.txt", 1)
-	if err := s.BatchDelete(context.Background(), 1, []uint64{a.ID, b.ID}); err != nil {
+	a := mustFile(t, s, testOwnerID, nil, "笔记A.txt", 10)
+	b := mustFolder(t, s, testOwnerID, nil, "旧文件夹")
+	mustFile(t, s, testOwnerID, &b.ID, "内部.txt", 5)
+	otherTrashed := mustFile(t, s, testOwnerID2, nil, "别人也删的.txt", 1)
+	if err := s.BatchDelete(context.Background(), testOwnerID, []uuid.UUID{a.ID, b.ID}); err != nil {
 		t.Fatalf("BatchDelete: %v", err)
 	}
-	if err := s.Delete(context.Background(), 2, otherTrashed.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID2, otherTrashed.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 
-	if err := s.EmptyTrash(context.Background(), 1); err != nil {
+	if err := s.EmptyTrash(context.Background(), testOwnerID); err != nil {
 		t.Fatalf("EmptyTrash: %v", err)
 	}
-	_, total, _ := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	_, total, _ := s.ListTrash(context.Background(), testOwnerID, ListTrashParams{})
 	if total != 0 {
 		t.Fatalf("owner 1 trash total = %d, want 0 after EmptyTrash", total)
 	}
-	otherItems, otherTotal, _ := s.ListTrash(context.Background(), 2, ListTrashParams{})
+	otherItems, otherTotal, _ := s.ListTrash(context.Background(), testOwnerID2, ListTrashParams{})
 	if otherTotal != 1 || len(otherItems) != 1 || otherItems[0].ID != otherTrashed.ID {
 		t.Fatalf("owner 2 trash = %+v/%d, want untouched by owner 1's EmptyTrash", otherItems, otherTotal)
 	}
 
 	// EmptyTrash 在回收站本来就是空的时候也一样成功。
-	if err := s.EmptyTrash(context.Background(), 1); err != nil {
+	if err := s.EmptyTrash(context.Background(), testOwnerID); err != nil {
 		t.Fatalf("EmptyTrash on already-empty trash: %v", err)
 	}
 }
 
 func TestListTrashGroupsFolderDeletesAndShowsOriginParentPath(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	parent := mustFolder(t, s, 1, nil, "文档")
-	child := mustFolder(t, s, 1, &parent.ID, "归档日志")
-	rootFile := mustFile(t, s, 1, nil, "根目录笔记.txt", 3)
-	nested := mustFile(t, s, 1, &child.ID, "旧合同.pdf", 20)
+	parent := mustFolder(t, s, testOwnerID, nil, "文档")
+	child := mustFolder(t, s, testOwnerID, &parent.ID, "归档日志")
+	rootFile := mustFile(t, s, testOwnerID, nil, "根目录笔记.txt", 3)
+	nested := mustFile(t, s, testOwnerID, &child.ID, "旧合同.pdf", 20)
 
-	if err := s.Delete(context.Background(), 1, nested.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, nested.ID); err != nil {
 		t.Fatalf("Delete nested: %v", err)
 	}
-	if err := s.Delete(context.Background(), 1, rootFile.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, rootFile.ID); err != nil {
 		t.Fatalf("Delete rootFile: %v", err)
 	}
 
-	items, total, ferr := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	items, total, ferr := s.ListTrash(context.Background(), testOwnerID, ListTrashParams{})
 	if ferr != nil {
 		t.Fatalf("ListTrash: %v", ferr)
 	}
 	if total != 2 || len(items) != 2 {
 		t.Fatalf("items = %+v, total = %d, want 2 top-level entries", items, total)
 	}
-	byID := map[uint64]TrashEntry{}
+	byID := map[uuid.UUID]TrashEntry{}
 	for _, it := range items {
 		byID[it.ID] = it
 	}
@@ -1375,28 +1440,28 @@ func TestListTrashGroupsFolderDeletesAndShowsOriginParentPath(t *testing.T) {
 // 目录时也不能把这个独立更早删除的文件一起救回来。
 func TestListTrashKeepsIndependentlyDeletedFileSeparateFromLaterDeletedParent(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	folder := mustFolder(t, s, 1, nil, "项目文档")
-	independent := mustFile(t, s, 1, &folder.ID, "旧笔记.txt", 10)
-	ordinary := mustFile(t, s, 1, &folder.ID, "在用文件.txt", 20)
+	folder := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	independent := mustFile(t, s, testOwnerID, &folder.ID, "旧笔记.txt", 10)
+	ordinary := mustFile(t, s, testOwnerID, &folder.ID, "在用文件.txt", 20)
 
-	if err := s.Delete(context.Background(), 1, independent.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, independent.ID); err != nil {
 		t.Fatalf("Delete independent: %v", err)
 	}
 
 	later := testEpoch.Add(time.Minute)
 	s.Now = func() time.Time { return later }
-	if err := s.Delete(context.Background(), 1, folder.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, folder.ID); err != nil {
 		t.Fatalf("Delete folder: %v", err)
 	}
 
-	items, total, ferr := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	items, total, ferr := s.ListTrash(context.Background(), testOwnerID, ListTrashParams{})
 	if ferr != nil {
 		t.Fatalf("ListTrash: %v", ferr)
 	}
 	if total != 2 || len(items) != 2 {
 		t.Fatalf("items = %+v, total = %d, want file and folder both listed as top-level entries", items, total)
 	}
-	byID := map[uint64]TrashEntry{}
+	byID := map[uuid.UUID]TrashEntry{}
 	for _, it := range items {
 		byID[it.ID] = it
 	}
@@ -1409,7 +1474,7 @@ func TestListTrashKeepsIndependentlyDeletedFileSeparateFromLaterDeletedParent(t 
 		t.Fatalf("目录条目 = %+v (ok=%v), want a folder entry covering only 在用文件.txt (20 bytes)", folderEntry, ok)
 	}
 
-	restored, rerr := s.Restore(context.Background(), 1, []uint64{folder.ID})
+	restored, rerr := s.Restore(context.Background(), testOwnerID, []uuid.UUID{folder.ID})
 	if rerr != nil {
 		t.Fatalf("Restore folder: %v", rerr)
 	}
@@ -1417,7 +1482,7 @@ func TestListTrashKeepsIndependentlyDeletedFileSeparateFromLaterDeletedParent(t 
 		t.Fatalf("restored = %+v, want the recreated folder", restored)
 	}
 
-	_, total, _ = s.ListTrash(context.Background(), 1, ListTrashParams{})
+	_, total, _ = s.ListTrash(context.Background(), testOwnerID, ListTrashParams{})
 	if total != 1 {
 		t.Fatalf("trash total after restoring folder = %d, want 1 (independent file untouched)", total)
 	}
@@ -1427,7 +1492,7 @@ func TestListTrashKeepsIndependentlyDeletedFileSeparateFromLaterDeletedParent(t 
 		}
 	}
 
-	_, children, _, err := s.ListChildren(context.Background(), 1, &restored[0].ID, ListChildrenParams{})
+	_, children, _, err := s.ListChildren(context.Background(), testOwnerID, &restored[0].ID, ListChildrenParams{})
 	if err != nil {
 		t.Fatalf("ListChildren restored folder: %v", err)
 	}
@@ -1438,19 +1503,19 @@ func TestListTrashKeepsIndependentlyDeletedFileSeparateFromLaterDeletedParent(t 
 
 func TestListTrashSortsByDeletedAtDescendingThenIDDescending(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	a := mustFile(t, s, 1, nil, "先删.txt", 1)
-	b := mustFile(t, s, 1, nil, "后删.txt", 1)
+	a := mustFile(t, s, testOwnerID, nil, "先删.txt", 1)
+	b := mustFile(t, s, testOwnerID, nil, "后删.txt", 1)
 
 	s.Now = func() time.Time { return testEpoch }
-	if err := s.Delete(context.Background(), 1, a.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, a.ID); err != nil {
 		t.Fatalf("Delete a: %v", err)
 	}
 	s.Now = func() time.Time { return testEpoch.Add(time.Hour) }
-	if err := s.Delete(context.Background(), 1, b.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, b.ID); err != nil {
 		t.Fatalf("Delete b: %v", err)
 	}
 
-	items, _, ferr := s.ListTrash(context.Background(), 1, ListTrashParams{})
+	items, _, ferr := s.ListTrash(context.Background(), testOwnerID, ListTrashParams{})
 	if ferr != nil {
 		t.Fatalf("ListTrash: %v", ferr)
 	}
@@ -1461,16 +1526,16 @@ func TestListTrashSortsByDeletedAtDescendingThenIDDescending(t *testing.T) {
 
 func TestListTrashPaginatesLikeListChildren(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	var ids []uint64
+	var ids []uuid.UUID
 	for i := 0; i < 5; i++ {
-		f := mustFile(t, s, 1, nil, fmt.Sprintf("文件-%02d.txt", i), 1)
+		f := mustFile(t, s, testOwnerID, nil, fmt.Sprintf("文件-%02d.txt", i), 1)
 		ids = append(ids, f.ID)
 	}
-	if err := s.BatchDelete(context.Background(), 1, ids); err != nil {
+	if err := s.BatchDelete(context.Background(), testOwnerID, ids); err != nil {
 		t.Fatalf("BatchDelete: %v", err)
 	}
 
-	page1, total, ferr := s.ListTrash(context.Background(), 1, ListTrashParams{Page: 1, PageSize: 2})
+	page1, total, ferr := s.ListTrash(context.Background(), testOwnerID, ListTrashParams{Page: 1, PageSize: 2})
 	if ferr != nil {
 		t.Fatalf("ListTrash page1: %v", ferr)
 	}
@@ -1478,7 +1543,7 @@ func TestListTrashPaginatesLikeListChildren(t *testing.T) {
 		t.Fatalf("page1 = %+v, total = %d, want 2/5", page1, total)
 	}
 
-	page3, total, ferr := s.ListTrash(context.Background(), 1, ListTrashParams{Page: 3, PageSize: 2})
+	page3, total, ferr := s.ListTrash(context.Background(), testOwnerID, ListTrashParams{Page: 3, PageSize: 2})
 	if ferr != nil {
 		t.Fatalf("ListTrash page3: %v", ferr)
 	}
@@ -1489,15 +1554,15 @@ func TestListTrashPaginatesLikeListChildren(t *testing.T) {
 
 func TestTrashStatsCountsFilesAndFolders(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	folder := mustFolder(t, s, 1, nil, "旧文件夹")
-	mustFile(t, s, 1, &folder.ID, "内部.txt", 30)
-	lone := mustFile(t, s, 1, nil, "笔记.txt", 12)
+	folder := mustFolder(t, s, testOwnerID, nil, "旧文件夹")
+	mustFile(t, s, testOwnerID, &folder.ID, "内部.txt", 30)
+	lone := mustFile(t, s, testOwnerID, nil, "笔记.txt", 12)
 
 	if st := s.TrashStats(context.Background()); st.Total != 0 || st.LogicalBytes != 0 {
 		t.Fatalf("TrashStats before delete = %+v, want zero", st)
 	}
 
-	if err := s.BatchDelete(context.Background(), 1, []uint64{folder.ID, lone.ID}); err != nil {
+	if err := s.BatchDelete(context.Background(), testOwnerID, []uuid.UUID{folder.ID, lone.ID}); err != nil {
 		t.Fatalf("BatchDelete: %v", err)
 	}
 	st := s.TrashStats(context.Background())
@@ -1519,16 +1584,17 @@ func TestTrashStatsCountsFilesAndFolders(t *testing.T) {
 // 只是把节点从 files 表移出,trashed_files 里的行依然指着同一份内容。
 func TestContentIDsInUseIncludesTrashedFiles(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f, cerr := s.CreateFile(context.Background(), 1, nil, "笔记.txt", 10, 42)
+	contentID := uuid.New()
+	f, cerr := s.CreateFile(context.Background(), testOwnerID, nil, "笔记.txt", 10, contentID)
 	if cerr != nil {
 		t.Fatalf("CreateFile: %v", cerr)
 	}
-	if err := s.Delete(context.Background(), 1, f.ID); err != nil {
+	if err := s.Delete(context.Background(), testOwnerID, f.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	inUse := s.ContentIDsInUse()
-	if _, ok := inUse[42]; !ok {
-		t.Fatalf("ContentIDsInUse() = %v, want it to still include content id 42 (referenced from trash)", inUse)
+	if _, ok := inUse[contentID]; !ok {
+		t.Fatalf("ContentIDsInUse() = %v, want it to still include content id %v (referenced from trash)", inUse, contentID)
 	}
 }
 
@@ -1537,53 +1603,53 @@ func TestContentIDsInUseIncludesTrashedFiles(t *testing.T) {
 // 桶根",不需要真正的 internal/s3 包——它反过来依赖本包,真正的接线测试留给
 // internal/s3 自己的测试和端到端验收。 ----
 
-func withBucketRoots(s *Service, ids ...uint64) {
-	set := make(map[uint64]struct{}, len(ids))
+func withBucketRoots(s *Service, ids ...uuid.UUID) {
+	set := make(map[uuid.UUID]struct{}, len(ids))
 	for _, id := range ids {
 		set[id] = struct{}{}
 	}
-	s.BucketRootFileIDs = func(context.Context) (map[uint64]struct{}, error) {
+	s.BucketRootFileIDs = func(context.Context) (map[uuid.UUID]struct{}, error) {
 		return set, nil
 	}
 }
 
 func TestMoveRejectsBucketRootFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	folder := mustFolder(t, s, 1, nil, "备份")
+	folder := mustFolder(t, s, testOwnerID, nil, "备份")
 	withBucketRoots(s, folder.ID)
 
-	if _, err := s.Move(context.Background(), 1, folder.ID, "备份2", nil); err == nil || err.Code != CodeFolderBoundAsBucket {
+	if _, err := s.Move(context.Background(), testOwnerID, folder.ID, "备份2", nil); err == nil || err.Code != CodeFolderBoundAsBucket {
 		t.Fatalf("err = %v, want CodeFolderBoundAsBucket", err)
 	}
 }
 
 func TestMoveAllowsFolderNotBoundAsBucket(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	folder := mustFolder(t, s, 1, nil, "备份")
-	withBucketRoots(s, 999) // 绑定的是另一个 id,不影响这次移动
+	folder := mustFolder(t, s, testOwnerID, nil, "备份")
+	withBucketRoots(s, uuid.New()) // 绑定的是另一个 id,不影响这次移动
 
-	if _, err := s.Move(context.Background(), 1, folder.ID, "备份2", nil); err != nil {
+	if _, err := s.Move(context.Background(), testOwnerID, folder.ID, "备份2", nil); err != nil {
 		t.Fatalf("Move: %v", err)
 	}
 }
 
 func TestBatchMoveRejectsBucketRootFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	target := mustFolder(t, s, 1, nil, "目标")
-	folder := mustFolder(t, s, 1, nil, "备份")
+	target := mustFolder(t, s, testOwnerID, nil, "目标")
+	folder := mustFolder(t, s, testOwnerID, nil, "备份")
 	withBucketRoots(s, folder.ID)
 
-	if _, err := s.BatchMove(context.Background(), 1, []uint64{folder.ID}, &target.ID); err == nil || err.Code != CodeFolderBoundAsBucket {
+	if _, err := s.BatchMove(context.Background(), testOwnerID, []uuid.UUID{folder.ID}, &target.ID); err == nil || err.Code != CodeFolderBoundAsBucket {
 		t.Fatalf("err = %v, want CodeFolderBoundAsBucket", err)
 	}
 }
 
 func TestDeleteRejectsBucketRootFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	folder := mustFolder(t, s, 1, nil, "备份")
+	folder := mustFolder(t, s, testOwnerID, nil, "备份")
 	withBucketRoots(s, folder.ID)
 
-	if err := s.Delete(context.Background(), 1, folder.ID); err == nil || err.Code != CodeFolderBoundAsBucket {
+	if err := s.Delete(context.Background(), testOwnerID, folder.ID); err == nil || err.Code != CodeFolderBoundAsBucket {
 		t.Fatalf("err = %v, want CodeFolderBoundAsBucket", err)
 	}
 }
@@ -1593,34 +1659,34 @@ func TestDeleteRejectsBucketRootFolder(t *testing.T) {
 // 物理移出 files 表,子孙里任何一个是桶根都要拦住,不能只检查顶层目标 id。
 func TestDeleteRejectsWhenDescendantIsBucketRoot(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	parent := mustFolder(t, s, 1, nil, "项目文档")
-	child := mustFolder(t, s, 1, &parent.ID, "2026-Q3")
+	parent := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	child := mustFolder(t, s, testOwnerID, &parent.ID, "2026-Q3")
 	withBucketRoots(s, child.ID)
 
-	if err := s.Delete(context.Background(), 1, parent.ID); err == nil || err.Code != CodeFolderBoundAsBucket {
+	if err := s.Delete(context.Background(), testOwnerID, parent.ID); err == nil || err.Code != CodeFolderBoundAsBucket {
 		t.Fatalf("err = %v, want CodeFolderBoundAsBucket", err)
 	}
 	// 拒绝之后整棵子树应该原封不动。
-	if _, err := s.GetNode(context.Background(), 1, child.ID); err != nil {
+	if _, err := s.GetNode(context.Background(), testOwnerID, child.ID); err != nil {
 		t.Fatalf("GetNode(child) after rejected delete: %v, want the subtree untouched", err)
 	}
 }
 
 func TestBatchDeleteRejectsBucketRootFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	other := mustFile(t, s, 1, nil, "笔记.txt", 10)
-	folder := mustFolder(t, s, 1, nil, "备份")
+	other := mustFile(t, s, testOwnerID, nil, "笔记.txt", 10)
+	folder := mustFolder(t, s, testOwnerID, nil, "备份")
 	withBucketRoots(s, folder.ID)
 
-	if err := s.BatchDelete(context.Background(), 1, []uint64{other.ID, folder.ID}); err == nil || err.Code != CodeFolderBoundAsBucket {
+	if err := s.BatchDelete(context.Background(), testOwnerID, []uuid.UUID{other.ID, folder.ID}); err == nil || err.Code != CodeFolderBoundAsBucket {
 		t.Fatalf("err = %v, want CodeFolderBoundAsBucket", err)
 	}
 }
 
 func TestGetNodeReturnsFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	folder := mustFolder(t, s, 1, nil, "备份")
-	n, err := s.GetNode(context.Background(), 1, folder.ID)
+	folder := mustFolder(t, s, testOwnerID, nil, "备份")
+	n, err := s.GetNode(context.Background(), testOwnerID, folder.ID)
 	if err != nil {
 		t.Fatalf("GetNode: %v", err)
 	}
@@ -1631,10 +1697,10 @@ func TestGetNodeReturnsFolder(t *testing.T) {
 
 func TestFullPathComputesCurrentLocation(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	parent := mustFolder(t, s, 1, nil, "项目文档")
-	child := mustFolder(t, s, 1, &parent.ID, "2026-Q3")
+	parent := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	child := mustFolder(t, s, testOwnerID, &parent.ID, "2026-Q3")
 
-	path, err := s.FullPath(context.Background(), 1, child.ID)
+	path, err := s.FullPath(context.Background(), testOwnerID, child.ID)
 	if err != nil {
 		t.Fatalf("FullPath: %v", err)
 	}
@@ -1642,10 +1708,10 @@ func TestFullPathComputesCurrentLocation(t *testing.T) {
 		t.Fatalf("FullPath = %q, want /项目文档/2026-Q3", path)
 	}
 
-	if _, err := s.Move(context.Background(), 1, child.ID, "2026-Q3-归档", nil); err != nil {
+	if _, err := s.Move(context.Background(), testOwnerID, child.ID, "2026-Q3-归档", nil); err != nil {
 		t.Fatalf("Move: %v", err)
 	}
-	path, err = s.FullPath(context.Background(), 1, child.ID)
+	path, err = s.FullPath(context.Background(), testOwnerID, child.ID)
 	if err != nil {
 		t.Fatalf("FullPath after move: %v", err)
 	}
@@ -1656,37 +1722,37 @@ func TestFullPathComputesCurrentLocation(t *testing.T) {
 
 func TestFindChildLocatesFileAndFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	folder := mustFolder(t, s, 1, nil, "文档")
-	file := mustFile(t, s, 1, &folder.ID, "备注.txt", 10)
+	folder := mustFolder(t, s, testOwnerID, nil, "文档")
+	file := mustFile(t, s, testOwnerID, &folder.ID, "备注.txt", 10)
 
-	if n, ok := s.FindChild(context.Background(), 1, &folder.ID, "备注.txt"); !ok || n.ID != file.ID {
+	if n, ok := s.FindChild(context.Background(), testOwnerID, &folder.ID, "备注.txt"); !ok || n.ID != file.ID {
 		t.Fatalf("FindChild(备注.txt) = %+v, %v, want %+v, true", n, ok, file)
 	}
-	if _, ok := s.FindChild(context.Background(), 1, nil, "文档"); !ok {
+	if _, ok := s.FindChild(context.Background(), testOwnerID, nil, "文档"); !ok {
 		t.Fatalf("FindChild(文档) at root = false, want true")
 	}
-	if _, ok := s.FindChild(context.Background(), 1, nil, "不存在"); ok {
+	if _, ok := s.FindChild(context.Background(), testOwnerID, nil, "不存在"); ok {
 		t.Fatalf("FindChild(不存在) = true, want false")
 	}
-	if _, ok := s.FindChild(context.Background(), 2, nil, "文档"); ok {
+	if _, ok := s.FindChild(context.Background(), testOwnerID2, nil, "文档"); ok {
 		t.Fatalf("FindChild for another owner = true, want false")
 	}
 }
 
 func TestEnsureFolderPathCreatesMissingSegments(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	parentID, ferr := s.EnsureFolderPath(context.Background(), 1, nil, []string{"a", "b", "c"})
+	parentID, ferr := s.EnsureFolderPath(context.Background(), testOwnerID, nil, []string{"a", "b", "c"})
 	if ferr != nil {
 		t.Fatalf("EnsureFolderPath: %v", ferr)
 	}
-	node, ferr := s.GetNode(context.Background(), 1, *parentID)
+	node, ferr := s.GetNode(context.Background(), testOwnerID, *parentID)
 	if ferr != nil {
 		t.Fatalf("GetNode: %v", ferr)
 	}
 	if node.Name != "c" || node.Type != TypeFolder {
 		t.Fatalf("leaf node = %+v, want folder named c", node)
 	}
-	path, ferr := s.FullPath(context.Background(), 1, *parentID)
+	path, ferr := s.FullPath(context.Background(), testOwnerID, *parentID)
 	if ferr != nil {
 		t.Fatalf("FullPath: %v", ferr)
 	}
@@ -1697,14 +1763,14 @@ func TestEnsureFolderPathCreatesMissingSegments(t *testing.T) {
 
 func TestEnsureFolderPathReusesExistingFolders(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	a := mustFolder(t, s, 1, nil, "a")
-	b := mustFolder(t, s, 1, &a.ID, "b")
+	a := mustFolder(t, s, testOwnerID, nil, "a")
+	b := mustFolder(t, s, testOwnerID, &a.ID, "b")
 
-	parentID, ferr := s.EnsureFolderPath(context.Background(), 1, nil, []string{"a", "b", "c"})
+	parentID, ferr := s.EnsureFolderPath(context.Background(), testOwnerID, nil, []string{"a", "b", "c"})
 	if ferr != nil {
 		t.Fatalf("EnsureFolderPath: %v", ferr)
 	}
-	node, ferr := s.GetNode(context.Background(), 1, *parentID)
+	node, ferr := s.GetNode(context.Background(), testOwnerID, *parentID)
 	if ferr != nil {
 		t.Fatalf("GetNode: %v", ferr)
 	}
@@ -1713,7 +1779,7 @@ func TestEnsureFolderPathReusesExistingFolders(t *testing.T) {
 	}
 
 	// 确认 a/b 本身没有被重新创建(id 不变)。
-	again, ferr := s.EnsureFolderPath(context.Background(), 1, nil, []string{"a", "b"})
+	again, ferr := s.EnsureFolderPath(context.Background(), testOwnerID, nil, []string{"a", "b"})
 	if ferr != nil {
 		t.Fatalf("EnsureFolderPath (existing): %v", ferr)
 	}
@@ -1724,41 +1790,43 @@ func TestEnsureFolderPathReusesExistingFolders(t *testing.T) {
 
 func TestEnsureFolderPathRejectsFileInPath(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	mustFile(t, s, 1, nil, "a", 10)
+	mustFile(t, s, testOwnerID, nil, "a", 10)
 
-	if _, ferr := s.EnsureFolderPath(context.Background(), 1, nil, []string{"a", "b"}); ferr == nil || ferr.Code != CodeNameIsFile {
+	if _, ferr := s.EnsureFolderPath(context.Background(), testOwnerID, nil, []string{"a", "b"}); ferr == nil || ferr.Code != CodeNameIsFile {
 		t.Fatalf("EnsureFolderPath through a file = %v, want CodeNameIsFile", ferr)
 	}
 }
 
 func TestPutFileCreatesWhenMissing(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	node, ferr := s.PutFile(context.Background(), 1, nil, "obj.bin", 100, 5)
+	contentID := uuid.New()
+	node, ferr := s.PutFile(context.Background(), testOwnerID, nil, "obj.bin", 100, contentID)
 	if ferr != nil {
 		t.Fatalf("PutFile: %v", ferr)
 	}
-	if node.SizeBytes != 100 || node.ContentID == nil || *node.ContentID != 5 {
-		t.Fatalf("PutFile node = %+v, want size=100 content=5", node)
+	if node.SizeBytes != 100 || node.ContentID == nil || *node.ContentID != contentID {
+		t.Fatalf("PutFile node = %+v, want size=100 content=%v", node, contentID)
 	}
 }
 
 func TestPutFileOverwritesInPlace(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	original := mustFile(t, s, 1, nil, "obj.bin", 100)
+	original := mustFile(t, s, testOwnerID, nil, "obj.bin", 100)
 
-	updated, ferr := s.PutFile(context.Background(), 1, nil, "obj.bin", 200, 9)
+	contentID := uuid.New()
+	updated, ferr := s.PutFile(context.Background(), testOwnerID, nil, "obj.bin", 200, contentID)
 	if ferr != nil {
 		t.Fatalf("PutFile overwrite: %v", ferr)
 	}
 	if updated.ID != original.ID {
-		t.Fatalf("PutFile overwrite changed id: got %d, want %d (same node)", updated.ID, original.ID)
+		t.Fatalf("PutFile overwrite changed id: got %v, want %v (same node)", updated.ID, original.ID)
 	}
-	if updated.SizeBytes != 200 || updated.ContentID == nil || *updated.ContentID != 9 {
-		t.Fatalf("PutFile overwrite = %+v, want size=200 content=9", updated)
+	if updated.SizeBytes != 200 || updated.ContentID == nil || *updated.ContentID != contentID {
+		t.Fatalf("PutFile overwrite = %+v, want size=200 content=%v", updated, contentID)
 	}
 
 	// 内存镜像和 DB 都要反映新值——重新 Get 一次确认写穿透。
-	fetched, ferr := s.Get(context.Background(), 1, original.ID)
+	fetched, ferr := s.Get(context.Background(), testOwnerID, original.ID)
 	if ferr != nil {
 		t.Fatalf("Get after overwrite: %v", ferr)
 	}
@@ -1769,9 +1837,9 @@ func TestPutFileOverwritesInPlace(t *testing.T) {
 
 func TestPutFileRejectsWhenTargetIsFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	mustFolder(t, s, 1, nil, "obj.bin")
+	mustFolder(t, s, testOwnerID, nil, "obj.bin")
 
-	if _, ferr := s.PutFile(context.Background(), 1, nil, "obj.bin", 100, 1); ferr == nil || ferr.Code != CodeNameIsFolder {
+	if _, ferr := s.PutFile(context.Background(), testOwnerID, nil, "obj.bin", 100, uuid.New()); ferr == nil || ferr.Code != CodeNameIsFolder {
 		t.Fatalf("PutFile over folder = %v, want CodeNameIsFolder", ferr)
 	}
 }
@@ -1780,9 +1848,9 @@ func TestPutFileRejectsWhenTargetIsFolder(t *testing.T) {
 
 func TestSetPublicThenGetPublicSucceeds(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "架构图.png", 100)
+	f := mustFile(t, s, testOwnerID, nil, "架构图.png", 100)
 
-	n, ferr := s.SetPublic(context.Background(), 1, f.ID, true)
+	n, ferr := s.SetPublic(context.Background(), testOwnerID, f.ID, true)
 	if ferr != nil {
 		t.Fatalf("SetPublic(true): %v", ferr)
 	}
@@ -1801,7 +1869,7 @@ func TestSetPublicThenGetPublicSucceeds(t *testing.T) {
 
 func TestGetPublicRejectsPrivateFile(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "私有文件.txt", 10)
+	f := mustFile(t, s, testOwnerID, nil, "私有文件.txt", 10)
 
 	if _, ferr := s.GetPublic(context.Background(), f.ID); ferr == nil || ferr.Code != CodeNotFound {
 		t.Fatalf("GetPublic(private) = %v, want CodeNotFound", ferr)
@@ -1810,7 +1878,7 @@ func TestGetPublicRejectsPrivateFile(t *testing.T) {
 
 func TestGetPublicRejectsFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	folder := mustFolder(t, s, 1, nil, "项目文档")
+	folder := mustFolder(t, s, testOwnerID, nil, "项目文档")
 
 	// 文件夹永远拿不到 is_public=true(SetPublic 从入口就拒绝),这里直接验证
 	// GetPublic 对一个"假装是公开的"文件夹 id 同样返回 CodeNotFound。
@@ -1821,25 +1889,25 @@ func TestGetPublicRejectsFolder(t *testing.T) {
 
 func TestGetPublicRejectsMissingID(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	if _, ferr := s.GetPublic(context.Background(), 999); ferr == nil || ferr.Code != CodeNotFound {
+	if _, ferr := s.GetPublic(context.Background(), uuid.New()); ferr == nil || ferr.Code != CodeNotFound {
 		t.Fatalf("GetPublic(missing) = %v, want CodeNotFound", ferr)
 	}
 }
 
 func TestSetPublicRejectsFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	folder := mustFolder(t, s, 1, nil, "项目文档")
+	folder := mustFolder(t, s, testOwnerID, nil, "项目文档")
 
-	if _, ferr := s.SetPublic(context.Background(), 1, folder.ID, true); ferr == nil || ferr.Code != CodeInvalidRequest {
+	if _, ferr := s.SetPublic(context.Background(), testOwnerID, folder.ID, true); ferr == nil || ferr.Code != CodeInvalidRequest {
 		t.Fatalf("SetPublic(folder) = %v, want CodeInvalidRequest", ferr)
 	}
 }
 
 func TestSetPublicRejectsOtherOwnersFile(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "别人的.txt", 10)
+	f := mustFile(t, s, testOwnerID, nil, "别人的.txt", 10)
 
-	if _, ferr := s.SetPublic(context.Background(), 2, f.ID, true); ferr == nil || ferr.Code != CodeNotFound {
+	if _, ferr := s.SetPublic(context.Background(), testOwnerID2, f.ID, true); ferr == nil || ferr.Code != CodeNotFound {
 		t.Fatalf("SetPublic(other owner) = %v, want CodeNotFound", ferr)
 	}
 }
@@ -1848,28 +1916,28 @@ func TestSetPublicRejectsOtherOwnersFile(t *testing.T) {
 // 文件重复调用直接成功,不报错。
 func TestSetPublicIsIdempotent(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "架构图.png", 100)
+	f := mustFile(t, s, testOwnerID, nil, "架构图.png", 100)
 
-	if _, ferr := s.SetPublic(context.Background(), 1, f.ID, false); ferr != nil {
+	if _, ferr := s.SetPublic(context.Background(), testOwnerID, f.ID, false); ferr != nil {
 		t.Fatalf("SetPublic(false) on already-private file: %v", ferr)
 	}
 
-	if _, ferr := s.SetPublic(context.Background(), 1, f.ID, true); ferr != nil {
+	if _, ferr := s.SetPublic(context.Background(), testOwnerID, f.ID, true); ferr != nil {
 		t.Fatalf("SetPublic(true): %v", ferr)
 	}
-	if _, ferr := s.SetPublic(context.Background(), 1, f.ID, true); ferr != nil {
+	if _, ferr := s.SetPublic(context.Background(), testOwnerID, f.ID, true); ferr != nil {
 		t.Fatalf("SetPublic(true) again on already-public file: %v", ferr)
 	}
 }
 
 func TestSetPublicThenUnsetRemovesPublicAccess(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "架构图.png", 100)
+	f := mustFile(t, s, testOwnerID, nil, "架构图.png", 100)
 
-	if _, ferr := s.SetPublic(context.Background(), 1, f.ID, true); ferr != nil {
+	if _, ferr := s.SetPublic(context.Background(), testOwnerID, f.ID, true); ferr != nil {
 		t.Fatalf("SetPublic(true): %v", ferr)
 	}
-	if _, ferr := s.SetPublic(context.Background(), 1, f.ID, false); ferr != nil {
+	if _, ferr := s.SetPublic(context.Background(), testOwnerID, f.ID, false); ferr != nil {
 		t.Fatalf("SetPublic(false): %v", ferr)
 	}
 	if _, ferr := s.GetPublic(context.Background(), f.ID); ferr == nil || ferr.Code != CodeNotFound {
@@ -1881,12 +1949,12 @@ func TestSetPublicThenUnsetRemovesPublicAccess(t *testing.T) {
 // 物理移出 files 表)后,公开访问自然跟着失效,不需要额外清理代码。
 func TestDeleteRemovesPublicAccess(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, 1, nil, "架构图.png", 100)
-	if _, ferr := s.SetPublic(context.Background(), 1, f.ID, true); ferr != nil {
+	f := mustFile(t, s, testOwnerID, nil, "架构图.png", 100)
+	if _, ferr := s.SetPublic(context.Background(), testOwnerID, f.ID, true); ferr != nil {
 		t.Fatalf("SetPublic(true): %v", ferr)
 	}
 
-	if ferr := s.Delete(context.Background(), 1, f.ID); ferr != nil {
+	if ferr := s.Delete(context.Background(), testOwnerID, f.ID); ferr != nil {
 		t.Fatalf("Delete: %v", ferr)
 	}
 
@@ -1900,8 +1968,8 @@ func TestDeleteRemovesPublicAccess(t *testing.T) {
 // TestLoadAllRebuildsTreeAcrossServiceInstances)。
 func TestIsPublicSurvivesLoadAll(t *testing.T) {
 	s1 := newTestService(t, testEpoch)
-	f := mustFile(t, s1, 1, nil, "架构图.png", 100)
-	if _, ferr := s1.SetPublic(context.Background(), 1, f.ID, true); ferr != nil {
+	f := mustFile(t, s1, testOwnerID, nil, "架构图.png", 100)
+	if _, ferr := s1.SetPublic(context.Background(), testOwnerID, f.ID, true); ferr != nil {
 		t.Fatalf("SetPublic(true): %v", ferr)
 	}
 

@@ -113,11 +113,11 @@ function FolderPicker({
   initialBreadcrumb,
   onChange,
 }: {
-  initialFolderId: number | null;
+  initialFolderId: string | null;
   initialBreadcrumb: FolderRef[];
-  onChange: (folderId: number | null) => void;
+  onChange: (folderId: string | null) => void;
 }) {
-  const [folderId, setFolderId] = useState<number | null>(initialFolderId);
+  const [folderId, setFolderId] = useState<string | null>(initialFolderId);
   const [crumb, setCrumb] = useState<FolderRef[]>(initialBreadcrumb);
   const [folders, setFolders] = useState<FileNode[]>([]);
   const [loadState, setLoadState] = useState<LoadState>("loading");
@@ -376,7 +376,7 @@ export default function HomeShell() {
   // docs/slices/25-s3-endpoint-and-buckets.md §3.4:桶根目录的删除/移动保护。
   // rootFileId -> 桶名称,加载失败按"没有任何桶根"处理(保护降级为不生效,
   // 不影响页面其它功能——底层 files 包本身仍然会拒绝真正命中的请求)。
-  const [bucketRoots, setBucketRoots] = useState<Map<number, string>>(new Map());
+  const [bucketRoots, setBucketRoots] = useState<Map<string, string>>(new Map());
 
   useEffect(() => {
     listS3Buckets()
@@ -384,7 +384,7 @@ export default function HomeShell() {
       .catch(() => setBucketRoots(new Map()));
   }, []);
 
-  function bucketBoundTooltip(id: number): string | undefined {
+  function bucketBoundTooltip(id: string): string | undefined {
     const name = bucketRoots.get(id);
     return name ? `这是存储桶 “${name}” 绑定的目录，请先解绑后再删除/移动` : undefined;
   }
@@ -415,7 +415,7 @@ export default function HomeShell() {
 
   const [moveTarget, setMoveTarget] = useState<FileNode | null>(null);
   const [moveName, setMoveName] = useState("");
-  const [moveTargetFolderId, setMoveTargetFolderId] = useState<number | null>(null);
+  const [moveTargetFolderId, setMoveTargetFolderId] = useState<string | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [moveSubmitting, setMoveSubmitting] = useState(false);
 
@@ -433,12 +433,12 @@ export default function HomeShell() {
 
   // docs/slices/22-batch-file-operations.md §3.1:不做跨页多选，选中集合只
   // 存 id，随时对着当前 items 解出名称/类型，不需要单独的快照结构。
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const selectedItems = items.filter((it) => selectedIds.has(it.id));
   const selectionHasBucketRoot = selectedItems.some((it) => bucketRoots.has(it.id));
 
   const [batchMoveOpen, setBatchMoveOpen] = useState(false);
-  const [batchMoveTargetFolderId, setBatchMoveTargetFolderId] = useState<number | null>(null);
+  const [batchMoveTargetFolderId, setBatchMoveTargetFolderId] = useState<string | null>(null);
   const [batchMoveError, setBatchMoveError] = useState<string | null>(null);
   const [batchMoveSubmitting, setBatchMoveSubmitting] = useState(false);
 
@@ -450,7 +450,7 @@ export default function HomeShell() {
   // 从选中集合里摘掉那一项,不能整体清空,而两类调用都会走到这个函数,所以清空
   // 逻辑放在各自的调用处(下面的 currentFolderId 副作用、handleTogglePaged、
   // handlePageSizeChange),不放在这里。
-  function load(folderId: number | null, opts?: { pageSize?: number }) {
+  function load(folderId: string | null, opts?: { pageSize?: number }) {
     const size = opts?.pageSize ?? pageSize;
     setLoadState("loading");
     setPage(1);
@@ -676,7 +676,7 @@ export default function HomeShell() {
 
   // ---- 公开链接(docs/slices/29-public-file-links.md) ----
 
-  function updateItemPublicState(id: number, isPublic: boolean, publicUrl: string | null) {
+  function updateItemPublicState(id: string, isPublic: boolean, publicUrl: string | null) {
     setItems((prev) => prev.map((it) => (it.id === id ? { ...it, isPublic, publicUrl } : it)));
   }
 
@@ -734,7 +734,7 @@ export default function HomeShell() {
 
   // ---- 批量操作(docs/slices/22-batch-file-operations.md) ----
 
-  function toggleSelect(id: number) {
+  function toggleSelect(id: string) {
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);

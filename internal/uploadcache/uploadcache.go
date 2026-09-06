@@ -19,6 +19,10 @@ import (
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
+
+	"zonevault/internal/idgen"
 )
 
 // 下面这些是返回给 HTTP 层的错误码,对应 docs/slices/09-upload-cache.md §4
@@ -51,7 +55,7 @@ var ErrSizeExceeded = errors.New("uploadcache: uploaded content exceeds declared
 // 切片 10 引入的 TargetFileID 精确关联(那时节点在上传请求同步阶段就已经
 // 存在;现在节点在 worker 完成前根本不存在)。
 type Task struct {
-	UserID    uint64
+	UserID    uuid.UUID
 	SHA256    string
 	Path      string // 目标虚拟路径,如 "/文档/收据/9月.pdf",worker 消费时用它定位落地位置
 	SizeBytes uint64
@@ -106,19 +110,19 @@ func (s *Service) resolveDB() (*resolved, error) {
 
 // Path 返回按内容 + 用户隔离的缓存文件路径(决策 6:同一用户重复上传相同
 // 内容只留一份物理文件,不同用户各自独立)。
-func (s *Service) Path(sha256Hex string, userID uint64) string {
-	return filepath.Join(s.Dir, fmt.Sprintf("%s_%d", sha256Hex, userID))
+func (s *Service) Path(sha256Hex string, userID uuid.UUID) string {
+	return filepath.Join(s.Dir, fmt.Sprintf("%s_%s", sha256Hex, userID))
 }
 
 // Exists 判断某个用户是否已经在缓存里有这份内容的物理文件,免传快速路径用。
-func (s *Service) Exists(sha256Hex string, userID uint64) bool {
+func (s *Service) Exists(sha256Hex string, userID uuid.UUID) bool {
 	info, err := os.Stat(s.Path(sha256Hex, userID))
 	return err == nil && info.Mode().IsRegular()
 }
 
 // StagedSize 返回已缓存内容的真实字节数。免传提交路径不信任客户端声明的
 // 大小,以物理文件的真实大小为准。
-func (s *Service) StagedSize(sha256Hex string, userID uint64) (size uint64, ok bool) {
+func (s *Service) StagedSize(sha256Hex string, userID uuid.UUID) (size uint64, ok bool) {
 	info, err := os.Stat(s.Path(sha256Hex, userID))
 	if err != nil || !info.Mode().IsRegular() {
 		return 0, false
@@ -129,7 +133,7 @@ func (s *Service) StagedSize(sha256Hex string, userID uint64) (size uint64, ok b
 // OpenCached 打开 Path(sha256Hex, userID) 指向的缓存文件供读取,供
 // internal/zonewrite 消费 upload_tasks 时把字节真正写进 zone(docs/slices/
 // 10-zone-write.md §3.5)。调用方负责 Close。
-func (s *Service) OpenCached(sha256Hex string, userID uint64) (*os.File, error) {
+func (s *Service) OpenCached(sha256Hex string, userID uuid.UUID) (*os.File, error) {
 	f, err := os.Open(s.Path(sha256Hex, userID))
 	if err != nil {
 		return nil, fmt.Errorf("uploadcache: open cached file: %w", err)
@@ -141,7 +145,7 @@ func (s *Service) OpenCached(sha256Hex string, userID uint64) (*os.File, error) 
 // removed 是这次调用是否真的删除了一个文件——同一个 (sha256, userID) 可能
 // 被多行 upload_tasks 共享,调用方据此只在真的删除时才调用 Release,避免
 // 同一份缓存占用被重复释放。
-func (s *Service) RemoveFileIfExists(sha256Hex string, userID uint64) (removed bool, err error) {
+func (s *Service) RemoveFileIfExists(sha256Hex string, userID uuid.UUID) (removed bool, err error) {
 	err = os.Remove(s.Path(sha256Hex, userID))
 	if err == nil {
 		return true, nil
@@ -225,7 +229,7 @@ func (s *Service) StageFile(r io.Reader, limit uint64) (tmpPath, sha256Hex, md5H
 // CommitStaged 把临时文件确定性地落到 Path(sha256Hex, userID):目标已存在
 // (同用户内容重复,决策 6)就丢弃临时文件,物理上只留一份;不存在就 rename
 // 过去。
-func (s *Service) CommitStaged(tmpPath, sha256Hex string, userID uint64) (alreadyExisted bool, err error) {
+func (s *Service) CommitStaged(tmpPath, sha256Hex string, userID uuid.UUID) (alreadyExisted bool, err error) {
 	dest := s.Path(sha256Hex, userID)
 	if s.Exists(sha256Hex, userID) {
 		os.Remove(tmpPath)
@@ -251,9 +255,10 @@ func (s *Service) InsertTask(ctx context.Context, t Task) error {
 	if err != nil {
 		return err
 	}
+	id := idgen.New()
 	_, err = cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"INSERT INTO `%s` (user_id, sha256, path, overwrite, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)", cfg.tasksTable),
-		t.UserID, t.SHA256, t.Path, t.Overwrite, t.SizeBytes, cfg.now())
+		"INSERT INTO `%s` (id, user_id, sha256, path, overwrite, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", cfg.tasksTable),
+		id[:], t.UserID[:], t.SHA256, t.Path, t.Overwrite, t.SizeBytes, cfg.now())
 	if err != nil {
 		return fmt.Errorf("uploadcache: insert task: %w", err)
 	}
@@ -264,14 +269,14 @@ func (s *Service) InsertTask(ctx context.Context, t Task) error {
 // path——上传接口在插入新任务之前用它做前置查重(docs/slices/
 // 16-defer-file-commit.md §3.2),防止两个并发上传各自通过 files 树的查重、
 // 最终却在 worker 阶段才互相冲突(那时只能静默丢弃其中一个,用户体验更差)。
-func (s *Service) PathQueued(ctx context.Context, userID uint64, path string) (bool, error) {
+func (s *Service) PathQueued(ctx context.Context, userID uuid.UUID, path string) (bool, error) {
 	cfg, err := s.resolveDB()
 	if err != nil {
 		return false, err
 	}
 	var n int
 	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT COUNT(*) FROM `%s` WHERE user_id = ? AND path = ?", cfg.tasksTable), userID, path)
+		"SELECT COUNT(*) FROM `%s` WHERE user_id = ? AND path = ?", cfg.tasksTable), userID[:], path)
 	if err := row.Scan(&n); err != nil {
 		return false, fmt.Errorf("uploadcache: path queued: %w", err)
 	}
@@ -309,8 +314,8 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		return fmt.Errorf("uploadcache: query tasks: %w", err)
 	}
 	type taskRow struct {
-		id     uint64
-		userID uint64
+		id     uuid.UUID
+		userID uuid.UUID
 		sha256 string
 		size   uint64
 	}
@@ -346,16 +351,16 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	var usedBytes uint64
 	matched := make(map[string]bool, len(tasks))
 	for _, t := range tasks {
-		name := fmt.Sprintf("%s_%d", t.sha256, t.userID)
+		name := fmt.Sprintf("%s_%s", t.sha256, t.userID)
 		if present[name] {
 			usedBytes += t.size
 			matched[name] = true
 			continue
 		}
-		if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.tasksTable), t.id); err != nil {
-			return fmt.Errorf("uploadcache: delete orphaned task row %d: %w", t.id, err)
+		if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.tasksTable), t.id[:]); err != nil {
+			return fmt.Errorf("uploadcache: delete orphaned task row %s: %w", t.id, err)
 		}
-		log.Printf("uploadcache: startup reconcile: removed task row %d (%s), backing file %q missing", t.id, t.sha256, name)
+		log.Printf("uploadcache: startup reconcile: removed task row %s (%s), backing file %q missing", t.id, t.sha256, name)
 	}
 	for name := range present {
 		if matched[name] {

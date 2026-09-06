@@ -13,13 +13,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/google/uuid"
+
+	"zonevault/internal/idgen"
 )
 
 // seedCommittedContent 插入一行 status='committed' 的 zone_contents 及其
 // 全部 zone_content_segments,并把非零字节真实写进合成 zone 文件对应的
 // [offset, offset+length) 区间,模拟真实写入后的物理占用。segments 里每个
 // 元素是 (zone, offset, length)。
-func seedCommittedContent(t *testing.T, fx *fixture, label string, segments [][3]uint64) uint64 {
+func seedCommittedContent(t *testing.T, fx *fixture, label string, segments [][3]uint64) uuid.UUID {
 	t.Helper()
 	ctx := testCtx(t)
 	sha := sha256Sum(label)
@@ -27,20 +31,16 @@ func seedCommittedContent(t *testing.T, fx *fixture, label string, segments [][3
 	for _, seg := range segments {
 		totalLen += seg[2]
 	}
-	res, err := fx.db.ExecContext(ctx, "INSERT INTO `"+fx.prefix+"zone_contents` (sha256, size_bytes, device_id, status, created_at) VALUES (?, ?, ?, 'committed', ?)",
-		sha, totalLen, fx.deviceRowID, fx.now)
-	if err != nil {
+	contentID := idgen.New()
+	if _, err := fx.db.ExecContext(ctx, "INSERT INTO `"+fx.prefix+"zone_contents` (id, sha256, size_bytes, device_id, status, created_at) VALUES (?, ?, ?, ?, 'committed', ?)",
+		contentID[:], sha, totalLen, fx.deviceRowID[:], fx.now); err != nil {
 		t.Fatalf("insert zone_contents: %v", err)
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		t.Fatalf("last insert id: %v", err)
-	}
-	contentID := uint64(id)
 	for i, seg := range segments {
 		zone, offset, length := seg[0], seg[1], seg[2]
-		if _, err := fx.db.ExecContext(ctx, "INSERT INTO `"+fx.prefix+"zone_content_segments` (content_id, segment_order, zone, `offset`, length) VALUES (?, ?, ?, ?, ?)",
-			contentID, i, zone, offset, length); err != nil {
+		segID := idgen.New()
+		if _, err := fx.db.ExecContext(ctx, "INSERT INTO `"+fx.prefix+"zone_content_segments` (id, content_id, segment_order, zone, `offset`, length) VALUES (?, ?, ?, ?, ?, ?)",
+			segID[:], contentID[:], i, zone, offset, length); err != nil {
 			t.Fatalf("insert zone_content_segments: %v", err)
 		}
 		writeZoneBytes(t, fx.mountPoint, zone, offset, length)
@@ -72,7 +72,7 @@ func zoneFileSize(t *testing.T, mountPoint string, zone uint64) int64 {
 
 // seedLiveFileFor 用真实的 files.Service 建一个指向 contentID 的文件行,
 // 让这份内容算"存活"。
-func seedLiveFileFor(t *testing.T, fx *fixture, ownerID uint64, name string, contentID uint64) uint64 {
+func seedLiveFileFor(t *testing.T, fx *fixture, ownerID uuid.UUID, name string, contentID uuid.UUID) uuid.UUID {
 	t.Helper()
 	node, ferr := fx.files.CreateFile(testCtx(t), ownerID, nil, name, 1, contentID)
 	if ferr != nil {
@@ -86,32 +86,32 @@ func seedLiveFileFor(t *testing.T, fx *fixture, ownerID uint64, name string, con
 // (docs/slices/23-recycle-bin.md §5)——GC 测试要模拟"内容真的没人引用了"
 // 必须再彻底删除一次(Delete 之后 PurgeDeleted 才会把行从 files 表和内存
 // 镜像里都摘掉)。
-func dropFileFor(t *testing.T, fx *fixture, ownerID, fileID uint64) {
+func dropFileFor(t *testing.T, fx *fixture, ownerID, fileID uuid.UUID) {
 	t.Helper()
 	if ferr := fx.files.Delete(testCtx(t), ownerID, fileID); ferr != nil {
 		t.Fatalf("Delete: %v", ferr)
 	}
-	if ferr := fx.files.PurgeDeleted(testCtx(t), ownerID, []uint64{fileID}); ferr != nil {
+	if ferr := fx.files.PurgeDeleted(testCtx(t), ownerID, []uuid.UUID{fileID}); ferr != nil {
 		t.Fatalf("PurgeDeleted: %v", ferr)
 	}
 }
 
-func assertZoneContentsCount(t *testing.T, fx *fixture, contentID uint64, want int) {
+func assertZoneContentsCount(t *testing.T, fx *fixture, contentID uuid.UUID, want int) {
 	t.Helper()
 	var got int
-	if err := fx.db.QueryRowContext(testCtx(t), "SELECT COUNT(*) FROM `"+fx.prefix+"zone_contents` WHERE id = ?", contentID).Scan(&got); err != nil {
+	if err := fx.db.QueryRowContext(testCtx(t), "SELECT COUNT(*) FROM `"+fx.prefix+"zone_contents` WHERE id = ?", contentID[:]).Scan(&got); err != nil {
 		t.Fatalf("count zone_contents: %v", err)
 	}
 	if got != want {
-		t.Errorf("zone_contents rows for content %d = %d, want %d", contentID, got, want)
+		t.Errorf("zone_contents rows for content %s = %d, want %d", contentID, got, want)
 	}
 }
 
 func TestRunShallowGCReclaimsFullyDeadZone(t *testing.T) {
 	fx := newFixture(t)
 	contentID := seedCommittedContent(t, fx, "only-content", [][3]uint64{{0, 0, 4096}})
-	fileID := seedLiveFileFor(t, fx, 1, "a.txt", contentID)
-	dropFileFor(t, fx, 1, fileID)
+	fileID := seedLiveFileFor(t, fx, testOwnerID, "a.txt", contentID)
+	dropFileFor(t, fx, testOwnerID, fileID)
 
 	result, err := fx.svc.RunShallowGC(testCtx(t))
 	if err != nil {
@@ -133,9 +133,9 @@ func TestRunShallowGCSkipsZoneWithLiveContent(t *testing.T) {
 	fx := newFixture(t)
 	deadContentID := seedCommittedContent(t, fx, "dead-in-shared-zone", [][3]uint64{{0, 0, 4096}})
 	liveContentID := seedCommittedContent(t, fx, "live-in-shared-zone", [][3]uint64{{0, 4096, 4096}})
-	seedLiveFileFor(t, fx, 1, "keep.txt", liveContentID)
-	deadFileID := seedLiveFileFor(t, fx, 1, "drop.txt", deadContentID)
-	dropFileFor(t, fx, 1, deadFileID)
+	seedLiveFileFor(t, fx, testOwnerID, "keep.txt", liveContentID)
+	deadFileID := seedLiveFileFor(t, fx, testOwnerID, "drop.txt", deadContentID)
+	dropFileFor(t, fx, testOwnerID, deadFileID)
 
 	result, err := fx.svc.RunShallowGC(testCtx(t))
 	if err != nil {
@@ -157,7 +157,7 @@ func TestRunShallowGCSkipsZoneWithLiveContent(t *testing.T) {
 func TestRunShallowGCNoOpWhenNothingDead(t *testing.T) {
 	fx := newFixture(t)
 	contentID := seedCommittedContent(t, fx, "still-alive", [][3]uint64{{0, 0, 4096}})
-	seedLiveFileFor(t, fx, 1, "keep.txt", contentID)
+	seedLiveFileFor(t, fx, testOwnerID, "keep.txt", contentID)
 
 	result, err := fx.svc.RunShallowGC(testCtx(t))
 	if err != nil {
@@ -176,11 +176,11 @@ func TestRunShallowGCNoOpWhenNothingDead(t *testing.T) {
 func TestRunShallowGCDeletesLedgerAcrossZonesEvenWhenOneZoneStaysLive(t *testing.T) {
 	fx := newFixture(t)
 	liveD := seedCommittedContent(t, fx, "live-D", [][3]uint64{{0, 0, 4096}})
-	seedLiveFileFor(t, fx, 1, "d.txt", liveD)
+	seedLiveFileFor(t, fx, testOwnerID, "d.txt", liveD)
 
 	contentC := seedCommittedContent(t, fx, "dead-C-spans-zones", [][3]uint64{{0, 4096, 4096}, {1, 0, 4096}})
-	cFileID := seedLiveFileFor(t, fx, 1, "c.txt", contentC)
-	dropFileFor(t, fx, 1, cFileID)
+	cFileID := seedLiveFileFor(t, fx, testOwnerID, "c.txt", contentC)
+	dropFileFor(t, fx, testOwnerID, cFileID)
 
 	result, err := fx.svc.RunShallowGC(testCtx(t))
 	if err != nil {
@@ -227,12 +227,12 @@ func TestRunShallowGCErrNoWritableDeviceWhenMultipleActiveDevices(t *testing.T) 
 func TestRunShallowGCPartialFailureKeepsPriorReclaims(t *testing.T) {
 	fx := newFixture(t)
 	contentZone0 := seedCommittedContent(t, fx, "dead-zone-0", [][3]uint64{{0, 0, 4096}})
-	fileZone0 := seedLiveFileFor(t, fx, 1, "a.txt", contentZone0)
-	dropFileFor(t, fx, 1, fileZone0)
+	fileZone0 := seedLiveFileFor(t, fx, testOwnerID, "a.txt", contentZone0)
+	dropFileFor(t, fx, testOwnerID, fileZone0)
 
 	contentZone1 := seedCommittedContent(t, fx, "dead-zone-1", [][3]uint64{{1, 0, 4096}})
-	fileZone1 := seedLiveFileFor(t, fx, 1, "b.txt", contentZone1)
-	dropFileFor(t, fx, 1, fileZone1)
+	fileZone1 := seedLiveFileFor(t, fx, testOwnerID, "b.txt", contentZone1)
+	dropFileFor(t, fx, testOwnerID, fileZone1)
 
 	zone1Path := filepath.Join(fx.mountPoint, "seq", "1")
 	if err := os.Chmod(zone1Path, 0o444); err != nil {

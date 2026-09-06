@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/google/uuid"
 
 	"zonevault/internal/config"
 	"zonevault/internal/migrate"
@@ -108,9 +110,16 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
 	}
 }
 
-// applyNamedMigration 按迁移的 Name(不含数字前缀)找到嵌入的 .sql、按前缀
-// 改写表名后原样执行——供 createUploadTasksTable 依次重放 upload_tasks 真实
-// 经历过的每一次迁移,保证这个包的 fixture 表形状和正式表完全一致。
+// backfillPattern 匹配 UUID 迁移文件里 "-- BEGIN BACKFILL" 到
+// "-- END BACKFILL" 之间的整段(含两行标记本身)。这些语句只在生产环境真实
+// 数据上做跨表值映射,对一张刚建出来、永远是空的 fixture 表毫无意义,而且
+// 可能引用这个 fixture 根本没建的其它表——回放前一律剥掉。
+var backfillPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n`)
+
+// applyNamedMigration 按迁移的 Name(不含数字前缀)找到嵌入的 .sql、剥掉
+// BACKFILL 段、按前缀改写表名后执行——供 createUploadTasksTable 依次重放
+// upload_tasks 真实经历过的每一次迁移,保证这个包的 fixture 表形状和正式表
+// 完全一致。
 func applyNamedMigration(t *testing.T, db *sql.DB, prefix, migrationName, tableName string) {
 	t.Helper()
 	source, err := migrate.EmbeddedSource()
@@ -128,7 +137,8 @@ func applyNamedMigration(t *testing.T, db *sql.DB, prefix, migrationName, tableN
 	if !found {
 		t.Fatalf("embedded migration %q not found", migrationName)
 	}
-	ddl := strings.ReplaceAll(m.SQL, "`"+tableName+"`", "`"+prefix+tableName+"`")
+	sqlText := backfillPattern.ReplaceAllString(m.SQL, "")
+	ddl := strings.ReplaceAll(sqlText, "`"+tableName+"`", "`"+prefix+tableName+"`")
 	if !strings.Contains(ddl, "`"+prefix+tableName+"`") {
 		t.Fatalf("could not point the %s migration at %s%s", migrationName, prefix, tableName)
 	}
@@ -137,17 +147,18 @@ func applyNamedMigration(t *testing.T, db *sql.DB, prefix, migrationName, tableN
 	}
 }
 
-// createUploadTasksTable 依次重放 upload_tasks 真实经历过的四次迁移
+// createUploadTasksTable 依次重放 upload_tasks 真实经历过的五次迁移
 // (0006 建表 → 0010 加 target_file_id → 0012 删 target_file_id → 0019 加
-// overwrite,docs/slices/16-defer-file-commit.md §5.2、
-// docs/slices/26-s3-object-read-write.md §5.1),保证这个包的 fixture 表形状
-// 和正式表一致。
+// overwrite → 0028 id/user_id 换成 UUID,docs/slices/16-defer-file-commit.md
+// §5.2、docs/slices/26-s3-object-read-write.md §5.1),保证这个包的 fixture
+// 表形状和正式表一致。
 func createUploadTasksTable(t *testing.T, db *sql.DB, prefix string) {
 	t.Helper()
 	applyNamedMigration(t, db, prefix, "upload_tasks", "upload_tasks")
 	applyNamedMigration(t, db, prefix, "upload_tasks_add_target_file_id", "upload_tasks")
 	applyNamedMigration(t, db, prefix, "upload_tasks_drop_target_file_id", "upload_tasks")
 	applyNamedMigration(t, db, prefix, "upload_tasks_add_overwrite", "upload_tasks")
+	applyNamedMigration(t, db, prefix, "upload_tasks_ids_to_uuid", "upload_tasks")
 }
 
 // newFixture 建好一张专属的 upload_tasks 表和一个专属的临时缓存目录,返回
@@ -173,10 +184,11 @@ var epoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 func TestPathIsolatesByUser(t *testing.T) {
 	s := &Service{Dir: "/cache"}
-	p1 := s.Path("abc", 1)
-	p2 := s.Path("abc", 2)
+	user1, user2 := uuid.New(), uuid.New()
+	p1 := s.Path("abc", user1)
+	p2 := s.Path("abc", user2)
 	if p1 == p2 {
-		t.Fatalf("Path(sha, 1) == Path(sha, 2) = %q, want different paths per user", p1)
+		t.Fatalf("Path(sha, user1) == Path(sha, user2) = %q, want different paths per user", p1)
 	}
 	if filepath.Dir(p1) != "/cache" {
 		t.Errorf("Path = %q, want under /cache", p1)
@@ -185,6 +197,7 @@ func TestPathIsolatesByUser(t *testing.T) {
 
 func TestStageCommitDownloadRoundTrip(t *testing.T) {
 	s := newFixture(t, 1<<20)
+	owner := uuid.New()
 	content := "hello zone"
 	tmp, sha, _, size, err := s.StageFile(strings.NewReader(content), uint64(len(content)))
 	if err != nil {
@@ -194,22 +207,22 @@ func TestStageCommitDownloadRoundTrip(t *testing.T) {
 		t.Fatalf("size = %d, want %d", size, len(content))
 	}
 
-	alreadyExisted, err := s.CommitStaged(tmp, sha, 42)
+	alreadyExisted, err := s.CommitStaged(tmp, sha, owner)
 	if err != nil {
 		t.Fatalf("CommitStaged: %v", err)
 	}
 	if alreadyExisted {
 		t.Fatal("alreadyExisted = true on first commit, want false")
 	}
-	if !s.Exists(sha, 42) {
+	if !s.Exists(sha, owner) {
 		t.Fatal("Exists = false after commit, want true")
 	}
-	got, ok := s.StagedSize(sha, 42)
+	got, ok := s.StagedSize(sha, owner)
 	if !ok || got != size {
 		t.Fatalf("StagedSize = (%d, %v), want (%d, true)", got, ok, size)
 	}
 
-	data, err := os.ReadFile(s.Path(sha, 42))
+	data, err := os.ReadFile(s.Path(sha, owner))
 	if err != nil {
 		t.Fatalf("read staged file: %v", err)
 	}
@@ -232,11 +245,12 @@ func TestStageFileRejectsOversizedContent(t *testing.T) {
 
 func TestCommitStagedDedupesSameUserSameContent(t *testing.T) {
 	s := newFixture(t, 1<<20)
+	owner := uuid.New()
 	tmp1, sha, _, _, err := s.StageFile(strings.NewReader("same bytes"), 10)
 	if err != nil {
 		t.Fatalf("StageFile 1: %v", err)
 	}
-	if _, err := s.CommitStaged(tmp1, sha, 7); err != nil {
+	if _, err := s.CommitStaged(tmp1, sha, owner); err != nil {
 		t.Fatalf("CommitStaged 1: %v", err)
 	}
 
@@ -247,7 +261,7 @@ func TestCommitStagedDedupesSameUserSameContent(t *testing.T) {
 	if sha2 != sha {
 		t.Fatalf("sha2 = %q, want %q (identical content)", sha2, sha)
 	}
-	alreadyExisted, err := s.CommitStaged(tmp2, sha2, 7)
+	alreadyExisted, err := s.CommitStaged(tmp2, sha2, owner)
 	if err != nil {
 		t.Fatalf("CommitStaged 2: %v", err)
 	}
@@ -323,15 +337,16 @@ func TestReserveReleaseIsIdempotent(t *testing.T) {
 
 func TestInsertTaskAndReconcileMatchesRestoresUsedBytes(t *testing.T) {
 	s := newFixture(t, 1<<20)
+	owner := uuid.New()
 	tmp, sha, _, size, err := s.StageFile(strings.NewReader("persisted across restart"), 64)
 	if err != nil {
 		t.Fatalf("StageFile: %v", err)
 	}
-	if _, err := s.CommitStaged(tmp, sha, 9); err != nil {
+	if _, err := s.CommitStaged(tmp, sha, owner); err != nil {
 		t.Fatalf("CommitStaged: %v", err)
 	}
 	ctx := testCtx(t)
-	if err := s.InsertTask(ctx, Task{UserID: 9, SHA256: sha, Path: "/docs/a.txt", SizeBytes: size}); err != nil {
+	if err := s.InsertTask(ctx, Task{UserID: owner, SHA256: sha, Path: "/docs/a.txt", SizeBytes: size}); err != nil {
 		t.Fatalf("InsertTask: %v", err)
 	}
 
@@ -350,7 +365,7 @@ func TestReconcileDropsOrphanedTaskRow(t *testing.T) {
 	s := newFixture(t, 1<<20)
 	ctx := testCtx(t)
 	// 只插行,不落物理文件:模拟"表有行但文件已经不存在"。
-	if err := s.InsertTask(ctx, Task{UserID: 1, SHA256: strings.Repeat("a", 64), Path: "/x", SizeBytes: 10}); err != nil {
+	if err := s.InsertTask(ctx, Task{UserID: uuid.New(), SHA256: strings.Repeat("a", 64), Path: "/x", SizeBytes: 10}); err != nil {
 		t.Fatalf("InsertTask: %v", err)
 	}
 	if err := s.Reconcile(ctx); err != nil {
@@ -368,7 +383,7 @@ func TestReconcileDropsOrphanedTaskRow(t *testing.T) {
 func TestReconcileRemovesOrphanedCacheFile(t *testing.T) {
 	s := newFixture(t, 1<<20)
 	// 只落物理文件,不插行:模拟"文件存在但表里没有对应行"。
-	orphan := s.Path(strings.Repeat("b", 64), 3)
+	orphan := s.Path(strings.Repeat("b", 64), uuid.New())
 	if err := os.WriteFile(orphan, []byte("orphan"), 0o600); err != nil {
 		t.Fatalf("write orphan file: %v", err)
 	}
@@ -394,10 +409,10 @@ func TestQueueStatsOnEmptyQueue(t *testing.T) {
 func TestQueueStatsSumsPendingTasks(t *testing.T) {
 	s := newFixture(t, 1<<20)
 	ctx := testCtx(t)
-	if err := s.InsertTask(ctx, Task{UserID: 1, SHA256: strings.Repeat("a", 64), Path: "/a.txt", SizeBytes: 100}); err != nil {
+	if err := s.InsertTask(ctx, Task{UserID: uuid.New(), SHA256: strings.Repeat("a", 64), Path: "/a.txt", SizeBytes: 100}); err != nil {
 		t.Fatalf("InsertTask a: %v", err)
 	}
-	if err := s.InsertTask(ctx, Task{UserID: 1, SHA256: strings.Repeat("b", 64), Path: "/b.txt", SizeBytes: 250}); err != nil {
+	if err := s.InsertTask(ctx, Task{UserID: uuid.New(), SHA256: strings.Repeat("b", 64), Path: "/b.txt", SizeBytes: 250}); err != nil {
 		t.Fatalf("InsertTask b: %v", err)
 	}
 
@@ -417,11 +432,12 @@ func TestQueueStatsSumsPendingTasks(t *testing.T) {
 func TestPathQueuedDetectsInFlightDuplicate(t *testing.T) {
 	s := newFixture(t, 1<<20)
 	ctx := testCtx(t)
-	if err := s.InsertTask(ctx, Task{UserID: 1, SHA256: strings.Repeat("a", 64), Path: "/文档/9月.pdf", SizeBytes: 100}); err != nil {
+	owner1, owner2 := uuid.New(), uuid.New()
+	if err := s.InsertTask(ctx, Task{UserID: owner1, SHA256: strings.Repeat("a", 64), Path: "/文档/9月.pdf", SizeBytes: 100}); err != nil {
 		t.Fatalf("InsertTask: %v", err)
 	}
 
-	queued, err := s.PathQueued(ctx, 1, "/文档/9月.pdf")
+	queued, err := s.PathQueued(ctx, owner1, "/文档/9月.pdf")
 	if err != nil {
 		t.Fatalf("PathQueued: %v", err)
 	}
@@ -429,10 +445,10 @@ func TestPathQueuedDetectsInFlightDuplicate(t *testing.T) {
 		t.Errorf("queued = false, want true (a task already targets this path)")
 	}
 
-	if queued, err := s.PathQueued(ctx, 1, "/文档/其它文件.pdf"); err != nil || queued {
+	if queued, err := s.PathQueued(ctx, owner1, "/文档/其它文件.pdf"); err != nil || queued {
 		t.Errorf("PathQueued(different path) = (%v, %v), want (false, nil)", queued, err)
 	}
-	if queued, err := s.PathQueued(ctx, 2, "/文档/9月.pdf"); err != nil || queued {
+	if queued, err := s.PathQueued(ctx, owner2, "/文档/9月.pdf"); err != nil || queued {
 		t.Errorf("PathQueued(different user, same path) = (%v, %v), want (false, nil)", queued, err)
 	}
 }

@@ -25,6 +25,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const (
@@ -286,8 +288,8 @@ func sigError(msg string) *AuthError {
 // AuthResult 是验签成功后的产出:发起请求的用户,以及(如果请求体是
 // aws-chunked 编码)解码并逐块验签过的原始字节。
 type AuthResult struct {
-	UserID       uint64
-	CredentialID uint64
+	UserID       uuid.UUID
+	CredentialID uuid.UUID
 	Body         []byte
 }
 
@@ -296,8 +298,8 @@ type AuthResult struct {
 // 立即读完校验(和切片 25 的 Authenticate 完全一样的行为);PutObject 用
 // Reader 换取一个流式、边读边验的 io.Reader,不把整个对象体先攒进内存。
 type PendingAuth struct {
-	UserID       uint64
-	CredentialID uint64
+	UserID       uuid.UUID
+	CredentialID uuid.UUID
 
 	hashedPayloadHeader string
 	signingKey          []byte
@@ -311,7 +313,7 @@ type PendingAuth struct {
 
 // Verifier 校验请求的 SigV4 签名。Now 默认 time.Now,测试用固定时钟。
 type Verifier struct {
-	LookupCredential func(ctx context.Context, accessKeyID string) (id, userID uint64, secret string, found bool, err error)
+	LookupCredential func(ctx context.Context, accessKeyID string) (id, userID uuid.UUID, secret string, found bool, err error)
 	Now              func() time.Time
 }
 

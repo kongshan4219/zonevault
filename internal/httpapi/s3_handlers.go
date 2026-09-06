@@ -7,18 +7,19 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"time"
+
+	"github.com/google/uuid"
 
 	"zonevault/internal/s3"
 )
 
 type s3CredentialResponse struct {
-	ID          uint64  `json:"id"`
-	AccessKeyID string  `json:"accessKeyId"`
-	Note        string  `json:"note"`
-	CreatedAt   string  `json:"createdAt"`
-	LastUsedAt  *string `json:"lastUsedAt"`
+	ID          uuid.UUID `json:"id"`
+	AccessKeyID string    `json:"accessKeyId"`
+	Note        string    `json:"note"`
+	CreatedAt   string    `json:"createdAt"`
+	LastUsedAt  *string   `json:"lastUsedAt"`
 }
 
 type listS3CredentialsResponse struct {
@@ -56,11 +57,11 @@ type createS3CredentialRequest struct {
 }
 
 type createS3CredentialResponse struct {
-	ID              uint64 `json:"id"`
-	AccessKeyID     string `json:"accessKeyId"`
-	SecretAccessKey string `json:"secretAccessKey"`
-	Note            string `json:"note"`
-	CreatedAt       string `json:"createdAt"`
+	ID              uuid.UUID `json:"id"`
+	AccessKeyID     string    `json:"accessKeyId"`
+	SecretAccessKey string    `json:"secretAccessKey"`
+	Note            string    `json:"note"`
+	CreatedAt       string    `json:"createdAt"`
 }
 
 // handleCreateS3Credential 实现 POST /api/v1/s3/credentials:生成一对新密钥,
@@ -107,11 +108,11 @@ func (s *Server) handleRevokeS3Credential(w http.ResponseWriter, r *http.Request
 }
 
 type s3BucketResponse struct {
-	ID         uint64 `json:"id"`
-	Name       string `json:"name"`
-	RootFileID uint64 `json:"rootFileId"`
-	RootPath   string `json:"rootPath"`
-	CreatedAt  string `json:"createdAt"`
+	ID         uuid.UUID `json:"id"`
+	Name       string    `json:"name"`
+	RootFileID uuid.UUID `json:"rootFileId"`
+	RootPath   string    `json:"rootPath"`
+	CreatedAt  string    `json:"createdAt"`
 }
 
 type listS3BucketsResponse struct {
@@ -142,8 +143,8 @@ func (s *Server) handleListS3Buckets(w http.ResponseWriter, r *http.Request) {
 }
 
 type createS3BucketRequest struct {
-	Name       string `json:"name"`
-	RootFileID uint64 `json:"rootFileId"`
+	Name       string    `json:"name"`
+	RootFileID uuid.UUID `json:"rootFileId"`
 }
 
 // handleCreateS3Bucket 实现 POST /api/v1/s3/buckets:把一个已有目录绑定成
@@ -195,11 +196,11 @@ func (s *Server) handleDeleteS3Bucket(w http.ResponseWriter, r *http.Request) {
 
 // parseS3PathID 和 parseFilePathID 是同一个思路:格式不对的 id 必然查不到
 // 任何行,直接按 404 处理。
-func parseS3PathID(w http.ResponseWriter, r *http.Request) (uint64, bool) {
-	id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
+func parseS3PathID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, s3.CodeNotFound, "找不到指定的密钥或桶", time.Time{})
-		return 0, false
+		return uuid.UUID{}, false
 	}
 	return id, true
 }

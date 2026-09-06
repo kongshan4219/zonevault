@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -23,9 +24,9 @@ func readUserFields(t *testing.T, db *sql.DB, prefix, username string) (isAdmin 
 	return isAdmin, state, mustChange, passwordHash
 }
 
-func idOf(t *testing.T, db *sql.DB, prefix, username string) uint64 {
+func idOf(t *testing.T, db *sql.DB, prefix, username string) uuid.UUID {
 	t.Helper()
-	var id uint64
+	var id uuid.UUID
 	err := db.QueryRowContext(testCtx(t), fmt.Sprintf(
 		"SELECT id FROM `%susers` WHERE username = ?", prefix), username,
 	).Scan(&id)
@@ -175,7 +176,7 @@ func TestCreateUserSucceeds(t *testing.T) {
 	db, prefix := newFixture(t)
 	svc := newService(db, prefix, epoch)
 
-	user, adminErr := svc.CreateUser(testCtx(t), 999, CreateUserParams{
+	user, adminErr := svc.CreateUser(testCtx(t), uuid.New(), CreateUserParams{
 		Username: "lucy", Password: "at-least-8-chars", IsAdmin: false, MustChangePassword: true,
 	})
 	if adminErr != nil {
@@ -198,7 +199,7 @@ func TestCreateUserRejectsDuplicateUsername(t *testing.T) {
 	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x"})
 	svc := newService(db, prefix, epoch)
 
-	_, adminErr := svc.CreateUser(testCtx(t), 999, CreateUserParams{Username: "admin", Password: "at-least-8-chars"})
+	_, adminErr := svc.CreateUser(testCtx(t), uuid.New(), CreateUserParams{Username: "admin", Password: "at-least-8-chars"})
 	if adminErr == nil || adminErr.Code != CodeUsernameTaken {
 		t.Fatalf("CreateUser(duplicate) = %v, want %s", adminErr, CodeUsernameTaken)
 	}
@@ -241,7 +242,7 @@ func TestCreateUserRejectsEmptyUsernameOrShortPassword(t *testing.T) {
 		{Username: "shortpw", Password: "short"},
 	}
 	for _, tc := range cases {
-		_, adminErr := svc.CreateUser(testCtx(t), 999, tc)
+		_, adminErr := svc.CreateUser(testCtx(t), uuid.New(), tc)
 		if adminErr == nil || adminErr.Code != CodeInvalidRequest {
 			t.Errorf("CreateUser(%+v) = %v, want %s", tc, adminErr, CodeInvalidRequest)
 		}
@@ -254,7 +255,7 @@ func TestSetUserEnabledDisablesAndReenables(t *testing.T) {
 	targetID := idOf(t, db, prefix, "target")
 	svc := newService(db, prefix, epoch)
 
-	if adminErr := svc.SetUserEnabled(testCtx(t), 999, targetID, false); adminErr != nil {
+	if adminErr := svc.SetUserEnabled(testCtx(t), uuid.New(), targetID, false); adminErr != nil {
 		t.Fatalf("SetUserEnabled(disable): %v", adminErr)
 	}
 	_, state, _, _ := readUserFields(t, db, prefix, "target")
@@ -262,7 +263,7 @@ func TestSetUserEnabledDisablesAndReenables(t *testing.T) {
 		t.Fatalf("state = %s, want %s", state, StateDisabled)
 	}
 
-	if adminErr := svc.SetUserEnabled(testCtx(t), 999, targetID, true); adminErr != nil {
+	if adminErr := svc.SetUserEnabled(testCtx(t), uuid.New(), targetID, true); adminErr != nil {
 		t.Fatalf("SetUserEnabled(enable): %v", adminErr)
 	}
 	_, state, _, _ = readUserFields(t, db, prefix, "target")
@@ -291,7 +292,7 @@ func TestSetUserEnabledUnknownIDIsNotFound(t *testing.T) {
 	db, prefix := newFixture(t)
 	svc := newService(db, prefix, epoch)
 
-	adminErr := svc.SetUserEnabled(testCtx(t), 1, 999999, false)
+	adminErr := svc.SetUserEnabled(testCtx(t), uuid.New(), uuid.New(), false)
 	if adminErr == nil || adminErr.Code != CodeUserNotFound {
 		t.Fatalf("SetUserEnabled(unknown id) = %v, want %s", adminErr, CodeUserNotFound)
 	}
@@ -360,8 +361,8 @@ func TestSetUserEnabledAdminsCannotOperateEachOther(t *testing.T) {
 
 func TestSetUserRoleGrantsAndRevokes(t *testing.T) {
 	// 授予需要发起者是唯一超级管理员 admin(§4 决策 4),所以这里用 admin 的 id
-	// 做发起者,而不是像其它不涉及授予/管理员目标的用例那样用一个不存在的占位
-	// id——999 在这里会在授予这一步被 requireSuperAdminActor 拒绝。
+	// 做发起者,而不是像其它不涉及授予/管理员目标的用例那样用一个随机占位
+	// id——随机 id 在这里会在授予这一步被 requireSuperAdminActor 拒绝。
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x", IsAdmin: true})
 	insertUser(t, db, prefix, seedUser{Username: "target", Password: "x"})
@@ -498,7 +499,7 @@ func TestResetUserPasswordGeneratesAWorkingPasswordAndForcesChange(t *testing.T)
 	targetID := idOf(t, db, prefix, "target")
 	svc := newService(db, prefix, epoch)
 
-	password, adminErr := svc.ResetUserPassword(testCtx(t), 999, targetID)
+	password, adminErr := svc.ResetUserPassword(testCtx(t), uuid.New(), targetID)
 	if adminErr != nil {
 		t.Fatalf("ResetUserPassword: %v", adminErr)
 	}
@@ -522,7 +523,7 @@ func TestResetUserPasswordUnknownIDIsNotFound(t *testing.T) {
 	db, prefix := newFixture(t)
 	svc := newService(db, prefix, epoch)
 
-	_, adminErr := svc.ResetUserPassword(testCtx(t), 999, 999999)
+	_, adminErr := svc.ResetUserPassword(testCtx(t), uuid.New(), uuid.New())
 	if adminErr == nil || adminErr.Code != CodeUserNotFound {
 		t.Fatalf("ResetUserPassword(unknown id) = %v, want %s", adminErr, CodeUserNotFound)
 	}
@@ -602,7 +603,7 @@ func TestUnlockUserClearsLockedUntilAndFailedCount(t *testing.T) {
 	targetID := idOf(t, db, prefix, "target")
 	svc := newService(db, prefix, epoch)
 
-	if adminErr := svc.UnlockUser(testCtx(t), 999, targetID); adminErr != nil {
+	if adminErr := svc.UnlockUser(testCtx(t), uuid.New(), targetID); adminErr != nil {
 		t.Fatalf("UnlockUser: %v", adminErr)
 	}
 	failedCount, gotLockedUntil, _ := userRow(t, db, prefix, targetID)
@@ -618,7 +619,7 @@ func TestUnlockUserUnknownIDIsNotFound(t *testing.T) {
 	db, prefix := newFixture(t)
 	svc := newService(db, prefix, epoch)
 
-	if adminErr := svc.UnlockUser(testCtx(t), 999, 999999); adminErr == nil || adminErr.Code != CodeUserNotFound {
+	if adminErr := svc.UnlockUser(testCtx(t), uuid.New(), uuid.New()); adminErr == nil || adminErr.Code != CodeUserNotFound {
 		t.Fatalf("UnlockUser(unknown id) = %v, want %s", adminErr, CodeUserNotFound)
 	}
 }
@@ -631,7 +632,7 @@ func TestUnlockUserIsIdempotentWhenNotLocked(t *testing.T) {
 	targetID := idOf(t, db, prefix, "target")
 	svc := newService(db, prefix, epoch)
 
-	if adminErr := svc.UnlockUser(testCtx(t), 999, targetID); adminErr != nil {
+	if adminErr := svc.UnlockUser(testCtx(t), uuid.New(), targetID); adminErr != nil {
 		t.Fatalf("UnlockUser(already unlocked): %v", adminErr)
 	}
 	failedCount, gotLockedUntil, _ := userRow(t, db, prefix, targetID)
