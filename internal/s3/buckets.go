@@ -9,15 +9,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/files"
+	"zonevault/internal/idgen"
 )
 
 // Bucket 是 buckets 表一行的读出形态。
 type Bucket struct {
-	ID         uint64
-	OwnerID    uint64
+	ID         uuid.UUID
+	OwnerID    uuid.UUID
 	Name       string
-	RootFileID uint64
+	RootFileID uuid.UUID
 	CreatedAt  time.Time
 }
 
@@ -65,7 +68,7 @@ func pathsConflict(a, b string) bool {
 }
 
 type bucketPath struct {
-	rootFileID uint64
+	rootFileID uuid.UUID
 	path       string
 }
 
@@ -91,10 +94,10 @@ func (s *Service) bucketNameTaken(ctx context.Context, cfg *resolved, name strin
 
 // rootFileIDBound 检查这个目录是否已经绑定给了某个桶。全局唯一,不按 owner
 // 过滤——files.id 本身跨用户全局唯一,不会有两个不同用户共享同一个 id。
-func (s *Service) rootFileIDBound(ctx context.Context, cfg *resolved, rootFileID uint64) (bool, error) {
+func (s *Service) rootFileIDBound(ctx context.Context, cfg *resolved, rootFileID uuid.UUID) (bool, error) {
 	var exists int
 	err := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT 1 FROM `%s` WHERE root_file_id = ? LIMIT 1", cfg.bucketsTable), rootFileID).Scan(&exists)
+		"SELECT 1 FROM `%s` WHERE root_file_id = ? LIMIT 1", cfg.bucketsTable), rootFileID[:]).Scan(&exists)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
@@ -107,17 +110,17 @@ func (s *Service) rootFileIDBound(ctx context.Context, cfg *resolved, rootFileID
 // ownerBucketPaths 返回 ownerID 名下全部已绑定桶各自当前的完整路径,供建桶
 // 时的嵌套包含关系校验用(§1.3)。只在同一用户内比较——不同用户的目录树
 // 互相独立,路径字符串就算长得像也不构成真正的包含关系。
-func (s *Service) ownerBucketPaths(ctx context.Context, cfg *resolved, ownerID uint64) ([]bucketPath, error) {
+func (s *Service) ownerBucketPaths(ctx context.Context, cfg *resolved, ownerID uuid.UUID) ([]bucketPath, error) {
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT root_file_id FROM `%s` WHERE owner_id = ?", cfg.bucketsTable), ownerID)
+		"SELECT root_file_id FROM `%s` WHERE owner_id = ?", cfg.bucketsTable), ownerID[:])
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var rootFileIDs []uint64
+	var rootFileIDs []uuid.UUID
 	for rows.Next() {
-		var id uint64
+		var id uuid.UUID
 		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
@@ -156,7 +159,7 @@ func (s *Service) GetBucketByName(ctx context.Context, name string) (Bucket, boo
 
 // CreateBucket 校验桶名格式/唯一性 + 绑定目录归属/类型/唯一绑定/嵌套关系
 // 后建桶。rootFileID 必须已经存在、属于 ownerID、且是文件夹(§1.3)。
-func (s *Service) CreateBucket(ctx context.Context, ownerID uint64, name string, rootFileID uint64) (Bucket, *Error) {
+func (s *Service) CreateBucket(ctx context.Context, ownerID uuid.UUID, name string, rootFileID uuid.UUID) (Bucket, *Error) {
 	name = strings.TrimSpace(name)
 	if ferr := validateBucketName(name); ferr != nil {
 		return Bucket{}, ferr
@@ -200,9 +203,10 @@ func (s *Service) CreateBucket(ctx context.Context, ownerID uint64, name string,
 	}
 
 	now := cfg.now().UTC()
-	res, execErr := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"INSERT INTO `%s` (owner_id, name, root_file_id, created_at) VALUES (?, ?, ?, ?)", cfg.bucketsTable),
-		ownerID, name, rootFileID, now)
+	id := idgen.New()
+	_, execErr := cfg.db.ExecContext(ctx, fmt.Sprintf(
+		"INSERT INTO `%s` (id, owner_id, name, root_file_id, created_at) VALUES (?, ?, ?, ?, ?)", cfg.bucketsTable),
+		id[:], ownerID[:], name, rootFileID[:], now)
 	if execErr != nil {
 		if isDuplicateKeyErr(execErr) {
 			// 竞态:两个并发请求撞上同一个桶名或同一个目录,重新查一遍
@@ -214,11 +218,7 @@ func (s *Service) CreateBucket(ctx context.Context, ownerID uint64, name string,
 		}
 		return Bucket{}, &Error{Code: CodeInternal, Err: fmt.Errorf("create bucket: %w", execErr)}
 	}
-	id, idErr := res.LastInsertId()
-	if idErr != nil {
-		return Bucket{}, &Error{Code: CodeInternal, Err: idErr}
-	}
-	return Bucket{ID: uint64(id), OwnerID: ownerID, Name: name, RootFileID: rootFileID, CreatedAt: now}, nil
+	return Bucket{ID: id, OwnerID: ownerID, Name: name, RootFileID: rootFileID, CreatedAt: now}, nil
 }
 
 // CreateBucketForProtocol 是原生 S3 协议 PUT /{bucket}(CreateBucket)用的
@@ -226,7 +226,7 @@ func (s *Service) CreateBucket(ctx context.Context, ownerID uint64, name string,
 // 这个桶名已经存在且正是 ownerID 自己的,视为幂等成功(created=false),
 // 和真实 S3 对"重复创建自己已拥有的桶"的容忍行为一致;属于别人则报
 // CodeBucketNameTaken。
-func (s *Service) CreateBucketForProtocol(ctx context.Context, ownerID uint64, name string) (bucket Bucket, created bool, ferr *Error) {
+func (s *Service) CreateBucketForProtocol(ctx context.Context, ownerID uuid.UUID, name string) (bucket Bucket, created bool, ferr *Error) {
 	if ferr := validateBucketName(name); ferr != nil {
 		return Bucket{}, false, ferr
 	}
@@ -266,13 +266,13 @@ func (s *Service) CreateBucketForProtocol(ctx context.Context, ownerID uint64, n
 }
 
 // ListBuckets 返回某用户绑定的全部桶,按创建时间倒序,RootPath 实时计算。
-func (s *Service) ListBuckets(ctx context.Context, ownerID uint64) ([]BucketView, *Error) {
+func (s *Service) ListBuckets(ctx context.Context, ownerID uuid.UUID) ([]BucketView, *Error) {
 	cfg, err := s.resolve()
 	if err != nil {
 		return nil, &Error{Code: CodeInternal, Err: err}
 	}
 	rows, qerr := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT id, owner_id, name, root_file_id, created_at FROM `%s` WHERE owner_id = ? ORDER BY created_at DESC", cfg.bucketsTable), ownerID)
+		"SELECT id, owner_id, name, root_file_id, created_at FROM `%s` WHERE owner_id = ? ORDER BY created_at DESC", cfg.bucketsTable), ownerID[:])
 	if qerr != nil {
 		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("list buckets: %w", qerr)}
 	}
@@ -304,13 +304,13 @@ func (s *Service) ListBuckets(ctx context.Context, ownerID uint64) ([]BucketView
 // DeleteBucket 是 Web 管理接口的解绑(§4.1):只删 buckets 行,不touch 目录/
 // 文件,不要求目录为空——和 §4.2 原生协议的 DeleteBucketRequireEmpty 是两条
 // 独立入口,语义刻意不同,见切片文档的分工说明。
-func (s *Service) DeleteBucket(ctx context.Context, ownerID, id uint64) *Error {
+func (s *Service) DeleteBucket(ctx context.Context, ownerID, id uuid.UUID) *Error {
 	cfg, err := s.resolve()
 	if err != nil {
 		return &Error{Code: CodeInternal, Err: err}
 	}
 	res, execErr := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"DELETE FROM `%s` WHERE id = ? AND owner_id = ?", cfg.bucketsTable), id, ownerID)
+		"DELETE FROM `%s` WHERE id = ? AND owner_id = ?", cfg.bucketsTable), id[:], ownerID[:])
 	if execErr != nil {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete bucket: %w", execErr)}
 	}
@@ -326,7 +326,7 @@ func (s *Service) DeleteBucket(ctx context.Context, ownerID, id uint64) *Error {
 
 // DeleteBucketRequireEmpty 是原生 S3 协议 DeleteBucket(§4.2)用的:遵守
 // S3 规范,绑定目录下必须没有任何文件/文件夹才能删除。
-func (s *Service) DeleteBucketRequireEmpty(ctx context.Context, ownerID, id uint64) *Error {
+func (s *Service) DeleteBucketRequireEmpty(ctx context.Context, ownerID, id uuid.UUID) *Error {
 	cfg, err := s.resolve()
 	if err != nil {
 		return &Error{Code: CodeInternal, Err: err}
@@ -336,8 +336,8 @@ func (s *Service) DeleteBucketRequireEmpty(ctx context.Context, ownerID, id uint
 	}
 
 	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT root_file_id FROM `%s` WHERE id = ? AND owner_id = ?", cfg.bucketsTable), id, ownerID)
-	var rootFileID uint64
+		"SELECT root_file_id FROM `%s` WHERE id = ? AND owner_id = ?", cfg.bucketsTable), id[:], ownerID[:])
+	var rootFileID uuid.UUID
 	if serr := row.Scan(&rootFileID); serr != nil {
 		if errors.Is(serr, sql.ErrNoRows) {
 			return &Error{Code: CodeNotFound}
@@ -353,7 +353,7 @@ func (s *Service) DeleteBucketRequireEmpty(ctx context.Context, ownerID, id uint
 		return &Error{Code: CodeBucketNotEmpty}
 	}
 
-	if _, execErr := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.bucketsTable), id); execErr != nil {
+	if _, execErr := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.bucketsTable), id[:]); execErr != nil {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete bucket: %w", execErr)}
 	}
 	return nil
@@ -362,7 +362,7 @@ func (s *Service) DeleteBucketRequireEmpty(ctx context.Context, ownerID, id uint
 // BucketRootFileIDs 返回当前全部桶绑定的根目录 file id 集合,供
 // internal/files.Service.BucketRootFileIDs 钩子使用(见 internal/files/files.go
 // 里 Service.BucketRootFileIDs 字段的说明)。
-func (s *Service) BucketRootFileIDs(ctx context.Context) (map[uint64]struct{}, error) {
+func (s *Service) BucketRootFileIDs(ctx context.Context) (map[uuid.UUID]struct{}, error) {
 	cfg, err := s.resolve()
 	if err != nil {
 		return nil, err
@@ -373,9 +373,9 @@ func (s *Service) BucketRootFileIDs(ctx context.Context) (map[uint64]struct{}, e
 	}
 	defer rows.Close()
 
-	result := make(map[uint64]struct{})
+	result := make(map[uuid.UUID]struct{})
 	for rows.Next() {
-		var id uint64
+		var id uuid.UUID
 		if serr := rows.Scan(&id); serr != nil {
 			return nil, fmt.Errorf("s3: bucket root file ids scan: %w", serr)
 		}

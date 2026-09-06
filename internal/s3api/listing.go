@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/files"
 )
 
@@ -24,7 +26,7 @@ type objectRecord struct {
 	// zone_contents.md5 填 ETag(docs/slices/26-s3-object-read-write.md
 	// §1.5);理论上文件节点必然有值,这里仍用指针只是原样保留
 	// files.Node 的类型形状。
-	contentID *uint64
+	contentID *uuid.UUID
 }
 
 // walkBucketKeys 递归遍历 rootFileID 整棵子树,把每一个文件节点转成一条
@@ -33,10 +35,10 @@ type objectRecord struct {
 // 会被递归展开。这一步只受桶内对象数量约束,和 files 包既有的 O(节点数)
 // 线性风格一致(§1.3 命名空间约束表);数据量预期不大,不在本切片引入额外
 // 索引。
-func walkBucketKeys(ctx context.Context, filesSvc *files.Service, ownerID, rootFileID uint64) ([]objectRecord, error) {
+func walkBucketKeys(ctx context.Context, filesSvc *files.Service, ownerID, rootFileID uuid.UUID) ([]objectRecord, error) {
 	var out []objectRecord
-	var walk func(folderID uint64, prefix string) error
-	walk = func(folderID uint64, prefix string) error {
+	var walk func(folderID uuid.UUID, prefix string) error
+	walk = func(folderID uuid.UUID, prefix string) error {
 		_, items, _, ferr := filesSvc.ListChildren(ctx, ownerID, &folderID, files.ListChildrenParams{})
 		if ferr != nil {
 			return ferr

@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"zonevault/internal/auth"
 	"zonevault/internal/devices"
@@ -35,9 +36,9 @@ func readUserFields(t *testing.T, db *sql.DB, prefix, username string) (isAdmin 
 	return isAdmin, state, mustChange, passwordHash
 }
 
-func idOf(t *testing.T, db *sql.DB, prefix, username string) uint64 {
+func idOf(t *testing.T, db *sql.DB, prefix, username string) uuid.UUID {
 	t.Helper()
-	var id uint64
+	var id uuid.UUID
 	err := db.QueryRowContext(testCtx(t), fmt.Sprintf(
 		"SELECT id FROM `%susers` WHERE username = ?", prefix), username,
 	).Scan(&id)
@@ -327,7 +328,7 @@ func TestHandleDisableAndEnableUser(t *testing.T) {
 	insertUser(t, db, prefix, "target", "correct horse")
 	s := newTestServer(db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
-	targetID := strconv.FormatUint(idOf(t, db, prefix, "target"), 10)
+	targetID := idOf(t, db, prefix, "target").String()
 
 	rec := doAdminRequest(t, s, s.handleDisableUser, "POST", "/api/v1/admin/users/{id}/disable", cookie, "", targetID)
 	if rec.Code != 200 {
@@ -354,7 +355,7 @@ func TestHandleDisableUserCannotTargetSelf(t *testing.T) {
 	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
 	s := newTestServer(db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
-	selfID := strconv.FormatUint(idOf(t, db, prefix, "admin"), 10)
+	selfID := idOf(t, db, prefix, "admin").String()
 
 	rec := doAdminRequest(t, s, s.handleDisableUser, "POST", "/api/v1/admin/users/{id}/disable", cookie, "", selfID)
 	if rec.Code != 400 {
@@ -371,7 +372,7 @@ func TestHandleDisableUserUnknownID(t *testing.T) {
 	s := newTestServer(db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
 
-	rec := doAdminRequest(t, s, s.handleDisableUser, "POST", "/api/v1/admin/users/{id}/disable", cookie, "", "999999")
+	rec := doAdminRequest(t, s, s.handleDisableUser, "POST", "/api/v1/admin/users/{id}/disable", cookie, "", uuid.New().String())
 	if rec.Code != 404 {
 		t.Fatalf("status = %d, want 404, body = %s", rec.Code, rec.Body.String())
 	}
@@ -388,7 +389,7 @@ func TestHandleDisableUserCannotTargetSuperAdmin(t *testing.T) {
 	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
 	s := newTestServer(db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
-	adminTargetID := strconv.FormatUint(idOf(t, db, prefix, "admin"), 10)
+	adminTargetID := idOf(t, db, prefix, "admin").String()
 
 	rec := doAdminRequest(t, s, s.handleDisableUser, "POST", "/api/v1/admin/users/{id}/disable", cookie, "", adminTargetID)
 	if rec.Code != 400 {
@@ -411,7 +412,7 @@ func TestHandleDisableUserAdminsCannotOperateEachOther(t *testing.T) {
 	insertUser(t, db, prefix, "first-admin", "correct horse", withAdmin())
 	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
 	s := newTestServer(db, prefix, epoch)
-	firstAdminTargetID := strconv.FormatUint(idOf(t, db, prefix, "first-admin"), 10)
+	firstAdminTargetID := idOf(t, db, prefix, "first-admin").String()
 
 	peerCookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
 	rec := doAdminRequest(t, s, s.handleDisableUser, "POST", "/api/v1/admin/users/{id}/disable", peerCookie, "", firstAdminTargetID)
@@ -447,7 +448,7 @@ func TestHandleSetUserRole(t *testing.T) {
 	insertUser(t, db, prefix, "target", "correct horse")
 	s := newTestServer(db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
-	targetID := strconv.FormatUint(idOf(t, db, prefix, "target"), 10)
+	targetID := idOf(t, db, prefix, "target").String()
 
 	rec := doAdminRequest(t, s, s.handleSetUserRole, "POST", "/api/v1/admin/users/{id}/role", cookie, `{"isAdmin":true}`, targetID)
 	if rec.Code != 200 {
@@ -464,7 +465,7 @@ func TestHandleSetUserRoleCannotRevokeSelf(t *testing.T) {
 	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
 	s := newTestServer(db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
-	selfID := strconv.FormatUint(idOf(t, db, prefix, "admin"), 10)
+	selfID := idOf(t, db, prefix, "admin").String()
 
 	rec := doAdminRequest(t, s, s.handleSetUserRole, "POST", "/api/v1/admin/users/{id}/role", cookie, `{"isAdmin":false}`, selfID)
 	if rec.Code != 400 {
@@ -483,7 +484,7 @@ func TestHandleSetUserRoleCannotTargetSuperAdmin(t *testing.T) {
 	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
 	s := newTestServer(db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
-	adminTargetID := strconv.FormatUint(idOf(t, db, prefix, "admin"), 10)
+	adminTargetID := idOf(t, db, prefix, "admin").String()
 
 	rec := doAdminRequest(t, s, s.handleSetUserRole, "POST", "/api/v1/admin/users/{id}/role", cookie, `{"isAdmin":false}`, adminTargetID)
 	if rec.Code != 400 {
@@ -506,7 +507,7 @@ func TestHandleSetUserRoleAdminsCannotRevokeEachOther(t *testing.T) {
 	insertUser(t, db, prefix, "first-admin", "correct horse", withAdmin())
 	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
 	s := newTestServer(db, prefix, epoch)
-	firstAdminTargetID := strconv.FormatUint(idOf(t, db, prefix, "first-admin"), 10)
+	firstAdminTargetID := idOf(t, db, prefix, "first-admin").String()
 
 	peerCookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
 	rec := doAdminRequest(t, s, s.handleSetUserRole, "POST", "/api/v1/admin/users/{id}/role", peerCookie, `{"isAdmin":false}`, firstAdminTargetID)
@@ -536,7 +537,7 @@ func TestHandleSetUserRoleGrantingRequiresSuperAdmin(t *testing.T) {
 	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
 	insertUser(t, db, prefix, "member", "correct horse")
 	s := newTestServer(db, prefix, epoch)
-	memberTargetID := strconv.FormatUint(idOf(t, db, prefix, "member"), 10)
+	memberTargetID := idOf(t, db, prefix, "member").String()
 
 	peerCookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
 	rec := doAdminRequest(t, s, s.handleSetUserRole, "POST", "/api/v1/admin/users/{id}/role", peerCookie, `{"isAdmin":true}`, memberTargetID)
@@ -564,7 +565,7 @@ func TestHandleResetPasswordReturnsAWorkingPassword(t *testing.T) {
 	insertUser(t, db, prefix, "target", "old-password")
 	s := newTestServer(db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
-	targetID := strconv.FormatUint(idOf(t, db, prefix, "target"), 10)
+	targetID := idOf(t, db, prefix, "target").String()
 
 	rec := doAdminRequest(t, s, s.handleResetPassword, "POST", "/api/v1/admin/users/{id}/reset-password", cookie, "", targetID)
 	if rec.Code != 200 {
@@ -616,7 +617,7 @@ func TestHandleResetPasswordCannotTargetSuperAdmin(t *testing.T) {
 	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
 	s := newTestServer(db, prefix, epoch)
 	_, _, _, originalHash := readUserFields(t, db, prefix, "admin")
-	adminTargetID := strconv.FormatUint(idOf(t, db, prefix, "admin"), 10)
+	adminTargetID := idOf(t, db, prefix, "admin").String()
 
 	cookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
 	rec := doAdminRequest(t, s, s.handleResetPassword, "POST", "/api/v1/admin/users/{id}/reset-password", cookie, "", adminTargetID)
@@ -647,7 +648,7 @@ func TestHandleResetPasswordAdminsCannotResetEachOther(t *testing.T) {
 	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
 	s := newTestServer(db, prefix, epoch)
 	_, _, _, originalHash := readUserFields(t, db, prefix, "first-admin")
-	firstAdminTargetID := strconv.FormatUint(idOf(t, db, prefix, "first-admin"), 10)
+	firstAdminTargetID := idOf(t, db, prefix, "first-admin").String()
 
 	peerCookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
 	rec := doAdminRequest(t, s, s.handleResetPassword, "POST", "/api/v1/admin/users/{id}/reset-password", peerCookie, "", firstAdminTargetID)
@@ -675,7 +676,7 @@ func TestHandleResetPasswordUnknownID(t *testing.T) {
 	s := newTestServer(db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
 
-	rec := doAdminRequest(t, s, s.handleResetPassword, "POST", "/api/v1/admin/users/{id}/reset-password", cookie, "", "999999")
+	rec := doAdminRequest(t, s, s.handleResetPassword, "POST", "/api/v1/admin/users/{id}/reset-password", cookie, "", uuid.New().String())
 	if rec.Code != 404 {
 		t.Fatalf("status = %d, want 404, body = %s", rec.Code, rec.Body.String())
 	}
@@ -700,7 +701,7 @@ func TestHandleUnlockUserClearsLockAndAllowsLogin(t *testing.T) {
 	setLockedUntil(t, db, prefix, "target", epoch.Add(10*time.Minute))
 	s := newTestServer(db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
-	targetID := strconv.FormatUint(idOf(t, db, prefix, "target"), 10)
+	targetID := idOf(t, db, prefix, "target").String()
 
 	// 解锁前:锁定中的账号即使密码正确也被拒绝。
 	lockedLoginRec := doLogin(t, s, `{"username":"target","password":"correct horse"}`)
@@ -733,7 +734,7 @@ func TestHandleUnlockUserAlreadyUnlockedIsIdempotent(t *testing.T) {
 	insertUser(t, db, prefix, "target", "correct horse")
 	s := newTestServer(db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
-	targetID := strconv.FormatUint(idOf(t, db, prefix, "target"), 10)
+	targetID := idOf(t, db, prefix, "target").String()
 
 	rec := doAdminRequest(t, s, s.handleUnlockUser, "POST", "/api/v1/admin/users/{id}/unlock", cookie, "", targetID)
 	if rec.Code != 200 {
@@ -750,7 +751,7 @@ func TestHandleUnlockUserCannotTargetSuperAdmin(t *testing.T) {
 	setLockedUntil(t, db, prefix, "admin", epoch.Add(10*time.Minute))
 	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
 	s := newTestServer(db, prefix, epoch)
-	adminTargetID := strconv.FormatUint(idOf(t, db, prefix, "admin"), 10)
+	adminTargetID := idOf(t, db, prefix, "admin").String()
 
 	cookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
 	rec := doAdminRequest(t, s, s.handleUnlockUser, "POST", "/api/v1/admin/users/{id}/unlock", cookie, "", adminTargetID)
@@ -774,7 +775,7 @@ func TestHandleUnlockUserSuperAdminCanUnlockSelfViaExistingSession(t *testing.T)
 	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
 	s := newTestServer(db, prefix, epoch)
 	adminCookie := loginAndGetCookie(t, s, "admin", "correct horse")
-	adminTargetID := strconv.FormatUint(idOf(t, db, prefix, "admin"), 10)
+	adminTargetID := idOf(t, db, prefix, "admin").String()
 
 	if _, err := db.ExecContext(testCtx(t), fmt.Sprintf(
 		"UPDATE `%susers` SET failed_login_count = 5 WHERE username = 'admin'", prefix)); err != nil {
@@ -801,7 +802,7 @@ func TestHandleUnlockUserAdminsCannotUnlockEachOther(t *testing.T) {
 	setLockedUntil(t, db, prefix, "first-admin", epoch.Add(10*time.Minute))
 	insertUser(t, db, prefix, "second-admin", "correct horse", withAdmin())
 	s := newTestServer(db, prefix, epoch)
-	firstAdminTargetID := strconv.FormatUint(idOf(t, db, prefix, "first-admin"), 10)
+	firstAdminTargetID := idOf(t, db, prefix, "first-admin").String()
 
 	peerCookie := loginAndGetCookie(t, s, "second-admin", "correct horse")
 	rec := doAdminRequest(t, s, s.handleUnlockUser, "POST", "/api/v1/admin/users/{id}/unlock", peerCookie, "", firstAdminTargetID)
@@ -825,7 +826,7 @@ func TestHandleUnlockUserUnknownID(t *testing.T) {
 	s := newTestServer(db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
 
-	rec := doAdminRequest(t, s, s.handleUnlockUser, "POST", "/api/v1/admin/users/{id}/unlock", cookie, "", "999999")
+	rec := doAdminRequest(t, s, s.handleUnlockUser, "POST", "/api/v1/admin/users/{id}/unlock", cookie, "", uuid.New().String())
 	if rec.Code != 404 {
 		t.Fatalf("status = %d, want 404, body = %s", rec.Code, rec.Body.String())
 	}
@@ -854,7 +855,7 @@ func TestAdminRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	}
 	cookie := loginRec.Result().Cookies()[0]
 
-	targetID := strconv.FormatUint(idOf(t, db, prefix, "target"), 10)
+	targetID := idOf(t, db, prefix, "target").String()
 	req := httptest.NewRequest("POST", "/api/v1/admin/users/"+targetID+"/disable", nil)
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
@@ -912,7 +913,7 @@ func TestHandleRunGCReclaimsAfterFileDeleted(t *testing.T) {
 	drainQueue(t, s)
 	created := mustFindFileByName(t, s, cookie, "浅gc.txt")
 
-	delRec := doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(created.ID, 10))
+	delRec := doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", created.ID.String())
 	if delRec.Code != http.StatusNoContent {
 		t.Fatalf("delete: status = %d, body = %s", delRec.Code, delRec.Body.String())
 	}
@@ -1024,7 +1025,7 @@ func TestHandleZoneUsageReflectsRealZoneState(t *testing.T) {
 		t.Errorf("reclaimableZones = %d, want 0 (file still alive)", before.ReclaimableZones)
 	}
 
-	delRec := doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(created.ID, 10))
+	delRec := doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", created.ID.String())
 	if delRec.Code != http.StatusNoContent {
 		t.Fatalf("delete: status = %d, body = %s", delRec.Code, delRec.Body.String())
 	}
@@ -1272,7 +1273,7 @@ func TestHandleDeepGCEndToEndMigratesLiveContentAndPreservesDownload(t *testing.
 		t.Errorf("bytesReclaimed = %d, want 4096", run.BytesReclaimed)
 	}
 
-	downloadRec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", cookie, "", strconv.FormatUint(created.ID, 10))
+	downloadRec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", cookie, "", created.ID.String())
 	if downloadRec.Code != http.StatusOK {
 		t.Fatalf("download after migration: status = %d, body = %s", downloadRec.Code, downloadRec.Body.String())
 	}

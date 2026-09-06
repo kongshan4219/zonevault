@@ -20,7 +20,7 @@ export interface UploadItem {
   status: "hashing" | "uploading" | "instant" | "writing" | "done" | "error" | "unknown";
   errorMessage?: string;
   file: File;
-  targetFolderId: number | null;
+  targetFolderId: string | null;
   // 目录树文件叶子(processDirFileNode 推入)会打上这个标记:HomeShell 顶层
   // 摊平面板只渲染独立多文件上传(不带这个标记),否则同一个文件会既在目录树
   // 节点下出现,又在顶层被摊平出来重复一行。这类条目完成后也不会像独立上传
@@ -46,9 +46,9 @@ export interface DirUploadNode {
   status?: "error";
   errorMessage?: string;
   // 重试用的内部记账,不参与展示。
-  retryParentId?: number;
+  retryParentId?: string;
   sourceFiles?: File[];
-  sourceTargetFolderId?: number | null;
+  sourceTargetFolderId?: string | null;
 }
 
 // 上传成功进入 "writing" 后没有任务状态接口可查,只能轮询目标目录的列表看
@@ -96,7 +96,7 @@ function createSemaphore(limit: number) {
   return { acquire };
 }
 
-export function useUpload(currentFolderId: number | null, onUploadLanded: (folderId: number | null) => void) {
+export function useUpload(currentFolderId: string | null, onUploadLanded: (folderId: string | null) => void) {
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const [dirUploads, setDirUploads] = useState<DirUploadNode[]>([]);
   const pollTimers = useRef<Map<string, number>>(new Map());
@@ -131,7 +131,7 @@ export function useUpload(currentFolderId: number | null, onUploadLanded: (folde
 
   // 返回值只在"传字节"这一段(uploadFile 的 promise)结算,不包含后续落地轮询——
   // 目录上传的并发池靠这个来判断"这个文件让出并发名额了没有"。
-  function runUpload(key: string, file: File, targetFolderId: number | null): Promise<void> {
+  function runUpload(key: string, file: File, targetFolderId: string | null): Promise<void> {
     setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "hashing", errorMessage: undefined, loaded: 0 } : it)));
     return uploadFile(targetFolderId, file, {
       onHashing: () => {
@@ -157,7 +157,7 @@ export function useUpload(currentFolderId: number | null, onUploadLanded: (folde
   // 缓存收到字节只是排上了队(docs/slices/16-defer-file-commit.md);这里轮询
   // 目标目录直到文件名出现,再通知调用方刷新并把这一项标记为完成。
 
-  function finishUploadPoll(key: string, targetFolderId: number | null) {
+  function finishUploadPoll(key: string, targetFolderId: string | null) {
     pollTimers.current.delete(key);
     setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "done", loaded: it.total } : it)));
     if (currentFolderIdRef.current === targetFolderId) onUploadLanded(targetFolderId);
@@ -168,7 +168,7 @@ export function useUpload(currentFolderId: number | null, onUploadLanded: (folde
     }, 1800);
   }
 
-  function pollUploadLanding(key: string, targetFolderId: number | null, name: string, attempt: number) {
+  function pollUploadLanding(key: string, targetFolderId: string | null, name: string, attempt: number) {
     uploadLanded(targetFolderId, name)
       .then((landed) => {
         if (landed) {
@@ -182,7 +182,7 @@ export function useUpload(currentFolderId: number | null, onUploadLanded: (folde
       });
   }
 
-  function scheduleNextUploadPoll(key: string, targetFolderId: number | null, name: string, attempt: number) {
+  function scheduleNextUploadPoll(key: string, targetFolderId: string | null, name: string, attempt: number) {
     if (attempt + 1 >= UPLOAD_POLL_MAX_ATTEMPTS) {
       pollTimers.current.delete(key);
       setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "unknown" } : it)));
@@ -246,7 +246,7 @@ export function useUpload(currentFolderId: number | null, onUploadLanded: (folde
 
   // 处理单个文件节点:抢到并发名额后才真正调用 runUpload,让出名额只等"传字节"
   // 这一段结束,不等后续的落地轮询。
-  async function processDirFileNode(node: DirUploadNode, parentId: number) {
+  async function processDirFileNode(node: DirUploadNode, parentId: string) {
     const release = await dirUploadSemaphore.current.acquire();
     const key = newKey();
     node.uploadKey = key;
@@ -265,8 +265,8 @@ export function useUpload(currentFolderId: number | null, onUploadLanded: (folde
   // 递归创建一棵子目录:成功后并发处理其下的文件节点、串行递归其下的子目录
   // 节点;失败只标记这一个子树为错误,不影响已经解析出 parentId 的其它分支
   // (docs/slices/21-directory-upload.md §1 决策 2)。
-  async function createDirSubtree(node: DirUploadNode, parentId: number) {
-    let folderId: number;
+  async function createDirSubtree(node: DirUploadNode, parentId: string) {
+    let folderId: string;
     try {
       const created = await createFolder(parentId, node.name);
       folderId = created.id;
@@ -288,7 +288,7 @@ export function useUpload(currentFolderId: number | null, onUploadLanded: (folde
     });
   }
 
-  function beginDirectoryUpload(files: File[], targetFolderId: number | null, replaceKey?: string) {
+  function beginDirectoryUpload(files: File[], targetFolderId: string | null, replaceKey?: string) {
     const rootName = (files[0] as File & { webkitRelativePath: string }).webkitRelativePath.split("/")[0];
     // 根节点先以空 children 上屏(建根目录还没成功,子节点无从谈起);只有根目录
     // 创建成功后才补上 children,失败分支不会碰这个字段——天然保持空,不会出现

@@ -7,13 +7,15 @@ package httpapi
 import (
 	"net/http"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 type messageResponse struct {
-	ID        uint64 `json:"id"`
-	Path      string `json:"path"`
-	CreatedAt string `json:"createdAt"`
-	Read      bool   `json:"read"`
+	ID        uuid.UUID `json:"id"`
+	Path      string    `json:"path"`
+	CreatedAt string    `json:"createdAt"`
+	Read      bool      `json:"read"`
 }
 
 type listMessagesResponse struct {

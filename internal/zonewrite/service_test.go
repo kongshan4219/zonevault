@@ -7,7 +7,10 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/files"
+	"zonevault/internal/idgen"
 	"zonevault/internal/uploadcache"
 )
 
@@ -35,7 +38,7 @@ func TestConsumeOneWritesNewContentAndCommitsFile(t *testing.T) {
 		t.Fatalf("processed = false, want true")
 	}
 
-	node := mustGetByName(t, fx, 1, "笔记.txt")
+	node := mustGetByName(t, fx, testOwnerID, "笔记.txt")
 	if node.ContentID == nil {
 		t.Fatalf("node = %+v, want a ContentID", node)
 	}
@@ -60,7 +63,7 @@ func TestConsumeOneWritesNewContentAndCommitsFile(t *testing.T) {
 	if taskCount != 0 {
 		t.Errorf("upload_tasks rows = %d, want 0 after consuming", taskCount)
 	}
-	if _, err := os.Stat(fx.uc.Path(sha256Sum(content), 1)); !os.IsNotExist(err) {
+	if _, err := os.Stat(fx.uc.Path(sha256Sum(content), testOwnerID)); !os.IsNotExist(err) {
 		t.Errorf("cache file still exists after consuming: err = %v", err)
 	}
 }
@@ -70,17 +73,17 @@ func TestConsumeOneDedupsAcrossUsers(t *testing.T) {
 	content := "两个用户都传了同一份内容"
 	sum := sha256Sum(content)
 
-	if err := os.WriteFile(fx.uc.Path(sum, 1), []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(fx.uc.Path(sum, testOwnerID), []byte(content), 0o644); err != nil {
 		t.Fatalf("seed cache for owner 1: %v", err)
 	}
-	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: 1, SHA256: sum, Path: "/a.txt", SizeBytes: uint64(len(content))}); err != nil {
+	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: testOwnerID, SHA256: sum, Path: "/a.txt", SizeBytes: uint64(len(content))}); err != nil {
 		t.Fatalf("InsertTask owner 1: %v", err)
 	}
 
-	if err := os.WriteFile(fx.uc.Path(sum, 2), []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(fx.uc.Path(sum, testOwnerID2), []byte(content), 0o644); err != nil {
 		t.Fatalf("seed cache for owner 2: %v", err)
 	}
-	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: 2, SHA256: sum, Path: "/b.txt", SizeBytes: uint64(len(content))}); err != nil {
+	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: testOwnerID2, SHA256: sum, Path: "/b.txt", SizeBytes: uint64(len(content))}); err != nil {
 		t.Fatalf("InsertTask owner 2: %v", err)
 	}
 
@@ -91,8 +94,8 @@ func TestConsumeOneDedupsAcrossUsers(t *testing.T) {
 		}
 	}
 
-	first := mustGetByName(t, fx, 1, "a.txt")
-	second := mustGetByName(t, fx, 2, "b.txt")
+	first := mustGetByName(t, fx, testOwnerID, "a.txt")
+	second := mustGetByName(t, fx, testOwnerID2, "b.txt")
 	if first.ContentID == nil || second.ContentID == nil || *first.ContentID != *second.ContentID {
 		t.Fatalf("first.ContentID=%v second.ContentID=%v, want the same content id (cross-user dedup)", first.ContentID, second.ContentID)
 	}
@@ -184,13 +187,13 @@ func TestReconcileRollsBackPendingContent(t *testing.T) {
 	fx := newFixture(t)
 	ctx := testCtx(t)
 
-	res, err := fx.db.ExecContext(ctx, "INSERT INTO `"+fx.prefix+"zone_contents` (sha256, size_bytes, device_id, status, created_at) VALUES (?, ?, ?, 'pending', ?)",
-		sha256Sum("崩溃前正在写的内容"), 100, fx.deviceRowID, fx.now)
-	if err != nil {
+	contentID := idgen.New()
+	if _, err := fx.db.ExecContext(ctx, "INSERT INTO `"+fx.prefix+"zone_contents` (id, sha256, size_bytes, device_id, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
+		contentID[:], sha256Sum("崩溃前正在写的内容"), 100, fx.deviceRowID[:], fx.now); err != nil {
 		t.Fatalf("insert pending content: %v", err)
 	}
-	contentID, _ := res.LastInsertId()
-	if _, err := fx.db.ExecContext(ctx, "INSERT INTO `"+fx.prefix+"zone_content_segments` (content_id, segment_order, zone, `offset`, length) VALUES (?, 0, 0, 0, 100)", contentID); err != nil {
+	segID := idgen.New()
+	if _, err := fx.db.ExecContext(ctx, "INSERT INTO `"+fx.prefix+"zone_content_segments` (id, content_id, segment_order, zone, `offset`, length) VALUES (?, ?, 0, 0, 0, 100)", segID[:], contentID[:]); err != nil {
 		t.Fatalf("insert segment: %v", err)
 	}
 	// 模拟"写到一半"：zone 0 真实文件已经有 4096 字节(超过记录的 offset=0)。
@@ -211,7 +214,7 @@ func TestReconcileRollsBackPendingContent(t *testing.T) {
 		t.Errorf("zone 0 size after Reconcile = %d, want 0 (truncated back to the recorded offset)", info.Size())
 	}
 	var remaining int
-	if err := fx.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM `"+fx.prefix+"zone_contents` WHERE id = ?", contentID).Scan(&remaining); err != nil {
+	if err := fx.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM `"+fx.prefix+"zone_contents` WHERE id = ?", contentID[:]).Scan(&remaining); err != nil {
 		t.Fatalf("count zone_contents: %v", err)
 	}
 	if remaining != 0 {
@@ -225,10 +228,10 @@ func TestResolveContentReportsUnavailableWhenDeviceMissing(t *testing.T) {
 	if processed, err := fx.svc.ConsumeOne(testCtx(t)); err != nil || !processed {
 		t.Fatalf("ConsumeOne: processed=%v err=%v", processed, err)
 	}
-	node := mustGetByName(t, fx, 1, "先写成功.txt")
+	node := mustGetByName(t, fx, testOwnerID, "先写成功.txt")
 
 	// 取消登记这台设备,模拟"内容已经提交,但后来设备被取消登记/卸载"。
-	if _, err := fx.db.ExecContext(testCtx(t), "DELETE FROM `"+fx.prefix+"devices` WHERE id = ?", fx.deviceRowID); err != nil {
+	if _, err := fx.db.ExecContext(testCtx(t), "DELETE FROM `"+fx.prefix+"devices` WHERE id = ?", fx.deviceRowID[:]); err != nil {
 		t.Fatalf("delete device: %v", err)
 	}
 
@@ -253,11 +256,11 @@ func TestConsumeOneDropsTaskWhenTargetFolderMissing(t *testing.T) {
 	fx := newFixture(t)
 	content := "目标目录已经不存在"
 	sum := sha256Sum(content)
-	if err := os.WriteFile(fx.uc.Path(sum, 1), []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(fx.uc.Path(sum, testOwnerID), []byte(content), 0o644); err != nil {
 		t.Fatalf("seed cache: %v", err)
 	}
 	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{
-		UserID: 1, SHA256: sum, Path: "/不存在的文件夹/笔记.txt", SizeBytes: uint64(len(content)),
+		UserID: testOwnerID, SHA256: sum, Path: "/不存在的文件夹/笔记.txt", SizeBytes: uint64(len(content)),
 	}); err != nil {
 		t.Fatalf("InsertTask: %v", err)
 	}
@@ -278,7 +281,7 @@ func TestConsumeOneDropsTaskWhenTargetFolderMissing(t *testing.T) {
 		t.Errorf("zone_contents rows = %d, want 0 (failed landing should roll back the fresh write)", contentRows)
 	}
 
-	_, items, _, ferr := fx.files.ListChildren(testCtx(t), 1, nil, files.ListChildrenParams{})
+	_, items, _, ferr := fx.files.ListChildren(testCtx(t), testOwnerID, nil, files.ListChildrenParams{})
 	if ferr != nil {
 		t.Fatalf("ListChildren: %v", ferr)
 	}
@@ -299,17 +302,17 @@ func TestConsumeOneDropsTaskWhenTargetFolderMissing(t *testing.T) {
 // 个触发条件:排队期间目标路径出现了同名节点(比如另一次上传抢先落地)。
 func TestConsumeOneDropsTaskWhenNameCollidesAtLandingTime(t *testing.T) {
 	fx := newFixture(t)
-	if _, ferr := fx.files.CreateFile(testCtx(t), 1, nil, "笔记.txt", 1, 999); ferr != nil {
+	if _, ferr := fx.files.CreateFile(testCtx(t), testOwnerID, nil, "笔记.txt", 1, uuid.New()); ferr != nil {
 		t.Fatalf("seed colliding node: %v", ferr)
 	}
 
 	content := "排队期间被抢先占用了文件名"
 	sum := sha256Sum(content)
-	if err := os.WriteFile(fx.uc.Path(sum, 1), []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(fx.uc.Path(sum, testOwnerID), []byte(content), 0o644); err != nil {
 		t.Fatalf("seed cache: %v", err)
 	}
 	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{
-		UserID: 1, SHA256: sum, Path: "/笔记.txt", SizeBytes: uint64(len(content)),
+		UserID: testOwnerID, SHA256: sum, Path: "/笔记.txt", SizeBytes: uint64(len(content)),
 	}); err != nil {
 		t.Fatalf("InsertTask: %v", err)
 	}
@@ -339,22 +342,22 @@ func TestConsumeOneKeepsDedupedContentWhenLandingFails(t *testing.T) {
 	content := "已经有一份存活引用的内容"
 	sum := sha256Sum(content)
 
-	if err := os.WriteFile(fx.uc.Path(sum, 1), []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(fx.uc.Path(sum, testOwnerID), []byte(content), 0o644); err != nil {
 		t.Fatalf("seed cache for first upload: %v", err)
 	}
-	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: 1, SHA256: sum, Path: "/first.txt", SizeBytes: uint64(len(content))}); err != nil {
+	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: testOwnerID, SHA256: sum, Path: "/first.txt", SizeBytes: uint64(len(content))}); err != nil {
 		t.Fatalf("InsertTask first: %v", err)
 	}
 	if processed, err := fx.svc.ConsumeOne(testCtx(t)); err != nil || !processed {
 		t.Fatalf("ConsumeOne first: processed=%v err=%v", processed, err)
 	}
-	first := mustGetByName(t, fx, 1, "first.txt")
+	first := mustGetByName(t, fx, testOwnerID, "first.txt")
 
 	// 再排一个会去重命中、但落地时撞同名的任务(目标虚拟路径和上一步相同)。
-	if err := os.WriteFile(fx.uc.Path(sum, 1), []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(fx.uc.Path(sum, testOwnerID), []byte(content), 0o644); err != nil {
 		t.Fatalf("seed cache for second upload: %v", err)
 	}
-	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: 1, SHA256: sum, Path: "/first.txt", SizeBytes: uint64(len(content))}); err != nil {
+	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: testOwnerID, SHA256: sum, Path: "/first.txt", SizeBytes: uint64(len(content))}); err != nil {
 		t.Fatalf("InsertTask second: %v", err)
 	}
 	if processed, err := fx.svc.ConsumeOne(testCtx(t)); err != nil || !processed {
@@ -362,10 +365,10 @@ func TestConsumeOneKeepsDedupedContentWhenLandingFails(t *testing.T) {
 	}
 
 	var contentRows int
-	if err := fx.db.QueryRowContext(testCtx(t), "SELECT COUNT(*) FROM `"+fx.prefix+"zone_contents` WHERE id = ?", *first.ContentID).Scan(&contentRows); err != nil {
+	if err := fx.db.QueryRowContext(testCtx(t), "SELECT COUNT(*) FROM `"+fx.prefix+"zone_contents` WHERE id = ?", (*first.ContentID)[:]).Scan(&contentRows); err != nil {
 		t.Fatalf("count zone_contents: %v", err)
 	}
 	if contentRows != 1 {
-		t.Errorf("zone_contents rows for content %d = %d, want 1 (still referenced by the first file, must not be deleted)", *first.ContentID, contentRows)
+		t.Errorf("zone_contents rows for content %s = %d, want 1 (still referenced by the first file, must not be deleted)", *first.ContentID, contentRows)
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/storage"
 )
 
@@ -101,17 +103,17 @@ func (s *Service) RunShallowGC(ctx context.Context) (ShallowGCResult, error) {
 // 这个顺序下"查询之后新出现的引用"会落进快照被判为存活(这一轮跳过,下一轮
 // 再说),反过来则会把刚被引用的内容误判成死内容删掉。取快照几乎不花钱,
 // 顺序选安全的那一边。
-func (cfg *resolved) deadContentIDs(ctx context.Context, deviceRowID uint64) ([]uint64, error) {
+func (cfg *resolved) deadContentIDs(ctx context.Context, deviceRowID uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
 		"SELECT id FROM `%s` WHERE status = 'committed' AND device_id = ?",
-		cfg.zoneContentsTable), deviceRowID)
+		cfg.zoneContentsTable), deviceRowID[:])
 	if err != nil {
 		return nil, fmt.Errorf("list committed content: %w", err)
 	}
 	defer rows.Close()
-	var committed []uint64
+	var committed []uuid.UUID
 	for rows.Next() {
-		var id uint64
+		var id uuid.UUID
 		if err := rows.Scan(&id); err != nil {
 			return nil, fmt.Errorf("scan committed content id: %w", err)
 		}
@@ -122,7 +124,7 @@ func (cfg *resolved) deadContentIDs(ctx context.Context, deviceRowID uint64) ([]
 	}
 
 	inUse := cfg.files.ContentIDsInUse()
-	var ids []uint64
+	var ids []uuid.UUID
 	for _, id := range committed {
 		if _, live := inUse[id]; live {
 			continue
@@ -137,7 +139,7 @@ func (cfg *resolved) deadContentIDs(ctx context.Context, deviceRowID uint64) ([]
 // 内容行本身)。不用显式 SQL 事务——每个死内容的删除本身就是独立、幂等的:
 // 中途失败最多是这一轮少清理几行,下一次 GC 会重新发现剩下的死内容,不会
 // 有数据损坏或误删活内容的风险。
-func (cfg *resolved) reclaimDeadContentLedger(ctx context.Context, deviceRowID uint64) (map[uint64]struct{}, error) {
+func (cfg *resolved) reclaimDeadContentLedger(ctx context.Context, deviceRowID uuid.UUID) (map[uint64]struct{}, error) {
 	ids, err := cfg.deadContentIDs(ctx, deviceRowID)
 	if err != nil {
 		return nil, err
@@ -161,11 +163,11 @@ func (cfg *resolved) reclaimDeadContentLedger(ctx context.Context, deviceRowID u
 // zoneIsEmpty 是 §3.2 第二步的判定:deviceRowID 上这个 zone 编号是否已经
 // 没有任何 zone_content_segments 行——按 device_id 限定,避免(理论上的)
 // 跨设备 zone 编号巧合导致误判。
-func (cfg *resolved) zoneIsEmpty(ctx context.Context, deviceRowID, zone uint64) (bool, error) {
+func (cfg *resolved) zoneIsEmpty(ctx context.Context, deviceRowID uuid.UUID, zone uint64) (bool, error) {
 	var count int
 	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
 		"SELECT COUNT(*) FROM `%s` s JOIN `%s` c ON c.id = s.content_id WHERE s.zone = ? AND c.device_id = ?",
-		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), zone, deviceRowID)
+		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), zone, deviceRowID[:])
 	if err := row.Scan(&count); err != nil {
 		return false, fmt.Errorf("count zone %d segments: %w", zone, err)
 	}

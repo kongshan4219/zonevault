@@ -14,16 +14,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
 
 // 下面这些是返回给 HTTP 层的错误码。它们是 docs/slices/01-login.md §5 里定义
 // 的稳定 ASCII 值;客户端按 Code 分支处理,绝不依赖人类可读的 message。
 const (
-	CodeInvalidRequest        = "INVALID_REQUEST"
-	CodeInvalidCredentials    = "INVALID_CREDENTIALS"
-	CodeAccountLocked         = "ACCOUNT_LOCKED"
-	CodeAccountDisabled       = "ACCOUNT_DISABLED"
+	CodeInvalidRequest     = "INVALID_REQUEST"
+	CodeInvalidCredentials = "INVALID_CREDENTIALS"
+	CodeAccountLocked      = "ACCOUNT_LOCKED"
+	CodeAccountDisabled    = "ACCOUNT_DISABLED"
 	// CodePasswordResetRequired 在切片 19(docs/slices/19-web-change-password.md
 	// §4)之前只用在登录阶段;现在含义转移成"受保护接口的强制改密拦截"——
 	// 登录本身不再因为这个原因失败,改成受保护接口在会话校验通过之后才检查。
@@ -213,7 +214,7 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 	}()
 
 	var (
-		id           uint64
+		id           uuid.UUID
 		passwordHash string
 		state        string
 		mustChange   bool
@@ -244,7 +245,7 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 		failedCount = 0
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 			"UPDATE `%s` SET failed_login_count = 0, locked_until = NULL, updated_at = ? WHERE id = ?",
-			cfg.usersTable), now, id); err != nil {
+			cfg.usersTable), now, id[:]); err != nil {
 			return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("clear expired lock: %w", err)}
 		}
 	}
@@ -255,7 +256,7 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 			until := now.Add(cfg.lockDuration)
 			if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 				"UPDATE `%s` SET failed_login_count = ?, locked_until = ?, updated_at = ? WHERE id = ?",
-				cfg.usersTable), failedCount, until, now, id); err != nil {
+				cfg.usersTable), failedCount, until, now, id[:]); err != nil {
 				return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("record lock: %w", err)}
 			}
 			if err := tx.Commit(); err != nil {
@@ -266,7 +267,7 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 			"UPDATE `%s` SET failed_login_count = ?, updated_at = ? WHERE id = ?",
-			cfg.usersTable), failedCount, now, id); err != nil {
+			cfg.usersTable), failedCount, now, id[:]); err != nil {
 			return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("record failure: %w", err)}
 		}
 		if err := tx.Commit(); err != nil {
@@ -294,12 +295,12 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET failed_login_count = 0, locked_until = NULL, last_login_at = ?, updated_at = ? WHERE id = ?",
-		cfg.usersTable), now, now, id); err != nil {
+		cfg.usersTable), now, now, id[:]); err != nil {
 		return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("record success: %w", err)}
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 		"INSERT INTO `%s` (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
-		cfg.sessionsTable), tokenHash, id, expiresAt, now); err != nil {
+		cfg.sessionsTable), tokenHash, id[:], expiresAt, now); err != nil {
 		return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("create session: %w", err)}
 	}
 	if err := tx.Commit(); err != nil {
@@ -317,8 +318,8 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 
 // SessionResult 是 CheckSession 成功时返回的结果。
 type SessionResult struct {
-	UserID       uint64 // 对应 users.id;切片 04(docs/slices/04-admin-console.md §5)的后台管理接口用它做鉴权和防自锁判断,HTTP 响应体不下发这个字段
-	Username     string // 对应 users.username,登录响应本身不带,只有刷新场景需要
+	UserID       uuid.UUID // 对应 users.id;切片 04(docs/slices/04-admin-console.md §5)的后台管理接口用它做鉴权和防自锁判断,HTTP 响应体不下发这个字段
+	Username     string    // 对应 users.username,登录响应本身不带,只有刷新场景需要
 	IsAdmin      bool
 	IsSuperAdmin bool // 由同一次查询得到的 username 与唯一超级管理员用户名比较得出
 	// MustChangePassword 见 LoginResult 同名字段;requireAuthenticated/
@@ -341,7 +342,7 @@ func (s *Service) CheckSession(ctx context.Context, token string) (*SessionResul
 	}
 
 	var (
-		userID     uint64
+		userID     uuid.UUID
 		username   string
 		isAdmin    bool
 		mustChange bool
@@ -393,7 +394,7 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 // token,改密成功后 DELETE 其它会话时要排除它,让当前这次请求继续有效。
 // 主动改密和强制改密(must_change_password=TRUE)走同一条 UPDATE 语句,不
 // 分支判断改密前的值——改密成功后统一置 FALSE。
-func (s *Service) ChangePassword(ctx context.Context, userID uint64, currentPassword, newPassword, currentToken string) *LoginError {
+func (s *Service) ChangePassword(ctx context.Context, userID uuid.UUID, currentPassword, newPassword, currentToken string) *LoginError {
 	if currentPassword == "" || len(newPassword) < minPasswordLength {
 		return &LoginError{Code: CodeInvalidRequest}
 	}
@@ -416,9 +417,9 @@ func (s *Service) ChangePassword(ctx context.Context, userID uint64, currentPass
 
 	var passwordHash string
 	row := tx.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT password_hash FROM `%s` WHERE id = ? FOR UPDATE", cfg.usersTable), userID)
+		"SELECT password_hash FROM `%s` WHERE id = ? FOR UPDATE", cfg.usersTable), userID[:])
 	if err := row.Scan(&passwordHash); err != nil {
-		return &LoginError{Code: CodeInternal, Err: fmt.Errorf("look up user %d: %w", userID, err)}
+		return &LoginError{Code: CodeInternal, Err: fmt.Errorf("look up user %s: %w", userID, err)}
 	}
 	if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(currentPassword)) != nil {
 		return &LoginError{Code: CodeOldPasswordIncorrect}
@@ -431,12 +432,12 @@ func (s *Service) ChangePassword(ctx context.Context, userID uint64, currentPass
 	now := cfg.now()
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET password_hash = ?, must_change_password = FALSE, updated_at = ? WHERE id = ?",
-		cfg.usersTable), string(newHash), now, userID); err != nil {
+		cfg.usersTable), string(newHash), now, userID[:]); err != nil {
 		return &LoginError{Code: CodeInternal, Err: fmt.Errorf("update password: %w", err)}
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 		"DELETE FROM `%s` WHERE user_id = ? AND token_hash != ?",
-		cfg.sessionsTable), userID, hashToken(currentToken)); err != nil {
+		cfg.sessionsTable), userID[:], hashToken(currentToken)); err != nil {
 		return &LoginError{Code: CodeInternal, Err: fmt.Errorf("clear other sessions: %w", err)}
 	}
 	if err := tx.Commit(); err != nil {

@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -122,6 +123,17 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
 	}
 }
 
+// backfillBlockPattern 匹配 UUID 迁移里 "-- BEGIN BACKFILL ... -- END BACKFILL"
+// 之间的跨表回填语句:对一张全新的空 fixture 表没有意义,而且可能引用当前
+// fixture 根本没建出来的其它表,重放前必须去掉。
+var backfillBlockPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n?`)
+
+func stripBackfill(sql string) string {
+	return backfillBlockPattern.ReplaceAllString(sql, "")
+}
+
+// createDevicesTable 依次重放 0005(建表)和 0024(id 转 UUID,去掉跨表回填段)
+// 两个真实迁移,这样 fixture 的表结构和生产环境最终形态一致。
 func createDevicesTable(t *testing.T, db *sql.DB, prefix string) {
 	t.Helper()
 	source, err := migrate.EmbeddedSource()
@@ -129,23 +141,35 @@ func createDevicesTable(t *testing.T, db *sql.DB, prefix string) {
 		t.Fatalf("load embedded migrations: %v", err)
 	}
 	ctx := testCtx(t)
-	var m migrate.Migration
-	var found bool
-	for _, cand := range source {
-		if cand.Name == "devices" {
-			m, found = cand, true
-			break
+	for _, name := range []string{"devices", "devices_ids_to_uuid"} {
+		var m migrate.Migration
+		var found bool
+		for _, cand := range source {
+			if cand.Name == name {
+				m, found = cand, true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("embedded migration %q not found", name)
+		}
+		ddl := stripBackfill(m.SQL)
+		ddl = strings.ReplaceAll(ddl, "`devices`", "`"+prefix+"devices`")
+		if !strings.Contains(ddl, "`"+prefix+"devices`") {
+			t.Fatalf("could not point the %s migration at %sdevices", name, prefix)
+		}
+		if _, err := db.ExecContext(ctx, ddl); err != nil {
+			t.Fatalf("apply %s migration against %sdevices: %v", name, prefix, err)
 		}
 	}
-	if !found {
-		t.Fatalf("embedded migration %q not found", "devices")
-	}
-	ddl := strings.ReplaceAll(m.SQL, "`devices`", "`"+prefix+"devices`")
-	if !strings.Contains(ddl, "`"+prefix+"devices`") {
-		t.Fatalf("could not point the devices migration at %sdevices", prefix)
-	}
-	if _, err := db.ExecContext(ctx, ddl); err != nil {
-		t.Fatalf("apply devices migration against %sdevices: %v", prefix, err)
+	// devices 是 0033(drop_legacy_integer_ids)清理的四张表之一,但那个迁移
+	// 文件一次性对 users/devices/zone_contents/files 四张表各下一条 DROP
+	// COLUMN,不能整份重放(会指向另外三张没加前缀的真表)。这里直接手写
+	// 同等效果的单表语句,让 fixture 表结构追上生产环境的最终形态——
+	// 不这样做的话 id_old 会留着 NOT NULL 且没有默认值,后续 INSERT 会报
+	// Error 1364。
+	if _, err := db.ExecContext(ctx, "ALTER TABLE `"+prefix+"devices` DROP COLUMN `id_old`"); err != nil {
+		t.Fatalf("drop id_old from %sdevices: %v", prefix, err)
 	}
 }
 

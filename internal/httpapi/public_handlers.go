@@ -12,7 +12,8 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"strconv"
+
+	"github.com/google/uuid"
 
 	"zonevault/internal/files"
 	"zonevault/internal/zonewrite"
@@ -34,7 +35,7 @@ func NewPublicMux(filesService *files.Service, zoneWriteService *zonewrite.Servi
 // 不存在、指向文件夹、或未公开,统一按 files.Service.GetPublic 的约定返回
 // 同一个 404,不区分(§1.6)。
 func (s *Server) handlePublicFileContent(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -74,7 +75,7 @@ func (s *Server) handlePublicFileContent(w http.ResponseWriter, r *http.Request)
 	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
 	defer func() {
 		if cerr := segReader.Close(); cerr != nil {
-			log.Printf("httpapi: close segment reader for public file %d: %v", id, cerr)
+			log.Printf("httpapi: close segment reader for public file %s: %v", id, cerr)
 		}
 	}()
 	http.ServeContent(w, r, "", node.ModifiedAt, segReader)

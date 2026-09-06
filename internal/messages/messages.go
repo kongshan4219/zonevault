@@ -11,6 +11,10 @@ import (
 	"fmt"
 	"regexp"
 	"time"
+
+	"github.com/google/uuid"
+
+	"zonevault/internal/idgen"
 )
 
 // identifierPattern 和其它包同名变量是同一个思路:防住拼接进 SQL 文本的
@@ -31,7 +35,7 @@ type Service struct {
 
 // Message 是某条失败消息的读出形态。
 type Message struct {
-	ID        uint64
+	ID        uuid.UUID
 	Path      string
 	CreatedAt time.Time
 	Read      bool
@@ -68,14 +72,15 @@ func (s *Service) resolve() (*resolved, error) {
 // RecordFailure 插入一条失败消息。调用方(zonewrite 的两处静默丢弃点)拿到
 // 非 nil 的 error 后只应该记日志,不能让"记录消息失败"升级成新的阻断——这是
 // 锦上添花的可见性补充,不是关键路径(docs/slices/24-write-failure-notifications.md §1)。
-func (s *Service) RecordFailure(ctx context.Context, userID uint64, path string) error {
+func (s *Service) RecordFailure(ctx context.Context, userID uuid.UUID, path string) error {
 	cfg, err := s.resolve()
 	if err != nil {
 		return err
 	}
+	id := idgen.New()
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"INSERT INTO `%s` (user_id, path, created_at) VALUES (?, ?, ?)", cfg.table),
-		userID, path, cfg.now().UTC(),
+		"INSERT INTO `%s` (id, user_id, path, created_at) VALUES (?, ?, ?, ?)", cfg.table),
+		id[:], userID[:], path, cfg.now().UTC(),
 	); err != nil {
 		return fmt.Errorf("messages: record failure: %w", err)
 	}
@@ -84,14 +89,14 @@ func (s *Service) RecordFailure(ctx context.Context, userID uint64, path string)
 
 // List 返回某用户全部失败消息(按时间倒序,不分页——预期消息量很小),以及
 // 当前未读数。
-func (s *Service) List(ctx context.Context, userID uint64) (items []Message, unreadCount int, err error) {
+func (s *Service) List(ctx context.Context, userID uuid.UUID) (items []Message, unreadCount int, err error) {
 	cfg, err := s.resolve()
 	if err != nil {
 		return nil, 0, err
 	}
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
 		"SELECT id, path, created_at, read_at FROM `%s` WHERE user_id = ? ORDER BY created_at DESC", cfg.table),
-		userID,
+		userID[:],
 	)
 	if err != nil {
 		return nil, 0, fmt.Errorf("messages: list: %w", err)
@@ -117,14 +122,14 @@ func (s *Service) List(ctx context.Context, userID uint64) (items []Message, unr
 
 // MarkAllRead 把某用户当前全部未读消息标记已读,消息本身仍保留(不删除),
 // 前台展开消息面板时调用(docs/slices/24-write-failure-notifications.md §3)。
-func (s *Service) MarkAllRead(ctx context.Context, userID uint64) error {
+func (s *Service) MarkAllRead(ctx context.Context, userID uuid.UUID) error {
 	cfg, err := s.resolve()
 	if err != nil {
 		return err
 	}
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET read_at = ? WHERE user_id = ? AND read_at IS NULL", cfg.table),
-		cfg.now().UTC(), userID,
+		cfg.now().UTC(), userID[:],
 	); err != nil {
 		return fmt.Errorf("messages: mark all read: %w", err)
 	}
@@ -132,14 +137,14 @@ func (s *Service) MarkAllRead(ctx context.Context, userID uint64) error {
 }
 
 // Clear 删除某用户的全部消息记录("清空"按钮)。
-func (s *Service) Clear(ctx context.Context, userID uint64) error {
+func (s *Service) Clear(ctx context.Context, userID uuid.UUID) error {
 	cfg, err := s.resolve()
 	if err != nil {
 		return err
 	}
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
 		"DELETE FROM `%s` WHERE user_id = ?", cfg.table),
-		userID,
+		userID[:],
 	); err != nil {
 		return fmt.Errorf("messages: clear: %w", err)
 	}

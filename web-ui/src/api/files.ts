@@ -12,7 +12,7 @@ export type FileNodeType = "folder" | "file";
 // false/null;publicUrl 由后端拼好完整地址,前端不需要知道 /public/files/
 // 这个路径前缀。
 export interface FileNode {
-  id: number;
+  id: string;
   name: string;
   type: FileNodeType;
   sizeBytes: number;
@@ -22,9 +22,9 @@ export interface FileNode {
 }
 
 export interface FolderRef {
-  id: number;
+  id: string;
   name: string;
-  parentId: number | null;
+  parentId: string | null;
 }
 
 export interface ListFilesResult {
@@ -36,7 +36,7 @@ export interface ListFilesResult {
 // docs/slices/20-file-list-pagination.md §4:page/pageSize 都不传时行为和
 // 分页功能上线前完全一致(返回全部条目)——uploadLanded 就是靠这一点才能
 // 继续用零参数调用探测上传是否落地,不用因为分页而改动。
-export async function listFiles(parentId: number | null, page?: number, pageSize?: number): Promise<ListFilesResult> {
+export async function listFiles(parentId: string | null, page?: number, pageSize?: number): Promise<ListFilesResult> {
   const params = new URLSearchParams();
   if (parentId !== null) params.set("parentId", String(parentId));
   if (page !== undefined) params.set("page", String(page));
@@ -48,7 +48,7 @@ export async function listFiles(parentId: number | null, page?: number, pageSize
   return (await res.json()) as ListFilesResult;
 }
 
-export async function createFolder(parentId: number | null, name: string): Promise<FileNode> {
+export async function createFolder(parentId: string | null, name: string): Promise<FileNode> {
   const res = await adminFetch("/api/v1/files/folders", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -77,11 +77,11 @@ async function sha256HexOf(file: File): Promise<string> {
 // 看到。
 export interface UploadAccepted {
   name: string;
-  parentId: number | null;
+  parentId: string | null;
   sizeBytes: number;
 }
 
-async function uploadCommit(sha256: string, parentId: number | null, name: string): Promise<UploadAccepted> {
+async function uploadCommit(sha256: string, parentId: string | null, name: string): Promise<UploadAccepted> {
   const res = await adminFetch("/api/v1/files/upload/commit", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -97,7 +97,7 @@ async function uploadCommit(sha256: string, parentId: number | null, name: strin
 // file 字段之前发送(服务端用流式 multipart 解析器,不能回看,§4.2)。
 function uploadFileBytes(
   sha256: string,
-  parentId: number | null,
+  parentId: string | null,
   file: File,
   onProgress?: (loaded: number, total: number) => void,
 ): Promise<UploadAccepted> {
@@ -153,12 +153,12 @@ export interface UploadCallbacks {
 // uploadLanded 检查目标目录下是否已经出现这个文件名。上传接口只回显请求
 // 参数,真正的节点由后台 worker 异步写完 zone 才创建,没有专门的任务状态查询
 // 接口,前端只能靠反复拉取列表判断“是否已经落地”(docs/slices/16-defer-file-commit.md)。
-export async function uploadLanded(parentId: number | null, name: string): Promise<boolean> {
+export async function uploadLanded(parentId: string | null, name: string): Promise<boolean> {
   const res = await listFiles(parentId);
   return res.items.some((it) => it.type === "file" && it.name === name);
 }
 
-export async function uploadFile(parentId: number | null, file: File, callbacks?: UploadCallbacks): Promise<UploadAccepted> {
+export async function uploadFile(parentId: string | null, file: File, callbacks?: UploadCallbacks): Promise<UploadAccepted> {
   callbacks?.onHashing?.();
   const sha256 = await sha256HexOf(file);
 
@@ -178,7 +178,7 @@ export async function uploadFile(parentId: number | null, file: File, callbacks?
 
 // downloadFile 直接导航到接口地址触发浏览器保存对话框;真实文件名来自响应头
 // Content-Disposition(§3.6),这里不需要 fetch+blob 那一套。
-export function downloadFile(id: number): void {
+export function downloadFile(id: string): void {
   const a = document.createElement("a");
   a.href = `/api/v1/files/${id}/content`;
   a.rel = "noopener";
@@ -189,10 +189,10 @@ export function downloadFile(id: number): void {
 
 export interface MoveFileParams {
   name: string;
-  parentId: number | null;
+  parentId: string | null;
 }
 
-export async function moveFile(id: number, params: MoveFileParams): Promise<FileNode> {
+export async function moveFile(id: string, params: MoveFileParams): Promise<FileNode> {
   const res = await adminFetch(`/api/v1/files/${id}/move`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -202,7 +202,7 @@ export async function moveFile(id: number, params: MoveFileParams): Promise<File
   return (await res.json()) as FileNode;
 }
 
-export async function deleteFile(id: number): Promise<void> {
+export async function deleteFile(id: string): Promise<void> {
   const res = await adminFetch(`/api/v1/files/${id}`, { method: "DELETE" });
   if (!res.ok) throw await toApiError(res);
 }
@@ -210,13 +210,13 @@ export async function deleteFile(id: number): Promise<void> {
 // ---- docs/slices/29-public-file-links.md §4 的公开链接接口 ----
 // 只对文件生效,幂等——对已经处于目标状态的文件重复调用同样成功。
 
-export async function setFilePublic(id: number): Promise<FileNode> {
+export async function setFilePublic(id: string): Promise<FileNode> {
   const res = await adminFetch(`/api/v1/files/${id}/public`, { method: "POST" });
   if (!res.ok) throw await toApiError(res);
   return (await res.json()) as FileNode;
 }
 
-export async function unsetFilePublic(id: number): Promise<void> {
+export async function unsetFilePublic(id: string): Promise<void> {
   const res = await adminFetch(`/api/v1/files/${id}/public`, { method: "DELETE" });
   if (!res.ok) throw await toApiError(res);
 }
@@ -226,8 +226,8 @@ export async function unsetFilePublic(id: number): Promise<void> {
 // "目录下载"切片,这里不新增任何下载相关函数。
 
 export interface BatchMoveParams {
-  ids: number[];
-  parentId: number | null;
+  ids: string[];
+  parentId: string | null;
 }
 
 export async function batchMoveFiles(params: BatchMoveParams): Promise<FileNode[]> {
@@ -240,7 +240,7 @@ export async function batchMoveFiles(params: BatchMoveParams): Promise<FileNode[
   return (await res.json()) as FileNode[];
 }
 
-export async function batchDeleteFiles(ids: number[]): Promise<void> {
+export async function batchDeleteFiles(ids: string[]): Promise<void> {
   const res = await adminFetch("/api/v1/files/batch/delete", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -281,7 +281,7 @@ export async function listTrash(page?: number, pageSize?: number): Promise<ListT
 
 // restoreFiles 是全有全无:任意一个 id 还原失败(找不到、原位置同名冲突等),
 // 整批都不生效,不返回部分成功的结果。
-export async function restoreFiles(ids: number[]): Promise<FileNode[]> {
+export async function restoreFiles(ids: string[]): Promise<FileNode[]> {
   const res = await adminFetch("/api/v1/files/trash/restore", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -293,7 +293,7 @@ export async function restoreFiles(ids: number[]): Promise<FileNode[]> {
 
 // purgeFiles 物理删除回收站里的指定项,对已经不在回收站/不存在的 id 也容忍
 // (幂等),不要求"顶层项"。
-export async function purgeFiles(ids: number[]): Promise<void> {
+export async function purgeFiles(ids: string[]): Promise<void> {
   const res = await adminFetch("/api/v1/files/trash/purge", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

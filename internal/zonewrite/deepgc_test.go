@@ -21,7 +21,7 @@ import (
 // 立刻对所有后续调用生效。
 func setZoneSizeBytes(t *testing.T, fx *fixture, size uint64) {
 	t.Helper()
-	if _, err := fx.db.ExecContext(testCtx(t), "UPDATE `"+fx.prefix+"devices` SET zone_size_bytes = ? WHERE id = ?", size, fx.deviceRowID); err != nil {
+	if _, err := fx.db.ExecContext(testCtx(t), "UPDATE `"+fx.prefix+"devices` SET zone_size_bytes = ? WHERE id = ?", size, fx.deviceRowID[:]); err != nil {
 		t.Fatalf("set zone_size_bytes: %v", err)
 	}
 }
@@ -52,22 +52,22 @@ func TestDeepGCCandidatesFiltersBySurvivalThresholdAndFullOnly(t *testing.T) {
 
 	// zone 0:已写满,存活率 25%(2048/8192)——低于 50% 阈值,是候选。
 	c0 := seedCommittedContent(t, fx, "zone0-live", [][3]uint64{{0, 0, 2048}})
-	seedLiveFileFor(t, fx, 1, "z0.txt", c0)
+	seedLiveFileFor(t, fx, testOwnerID, "z0.txt", c0)
 	markZoneFull(t, fx, 0, 8192)
 
 	// zone 1:已写满,存活率 75%(6144/8192)——高于阈值,不是候选。
 	c1 := seedCommittedContent(t, fx, "zone1-live", [][3]uint64{{1, 0, 6144}})
-	seedLiveFileFor(t, fx, 1, "z1.txt", c1)
+	seedLiveFileFor(t, fx, testOwnerID, "z1.txt", c1)
 	markZoneFull(t, fx, 1, 8192)
 
 	// zone 2:已写满,存活率恰好 50%——不严格低于阈值,不是候选。
 	c2 := seedCommittedContent(t, fx, "zone2-live", [][3]uint64{{2, 0, 4096}})
-	seedLiveFileFor(t, fx, 1, "z2.txt", c2)
+	seedLiveFileFor(t, fx, testOwnerID, "z2.txt", c2)
 	markZoneFull(t, fx, 2, 8192)
 
 	// zone 3:存活率很低(12.5%)但没写满(partial),不是候选。
 	c3 := seedCommittedContent(t, fx, "zone3-live", [][3]uint64{{3, 0, 1024}})
-	seedLiveFileFor(t, fx, 1, "z3.txt", c3)
+	seedLiveFileFor(t, fx, testOwnerID, "z3.txt", c3)
 
 	result, available, err := fx.svc.DeepGCCandidates(testCtx(t), 50)
 	if err != nil {
@@ -121,11 +121,11 @@ func TestDeepGCQueryAndExecuteCandidateCountsMatch(t *testing.T) {
 	setZoneSizeBytes(t, fx, 8192)
 
 	c0 := seedCommittedContent(t, fx, "cheap", [][3]uint64{{0, 0, 1024}})
-	seedLiveFileFor(t, fx, 1, "cheap.txt", c0)
+	seedLiveFileFor(t, fx, testOwnerID, "cheap.txt", c0)
 	markZoneFull(t, fx, 0, 8192)
 
 	c1 := seedCommittedContent(t, fx, "pricier", [][3]uint64{{1, 0, 3000}})
-	seedLiveFileFor(t, fx, 1, "pricier.txt", c1)
+	seedLiveFileFor(t, fx, testOwnerID, "pricier.txt", c1)
 	markZoneFull(t, fx, 1, 8192)
 
 	candidates, available, err := fx.svc.DeepGCCandidates(testCtx(t), 90)
@@ -160,11 +160,11 @@ func TestRunDeepGCMigratesCheapestZoneFirstAndPreservesContent(t *testing.T) {
 	setZoneSizeBytes(t, fx, 8192)
 
 	c0 := seedCommittedContent(t, fx, "cheap", [][3]uint64{{0, 0, 2048}})
-	seedLiveFileFor(t, fx, 1, "cheap.txt", c0)
+	seedLiveFileFor(t, fx, testOwnerID, "cheap.txt", c0)
 	markZoneFull(t, fx, 0, 8192)
 
 	c1 := seedCommittedContent(t, fx, "expensive", [][3]uint64{{1, 0, 4000}})
-	seedLiveFileFor(t, fx, 1, "expensive.txt", c1)
+	seedLiveFileFor(t, fx, testOwnerID, "expensive.txt", c1)
 	markZoneFull(t, fx, 1, 8192)
 	// zone 2、zone 3 留空作迁移目标。
 
@@ -214,11 +214,11 @@ func TestRunDeepGCCleansDeadLedgerBeforeComputingCandidates(t *testing.T) {
 	setZoneSizeBytes(t, fx, 8192)
 
 	live := seedCommittedContent(t, fx, "live-part", [][3]uint64{{0, 0, 1024}})
-	seedLiveFileFor(t, fx, 1, "keep.txt", live)
+	seedLiveFileFor(t, fx, testOwnerID, "keep.txt", live)
 
 	dead := seedCommittedContent(t, fx, "dead-part", [][3]uint64{{0, 1024, 5000}})
-	deadFileID := seedLiveFileFor(t, fx, 1, "drop.txt", dead)
-	dropFileFor(t, fx, 1, deadFileID)
+	deadFileID := seedLiveFileFor(t, fx, testOwnerID, "drop.txt", dead)
+	dropFileFor(t, fx, testOwnerID, deadFileID)
 	markZoneFull(t, fx, 0, 8192)
 
 	// 死内容清理前,存活率(按未清理前的口径 6024/8192=73.5%)会显得偏高;
@@ -251,8 +251,8 @@ func TestRunDeepGCResetsFullyDeadZoneEvenWhenNotACandidate(t *testing.T) {
 	// zone 0 只写了一半,不满足"已写满",不会进入深 GC 候选池——不调用
 	// markZoneFull,真实字节 4096 < zoneSize 8192,保持 partial。
 	c0 := seedCommittedContent(t, fx, "half-written-then-deleted", [][3]uint64{{0, 0, 4096}})
-	fileID := seedLiveFileFor(t, fx, 1, "a.txt", c0)
-	dropFileFor(t, fx, 1, fileID)
+	fileID := seedLiveFileFor(t, fx, testOwnerID, "a.txt", c0)
+	dropFileFor(t, fx, testOwnerID, fileID)
 
 	result, err := fx.svc.RunDeepGC(testCtx(t), 50, 10)
 	if err != nil {
@@ -277,7 +277,7 @@ func TestRunDeepGCNoOpWhenNoCandidates(t *testing.T) {
 	setZoneSizeBytes(t, fx, 8192)
 
 	c0 := seedCommittedContent(t, fx, "mostly-live", [][3]uint64{{0, 0, 7000}})
-	seedLiveFileFor(t, fx, 1, "a.txt", c0)
+	seedLiveFileFor(t, fx, testOwnerID, "a.txt", c0)
 	markZoneFull(t, fx, 0, 8192)
 
 	result, err := fx.svc.RunDeepGC(testCtx(t), 50, 10)
@@ -298,11 +298,11 @@ func TestRunDeepGCPartialFailureKeepsPriorReclaims(t *testing.T) {
 	setZoneSizeBytes(t, fx, 4096)
 
 	c0 := seedCommittedContent(t, fx, "cheap-ok", [][3]uint64{{0, 0, 1024}})
-	seedLiveFileFor(t, fx, 1, "ok.txt", c0)
+	seedLiveFileFor(t, fx, testOwnerID, "ok.txt", c0)
 	markZoneFull(t, fx, 0, 4096)
 
 	c1 := seedCommittedContent(t, fx, "pricier-broken", [][3]uint64{{1, 0, 2048}})
-	seedLiveFileFor(t, fx, 1, "broken.txt", c1)
+	seedLiveFileFor(t, fx, testOwnerID, "broken.txt", c1)
 	markZoneFull(t, fx, 1, 4096)
 
 	zone1Path := filepath.Join(fx.mountPoint, "seq", "1")
@@ -429,7 +429,7 @@ func TestRunDeepGCReclaimsMixedZoneMigratingLiveDataAndDiscardingOrphanTail(t *t
 	// zone 2:DB 只记录 [0,2048) 是活内容,物理文件却被直接推到 6000 字节——
 	// [2048,6000) 是孤儿尾部,DB 对这段完全不知情。
 	c0 := seedCommittedContent(t, fx, "live-prefix", [][3]uint64{{2, 0, 2048}})
-	seedLiveFileFor(t, fx, 1, "keep.txt", c0)
+	seedLiveFileFor(t, fx, testOwnerID, "keep.txt", c0)
 	writeZoneBytes(t, fx.mountPoint, 2, 2048, 6000-2048)
 
 	result, err := fx.svc.RunDeepGC(testCtx(t), 1, 10)
@@ -472,7 +472,7 @@ func TestDeepGCSortsOrphanZonesBeforeThresholdCandidates(t *testing.T) {
 	// zone 0:混合孤儿,存活 2000 字节 + 孤儿尾部——存活字节比 zone 1 多,
 	// 按纯"存活字节从少到多"排序本该排在 zone 1 后面,但孤儿分组必须优先。
 	c0 := seedCommittedContent(t, fx, "mixed-orphan", [][3]uint64{{0, 0, 2000}})
-	seedLiveFileFor(t, fx, 1, "z0.txt", c0)
+	seedLiveFileFor(t, fx, testOwnerID, "z0.txt", c0)
 	writeZoneBytes(t, fx.mountPoint, 0, 2000, 6000-2000)
 
 	// zone 1:普通已写满、低存活率候选(500 字节存活),没有孤儿字节——死内容
@@ -482,7 +482,7 @@ func TestDeepGCSortsOrphanZonesBeforeThresholdCandidates(t *testing.T) {
 	// 存活内容之后,账本清理后存活段不再是尾段,会被误判)。
 	seedCommittedContent(t, fx, "zone1-dead-filler", [][3]uint64{{1, 0, 8192 - 500}})
 	c1 := seedCommittedContent(t, fx, "cheap-threshold", [][3]uint64{{1, 8192 - 500, 500}})
-	seedLiveFileFor(t, fx, 1, "z1.txt", c1)
+	seedLiveFileFor(t, fx, testOwnerID, "z1.txt", c1)
 
 	result, err := fx.svc.RunDeepGC(testCtx(t), 90, 1) // count=1,只处理排最前的候选
 	if err != nil {

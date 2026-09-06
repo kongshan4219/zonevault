@@ -5,8 +5,9 @@ package s3api
 import (
 	"encoding/xml"
 	"net/http"
-	"strconv"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const xmlNamespace = "http://s3.amazonaws.com/doc/2006-03-01/"
@@ -70,8 +71,8 @@ type bucketOwner struct {
 // ownerFor 本地部署没有真正的"账号显示名"概念,用 user id 本身充当
 // ID/DisplayName——够客户端展示,不需要额外去查 auth 包的用户名(避免
 // s3api 依赖 auth 包)。
-func ownerFor(userID uint64) bucketOwner {
-	id := strconv.FormatUint(userID, 10)
+func ownerFor(userID uuid.UUID) bucketOwner {
+	id := userID.String()
 	return bucketOwner{ID: id, DisplayName: id}
 }
 

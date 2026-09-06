@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/storage"
 )
 
@@ -245,7 +247,7 @@ func TestGetDeviceReturnsDetailWithChecks(t *testing.T) {
 func TestGetDeviceNotFoundForUnknownID(t *testing.T) {
 	db, prefix := newFixture(t)
 	s := newTestService(db, prefix, &storage.Scanner{})
-	_, devErr := s.GetDevice(testCtx(t), 999999)
+	_, devErr := s.GetDevice(testCtx(t), uuid.New())
 	if devErr == nil || devErr.Code != CodeDeviceNotFound {
 		t.Fatalf("devErr = %v, want %s", devErr, CodeDeviceNotFound)
 	}
@@ -276,7 +278,7 @@ func TestUnregisterDeviceDeletesRow(t *testing.T) {
 func TestUnregisterDeviceNotFoundForUnknownID(t *testing.T) {
 	db, prefix := newFixture(t)
 	s := newTestService(db, prefix, &storage.Scanner{})
-	devErr := s.UnregisterDevice(testCtx(t), 999999)
+	devErr := s.UnregisterDevice(testCtx(t), uuid.New())
 	if devErr == nil || devErr.Code != CodeDeviceNotFound {
 		t.Fatalf("devErr = %v, want %s", devErr, CodeDeviceNotFound)
 	}

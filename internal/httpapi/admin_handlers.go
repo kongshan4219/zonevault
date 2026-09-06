@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"zonevault/internal/auth"
 	"zonevault/internal/zonewrite"
 )
@@ -19,7 +21,7 @@ import (
 // requireAdmin 校验请求带有效会话且 users.is_admin = TRUE;不满足时直接写好
 // 错误响应并返回 ok=false。调用方在 ok=false 时必须立刻 return,不能继续
 // 处理请求。成功时返回会话所属用户的 id,供防自锁校验使用(§4.7)。
-func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (userID uint64, ok bool) {
+func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (userID uuid.UUID, ok bool) {
 	var token string
 	if c, err := r.Cookie(cookieName); err == nil {
 		token = c.Value
@@ -28,15 +30,15 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (userID ui
 	if sessErr != nil {
 		status, message := mapSessionError(sessErr)
 		writeError(w, status, sessErr.Code, message, time.Time{})
-		return 0, false
+		return uuid.UUID{}, false
 	}
 	if result.MustChangePassword {
 		writePasswordResetRequired(w)
-		return 0, false
+		return uuid.UUID{}, false
 	}
 	if !result.IsAdmin {
 		writeError(w, http.StatusForbidden, auth.CodeForbidden, "没有权限执行此操作", time.Time{})
-		return 0, false
+		return uuid.UUID{}, false
 	}
 	return result.UserID, true
 }
@@ -45,7 +47,7 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (userID ui
 // CheckSession 已经查到的 IsSuperAdmin,只给 handleListUsers 用于列表可见
 // 范围收紧(docs/slices/15-admin-list-scope.md §4)。其余调用点不需要这个
 // 信息,继续用 requireAdmin,不为了这一处需求改动全部调用点的返回签名。
-func (s *Server) requireAdminIdentity(w http.ResponseWriter, r *http.Request) (userID uint64, isSuperAdmin bool, ok bool) {
+func (s *Server) requireAdminIdentity(w http.ResponseWriter, r *http.Request) (userID uuid.UUID, isSuperAdmin bool, ok bool) {
 	var token string
 	if c, err := r.Cookie(cookieName); err == nil {
 		token = c.Value
@@ -54,15 +56,15 @@ func (s *Server) requireAdminIdentity(w http.ResponseWriter, r *http.Request) (u
 	if sessErr != nil {
 		status, message := mapSessionError(sessErr)
 		writeError(w, status, sessErr.Code, message, time.Time{})
-		return 0, false, false
+		return uuid.UUID{}, false, false
 	}
 	if result.MustChangePassword {
 		writePasswordResetRequired(w)
-		return 0, false, false
+		return uuid.UUID{}, false, false
 	}
 	if !result.IsAdmin {
 		writeError(w, http.StatusForbidden, auth.CodeForbidden, "没有权限执行此操作", time.Time{})
-		return 0, false, false
+		return uuid.UUID{}, false, false
 	}
 	return result.UserID, result.IsSuperAdmin, true
 }
@@ -70,7 +72,7 @@ func (s *Server) requireAdminIdentity(w http.ResponseWriter, r *http.Request) (u
 // requireSuperAdmin 在 requireAdmin 的会话和管理员校验基础上,进一步要求
 // 登录者是唯一超级管理员 admin。用户名判断只在 auth 包内完成,HTTP 层只消费
 // 同一次 CheckSession 查询返回的 IsSuperAdmin,不重复硬编码用户名。
-func (s *Server) requireSuperAdmin(w http.ResponseWriter, r *http.Request) (userID uint64, ok bool) {
+func (s *Server) requireSuperAdmin(w http.ResponseWriter, r *http.Request) (userID uuid.UUID, ok bool) {
 	var token string
 	if c, err := r.Cookie(cookieName); err == nil {
 		token = c.Value
@@ -79,37 +81,37 @@ func (s *Server) requireSuperAdmin(w http.ResponseWriter, r *http.Request) (user
 	if sessErr != nil {
 		status, message := mapSessionError(sessErr)
 		writeError(w, status, sessErr.Code, message, time.Time{})
-		return 0, false
+		return uuid.UUID{}, false
 	}
 	if result.MustChangePassword {
 		writePasswordResetRequired(w)
-		return 0, false
+		return uuid.UUID{}, false
 	}
 	if !result.IsAdmin {
 		writeError(w, http.StatusForbidden, auth.CodeForbidden, "没有权限执行此操作", time.Time{})
-		return 0, false
+		return uuid.UUID{}, false
 	}
 	if !result.IsSuperAdmin {
 		writeError(w, http.StatusForbidden, auth.CodeForbidden, "只有超级管理员能执行此操作", time.Time{})
-		return 0, false
+		return uuid.UUID{}, false
 	}
 	return result.UserID, true
 }
 
 // parsePathID 解析路径里的 {id},格式不对时直接当作"找不到这个用户"处理——
-// 一个不是合法数字的 id 必然查不到任何行,没必要单独区分成 400。
-func parsePathID(w http.ResponseWriter, r *http.Request) (uint64, bool) {
-	id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
+// 一个不是合法 UUID 的 id 必然查不到任何行,没必要单独区分成 400。
+func parsePathID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, auth.CodeUserNotFound, "找不到指定的用户", time.Time{})
-		return 0, false
+		return uuid.UUID{}, false
 	}
 	return id, true
 }
 
 // adminUserResponse 是 §5 里 GET/POST /api/v1/admin/users 响应体里的一行。
 type adminUserResponse struct {
-	ID          uint64  `json:"id"`
+	ID          string  `json:"id"`
 	Username    string  `json:"username"`
 	IsAdmin     bool    `json:"isAdmin"`
 	State       string  `json:"state"`
@@ -121,7 +123,7 @@ type adminUserResponse struct {
 
 func toAdminUserResponse(u auth.AdminUser) adminUserResponse {
 	return adminUserResponse{
-		ID:          u.ID,
+		ID:          u.ID.String(),
 		Username:    u.Username,
 		IsAdmin:     u.IsAdmin,
 		State:       u.State,

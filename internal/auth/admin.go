@@ -13,7 +13,10 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
+
+	"zonevault/internal/idgen"
 )
 
 const (
@@ -60,7 +63,7 @@ func (e *AdminError) Unwrap() error { return e.Err }
 // AdminUser 是 ListUsers/CreateUser 返回的一行,对应
 // docs/slices/04-admin-console.md §5 的响应形状。
 type AdminUser struct {
-	ID          uint64
+	ID          uuid.UUID
 	Username    string
 	IsAdmin     bool
 	State       string // ACTIVE / DISABLED
@@ -83,7 +86,7 @@ type ListUsersParams struct {
 	// 唯一超级管理员 admin 和其它管理员账号都不出现。两个字段要求调用方显式
 	// 传入,不依赖零值语义——漏传时 ViewerIsSuperAdmin 的零值 false 会让结果
 	// 收紧到几乎看不到任何行(fail-closed),不会意外泄露管理员账号信息。
-	ViewerUserID       uint64
+	ViewerUserID       uuid.UUID
 	ViewerIsSuperAdmin bool
 }
 
@@ -184,11 +187,11 @@ func statusFilterClause(status string, now time.Time) (clause string, args []any
 // (docs/slices/15-admin-list-scope.md §1/§3):超级管理员不收紧;普通管理员
 // 只能看到自己这一行和所有非管理员账号,唯一超级管理员和其它管理员账号都被
 // 排除在外。
-func viewerScopeClause(viewerIsSuperAdmin bool, viewerUserID uint64) (clause string, args []any) {
+func viewerScopeClause(viewerIsSuperAdmin bool, viewerUserID uuid.UUID) (clause string, args []any) {
 	if viewerIsSuperAdmin {
 		return "1 = 1", nil
 	}
-	return "(is_admin = FALSE OR id = ?)", []any{viewerUserID}
+	return "(is_admin = FALSE OR id = ?)", []any{viewerUserID[:]}
 }
 
 // CreateUserParams 是 CreateUser 的请求参数(§4.3)。
@@ -204,7 +207,7 @@ type CreateUserParams struct {
 // (uq_users_username)兜底,不在应用层重复查重(§4.3)。p.IsAdmin=true 时,
 // 发起者不是唯一超级管理员 admin 会被拒绝(docs/slices/05-super-admin-protection.md
 // §4:授予管理员权限收紧为只有 admin 能做,新建时勾选管理员是"授予"的一种)。
-func (s *Service) CreateUser(ctx context.Context, actingUserID uint64, p CreateUserParams) (*AdminUser, *AdminError) {
+func (s *Service) CreateUser(ctx context.Context, actingUserID uuid.UUID, p CreateUserParams) (*AdminUser, *AdminError) {
 	username := strings.TrimSpace(p.Username)
 	if username == "" || len(p.Password) < minPasswordLength {
 		return nil, &AdminError{Code: CodeInvalidRequest}
@@ -227,22 +230,19 @@ func (s *Service) CreateUser(ctx context.Context, actingUserID uint64, p CreateU
 	}
 
 	now := cfg.now()
-	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"INSERT INTO `%s` (username, password_hash, state, must_change_password, is_admin, failed_login_count, created_at, updated_at)"+
-			" VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
-		cfg.usersTable), username, string(hash), StateActive, p.MustChangePassword, p.IsAdmin, now, now)
+	id := idgen.New()
+	_, err = cfg.db.ExecContext(ctx, fmt.Sprintf(
+		"INSERT INTO `%s` (id, username, password_hash, state, must_change_password, is_admin, failed_login_count, created_at, updated_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)",
+		cfg.usersTable), id[:], username, string(hash), StateActive, p.MustChangePassword, p.IsAdmin, now, now)
 	if err != nil {
 		if isDuplicateKeyErr(err) {
 			return nil, &AdminError{Code: CodeUsernameTaken}
 		}
 		return nil, &AdminError{Code: CodeInternal, Err: fmt.Errorf("insert user: %w", err)}
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return nil, &AdminError{Code: CodeInternal, Err: fmt.Errorf("last insert id: %w", err)}
-	}
 	return &AdminUser{
-		ID:        uint64(id),
+		ID:        id,
 		Username:  username,
 		IsAdmin:   p.IsAdmin,
 		State:     StateActive,
@@ -253,14 +253,14 @@ func (s *Service) CreateUser(ctx context.Context, actingUserID uint64, p CreateU
 // lookupUsernameAndAdmin 查询 id 对应行的 username 与 is_admin,行不存在时
 // 返回 CodeUserNotFound——和这几个方法原有的"UPDATE 影响 0 行"分支是同一个
 // 错误码,只是提前在这里发现。
-func (s *Service) lookupUsernameAndAdmin(ctx context.Context, cfg *resolved, id uint64) (username string, isAdmin bool, adminErr *AdminError) {
+func (s *Service) lookupUsernameAndAdmin(ctx context.Context, cfg *resolved, id uuid.UUID) (username string, isAdmin bool, adminErr *AdminError) {
 	err := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT username, is_admin FROM `%s` WHERE id = ?", cfg.usersTable), id).Scan(&username, &isAdmin)
+		"SELECT username, is_admin FROM `%s` WHERE id = ?", cfg.usersTable), id[:]).Scan(&username, &isAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, &AdminError{Code: CodeUserNotFound}
 	}
 	if err != nil {
-		return "", false, &AdminError{Code: CodeInternal, Err: fmt.Errorf("lookup user %d: %w", id, err)}
+		return "", false, &AdminError{Code: CodeInternal, Err: fmt.Errorf("lookup user %s: %w", id, err)}
 	}
 	return username, isAdmin, nil
 }
@@ -274,7 +274,7 @@ func (s *Service) lookupUsernameAndAdmin(ctx context.Context, cfg *resolved, id 
 //     才放行,否则拒绝(CANNOT_MODIFY_ADMIN)——管理员之间不能互相操作,只有
 //     admin 能管其它管理员(决策 3)。
 //   - 目标是普通用户:不受限制。
-func (s *Service) checkAdminAuthority(ctx context.Context, cfg *resolved, actingUserID uint64, targetUsername string, targetIsAdmin bool) *AdminError {
+func (s *Service) checkAdminAuthority(ctx context.Context, cfg *resolved, actingUserID uuid.UUID, targetUsername string, targetIsAdmin bool) *AdminError {
 	if targetUsername == superAdminUsername {
 		return &AdminError{Code: CodeCannotModifySuperAdmin}
 	}
@@ -294,7 +294,7 @@ func (s *Service) checkAdminAuthority(ctx context.Context, cfg *resolved, acting
 // requireSuperAdminActor 实现"授予管理员权限只有唯一超级管理员能做"
 // (docs/slices/05-super-admin-protection.md §4 决策 4):actingUserID 对应
 // 账号不是 admin 时拒绝(CANNOT_GRANT_ADMIN)。
-func (s *Service) requireSuperAdminActor(ctx context.Context, cfg *resolved, actingUserID uint64) *AdminError {
+func (s *Service) requireSuperAdminActor(ctx context.Context, cfg *resolved, actingUserID uuid.UUID) *AdminError {
 	actingUsername, _, adminErr := s.lookupUsernameAndAdmin(ctx, cfg, actingUserID)
 	if adminErr != nil {
 		return adminErr
@@ -307,7 +307,7 @@ func (s *Service) requireSuperAdminActor(ctx context.Context, cfg *resolved, act
 
 // checkAdminAuthorityByID 是 checkAdminAuthority 的便利包装:先按 targetID
 // 查出 username/is_admin 再校验,调用方不需要自己先查一遍。
-func (s *Service) checkAdminAuthorityByID(ctx context.Context, cfg *resolved, actingUserID, targetID uint64) *AdminError {
+func (s *Service) checkAdminAuthorityByID(ctx context.Context, cfg *resolved, actingUserID, targetID uuid.UUID) *AdminError {
 	targetUsername, targetIsAdmin, adminErr := s.lookupUsernameAndAdmin(ctx, cfg, targetID)
 	if adminErr != nil {
 		return adminErr
@@ -321,7 +321,7 @@ func (s *Service) checkAdminAuthorityByID(ctx context.Context, cfg *resolved, ac
 // targetID != actingUserID 时,停用和启用都要走 checkAdminAuthority
 // (docs/slices/05-super-admin-protection.md §4"决策 2 的修订":启用不再排除
 // 在外,否则一个不相干的管理员能把 admin 刚停用的另一个管理员重新启用)。
-func (s *Service) SetUserEnabled(ctx context.Context, actingUserID, targetID uint64, enabled bool) *AdminError {
+func (s *Service) SetUserEnabled(ctx context.Context, actingUserID, targetID uuid.UUID, enabled bool) *AdminError {
 	if !enabled && targetID == actingUserID {
 		return &AdminError{Code: CodeCannotModifySelf}
 	}
@@ -340,7 +340,7 @@ func (s *Service) SetUserEnabled(ctx context.Context, actingUserID, targetID uin
 	}
 	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET state = ?, updated_at = ? WHERE id = ?", cfg.usersTable),
-		state, cfg.now(), targetID)
+		state, cfg.now(), targetID[:])
 	if err != nil {
 		return &AdminError{Code: CodeInternal, Err: fmt.Errorf("update state: %w", err)}
 	}
@@ -355,7 +355,7 @@ func (s *Service) SetUserEnabled(ctx context.Context, actingUserID, targetID uin
 // 管理员时,是真正的"授予",额外要求发起者是唯一超级管理员 admin(决策 4)——
 // 这条独立于上面那条,即使目标是自己(理论上不会发生,能走到这里说明发起者
 // 已经是管理员)也一样检查。
-func (s *Service) SetUserRole(ctx context.Context, actingUserID, targetID uint64, isAdmin bool) *AdminError {
+func (s *Service) SetUserRole(ctx context.Context, actingUserID, targetID uuid.UUID, isAdmin bool) *AdminError {
 	if !isAdmin && targetID == actingUserID {
 		return &AdminError{Code: CodeCannotModifySelf}
 	}
@@ -379,7 +379,7 @@ func (s *Service) SetUserRole(ctx context.Context, actingUserID, targetID uint64
 	}
 	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET is_admin = ?, updated_at = ? WHERE id = ?", cfg.usersTable),
-		isAdmin, cfg.now(), targetID)
+		isAdmin, cfg.now(), targetID[:])
 	if err != nil {
 		return &AdminError{Code: CodeInternal, Err: fmt.Errorf("update role: %w", err)}
 	}
@@ -393,7 +393,7 @@ func (s *Service) SetUserRole(ctx context.Context, actingUserID, targetID uint64
 // 日志。targetID != actingUserID 时目标是管理员账号(admin 或其它管理员)一律
 // 拒绝(docs/slices/05-super-admin-protection.md §4);给自己重置密码不受
 // 影响,切片 04 起就允许。
-func (s *Service) ResetUserPassword(ctx context.Context, actingUserID, targetID uint64) (string, *AdminError) {
+func (s *Service) ResetUserPassword(ctx context.Context, actingUserID, targetID uuid.UUID) (string, *AdminError) {
 	cfg, err := s.resolve()
 	if err != nil {
 		return "", &AdminError{Code: CodeInternal, Err: err}
@@ -413,7 +413,7 @@ func (s *Service) ResetUserPassword(ctx context.Context, actingUserID, targetID 
 	}
 	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET password_hash = ?, must_change_password = TRUE, updated_at = ? WHERE id = ?",
-		cfg.usersTable), string(hash), cfg.now(), targetID)
+		cfg.usersTable), string(hash), cfg.now(), targetID[:])
 	if err != nil {
 		return "", &AdminError{Code: CodeInternal, Err: fmt.Errorf("update password: %w", err)}
 	}
@@ -429,7 +429,7 @@ func (s *Service) ResetUserPassword(ctx context.Context, actingUserID, targetID 
 // (§1 决策 4)。targetID != actingUserID 时目标是管理员账号一律走
 // checkAdminAuthorityByID(docs/slices/05-super-admin-protection.md §4);
 // 给自己解锁不受影响(§1 决策 3 的澄清,和 ResetUserPassword 同一先例)。
-func (s *Service) UnlockUser(ctx context.Context, actingUserID, targetID uint64) *AdminError {
+func (s *Service) UnlockUser(ctx context.Context, actingUserID, targetID uuid.UUID) *AdminError {
 	cfg, err := s.resolve()
 	if err != nil {
 		return &AdminError{Code: CodeInternal, Err: err}
@@ -441,7 +441,7 @@ func (s *Service) UnlockUser(ctx context.Context, actingUserID, targetID uint64)
 	}
 	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET failed_login_count = 0, locked_until = NULL, updated_at = ? WHERE id = ?",
-		cfg.usersTable), cfg.now(), targetID)
+		cfg.usersTable), cfg.now(), targetID[:])
 	if err != nil {
 		return &AdminError{Code: CodeInternal, Err: fmt.Errorf("unlock user: %w", err)}
 	}

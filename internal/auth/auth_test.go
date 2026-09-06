@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,9 +16,11 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	"zonevault/internal/config"
+	"zonevault/internal/idgen"
 	"zonevault/internal/migrate"
 )
 
@@ -123,8 +126,17 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
 	}
 }
 
-// createUsersAndSessions 用真实的 0001/0003 迁移文件推导出 fixture 的
-// users/sessions 表,这样两张表的 schema 一旦改动,这里的测试会直接报错,
+// backfillBlockPattern 匹配 UUID 迁移里 "-- BEGIN BACKFILL ... -- END BACKFILL"
+// 之间的跨表回填语句:对一张全新的空 fixture 表没有意义,而且可能引用当前
+// fixture 根本没建出来的其它表,重放前必须去掉。
+var backfillBlockPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n?`)
+
+func stripBackfill(sql string) string {
+	return backfillBlockPattern.ReplaceAllString(sql, "")
+}
+
+// createUsersAndSessions 用真实的 0001/0003/0022/0023 迁移文件推导出 fixture
+// 的 users/sessions 表,这样两张表的 schema 一旦改动,这里的测试会直接报错,
 // 而不是悄悄和真实表不一致。
 func createUsersAndSessions(t *testing.T, db *sql.DB, prefix string) {
 	t.Helper()
@@ -133,18 +145,23 @@ func createUsersAndSessions(t *testing.T, db *sql.DB, prefix string) {
 		t.Fatalf("load embedded migrations: %v", err)
 	}
 	ctx := testCtx(t)
-	// "users_add_is_admin" 是 0004 的增量 ALTER,针对的还是 users 表,所以
-	// 重命名逻辑和 "users" 用同一套(替换 `users` 反引号标识符)。
+	// "users_add_is_admin" 是 0004 的增量 ALTER,"users_ids_to_uuid" 是 0022
+	// 把 id 换成 UUID,两者针对的还是 users 表,所以重命名逻辑和 "users" 用
+	// 同一套(替换 `users` 反引号标识符)。"sessions_user_id_to_uuid" 是 0023
+	// 把 sessions.user_id 换成 UUID。
 	for _, spec := range []struct{ migrationName, table string }{
 		{"users", "users"},
 		{"users_add_is_admin", "users"},
+		{"users_ids_to_uuid", "users"},
 		{"sessions", "sessions"},
+		{"sessions_user_id_to_uuid", "sessions"},
 	} {
 		m, ok := findMigration(source, spec.migrationName)
 		if !ok {
 			t.Fatalf("embedded migration %q not found", spec.migrationName)
 		}
-		ddl := strings.ReplaceAll(m.SQL, "`"+spec.table+"`", "`"+prefix+spec.table+"`")
+		ddl := stripBackfill(m.SQL)
+		ddl = strings.ReplaceAll(ddl, "`"+spec.table+"`", "`"+prefix+spec.table+"`")
 		if !strings.Contains(ddl, "`"+prefix+spec.table+"`") {
 			t.Fatalf("could not point the %s migration at %s%s", spec.migrationName, prefix, spec.table)
 		}
@@ -155,6 +172,14 @@ func createUsersAndSessions(t *testing.T, db *sql.DB, prefix string) {
 		if _, err := db.ExecContext(ctx, ddl); err != nil {
 			t.Fatalf("apply %s against %s%s: %v", spec.migrationName, prefix, spec.table, err)
 		}
+	}
+	// users 是 0033(drop_legacy_integer_ids)清理的四张表之一,但那个迁移
+	// 文件一次性对 users/devices/zone_contents/files 四张表各下一条 DROP
+	// COLUMN,不能整份重放(会指向另外三张没加前缀的真表)。这里直接手写
+	// 同等效果的单表语句,让 fixture 表结构追上生产环境的最终形态——不这样
+	// 做的话 id_old 会留着 NOT NULL 且没有默认值,后续 INSERT 会报 Error 1364。
+	if _, err := db.ExecContext(ctx, "ALTER TABLE `"+prefix+"users` DROP COLUMN `id_old`"); err != nil {
+		t.Fatalf("drop id_old from %susers: %v", prefix, err)
 	}
 }
 
@@ -178,7 +203,7 @@ type seedUser struct {
 	LockedUntil        *time.Time
 }
 
-func insertUser(t *testing.T, db *sql.DB, prefix string, u seedUser) uint64 {
+func insertUser(t *testing.T, db *sql.DB, prefix string, u seedUser) uuid.UUID {
 	t.Helper()
 	state := u.State
 	if state == "" {
@@ -190,38 +215,35 @@ func insertUser(t *testing.T, db *sql.DB, prefix string, u seedUser) uint64 {
 	if err != nil {
 		t.Fatalf("hash password for %s: %v", u.Username, err)
 	}
-	res, err := db.ExecContext(testCtx(t), fmt.Sprintf(
-		"INSERT INTO `%susers` (username, password_hash, state, must_change_password, is_admin, failed_login_count, locked_until, created_at, updated_at)"+
-			" VALUES (?, ?, ?, ?, ?, ?, ?, NOW(3), NOW(3))", prefix),
-		u.Username, string(hash), state, u.MustChangePassword, u.IsAdmin, u.FailedLoginCount, u.LockedUntil)
+	id := idgen.New()
+	_, err = db.ExecContext(testCtx(t), fmt.Sprintf(
+		"INSERT INTO `%susers` (id, username, password_hash, state, must_change_password, is_admin, failed_login_count, locked_until, created_at, updated_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(3), NOW(3))", prefix),
+		id[:], u.Username, string(hash), state, u.MustChangePassword, u.IsAdmin, u.FailedLoginCount, u.LockedUntil)
 	if err != nil {
 		t.Fatalf("insert user %s: %v", u.Username, err)
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		t.Fatalf("last insert id for %s: %v", u.Username, err)
-	}
-	return uint64(id)
+	return id
 }
 
-func userRow(t *testing.T, db *sql.DB, prefix string, id uint64) (failedCount uint, lockedUntil sql.NullTime, lastLogin sql.NullTime) {
+func userRow(t *testing.T, db *sql.DB, prefix string, id uuid.UUID) (failedCount uint, lockedUntil sql.NullTime, lastLogin sql.NullTime) {
 	t.Helper()
 	err := db.QueryRowContext(testCtx(t), fmt.Sprintf(
-		"SELECT failed_login_count, locked_until, last_login_at FROM `%susers` WHERE id = ?", prefix), id,
+		"SELECT failed_login_count, locked_until, last_login_at FROM `%susers` WHERE id = ?", prefix), id[:],
 	).Scan(&failedCount, &lockedUntil, &lastLogin)
 	if err != nil {
-		t.Fatalf("read user %d: %v", id, err)
+		t.Fatalf("read user %s: %v", id, err)
 	}
 	return failedCount, lockedUntil, lastLogin
 }
 
 // insertSession 直接写一行 sessions,不走 Login,这样可以自由构造过期/未过期
 // 的场景,而不用真的等 12 小时。
-func insertSession(t *testing.T, db *sql.DB, prefix string, userID uint64, token string, expiresAt, createdAt time.Time) {
+func insertSession(t *testing.T, db *sql.DB, prefix string, userID uuid.UUID, token string, expiresAt, createdAt time.Time) {
 	t.Helper()
 	_, err := db.ExecContext(testCtx(t), fmt.Sprintf(
 		"INSERT INTO `%ssessions` (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)", prefix),
-		hashToken(token), userID, expiresAt, createdAt)
+		hashToken(token), userID[:], expiresAt, createdAt)
 	if err != nil {
 		t.Fatalf("insert session: %v", err)
 	}

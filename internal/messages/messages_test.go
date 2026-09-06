@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 
 	"zonevault/internal/config"
+	"zonevault/internal/idgen"
 	"zonevault/internal/migrate"
 )
 
@@ -109,32 +111,44 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
 	}
 }
 
-// createFailureMessagesTable 用嵌入的 0016 迁移建一张专属前缀的
-// failure_messages 表,保证这个包的 fixture 表形状和正式表一致。
+// backfillPattern 匹配 UUID 迁移文件里 "-- BEGIN BACKFILL" 到
+// "-- END BACKFILL" 之间的整段(含两行标记本身)。这些语句只在生产环境
+// 真实数据上做跨表值映射,对一张刚建出来、永远是空的 fixture 表毫无意义,
+// 而且可能引用这个 fixture 根本没建的其它表——回放前一律剥掉。
+var backfillPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n`)
+
+// createFailureMessagesTable 用嵌入的 0016(建表)+0030(id/user_id 换成
+// UUID)两个迁移建一张专属前缀的 failure_messages 表,保证这个包的 fixture
+// 表形状和正式表一致。
 func createFailureMessagesTable(t *testing.T, db *sql.DB, prefix string) {
 	t.Helper()
 	source, err := migrate.EmbeddedSource()
 	if err != nil {
 		t.Fatalf("load embedded migrations: %v", err)
 	}
-	var m migrate.Migration
-	var found bool
-	for _, cand := range source {
-		if cand.Name == "failure_messages" {
-			m, found = cand, true
-			break
+	for _, name := range []string{"failure_messages", "failure_messages_ids_to_uuid"} {
+		m, found := findMigration(source, name)
+		if !found {
+			t.Fatalf("embedded migration %q not found", name)
+		}
+		sqlText := backfillPattern.ReplaceAllString(m.SQL, "")
+		ddl := strings.ReplaceAll(sqlText, "`failure_messages`", "`"+prefix+"failure_messages`")
+		if !strings.Contains(ddl, "`"+prefix+"failure_messages`") {
+			t.Fatalf("could not point the %s migration at %sfailure_messages", name, prefix)
+		}
+		if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
+			t.Fatalf("apply %s migration against %sfailure_messages: %v", name, prefix, err)
 		}
 	}
-	if !found {
-		t.Fatalf("embedded migration %q not found", "failure_messages")
+}
+
+func findMigration(source []migrate.Migration, name string) (migrate.Migration, bool) {
+	for _, m := range source {
+		if m.Name == name {
+			return m, true
+		}
 	}
-	ddl := strings.ReplaceAll(m.SQL, "`failure_messages`", "`"+prefix+"failure_messages`")
-	if !strings.Contains(ddl, "`"+prefix+"failure_messages`") {
-		t.Fatalf("could not point the failure_messages migration at %sfailure_messages", prefix)
-	}
-	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
-		t.Fatalf("apply failure_messages migration against %sfailure_messages: %v", prefix, err)
-	}
+	return migrate.Migration{}, false
 }
 
 // newFixture 建好一张专属的 failure_messages 表,返回一个可直接使用的
@@ -159,19 +173,20 @@ var epoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 func TestRecordFailureThenList(t *testing.T) {
 	s := newFixture(t)
 	ctx := testCtx(t)
+	user1, user2 := idgen.New(), idgen.New()
 
-	if err := s.RecordFailure(ctx, 1, "/a.txt"); err != nil {
+	if err := s.RecordFailure(ctx, user1, "/a.txt"); err != nil {
 		t.Fatalf("RecordFailure: %v", err)
 	}
-	if err := s.RecordFailure(ctx, 1, "/b.txt"); err != nil {
+	if err := s.RecordFailure(ctx, user1, "/b.txt"); err != nil {
 		t.Fatalf("RecordFailure: %v", err)
 	}
 	// 另一个用户的消息不应该混进来。
-	if err := s.RecordFailure(ctx, 2, "/other-user.txt"); err != nil {
+	if err := s.RecordFailure(ctx, user2, "/other-user.txt"); err != nil {
 		t.Fatalf("RecordFailure: %v", err)
 	}
 
-	items, unread, err := s.List(ctx, 1)
+	items, unread, err := s.List(ctx, user1)
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -183,7 +198,7 @@ func TestRecordFailureThenList(t *testing.T) {
 	}
 	for _, it := range items {
 		if it.Read {
-			t.Errorf("item %d Read = true, want false before MarkAllRead", it.ID)
+			t.Errorf("item %s Read = true, want false before MarkAllRead", it.ID)
 		}
 	}
 }
@@ -191,19 +206,20 @@ func TestRecordFailureThenList(t *testing.T) {
 func TestMarkAllReadKeepsMessagesVisible(t *testing.T) {
 	s := newFixture(t)
 	ctx := testCtx(t)
+	user1 := idgen.New()
 
-	if err := s.RecordFailure(ctx, 1, "/a.txt"); err != nil {
+	if err := s.RecordFailure(ctx, user1, "/a.txt"); err != nil {
 		t.Fatalf("RecordFailure: %v", err)
 	}
-	if err := s.RecordFailure(ctx, 1, "/b.txt"); err != nil {
+	if err := s.RecordFailure(ctx, user1, "/b.txt"); err != nil {
 		t.Fatalf("RecordFailure: %v", err)
 	}
 
-	if err := s.MarkAllRead(ctx, 1); err != nil {
+	if err := s.MarkAllRead(ctx, user1); err != nil {
 		t.Fatalf("MarkAllRead: %v", err)
 	}
 
-	items, unread, err := s.List(ctx, 1)
+	items, unread, err := s.List(ctx, user1)
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -215,7 +231,7 @@ func TestMarkAllReadKeepsMessagesVisible(t *testing.T) {
 	}
 	for _, it := range items {
 		if !it.Read {
-			t.Errorf("item %d Read = false, want true after MarkAllRead", it.ID)
+			t.Errorf("item %s Read = false, want true after MarkAllRead", it.ID)
 		}
 	}
 }
@@ -223,19 +239,20 @@ func TestMarkAllReadKeepsMessagesVisible(t *testing.T) {
 func TestClearRemovesOnlyOwnMessages(t *testing.T) {
 	s := newFixture(t)
 	ctx := testCtx(t)
+	user1, user2 := idgen.New(), idgen.New()
 
-	if err := s.RecordFailure(ctx, 1, "/a.txt"); err != nil {
+	if err := s.RecordFailure(ctx, user1, "/a.txt"); err != nil {
 		t.Fatalf("RecordFailure: %v", err)
 	}
-	if err := s.RecordFailure(ctx, 2, "/b.txt"); err != nil {
+	if err := s.RecordFailure(ctx, user2, "/b.txt"); err != nil {
 		t.Fatalf("RecordFailure: %v", err)
 	}
 
-	if err := s.Clear(ctx, 1); err != nil {
+	if err := s.Clear(ctx, user1); err != nil {
 		t.Fatalf("Clear: %v", err)
 	}
 
-	items, unread, err := s.List(ctx, 1)
+	items, unread, err := s.List(ctx, user1)
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -243,7 +260,7 @@ func TestClearRemovesOnlyOwnMessages(t *testing.T) {
 		t.Fatalf("user 1 after Clear: items=%d unread=%d, want 0/0", len(items), unread)
 	}
 
-	items2, unread2, err := s.List(ctx, 2)
+	items2, unread2, err := s.List(ctx, user2)
 	if err != nil {
 		t.Fatalf("List(user 2): %v", err)
 	}

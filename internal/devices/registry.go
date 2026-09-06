@@ -8,6 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
+	"zonevault/internal/idgen"
 	"zonevault/internal/storage"
 )
 
@@ -18,7 +21,7 @@ import (
 // 这个分支)才落回登记时存进数据库的值。数据库列 device_path 本身仍然只在
 // missing 时才会被用到,平时存在的意义只是"设备失联时还能显示点什么"。
 type RegisteredDevice struct {
-	ID               uint64
+	ID               uuid.UUID
 	DeviceID         string
 	DevicePath       string
 	Serial           *string
@@ -101,21 +104,21 @@ type DeviceDetail struct {
 	ServiceGID int
 }
 
-func (cfg *resolved) lookupDevice(ctx context.Context, id uint64) (RegisteredDevice, *Error) {
+func (cfg *resolved) lookupDevice(ctx context.Context, id uuid.UUID) (RegisteredDevice, *Error) {
 	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT %s FROM `%s` WHERE id = ?", deviceColumns, cfg.devicesTable), id)
+		"SELECT %s FROM `%s` WHERE id = ?", deviceColumns, cfg.devicesTable), id[:])
 	d, err := scanDeviceRow(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RegisteredDevice{}, &Error{Code: CodeDeviceNotFound}
 	}
 	if err != nil {
-		return RegisteredDevice{}, &Error{Code: CodeInternal, Err: fmt.Errorf("lookup device %d: %w", id, err)}
+		return RegisteredDevice{}, &Error{Code: CodeInternal, Err: fmt.Errorf("lookup device %s: %w", id, err)}
 	}
 	return d, nil
 }
 
 // GetDevice 实现 §4 GET .../devices/{id}。
-func (s *Service) GetDevice(ctx context.Context, id uint64) (*DeviceDetail, *Error) {
+func (s *Service) GetDevice(ctx context.Context, id uuid.UUID) (*DeviceDetail, *Error) {
 	cfg, err := s.resolve()
 	if err != nil {
 		return nil, &Error{Code: CodeInternal, Err: err}
@@ -139,7 +142,7 @@ func (s *Service) GetDevice(ctx context.Context, id uint64) (*DeviceDetail, *Err
 // 什么状态、挂在哪"是本包的职责。zonewrite 只说得出 devices.id,说不出
 // devices 表有哪些列。
 type WritableDevice struct {
-	ID            uint64
+	ID            uuid.UUID
 	DevicePath    string
 	MountPoint    string
 	ZoneSizeBytes uint64
@@ -163,7 +166,8 @@ func (s *Service) ActiveWritable(ctx context.Context) (WritableDevice, bool, *Er
 		return WritableDevice{}, false, &Error{Code: CodeInternal, Err: fmt.Errorf("list devices: %w", err)}
 	}
 	type deviceRow struct {
-		id, zoneSizeBytes    uint64
+		id                   uuid.UUID
+		zoneSizeBytes        uint64
 		deviceID, devicePath string
 	}
 	var all []deviceRow
@@ -204,19 +208,19 @@ func (s *Service) ActiveWritable(ctx context.Context) (WritableDevice, bool, *Er
 // MountPointOf 返回某个已登记设备(按 devices.id)当前的挂载点。ok=false
 // 表示这个设备定位不到或状态不是 ok(取消登记、卸载、布局/权限异常都算),
 // 和 ActiveWritable 一样不是错误——调用方据此把内容映射成"当前不可访问"。
-func (s *Service) MountPointOf(ctx context.Context, id uint64) (mountPoint string, ok bool, aerr *Error) {
+func (s *Service) MountPointOf(ctx context.Context, id uuid.UUID) (mountPoint string, ok bool, aerr *Error) {
 	cfg, err := s.resolve()
 	if err != nil {
 		return "", false, &Error{Code: CodeInternal, Err: err}
 	}
 	var deviceID, devicePath string
 	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT device_id, device_path FROM `%s` WHERE id = ?", cfg.devicesTable), id)
+		"SELECT device_id, device_path FROM `%s` WHERE id = ?", cfg.devicesTable), id[:])
 	if err := row.Scan(&deviceID, &devicePath); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", false, nil
 		}
-		return "", false, &Error{Code: CodeInternal, Err: fmt.Errorf("lookup device %d: %w", id, err)}
+		return "", false, &Error{Code: CodeInternal, Err: fmt.Errorf("lookup device %s: %w", id, err)}
 	}
 	result := cfg.storage.CheckDeviceStatus(deviceID, devicePath)
 	if result.Status != storage.StatusOK || result.MountPoint == nil {
@@ -265,11 +269,12 @@ func (s *Service) RegisterDevice(ctx context.Context, p RegisterParams) (*Regist
 	}
 
 	now := cfg.now()
-	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"INSERT INTO `%s` (device_id, device_path, serial, model, vendor,"+
+	id := idgen.New()
+	_, err = cfg.db.ExecContext(ctx, fmt.Sprintf(
+		"INSERT INTO `%s` (id, device_id, device_path, serial, model, vendor,"+
 			" capacity_bytes, zone_size_bytes, nr_zones, max_open_zones, logical_block_size, registered_at)"+
-			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", cfg.devicesTable),
-		probe.DeviceID, devicePath, nullString(probe.Serial), nullString(probe.Model), nullString(probe.Vendor),
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", cfg.devicesTable),
+		id[:], probe.DeviceID, devicePath, nullString(probe.Serial), nullString(probe.Model), nullString(probe.Vendor),
 		probe.CapacityBytes, probe.ZoneSizeBytes, probe.NrZones, probe.MaxOpenZones, probe.LogicalBlockSize, now)
 	if err != nil {
 		if isDuplicateKeyErr(err) {
@@ -277,14 +282,10 @@ func (s *Service) RegisterDevice(ctx context.Context, p RegisterParams) (*Regist
 		}
 		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("insert device: %w", err)}
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("last insert id: %w", err)}
-	}
 
 	status := cfg.storage.CheckDeviceStatus(probe.DeviceID, devicePath).Status
 	return &RegisteredDevice{
-		ID:               uint64(id),
+		ID:               id,
 		DeviceID:         probe.DeviceID,
 		DevicePath:       devicePath,
 		Serial:           nonEmptyPtr(probe.Serial),
@@ -309,12 +310,12 @@ func nonEmptyPtr(s string) *string {
 
 // UnregisterDevice 实现 §4 DELETE .../devices/{id} 和 3.7 节:物理删除,
 // 不做软删除。
-func (s *Service) UnregisterDevice(ctx context.Context, id uint64) *Error {
+func (s *Service) UnregisterDevice(ctx context.Context, id uuid.UUID) *Error {
 	cfg, err := s.resolve()
 	if err != nil {
 		return &Error{Code: CodeInternal, Err: err}
 	}
-	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.devicesTable), id)
+	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.devicesTable), id[:])
 	if err != nil {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete device: %w", err)}
 	}
@@ -324,7 +325,7 @@ func (s *Service) UnregisterDevice(ctx context.Context, id uint64) *Error {
 // FormatDeviceParams 是切片 07 格式化接口的业务参数。客户端只提供卷标;
 // devicePath、uid、gid 和权限全部由服务端实时确定。
 type FormatDeviceParams struct {
-	ID    uint64
+	ID    uuid.UUID
 	Label string
 }
 

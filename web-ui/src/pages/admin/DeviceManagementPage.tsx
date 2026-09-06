@@ -155,7 +155,7 @@ function CheckRow({ label, item, mono }: { label: string; item: { ok: boolean | 
 export default function DeviceManagementPage() {
   const { isSuperAdmin } = useOutletContext<AuthOutletContext>();
   const [view, setView] = useState<"list" | "detail">("list");
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const [rows, setRows] = useState<Device[]>([]);
   const [listLoadState, setListLoadState] = useState<ListLoadState>("loading");
@@ -181,7 +181,7 @@ export default function DeviceManagementPage() {
   const [registerSubmitting, setRegisterSubmitting] = useState(false);
   const [registerError, setRegisterError] = useState<string | null>(null);
 
-  const [unregisterTarget, setUnregisterTarget] = useState<{ id: number; devicePath: string } | null>(null);
+  const [unregisterTarget, setUnregisterTarget] = useState<{ id: string; devicePath: string } | null>(null);
   const [unregisterSubmitting, setUnregisterSubmitting] = useState(false);
 
   function loadList() {
@@ -199,7 +199,7 @@ export default function DeviceManagementPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
 
-  function loadDetail(id: number) {
+  function loadDetail(id: string) {
     setDetailLoadState("loading");
     getDeviceDetail(id)
       .then((d) => {
@@ -209,7 +209,7 @@ export default function DeviceManagementPage() {
       .catch(() => setDetailLoadState("error"));
   }
 
-  function openDetail(id: number) {
+  function openDetail(id: string) {
     setSelectedId(id);
     setDetailSuccess(null);
     setView("detail");

@@ -84,7 +84,7 @@ export default function TrashPage() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
 
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const selectedItems = items.filter((it) => selectedIds.has(it.id));
 
   const [purgeTarget, setPurgeTarget] = useState<TrashEntry | null>(null);
@@ -93,7 +93,7 @@ export default function TrashPage() {
   const [batchPurgeSubmitting, setBatchPurgeSubmitting] = useState(false);
   const [emptyTrashOpen, setEmptyTrashOpen] = useState(false);
   const [emptyTrashSubmitting, setEmptyTrashSubmitting] = useState(false);
-  const [restoreSubmittingId, setRestoreSubmittingId] = useState<number | null>(null);
+  const [restoreSubmittingId, setRestoreSubmittingId] = useState<string | null>(null);
   const [batchRestoreSubmitting, setBatchRestoreSubmitting] = useState(false);
 
   function load(targetPage?: number, targetPageSize?: number) {
@@ -169,7 +169,7 @@ export default function TrashPage() {
     load(1, next);
   }
 
-  function toggleSelect(id: number) {
+  function toggleSelect(id: string) {
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);

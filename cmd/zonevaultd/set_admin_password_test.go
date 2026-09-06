@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	"zonevault/internal/config"
@@ -85,6 +87,10 @@ func testCtx(t *testing.T) context.Context {
 	return ctx
 }
 
+var backfillBlockPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n?`)
+
+func stripBackfill(sql string) string { return backfillBlockPattern.ReplaceAllString(sql, "") }
+
 func newUsersFixture(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	db := testDB(t)
@@ -95,15 +101,20 @@ func newUsersFixture(t *testing.T) (*sql.DB, string) {
 	if err != nil {
 		t.Fatalf("load embedded migrations: %v", err)
 	}
-	var usersDDL string
+	var usersDDL, usersUUIDDDL string
 	for _, m := range source {
-		if m.Name == "users" {
+		switch m.Name {
+		case "users":
 			usersDDL = m.SQL
-			break
+		case "users_ids_to_uuid":
+			usersUUIDDDL = m.SQL
 		}
 	}
 	if usersDDL == "" {
 		t.Fatal("embedded migration \"users\" not found")
+	}
+	if usersUUIDDDL == "" {
+		t.Fatal("embedded migration \"users_ids_to_uuid\" not found")
 	}
 	ddl := strings.ReplaceAll(usersDDL, "`users`", "`"+prefix+"users`")
 	// CHECK 约束的名字是整个 schema 级别唯一的,不是表级别的,所以如果不把它
@@ -111,6 +122,13 @@ func newUsersFixture(t *testing.T) (*sql.DB, string) {
 	ddl = strings.ReplaceAll(ddl, "`chk_users_state`", "`"+prefix+"chk_users_state`")
 	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
 		t.Fatalf("create %susers: %v", prefix, err)
+	}
+	uuidDDL := strings.ReplaceAll(stripBackfill(usersUUIDDDL), "`users`", "`"+prefix+"users`")
+	if _, err := db.ExecContext(testCtx(t), uuidDDL); err != nil {
+		t.Fatalf("apply users_ids_to_uuid against %susers: %v", prefix, err)
+	}
+	if _, err := db.ExecContext(testCtx(t), "ALTER TABLE `"+prefix+"users` DROP COLUMN `id_old`"); err != nil {
+		t.Fatalf("drop id_old from %susers: %v", prefix, err)
 	}
 	t.Cleanup(func() { dropPrefixed(t, db, prefix) })
 	return db, prefix
@@ -152,9 +170,10 @@ func insertAdmin(t *testing.T, db *sql.DB, prefix, initialPassword string) {
 	if err != nil {
 		t.Fatalf("hash password: %v", err)
 	}
+	id := uuid.New()
 	_, err = db.ExecContext(testCtx(t), fmt.Sprintf(
-		"INSERT INTO `%susers` (username, password_hash, state, must_change_password, failed_login_count, created_at, updated_at)"+
-			" VALUES ('admin', ?, 'ACTIVE', TRUE, 0, NOW(3), NOW(3))", prefix), string(hash))
+		"INSERT INTO `%susers` (id, username, password_hash, state, must_change_password, failed_login_count, created_at, updated_at)"+
+			" VALUES (?, 'admin', ?, 'ACTIVE', TRUE, 0, NOW(3), NOW(3))", prefix), id[:], string(hash))
 	if err != nil {
 		t.Fatalf("insert admin: %v", err)
 	}

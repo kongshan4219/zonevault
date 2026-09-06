@@ -77,8 +77,8 @@ function TrashIcon() {
 
 // FolderPicker 是 HomeShell.tsx 同名组件的独立副本(AGENTS.md §6 附近的注释
 // 解释过的既定风格:各页面各自复制一份,不抽公共组件)。
-function FolderPicker({ onChange }: { onChange: (folderId: number | null) => void }) {
-  const [folderId, setFolderId] = useState<number | null>(null);
+function FolderPicker({ onChange }: { onChange: (folderId: string | null) => void }) {
+  const [folderId, setFolderId] = useState<string | null>(null);
   const [crumb, setCrumb] = useState<FolderRef[]>([]);
   const [folders, setFolders] = useState<FileNode[]>([]);
   const [loadState, setLoadState] = useState<LoadState>("loading");
@@ -168,7 +168,7 @@ export default function S3BucketsPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
-  const [createFolderId, setCreateFolderId] = useState<number | null>(null);
+  const [createFolderId, setCreateFolderId] = useState<string | null>(null);
   const [createSubmitting, setCreateSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const [folderError, setFolderError] = useState<string | null>(null);

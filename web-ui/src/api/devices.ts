@@ -52,7 +52,7 @@ export async function probeDevice(devicePath: string): Promise<ProbeResult> {
 // Device 是已登记设备一行(GET .../devices),对应 3.2 节的登记身份字段加上
 // 实时计算的 status(3.3 节六值)。
 export interface Device {
-  id: number;
+  id: string;
   deviceId: string;
   devicePath: string;
   serial: string | null;
@@ -113,20 +113,20 @@ export interface DeviceDetail extends Device {
   serviceGid: number;
 }
 
-export async function getDeviceDetail(id: number): Promise<DeviceDetail> {
+export async function getDeviceDetail(id: string): Promise<DeviceDetail> {
   const res = await adminFetch(`/api/v1/admin/devices/${id}`);
   if (!res.ok) throw await toApiError(res);
   return (await res.json()) as DeviceDetail;
 }
 
-export async function unregisterDevice(id: number): Promise<void> {
+export async function unregisterDevice(id: string): Promise<void> {
   const res = await adminFetch(`/api/v1/admin/devices/${id}`, { method: "DELETE" });
   if (!res.ok) throw await toApiError(res);
 }
 
 // formatDevice 是切片 07 唯一的新设备接口。客户端只提交卷标;设备路径、
 // uid/gid、权限及执行前实时状态全部由服务端确定。
-export async function formatDevice(id: number, label: string): Promise<void> {
+export async function formatDevice(id: string, label: string): Promise<void> {
   const res = await adminFetch(`/api/v1/admin/devices/${id}/format`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

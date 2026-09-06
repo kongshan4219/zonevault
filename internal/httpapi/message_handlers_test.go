@@ -22,6 +22,7 @@ func newMessageTestServer(t *testing.T, prefix string) *Server {
 	t.Helper()
 	db := testDB(t)
 	applyPrefixedMigration(t, db, prefix, "failure_messages", "failure_messages")
+	applyPrefixedMigration(t, db, prefix, "failure_messages_ids_to_uuid", "failure_messages")
 	s := newTestServer(db, prefix, epoch)
 	s.Messages = &messages.Service{DB: db, Table: prefix + "failure_messages", Now: func() time.Time { return epoch }}
 	return s
@@ -42,6 +43,8 @@ func TestMessageHandlers(t *testing.T) {
 	insertUser(t, db, prefix, "other", "correct horse")
 	s := newMessageTestServer(t, prefix)
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+	memberID := idOf(t, db, prefix, "member")
+	otherID := idOf(t, db, prefix, "other")
 
 	t.Run("RequiresAuthentication", func(t *testing.T) {
 		rec := doAdminRequest(t, s, s.handleListMessages, "GET", "/api/v1/messages", nil, "", "")
@@ -54,13 +57,13 @@ func TestMessageHandlers(t *testing.T) {
 	// 未读 + user 2 的一条,再验证 List/未读数隔离,再验证 MarkAllRead 保留
 	// 列表只清角标,最后验证 Clear 只删自己的、不动 user 2 的那条。
 	t.Run("ListReturnsOnlyOwnMessagesWithUnreadCount", func(t *testing.T) {
-		if err := s.Messages.RecordFailure(testCtx(t), 1, "/a.txt"); err != nil {
+		if err := s.Messages.RecordFailure(testCtx(t), memberID, "/a.txt"); err != nil {
 			t.Fatalf("RecordFailure: %v", err)
 		}
-		if err := s.Messages.RecordFailure(testCtx(t), 1, "/b.txt"); err != nil {
+		if err := s.Messages.RecordFailure(testCtx(t), memberID, "/b.txt"); err != nil {
 			t.Fatalf("RecordFailure: %v", err)
 		}
-		if err := s.Messages.RecordFailure(testCtx(t), 2, "/other-user.txt"); err != nil {
+		if err := s.Messages.RecordFailure(testCtx(t), otherID, "/other-user.txt"); err != nil {
 			t.Fatalf("RecordFailure: %v", err)
 		}
 
@@ -109,7 +112,7 @@ func TestMessageHandlers(t *testing.T) {
 			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 		}
 
-		items, unread, err := s.Messages.List(testCtx(t), 1)
+		items, unread, err := s.Messages.List(testCtx(t), memberID)
 		if err != nil {
 			t.Fatalf("List(user 1): %v", err)
 		}
@@ -117,7 +120,7 @@ func TestMessageHandlers(t *testing.T) {
 			t.Fatalf("user 1 after Clear: items=%d unread=%d, want 0/0", len(items), unread)
 		}
 
-		otherItems, otherUnread, err := s.Messages.List(testCtx(t), 2)
+		otherItems, otherUnread, err := s.Messages.List(testCtx(t), otherID)
 		if err != nil {
 			t.Fatalf("List(user 2): %v", err)
 		}

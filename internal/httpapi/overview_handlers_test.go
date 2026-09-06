@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
-	"strconv"
 	"testing"
 	"time"
 
@@ -113,7 +112,7 @@ func TestHandleAdminOverviewIncludesTrashUsage(t *testing.T) {
 	doMultipartUpload(t, s, cookie, "", "待删除.txt", content)
 	drainQueue(t, s)
 	deleted := mustFindFileByName(t, s, cookie, "待删除.txt")
-	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", strconv.FormatUint(deleted.ID, 10))
+	doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", deleted.ID.String())
 
 	rec := doAdminRequest(t, s, s.handleAdminOverview, "GET", "/api/v1/admin/overview", cookie, "", "")
 	if rec.Code != 200 {

@@ -8,7 +8,13 @@
 ## 1. 通用约定
 
 - 引擎 `InnoDB`,字符集 `utf8mb4`,排序规则 `utf8mb4_bin`(表和连接都是)。
-- 不使用 `BINARY` / `VARBINARY`,二进制值用十六进制或 Base64 字符串列存放。
+- 不使用 `BINARY` / `VARBINARY`,二进制值用十六进制或 Base64 字符串列存放——**主键/外键 id 列例外**:
+  全部使用 `BINARY(16)` 存 UUIDv7(`github.com/google/uuid` 的 `uuid.NewV7()`),Go 侧写入用
+  `id[:]`(16 字节切片)作为驱动参数,读取直接 `Scan` 进 `uuid.UUID`/`uuid.NullUUID`,不手工转换;
+  对外 HTTP API 序列化成标准 UUID 字符串(如 `"018f4c2e-..."`,见 [HTTP_API.md](HTTP_API.md)
+  开头的通用约定)。选择 UUIDv7 是因为它的高位是时间戳,插入顺序和 `BIGINT AUTO_INCREMENT` 一样
+  基本单调递增,不会像纯随机 UUIDv4 那样打乱 InnoDB 聚簇索引的顺序写入模式(2026-09-06 用户确认,
+  见迁移 `0022`~`0033`;之前所有表的 id 曾是 `BIGINT UNSIGNED AUTO_INCREMENT`)。
 - 时间列用 `DATETIME(3)`,存 UTC。连接以 `loc=UTC` + `parseTime=true` 打开。
 
 ## 2. 变更方式
@@ -53,11 +59,12 @@
 
 系统用户账号。由 `0001_users.up.sql` 创建、`0002_users_seed_admin.up.sql` 播种(切片
 [01-login](slices/01-login.md)),`0004_users_add_is_admin.up.sql` 追加 `is_admin` 列
-(切片 [02-home-shell](slices/02-home-shell.md))。
+(切片 [02-home-shell](slices/02-home-shell.md)),`0022_users_ids_to_uuid.up.sql` 把
+`id` 从自增整数换成 UUID(§1 通用约定)。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 主键。登录成功后所有关联/更新都以此为键 |
+| `id` | `BINARY(16) NOT NULL` | 主键(UUIDv7)。登录成功后所有关联/更新都以此为键 |
 | `username` | `VARCHAR(64) NOT NULL` | 登录用户名,允许任意 Unicode(含中文);唯一键,按原样字节精确匹配,不做大小写折叠或规范化 |
 | `password_hash` | `VARCHAR(255) NOT NULL` | bcrypt 哈希,不落明文密码 |
 | `state` | `VARCHAR(16) NOT NULL DEFAULT 'ACTIVE'` | 账号状态,`ACTIVE` 或 `DISABLED`(`CHECK` 约束) |
@@ -80,12 +87,13 @@
 ### 3.3 `sessions`
 
 登录会话:token 哈希到用户的映射。由 `0003_sessions.up.sql` 创建(切片
-[01-login](slices/01-login.md))。
+[01-login](slices/01-login.md)),`0023_sessions_user_id_to_uuid.up.sql` 把
+`user_id` 换成 UUID(§1 通用约定)。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
 | `token_hash` | `CHAR(64) NOT NULL` | 会话 token 的小写十六进制 SHA-256,原始 token 只出现在 `zv_session` Cookie 里 |
-| `user_id` | `BIGINT UNSIGNED NOT NULL` | 所属用户 `id`,对应 `users.id`,应用层维护,无外键约束 |
+| `user_id` | `BINARY(16) NOT NULL` | 所属用户 `id`(UUID),对应 `users.id`,应用层维护,无外键约束 |
 | `expires_at` | `DATETIME(3) NOT NULL` | 会话过期时间(UTC),登录后固定 12 小时,不支持刷新 |
 | `created_at` | `DATETIME(3) NOT NULL` | 会话创建时间(UTC) |
 
@@ -95,11 +103,12 @@
 ### 3.4 `devices`
 
 已登记的存储设备身份记录。由 `0005_devices.up.sql` 创建(切片
-[06-device-discovery](slices/06-device-discovery.md))。
+[06-device-discovery](slices/06-device-discovery.md)),
+`0024_devices_ids_to_uuid.up.sql` 把 `id` 换成 UUID(§1 通用约定)。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 主键 |
+| `id` | `BINARY(16) NOT NULL` | 主键(UUIDv7) |
 | `device_id` | `VARCHAR(255) NOT NULL` | 稳定身份锚点:优先取 sysfs `wwid` 原始值(SCSI/ATA 在 `device/wwid`,NVMe 在顶层 `wwid`,格式因总线而异,不做归一化),取不到时回退设备序列号;登记后不再变化 |
 | `device_path` | `VARCHAR(255) NOT NULL` | 登记时刻探测到的路径(如 `/dev/sda`)。这一列只是登记时的初始值:Web 端展示时,设备还能定位到就展示实时探测出的当前路径(可能因插拔顺序变化而和这一列不同),只有设备彻底找不到时才回退展示这一列 |
 | `serial` | `VARCHAR(255) NULL` | 序列号,探测不到时为 `NULL` |
@@ -135,12 +144,13 @@
 `0019_upload_tasks_add_overwrite.up.sql` 加了 `overwrite` 列(切片
 [26-s3-object-read-write](slices/26-s3-object-read-write.md)):S3 `PutObject`
 按 S3 协议语义是覆盖写,Web 端上传撞同名要报错,两条入口共用这张队列表、只是落地时调用
-`files.Service` 的方法不同。
+`files.Service` 的方法不同。`0028_upload_tasks_ids_to_uuid.up.sql` 把 `id`/`user_id`
+换成 UUID(§1 通用约定)。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 主键,纯内部用,不对外暴露 |
-| `user_id` | `BIGINT UNSIGNED NOT NULL` | 上传者,对应 `users.id`,应用层维护,无外键约束 |
+| `id` | `BINARY(16) NOT NULL` | 主键(UUIDv7),纯内部用,不对外暴露 |
+| `user_id` | `BINARY(16) NOT NULL` | 上传者(UUID),对应 `users.id`,应用层维护,无外键约束 |
 | `sha256` | `CHAR(64) NOT NULL` | 内容哈希,小写十六进制,服务端计算并校验通过后的值 |
 | `path` | `VARCHAR(1024) NOT NULL` | 目标虚拟路径,如 `/文档/收据/9月.pdf`;由上传时的目标文件夹链拼接文件名得出。消费时的权威字段:worker 按 `/` 切分这个字符串、沿用户的节点树逐级找父目录,落地时才创建 `files` 行 |
 | `overwrite` | `BOOLEAN NOT NULL DEFAULT FALSE` | `TRUE` 时落地调用 `files.Service.PutFile`(覆盖写,中间目录不存在则隐式创建),`FALSE` 时调用 `files.Service.CreateFile`(撞同名报错)。只有 S3 `PutObject` 写 `TRUE`,Web 端上传恒为 `FALSE` |
@@ -179,16 +189,18 @@
 [29-public-file-links](slices/29-public-file-links.md)):无认证的
 `GET /public/files/{id}`(HTTP_API.md §16)只对 `is_public=1` 的文件生效,文件被
 删除(物理移出这张表)后公开访问自然跟着失效,不需要额外清理逻辑。
+`0027_files_ids_to_uuid.up.sql` 把 `id`/`owner_id`/`parent_id`/`content_id` 换成 UUID
+(§1 通用约定),根目录哨兵值同时从整数 `0` 换成全零 UUID。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 节点主键,跨重启稳定,即 `internal/files.Node.ID`,对外 API 直接暴露 |
-| `owner_id` | `BIGINT UNSIGNED NOT NULL` | 所属用户,对应 `users.id`,应用层维护,无外键约束 |
-| `parent_id` | `BIGINT UNSIGNED NOT NULL DEFAULT 0` | 所属目录的 `files.id`;`0` 是根目录哨兵值(`id` 从 1 自增,`0` 不会是真实节点)。不用 `NULL` 是因为 MySQL 唯一索引里 `NULL` 互不相等,`NULL` 拦不住根目录下的重名 |
+| `id` | `BINARY(16) NOT NULL` | 节点主键(UUIDv7),跨重启稳定,即 `internal/files.Node.ID`,对外 API 直接暴露 |
+| `owner_id` | `BINARY(16) NOT NULL` | 所属用户(UUID),对应 `users.id`,应用层维护,无外键约束 |
+| `parent_id` | `BINARY(16) NOT NULL` | 所属目录的 `files.id`;全零 UUID(`00000000-0000-0000-0000-000000000000`,Go 侧 `uuid.Nil`)是根目录哨兵值。不用 `NULL` 是因为 MySQL 唯一索引里 `NULL` 互不相等,`NULL` 拦不住根目录下的重名 |
 | `name` | `VARCHAR(255) NOT NULL` | 文件/文件夹名,同目录下唯一 |
 | `type` | `VARCHAR(16) NOT NULL` | `folder` 或 `file`(`CHECK` 约束) |
 | `size_bytes` | `BIGINT UNSIGNED NOT NULL DEFAULT 0` | 文件夹恒为 `0`;文件是创建时已知的真实字节数 |
-| `content_id` | `BIGINT UNSIGNED NULL` | 仅 `type=file` 有值,对应 `zone_contents.id`,应用层维护,无外键约束;文件行创建时必然已知(不落 DB 层 `NOT NULL`/`CHECK` 约束,由应用层保证) |
+| `content_id` | `BINARY(16) NULL` | 仅 `type=file` 有值,对应 `zone_contents.id`(UUID),应用层维护,无外键约束;文件行创建时必然已知(不落 DB 层 `NOT NULL`/`CHECK` 约束,由应用层保证) |
 | `is_public` | `TINYINT(1) NOT NULL DEFAULT 0` | 仅 `type=file` 的行可能是 `1`;`type=folder` 恒为 `0`,应用层保证,不加 `CHECK` 约束(和 `content_id` 现有做法一致)。不加索引——公开路由按主键 `id` 查询,这一列只是查出来之后的过滤条件 |
 | `created_at` | `DATETIME(3) NOT NULL` | 创建时间(UTC) |
 | `modified_at` | `DATETIME(3) NOT NULL` | 最近一次改名或移动的时间(UTC) |
@@ -214,15 +226,16 @@ zone/偏移见 §3.8。由 `0007_zone_contents.up.sql` 创建(切片
 [10-zone-write](slices/10-zone-write.md))。`0020_zone_contents_add_md5.up.sql`
 加了 `md5` 列(切片 [26-s3-object-read-write](slices/26-s3-object-read-write.md)):
 `internal/zonewrite` 真实写入时和 `sha256` 一起流式累积算出,只给 S3 协议的 `ETag`
-展示用,不参与 `uq_zone_contents_sha_size` 的去重判断。
+展示用,不参与 `uq_zone_contents_sha_size` 的去重判断。`0025_zone_contents_ids_to_uuid.up.sql`
+把 `id`/`device_id` 换成 UUID(§1 通用约定)。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 内容账本主键,`files.content_id` 引用它 |
+| `id` | `BINARY(16) NOT NULL` | 内容账本主键(UUIDv7),`files.content_id` 引用它 |
 | `sha256` | `CHAR(64) NOT NULL` | 内容哈希,小写十六进制 |
 | `md5` | `CHAR(32) NULL` | 内容的 MD5,小写十六进制,仅供 S3 `ETag` 展示;升级前已存在的行是 `NULL`,此时 `ETag` 输出空字符串,不是遗漏 |
 | `size_bytes` | `BIGINT UNSIGNED NOT NULL` | 内容真实字节数 |
-| `device_id` | `BIGINT UNSIGNED NOT NULL` | 写在哪块已登记设备上,对应 `devices.id`,应用层维护,无外键约束 |
+| `device_id` | `BINARY(16) NOT NULL` | 写在哪块已登记设备上(UUID),对应 `devices.id`,应用层维护,无外键约束 |
 | `status` | `VARCHAR(16) NOT NULL DEFAULT 'pending'` | `pending`(写入前占位,可能是崩溃/失败残留)或 `committed`(已确认写入成功)(`CHECK` 约束) |
 | `created_at` | `DATETIME(3) NOT NULL` | 行创建(即开始写入)时间(UTC) |
 
@@ -242,12 +255,14 @@ zone,这是已知的浅 GC 局限。深度回收(跨 zone 搬迁存活数据)由
 
 `zone_contents` 一行可能跨多个 zone 的分段记录,一份内容对应若干行,按 `segment_order`
 拼接。由 `0008_zone_content_segments.up.sql` 创建(切片
-[10-zone-write](slices/10-zone-write.md))。
+[10-zone-write](slices/10-zone-write.md)),
+`0026_zone_content_segments_ids_to_uuid.up.sql` 把 `id`/`content_id` 换成 UUID
+(§1 通用约定)。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 段主键 |
-| `content_id` | `BIGINT UNSIGNED NOT NULL` | 对应 `zone_contents.id`,应用层维护,无外键约束 |
+| `id` | `BINARY(16) NOT NULL` | 段主键(UUIDv7) |
+| `content_id` | `BINARY(16) NOT NULL` | 对应 `zone_contents.id`(UUID),应用层维护,无外键约束 |
 | `segment_order` | `INT UNSIGNED NOT NULL` | 从 0 开始,重建字节流时的拼接顺序 |
 | `zone` | `BIGINT UNSIGNED NOT NULL` | 目标设备 `seq/` 下的 zone 编号 |
 | `offset` | `BIGINT UNSIGNED NOT NULL` | 这个 zone 文件内的起始字节偏移;写入前是计划起始位置,也是失败/崩溃回滚 `truncate` 的目标值 |
@@ -260,13 +275,16 @@ zone,这是已知的浅 GC 局限。深度回收(跨 zone 搬迁存活数据)由
 回收站(切片 [23-recycle-bin](slices/23-recycle-bin.md) §4/§5 第二版设计):和 `files`
 表完全解耦的扁平记录,不维护父子结构,只有文件会产生行——删除一个目录时,目录本身不留
 任何痕迹,只有它子树里的文件各自写一行。由 `0014_trashed_files.up.sql` 创建。
+`0029_trashed_files_ids_to_uuid.up.sql` 把 `id`/`owner_id`/`batch_id`/`content_id`
+换成 UUID(§1 通用约定)——`batch_id` 从来不是真正的外键,历史整数值按"同一个旧值内
+的所有行映射到同一个新 UUID"原样搬迁,分组语义不变。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | 回收站行主键,和 `files.id` 是两套独立的 id 空间 |
-| `owner_id` | `BIGINT UNSIGNED NOT NULL` | 所属用户,对应 `users.id`,应用层维护,无外键约束 |
-| `batch_id` | `BIGINT UNSIGNED NOT NULL` | 这次删除操作的标识:删除单个文件时是该文件原来在 `files.id` 里的值;删除目录时是该目录原来的 `files.id`。同一次目录删除产生的所有行共享这个值,`GET /api/v1/files/trash` 按它分组合并显示,还原/彻底删除也按它寻址 |
-| `content_id` | `BIGINT UNSIGNED NOT NULL` | 对应 `zone_contents.id`,应用层维护,无外键约束 |
+| `id` | `BINARY(16) NOT NULL` | 回收站行主键(UUIDv7),和 `files.id` 是两套独立的 id 空间 |
+| `owner_id` | `BINARY(16) NOT NULL` | 所属用户(UUID),对应 `users.id`,应用层维护,无外键约束 |
+| `batch_id` | `BINARY(16) NOT NULL` | 这次删除操作的标识(UUID):删除单个文件时是该文件原来在 `files.id` 里的值;删除目录时是该目录原来的 `files.id`。同一次目录删除产生的所有行共享这个值,`GET /api/v1/files/trash` 按它分组合并显示,还原/彻底删除也按它寻址 |
+| `content_id` | `BINARY(16) NOT NULL` | 对应 `zone_contents.id`(UUID),应用层维护,无外键约束 |
 | `size_bytes` | `BIGINT UNSIGNED NOT NULL` | 删除时的文件字节数快照 |
 | `modified_at` | `DATETIME(3) NOT NULL` | 文件删除前最后一次改名/移动的时间快照 |
 | `full_path` | `TEXT NOT NULL` | 删除那一刻这个文件的完整原始路径(含文件名),还原时按这个路径在 `files` 表里重建目录结构 |
@@ -291,12 +309,13 @@ zone,这是已知的浅 GC 局限。深度回收(跨 zone 搬迁存活数据)由
 `internal/zonewrite` 静默丢弃写入/落地失败时插入一行,给触发失败的用户一个前台可见入口。
 只覆盖谁的/哪个路径/什么时候/读没读,不存原始错误文本——真出现新的静默失败点要复用这张
 表时,按既定的 schema 演进方式直接 `ALTER` 加字段,不预先设计。由 `0016_failure_messages.up.sql`
-创建。
+创建。`0030_failure_messages_ids_to_uuid.up.sql` 把 `id`/`user_id` 换成 UUID
+(§1 通用约定)。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | |
-| `user_id` | `BIGINT UNSIGNED NOT NULL` | 触发失败的上传任务所有者,对应 `users.id`,应用层维护,无外键约束 |
+| `id` | `BINARY(16) NOT NULL` | 主键(UUIDv7) |
+| `user_id` | `BINARY(16) NOT NULL` | 触发失败的上传任务所有者(UUID),对应 `users.id`,应用层维护,无外键约束 |
 | `path` | `VARCHAR(1024) NOT NULL` | 失败时任务的目标路径(`zonewrite.Task.Path`),前端拼进"文件 `<path>` 上传失败，请重新上传" |
 | `created_at` | `DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)` | 失败发生时间 |
 | `read_at` | `DATETIME(3) NULL` | `NULL` 表示未读;展开消息面板时批量置为当前时间,消息本身不删除 |
@@ -312,11 +331,12 @@ S3 协议访问密钥(切片 [25-s3-endpoint-and-buckets](slices/25-s3-endpoint-
 §1.4/§5.1):供独立 S3 监听器上的 SigV4 鉴权反查 `user_id`+密钥。`secret_access_key`
 **明文存储**——用户已确认的决策(加密存储曾是推荐方案,被否),访问入口只在 Web UI 的
 密钥管理页,secret 仅在创建那一次的响应里出现一次。由 `0017_s3_credentials.up.sql` 创建。
+`0031_s3_credentials_ids_to_uuid.up.sql` 把 `id`/`user_id` 换成 UUID(§1 通用约定)。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | |
-| `user_id` | `BIGINT UNSIGNED NOT NULL` | 对应 `users.id`,应用层维护,无外键约束 |
+| `id` | `BINARY(16) NOT NULL` | 主键(UUIDv7) |
+| `user_id` | `BINARY(16) NOT NULL` | 对应 `users.id`,应用层维护,无外键约束 |
 | `access_key_id` | `VARCHAR(32) NOT NULL` | 全局唯一,`AKZV` 前缀 + 16 位十六进制随机数,SigV4 鉴权靠这个反查 `user_id`+secret |
 | `secret_access_key` | `VARCHAR(64) NOT NULL` | 明文存储,64 位十六进制随机数 |
 | `note` | `VARCHAR(64) NULL` | 可选备注 |
@@ -332,14 +352,15 @@ S3 协议访问密钥(切片 [25-s3-endpoint-and-buckets](slices/25-s3-endpoint-
 S3 桶绑定关系(切片 [25-s3-endpoint-and-buckets](slices/25-s3-endpoint-and-buckets.md)
 §1.3/§5.2):一个桶绑定一个**已存在**的 `files` 目录节点,桶内对象就是该目录下的 `files`
 树节点本身,不是独立的对象存储——同一份数据,S3 客户端和 Web UI 看到的是同一棵树。由
-`0018_buckets.up.sql` 创建。
+`0018_buckets.up.sql` 创建。`0032_buckets_ids_to_uuid.up.sql` 把 `id`/`owner_id`/
+`root_file_id` 换成 UUID(§1 通用约定)。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `id` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT` | |
-| `owner_id` | `BIGINT UNSIGNED NOT NULL` | 对应 `users.id`,应用层维护,无外键约束 |
+| `id` | `BINARY(16) NOT NULL` | 主键(UUIDv7) |
+| `owner_id` | `BINARY(16) NOT NULL` | 对应 `users.id`,应用层维护,无外键约束 |
 | `name` | `VARCHAR(63) NOT NULL` | 全局唯一(原生协议是路径风格寻址,没有用户前缀),规则见 HTTP_API.md §14.5 |
-| `root_file_id` | `BIGINT UNSIGNED NOT NULL` | 对应 `files.id` 且该节点 `type='folder'`,应用层维护,无外键约束 |
+| `root_file_id` | `BINARY(16) NOT NULL` | 对应 `files.id` 且该节点 `type='folder'`,应用层维护,无外键约束 |
 | `created_at` | `DATETIME(3) NOT NULL` | UTC |
 
 主键 `(id)`,唯一索引 `uq_buckets_name (name)`、`uq_buckets_root_file_id (root_file_id)`
@@ -348,7 +369,7 @@ S3 桶绑定关系(切片 [25-s3-endpoint-and-buckets](slices/25-s3-endpoint-and
 同一个 `owner_id` 内比较。
 
 `internal/files.Service` 持有一个只读钩子字段 `BucketRootFileIDs
-func(ctx) (map[uint64]struct{}, error)`,由 `cmd/zonevaultd/main.go` 组装时接上
+func(ctx) (map[uuid.UUID]struct{}, error)`,由 `cmd/zonevaultd/main.go` 组装时接上
 `s3.Service.BucketRootFileIDs`(避免 `files`/`s3` 两个包互相引用成环)。`Move`/
 `BatchMoveFiles`/`Delete`/`BatchDeleteFiles` 在改变节点存在性或位置前调用它,命中
 `buckets.root_file_id` 的节点一律拒绝(`FOLDER_BOUND_AS_BUCKET`,见 HTTP_API.md
