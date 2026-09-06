@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import { logout } from "../../api/auth";
@@ -251,6 +251,13 @@ export default function S3CredentialsPage() {
             </button>
           </div>
         </nav>
+
+        <div className="storage-meter">
+          <div className="storage-bar">
+            <i style={{ "--pct": "0%" } as CSSProperties} />
+          </div>
+          <div className="storage-text">存储用量统计 · 即将开放</div>
+        </div>
 
         <div className="user-menu" ref={menuRef}>
           <button
