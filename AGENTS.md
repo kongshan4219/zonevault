@@ -92,8 +92,8 @@ AI 负责分析、列方案、设计、实现和自验证，用户负责判断�
 
 | 修改类型 | 最小验证 |
 | :--- | :--- |
-| Go 代码 | 相关包测试，再执行 `env GOCACHE=/tmp/zonevault-go-build-cache go test ./...` |
-| CLI、启动或配置 | 全部 Go 测试，再执行 `go build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd` |
+| Go 代码 | 相关包测试，再执行 `make test`（`-p 1` 顺序跑全部包，GOCACHE/GOTMPDIR 落在 `/srv/cache`，不用会触发主机 OOM 的 `/tmp` 内存盘） |
+| CLI、启动或配置 | `make test`，再执行 `make build` |
 | React 源码 | `npm --prefix web-ui run build`，再构建 Go 二进制到 `build/` |
 | HTTP API | 相关 Handler 测试、全部 Go 测试，并同步检查 `docs/HTTP_API.md` |
 | 数据库表结构 | 对 `config.json` 配置的 MySQL（`zvtest_` 前缀隔离）运行全量测试，并同步检查 `docs/SCHEMA.md` |
