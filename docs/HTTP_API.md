@@ -807,7 +807,9 @@ GC 用的全局锁。无请求体,无查询参数。
   "partialZones": 1,
   "fullZones": 40155,
   "reclaimableZones": 128,
-  "reclaimableBytes": 34359738368
+  "reclaimableBytes": 34359738368,
+  "invalidZones": 163,
+  "invalidBytes": 48978542592
 }
 ```
 
@@ -823,6 +825,16 @@ GC 用的全局锁。无请求体,无查询参数。
 `storage.CheckDeviceStatus` 现场探测出的当前路径,和 §6.3 `GET /admin/devices` 的既有
 惯例一致。`reclaimableBytes = reclaimableZones × devices.zone_size_bytes`,和 §9.1
 `bytesReclaimed` 同一个口径。
+
+`invalidZones`/`invalidBytes`(切片
+[32-zone-invalid-data-visibility](slices/32-zone-invalid-data-visibility.md))是字节
+精确统计的无效数据:`invalidZones` 是至少存在一段死内容(`zone_content_segments` 对应
+的 `zone_contents` 已经没有任何存活 `files` 引用,不含回收站中的文件)的 zone 数,不要求
+整 zone 都死;`invalidBytes` 是这些死内容段的 `length` 总和。`reclaimableZones` 是
+`invalidZones` 的子集——一个整 zone 都死透的 zone 必然也计入 `invalidZones`/
+`invalidBytes`,**两者不可相加**。`invalidBytes` 不代表"现在能立刻收回多少物理空间":
+只有 `reclaimableZones` 对应的整 zone 部分可以通过 §9.1 手动回收拿回;混在存活 zone
+里的死字节要等深 GC(§11)把存活内容搬走后才能真正回收物理空间。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |

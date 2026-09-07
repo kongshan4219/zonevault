@@ -1024,6 +1024,9 @@ func TestHandleZoneUsageReflectsRealZoneState(t *testing.T) {
 	if before.ReclaimableZones != 0 {
 		t.Errorf("reclaimableZones = %d, want 0 (file still alive)", before.ReclaimableZones)
 	}
+	if before.InvalidZones != 0 || before.InvalidBytes != 0 {
+		t.Errorf("invalid = (%d, %d), want (0, 0): file still alive", before.InvalidZones, before.InvalidBytes)
+	}
 
 	delRec := doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", created.ID.String())
 	if delRec.Code != http.StatusNoContent {
@@ -1046,6 +1049,15 @@ func TestHandleZoneUsageReflectsRealZoneState(t *testing.T) {
 	}
 	if after.ReclaimableBytes != uint64(testDeviceZoneSizeBytes) {
 		t.Errorf("reclaimableBytes = %d, want %d", after.ReclaimableBytes, uint64(testDeviceZoneSizeBytes))
+	}
+	// docs/slices/32-zone-invalid-data-visibility.md:ReclaimableZones 是
+	// InvalidZones 的子集,但 InvalidBytes 是真实内容字节数,不是整 zone 容量
+	// (上传的测试内容远小于一个 zone)。
+	if after.InvalidZones != 1 {
+		t.Errorf("invalidZones = %d, want 1", after.InvalidZones)
+	}
+	if after.InvalidBytes == 0 || after.InvalidBytes >= after.ReclaimableBytes {
+		t.Errorf("invalidBytes = %d, want >0 and < reclaimableBytes(%d) (真实内容远小于整 zone 容量)", after.InvalidBytes, after.ReclaimableBytes)
 	}
 
 	// 只读:GET 请求本身不应该触发任何回收——再跑一次浅 GC 应该仍然真的

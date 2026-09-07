@@ -359,6 +359,26 @@
         color: var(--text-muted);
       }
 
+      /* 无效数据（待回收）行——切片 32：已在前台彻底删除、但对应 zone 物理空间
+         还没被回收的字节总量，字节精确、不受写满/存活率影响，和上面"可回收"
+         （只数整 zone 都死透的情况）是同一批死内容的不同统计口径，用 warning
+         色区分于"可回收"的 accent 色，避免让人误以为这行数字也能立刻点一下
+         就整段拿回——它只是"有多少浪费"，不代表"现在能收回多少"。 */
+      .zone-usage-invalid {
+        padding: 7px 10px;
+        border-radius: 7px;
+        background: var(--warning-soft);
+        color: var(--warning);
+        font-size: 11.5px;
+        line-height: 1.5;
+      }
+
+      .zone-usage-invalid.is-muted {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        color: var(--text-muted);
+      }
+
       .zone-usage-skel-row {
         display: flex;
         flex-wrap: wrap;
@@ -1062,6 +1082,21 @@
             reclaim = '<div class="zone-usage-reclaim is-muted">当前没有可回收的 zone</div>';
           }
 
+          // 无效数据行：字节精确统计，含"可回收"已经数过的整 zone 部分，也含
+          // 还混在存活 zone 里、要等深度回收把存活内容搬走才能真正拿回物理
+          // 空间的那部分（切片 32，见上方 .zone-usage-invalid 注释）。
+          var invalid;
+          if (dev.invalidZones > 0) {
+            invalid =
+              '<div class="zone-usage-invalid">无效数据（待回收）<b>' +
+              dev.invalidZones +
+              "</b> 个 zone · 约 <b>" +
+              dev.invalidBytes +
+              "</b></div>";
+          } else {
+            invalid = '<div class="zone-usage-invalid is-muted">当前没有待回收的无效数据</div>';
+          }
+
           return (
             '<div class="zone-usage-device-card">' +
             '<div class="zone-usage-device-name">' +
@@ -1072,6 +1107,7 @@
             " 个 zone</div>" +
             tags +
             reclaim +
+            invalid +
             "</div>"
           );
         }
@@ -1088,15 +1124,26 @@
           } else if (mode === "empty") {
             zoneUsageHint.textContent = "暂无可用于统计的设备";
           } else if (mode === "content" && device) {
-            zoneUsageHint.textContent = "该设备的 zone 写入进度与可回收情况一览";
+            zoneUsageHint.textContent = "该设备的 zone 写入进度、可回收与无效数据情况一览（无效数据已包含可整 zone 回收的部分）";
             zoneUsageStats.innerHTML = renderDeviceCard(device);
           }
         }
 
-        var DEVICE_SAMPLE = { path: "/dev/sda", total: "52156", idle: "12000", partial: "1", full: "40155", reclaimZones: "128", reclaimBytes: "32.0 GiB" };
-        var DEVICE_NO_RECLAIM = { path: "/dev/sda", total: "52156", idle: "11872", partial: "1", full: "40283", reclaimZones: "0", reclaimBytes: "0 字节" };
-        // 回收 3 个 zone 之后重新扫描应得的数字：空闲 +3、已写满 -3、可回收 -3。
-        var DEVICE_AFTER_RECLAIM = { path: "/dev/sda", total: "52156", idle: "12003", partial: "1", full: "40152", reclaimZones: "125", reclaimBytes: "31.3 GiB" };
+        // invalidZones 恒 >= reclaimZones：可回收的 128 个本来就整 zone 都死透，
+        // 天然也算"存在无效数据"；多出的部分（163-128=35 个）是"还混着存活内容、
+        // 浅 GC 收不走，但已经有部分死内容"的 zone，这正是"可回收"这个数字之前
+        // 覆盖不到的地方。
+        var DEVICE_SAMPLE = { path: "/dev/sda", total: "52156", idle: "12000", partial: "1", full: "40155", reclaimZones: "128", reclaimBytes: "32.0 GiB", invalidZones: "163", invalidBytes: "45.6 GiB" };
+        // 无可整 zone 回收（reclaimZones=0）不等于没有无效数据——这正是切片 32 要补的
+        // 缺口：这 9 个 zone 都还混着存活内容，浅 GC 收不走，但已经积了 6.8 GiB 死内容，
+        // 之前的后台完全看不到这两个数字。
+        var DEVICE_NO_RECLAIM = { path: "/dev/sda", total: "52156", idle: "11872", partial: "1", full: "40283", reclaimZones: "0", reclaimBytes: "0 字节", invalidZones: "9", invalidBytes: "6.8 GiB" };
+        // 回收 3 个 zone 之后重新扫描应得的数字：空闲 +3、已写满 -3、可回收 -3，
+        // 无效数据的 zone 数/字节数同步减去这 3 个 zone 已经清空账本的那部分
+        // （约 768 MiB，对应浅 GC 结果 bytesReclaimed）。
+        var DEVICE_AFTER_RECLAIM = { path: "/dev/sda", total: "52156", idle: "12003", partial: "1", full: "40152", reclaimZones: "125", reclaimBytes: "31.3 GiB", invalidZones: "160", invalidBytes: "44.9 GiB" };
+        // 全新/干净系统：没有任何死内容账本残留，两行都是 muted 态。
+        var DEVICE_CLEAN = { path: "/dev/sda", total: "52156", idle: "52156", partial: "0", full: "0", reclaimZones: "0", reclaimBytes: "0 字节", invalidZones: "0", invalidBytes: "0 字节" };
 
         zoneUsageRetryBtn.addEventListener("click", function () {
           setZoneUsage("loading");
@@ -1416,7 +1463,7 @@
           },
           {
             key: "zone-no-reclaim",
-            label: "Zone 用量·无可回收",
+            label: "Zone 用量·无可回收但有无效数据",
             apply: function () {
               renderAlert(null, "");
               setDeepGcCandidate("idle");
@@ -1426,6 +1473,20 @@
               setMode("content");
               setGcState("idle");
               setZoneUsage("content", DEVICE_NO_RECLAIM);
+            },
+          },
+          {
+            key: "zone-no-invalid",
+            label: "Zone 用量·全新系统（无无效数据）",
+            apply: function () {
+              renderAlert(null, "");
+              setDeepGcCandidate("idle");
+              setDeepGcResult("idle");
+              setRefreshing(false);
+              renderData();
+              setMode("content");
+              setGcState("idle");
+              setZoneUsage("content", DEVICE_CLEAN);
             },
           },
           {

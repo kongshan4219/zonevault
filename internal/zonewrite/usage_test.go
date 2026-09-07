@@ -42,6 +42,10 @@ func TestZoneUsageClassifiesWriteProgress(t *testing.T) {
 		t.Errorf("reclaimable = (%d, %d), want (0, 0): 没有任何账本记录，不该算可回收",
 			result.ReclaimableZones, result.ReclaimableBytes)
 	}
+	if result.InvalidZones != 0 || result.InvalidBytes != 0 {
+		t.Errorf("invalid = (%d, %d), want (0, 0): 没有任何账本记录，不该算无效数据",
+			result.InvalidZones, result.InvalidBytes)
+	}
 }
 
 func TestZoneUsageReclaimsableForFullyDeadZone(t *testing.T) {
@@ -63,6 +67,16 @@ func TestZoneUsageReclaimsableForFullyDeadZone(t *testing.T) {
 	}
 	if result.ReclaimableBytes != uint64(testDeviceZoneSizeBytes) {
 		t.Errorf("ReclaimableBytes = %d, want %d", result.ReclaimableBytes, uint64(testDeviceZoneSizeBytes))
+	}
+	// 整 zone 都死透的 zone 必然也算"存在无效数据"(docs/slices/
+	// 32-zone-invalid-data-visibility.md §1:ReclaimableZones 是
+	// InvalidZones 的子集),但 InvalidBytes 是段的真实字节数(4096),不是
+	// 整 zone 容量(testDeviceZoneSizeBytes)。
+	if result.InvalidZones != 1 {
+		t.Errorf("InvalidZones = %d, want 1", result.InvalidZones)
+	}
+	if result.InvalidBytes != 4096 {
+		t.Errorf("InvalidBytes = %d, want 4096", result.InvalidBytes)
 	}
 
 	// 只读:账本没被删,zone 文件大小没变——和 RunShallowGC 的本质区别。
@@ -89,6 +103,64 @@ func TestZoneUsageNotReclaimableWhenZoneHasLiveContent(t *testing.T) {
 	}
 	if result.ReclaimableZones != 0 || result.ReclaimableBytes != 0 {
 		t.Errorf("reclaimable = (%d, %d), want (0, 0): zone 0 仍有存活内容", result.ReclaimableZones, result.ReclaimableBytes)
+	}
+}
+
+// TestZoneUsageInvalidDataForPartiallyDeadZone 是本切片
+// (docs/slices/32-zone-invalid-data-visibility.md)要补的缺口:zone 里还混着
+// 存活内容、浅 GC 收不走、ReclaimableZones 看不到,但 InvalidZones/
+// InvalidBytes 必须能看到已经死掉的那部分字节。
+func TestZoneUsageInvalidDataForPartiallyDeadZone(t *testing.T) {
+	fx := newFixture(t)
+	deadContentID := seedCommittedContent(t, fx, "dead-in-shared-zone", [][3]uint64{{0, 0, 4096}})
+	liveContentID := seedCommittedContent(t, fx, "live-in-shared-zone", [][3]uint64{{0, 4096, 4096}})
+	seedLiveFileFor(t, fx, testOwnerID, "keep.txt", liveContentID)
+	deadFileID := seedLiveFileFor(t, fx, testOwnerID, "drop.txt", deadContentID)
+	dropFileFor(t, fx, testOwnerID, deadFileID)
+
+	result, available, err := fx.svc.ZoneUsage(testCtx(t))
+	if err != nil {
+		t.Fatalf("ZoneUsage: %v", err)
+	}
+	if !available {
+		t.Fatalf("available = false, want true")
+	}
+	if result.ReclaimableZones != 0 {
+		t.Errorf("ReclaimableZones = %d, want 0: zone 0 仍有存活内容,浅 GC 收不走", result.ReclaimableZones)
+	}
+	if result.InvalidZones != 1 {
+		t.Errorf("InvalidZones = %d, want 1: zone 0 里 4096 字节已经死了", result.InvalidZones)
+	}
+	if result.InvalidBytes != 4096 {
+		t.Errorf("InvalidBytes = %d, want 4096", result.InvalidBytes)
+	}
+}
+
+// TestZoneUsageInvalidDataExcludesTrashedFiles 验证"彻底删除"的判定复用
+// internal/files.ContentIDsInUse() 既有的"回收站里的文件仍算存活引用"语义
+// (docs/slices/23-recycle-bin-trashed-files-redesign.md §5,
+// docs/slices/32-zone-invalid-data-visibility.md §1):只进回收站、还没被
+// PurgeDeleted 的文件,对应内容不能被算成"无效数据"。
+func TestZoneUsageInvalidDataExcludesTrashedFiles(t *testing.T) {
+	fx := newFixture(t)
+	contentID := seedCommittedContent(t, fx, "trashed-only-content", [][3]uint64{{0, 0, 4096}})
+	fileID := seedLiveFileFor(t, fx, testOwnerID, "a.txt", contentID)
+	if ferr := fx.files.Delete(testCtx(t), testOwnerID, fileID); ferr != nil {
+		t.Fatalf("Delete (移入回收站,不 Purge): %v", ferr)
+	}
+
+	result, available, err := fx.svc.ZoneUsage(testCtx(t))
+	if err != nil {
+		t.Fatalf("ZoneUsage: %v", err)
+	}
+	if !available {
+		t.Fatalf("available = false, want true")
+	}
+	if result.ReclaimableZones != 0 || result.ReclaimableBytes != 0 {
+		t.Errorf("reclaimable = (%d, %d), want (0, 0): 回收站里的文件仍算存活引用", result.ReclaimableZones, result.ReclaimableBytes)
+	}
+	if result.InvalidZones != 0 || result.InvalidBytes != 0 {
+		t.Errorf("invalid = (%d, %d), want (0, 0): 回收站里的文件不算无效数据", result.InvalidZones, result.InvalidBytes)
 	}
 }
 

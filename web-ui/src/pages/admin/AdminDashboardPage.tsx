@@ -368,7 +368,7 @@ export default function AdminDashboardPage() {
                   {zoneUsageState === "loading" && "正在扫描该设备的 zone 使用情况…"}
                   {zoneUsageState === "error" && "扫描失败，请检查网络后重试"}
                   {zoneUsageState === "empty" && "暂无可用于统计的设备"}
-                  {zoneUsageState === "content" && "该设备的 zone 写入进度与可回收情况一览"}
+                  {zoneUsageState === "content" && "该设备的 zone 写入进度、可回收与无效数据情况一览（无效数据已包含可整 zone 回收的部分）"}
                 </p>
               </div>
               <button type="button" className="btn btn-secondary" disabled={gcState === "running"} onClick={runGC}>
@@ -416,6 +416,13 @@ export default function AdminDashboardPage() {
                     </div>
                   ) : (
                     <div className="zone-usage-reclaim is-muted">当前没有可回收的 zone</div>
+                  )}
+                  {zoneUsage.invalidZones > 0 ? (
+                    <div className="zone-usage-invalid">
+                      无效数据（待回收）<b>{zoneUsage.invalidZones}</b> 个 zone · 约 <b>{formatBytes(zoneUsage.invalidBytes)}</b>
+                    </div>
+                  ) : (
+                    <div className="zone-usage-invalid is-muted">当前没有待回收的无效数据</div>
                   )}
                 </div>
               </div>

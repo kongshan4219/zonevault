@@ -15,7 +15,11 @@ import (
 )
 
 // ZoneUsageResult 是 ZoneUsage 的成功结果,直接对应
-// docs/slices/14-zone-usage.md §3.3/§4 的响应字段。
+// docs/slices/14-zone-usage.md §3.3/§4 的响应字段。InvalidZones/InvalidBytes
+// 是 docs/slices/32-zone-invalid-data-visibility.md §3 新增的两个字段:字节
+// 精确统计的"已经没有存活引用、但物理空间还没被回收"的无效数据,不要求整
+// zone 都死——ReclaimableZones/ReclaimableBytes(整 zone 都死透才计入)是
+// InvalidZones/InvalidBytes 的子集,两者不可相加。
 type ZoneUsageResult struct {
 	DevicePath       string
 	TotalZones       int
@@ -24,6 +28,8 @@ type ZoneUsageResult struct {
 	FullZones        int
 	ReclaimableZones int
 	ReclaimableBytes uint64
+	InvalidZones     int
+	InvalidBytes     uint64
 }
 
 // ZoneUsage 返回唯一可写设备当前的 zone 用量快照。available=false 对应
@@ -47,9 +53,9 @@ func (s *Service) ZoneUsage(ctx context.Context) (result ZoneUsageResult, availa
 		return ZoneUsageResult{}, false, fmt.Errorf("zonewrite: scan zone usage: %w", err)
 	}
 
-	reclaimableZones, err := cfg.reclaimableZoneCount(ctx, device.ID)
+	reclaimableZones, invalidZones, invalidBytes, err := cfg.zoneReclaimStats(ctx, device.ID)
 	if err != nil {
-		return ZoneUsageResult{}, false, fmt.Errorf("zonewrite: reclaimable zone count: %w", err)
+		return ZoneUsageResult{}, false, fmt.Errorf("zonewrite: zone reclaim stats: %w", err)
 	}
 
 	return ZoneUsageResult{
@@ -60,6 +66,8 @@ func (s *Service) ZoneUsage(ctx context.Context) (result ZoneUsageResult, availa
 		FullZones:        len(fullZones),
 		ReclaimableZones: reclaimableZones,
 		ReclaimableBytes: uint64(reclaimableZones) * device.ZoneSizeBytes,
+		InvalidZones:     invalidZones,
+		InvalidBytes:     invalidBytes,
 	}, true, nil
 }
 
@@ -93,51 +101,65 @@ func scanZoneWriteProgress(mountPoint string, zoneSizeBytes uint64) (idle int, p
 	return idle, partialZones, fullZones, sizes, nil
 }
 
-// reclaimableZoneCount 是 §3.2 第三步的只读预测:一个 zone 涉及的每一份
-// 内容都已经没有存活文件引用,就是"如果现在跑一次浅 GC 会回收它"——和
-// gc.go 两步算法最终会产生的效果等价,但不做任何删除/Reset。docs/slices/
-// 16-defer-file-commit.md §3.5:files 表不再有 status 列,任何存在的文件节点
-// 本就等价于旧版的 status='committed',判断"被引用"即可。
+// zoneReclaimStats 是 §3.2 第三步的只读预测,一次查询同时算出两种粒度的
+// "还没回收的空间"(docs/slices/32-zone-invalid-data-visibility.md §3.2,
+// 扩展自原 reclaimableZoneCount,避免为无效数据统计单独重复一次查询):
+//
+//   - reclaimableZones:一个 zone 涉及的每一份内容都已经没有存活文件引用,
+//     就是"如果现在跑一次浅 GC 会回收它"——和 gc.go 两步算法最终会产生的
+//     效果等价,但不做任何删除/Reset。
+//   - invalidZones/invalidBytes:字节精确统计,不要求整 zone 都死——只要
+//     一段 zone_content_segments 对应的内容没有存活引用就计入,
+//     reclaimableZones 是 invalidZones 的子集。
+//
+// docs/slices/16-defer-file-commit.md §3.5:files 表不再有 status 列,任何
+// 存在的文件节点本就等价于旧版的 status='committed',判断"被引用"即可。
 //
 // 只查本包自己的两张账本表,存活判定问 internal/files 要(理由见 gc.go
 // deadContentIDs)。只统计 committed 内容:一个 zone 里若只有 pending 段,
-// 它压根不该被算成"可回收",和 gc.go 的实际行为保持一致。
-func (cfg *resolved) reclaimableZoneCount(ctx context.Context, deviceRowID uuid.UUID) (int, error) {
+// 它压根不该被算成"可回收"/"无效",和 gc.go 的实际行为保持一致。
+func (cfg *resolved) zoneReclaimStats(ctx context.Context, deviceRowID uuid.UUID) (reclaimableZones, invalidZones int, invalidBytes uint64, err error) {
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT s.zone, c.id FROM `%s` s JOIN `%s` c ON c.id = s.content_id"+
+		"SELECT s.zone, s.length, c.id FROM `%s` s JOIN `%s` c ON c.id = s.content_id"+
 			" WHERE c.device_id = ? AND c.status = 'committed'",
 		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), deviceRowID[:])
 	if err != nil {
-		return 0, fmt.Errorf("query committed zone segments: %w", err)
+		return 0, 0, 0, fmt.Errorf("query committed zone segments: %w", err)
 	}
 	defer rows.Close()
-	type zoneContent struct {
+	type zoneSegment struct {
 		zone      uint64
+		length    uint64
 		contentID uuid.UUID
 	}
-	var pairs []zoneContent
+	var segs []zoneSegment
 	for rows.Next() {
-		var p zoneContent
-		if err := rows.Scan(&p.zone, &p.contentID); err != nil {
-			return 0, fmt.Errorf("scan zone segment: %w", err)
+		var seg zoneSegment
+		if err := rows.Scan(&seg.zone, &seg.length, &seg.contentID); err != nil {
+			return 0, 0, 0, fmt.Errorf("scan zone segment: %w", err)
 		}
-		pairs = append(pairs, p)
+		segs = append(segs, seg)
 	}
 	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("iterate zone segments: %w", err)
+		return 0, 0, 0, fmt.Errorf("iterate zone segments: %w", err)
 	}
 
 	inUse := cfg.files.ContentIDsInUse()
 	hasLive := make(map[uint64]bool)
-	for _, p := range pairs {
-		_, live := inUse[p.contentID]
-		hasLive[p.zone] = hasLive[p.zone] || live // 键不存在时零值 false,正好是"还没见过存活内容"
-	}
-	count := 0
-	for _, live := range hasLive {
+	deadBytesByZone := make(map[uint64]uint64)
+	for _, seg := range segs {
+		_, live := inUse[seg.contentID]
+		hasLive[seg.zone] = hasLive[seg.zone] || live // 键不存在时零值 false,正好是"还没见过存活内容"
 		if !live {
-			count++
+			deadBytesByZone[seg.zone] += seg.length
+			invalidBytes += seg.length
 		}
 	}
-	return count, nil
+	for _, live := range hasLive {
+		if !live {
+			reclaimableZones++
+		}
+	}
+	invalidZones = len(deadBytesByZone)
+	return reclaimableZones, invalidZones, invalidBytes, nil
 }
