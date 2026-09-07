@@ -3055,6 +3055,26 @@ button.grid-name:hover {
   color: var(--text-muted);
 }
 
+/* 无效数据（待回收）行——切片 32：已在前台彻底删除、但对应 zone 物理空间
+   还没被回收的字节总量，字节精确、不受写满/存活率影响，和上面"可回收"
+   （只数整 zone 都死透的情况）是同一批死内容的不同统计口径，用 warning
+   色区分于"可回收"的 accent 色，避免让人误以为这行数字也能立刻点一下
+   就整段拿回——它只是"有多少浪费"，不代表"现在能收回多少"。 */
+.zone-usage-invalid {
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.zone-usage-invalid.is-muted {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
 .zone-usage-skel-row {
   display: flex;
   flex-wrap: wrap;

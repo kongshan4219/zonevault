@@ -376,6 +376,8 @@ func (s *Server) handleZoneUsage(w http.ResponseWriter, r *http.Request) {
 		FullZones:        result.FullZones,
 		ReclaimableZones: result.ReclaimableZones,
 		ReclaimableBytes: result.ReclaimableBytes,
+		InvalidZones:     result.InvalidZones,
+		InvalidBytes:     result.InvalidBytes,
 	})
 }
 
@@ -383,6 +385,10 @@ type zoneUsageUnavailableResponse struct {
 	Available bool `json:"available"`
 }
 
+// zoneUsageResponse 的 InvalidZones/InvalidBytes 是
+// docs/slices/32-zone-invalid-data-visibility.md §4 新增的两个字段:字节
+// 精确统计的无效数据,覆盖范围包含 ReclaimableZones/ReclaimableBytes 对应
+// 的整 zone 部分,两者不可相加。
 type zoneUsageResponse struct {
 	Available        bool   `json:"available"`
 	DevicePath       string `json:"devicePath"`
@@ -392,6 +398,8 @@ type zoneUsageResponse struct {
 	FullZones        int    `json:"fullZones"`
 	ReclaimableZones int    `json:"reclaimableZones"`
 	ReclaimableBytes uint64 `json:"reclaimableBytes"`
+	InvalidZones     int    `json:"invalidZones"`
+	InvalidBytes     uint64 `json:"invalidBytes"`
 }
 
 const (

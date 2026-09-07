@@ -143,6 +143,11 @@ export type ZoneUsage =
       fullZones: number;
       reclaimableZones: number;
       reclaimableBytes: number;
+      // docs/slices/32-zone-invalid-data-visibility.md §4:字节精确统计的
+      // 无效数据,覆盖范围包含 reclaimableZones/reclaimableBytes 对应的整
+      // zone 部分,两者不可相加。
+      invalidZones: number;
+      invalidBytes: number;
     };
 
 export async function getZoneUsage(): Promise<ZoneUsage> {
