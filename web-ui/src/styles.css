@@ -1374,7 +1374,8 @@ form {
    直接复用首页导航壳已经定义的同名类,这里不重复定义。 */
 .admin-shell {
   display: flex;
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
   align-items: stretch;
 }
 
@@ -2310,6 +2311,8 @@ form {
 @media (max-width: 760px) {
   .admin-shell {
     flex-direction: column;
+    height: auto;
+    overflow: visible;
   }
 
   .admin-sidebar {
