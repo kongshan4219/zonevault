@@ -272,12 +272,14 @@ func (h *handler) handleHeadObject(w http.ResponseWriter, r *http.Request) {
 }
 
 // serveObjectContent 是 GetObject/HeadObject 共用的成功路径尾巴(docs/slices/
-// 28-range-reads.md §3.2):Content-Type 统一 application/octet-stream(files
-// 表不记录 MIME 类型,切片 26 §1.5 已确认不为此新增列),ETag 只有 md5 非空
+// 28-range-reads.md §3.2):签名读取的 Content-Type 为 application/octet-stream；
+// 切片 31 的匿名读取会预设按文件名识别的类型。ETag 只有 md5 非空
 // 才带(历史内容没有 md5)。Content-Length/Last-Modified/Accept-Ranges/
 // Content-Range/状态码(200/206/304/412/416)全部交给 ServeContent 决定。
 func serveObjectContent(w http.ResponseWriter, r *http.Request, node files.Node, loc zonewrite.ContentLocation, bucketName, key string) {
-	w.Header().Set("Content-Type", "application/octet-stream")
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/octet-stream")
+	}
 	if loc.MD5Hex != "" {
 		w.Header().Set("ETag", `"`+loc.MD5Hex+`"`)
 	}

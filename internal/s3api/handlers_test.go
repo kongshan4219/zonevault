@@ -237,6 +237,7 @@ func newTestHandlerEnv(t *testing.T, now time.Time) testHandlerEnv {
 	handlerApplyMigration(t, db, "s3_credentials_ids_to_uuid", "s3_credentials", prefix)
 	handlerApplyMigration(t, db, "buckets", "buckets", prefix)
 	handlerApplyMigration(t, db, "buckets_ids_to_uuid", "buckets", prefix)
+	handlerApplyMigration(t, db, "buckets_add_public_read", "buckets", prefix)
 	handlerCreateFilesTable(t, db, prefix)
 	t.Cleanup(func() { handlerDropPrefixed(t, db, prefix) })
 
@@ -575,6 +576,7 @@ func TestHandleUnsupportedMultipartInitiateReturnsNotImplemented(t *testing.T) {
 func TestHandlerRejectsBadSignatureWithXMLEnvelope(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
 	r := httptest.NewRequest("GET", "http://s3.example.internal/", nil)
+	r.Header.Set("Authorization", "invalid")
 	rec := httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, r)
 	if rec.Code != http.StatusForbidden {

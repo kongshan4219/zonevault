@@ -54,7 +54,18 @@ func NewHandler(s3Service *s3.Service, uploadCache *uploadcache.Service, zoneWri
 	// "传输层错误"。
 	mux.HandleFunc("/", h.handleUnsupported)
 
-	return withSigV4Auth(v, s3Service, mux)
+	signed := withSigV4Auth(v, s3Service, mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hasQueryAuthentication(r) {
+			writeXMLError(w, r, CodeSignatureDoesNotMatch, "Query authentication is not supported.")
+			return
+		}
+		if hasAuthorizationHeader(r) {
+			signed.ServeHTTP(w, r)
+			return
+		}
+		h.handlePublicObject(w, r)
+	})
 }
 
 type handler struct {

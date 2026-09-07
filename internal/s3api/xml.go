@@ -58,6 +58,10 @@ func s3StatusForCode(code string) int {
 
 // writeXMLError 写出 §4.2 描述的标准 S3 错误信封,状态码由错误码本身决定。
 func writeXMLError(w http.ResponseWriter, r *http.Request, code, message string) {
+	if r.Method == http.MethodHead {
+		w.WriteHeader(s3StatusForCode(code))
+		return
+	}
 	writeXML(w, s3StatusForCode(code), xmlError{
 		Code: code, Message: message, Resource: r.URL.Path,
 	})

@@ -175,6 +175,7 @@ func newObjectTestEnvWithMaxBytes(t *testing.T, now time.Time, maxObjectBytes ui
 	handlerApplyMigration(t, db, "s3_credentials_ids_to_uuid", "s3_credentials", prefix)
 	handlerApplyMigration(t, db, "buckets", "buckets", prefix)
 	handlerApplyMigration(t, db, "buckets_ids_to_uuid", "buckets", prefix)
+	handlerApplyMigration(t, db, "buckets_add_public_read", "buckets", prefix)
 	handlerCreateFilesTable(t, db, prefix)
 	handlerApplyMigration(t, db, "trashed_files", "trashed_files", prefix)
 	handlerApplyMigration(t, db, "trashed_files_ids_to_uuid", "trashed_files", prefix)

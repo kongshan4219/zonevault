@@ -508,7 +508,9 @@
         display: block;
         flex: 1 1 auto;
         min-width: 0;
-        height: 100%;
+        /* 父容器只有最小高度，百分比高度会退回 iframe 默认的 150px。 */
+        height: auto;
+        min-height: calc(100vh - 58px);
         border: 0;
         background: var(--bg-well);
       }
@@ -710,6 +712,11 @@
         var params = new URLSearchParams(location.search);
         var initialView = params.get("view") || "all-files";
         var initialScenario = params.get("scenario");
+        // 切片 31 的待确认稿复用现有外壳，已确认页面仍通过默认入口访问。
+        if (params.get("prototype") === "bucket-public-read") {
+          navLinks.filter(function (a) { return a.getAttribute("data-view") === "s3-buckets"; })
+            .forEach(function (a) { a.setAttribute("href", "s3-buckets-public-read.html"); });
+        }
         var initialLink = navLinks.filter(function (a) {
           return a.getAttribute("data-view") === initialView;
         })[0];

@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import { logout } from "../../api/auth";
 import { listFiles, type FileNode, type FolderRef } from "../../api/files";
-import { createS3Bucket, deleteS3Bucket, listS3Buckets, type S3Bucket } from "../../api/s3";
+import { createS3Bucket, deleteS3Bucket, listS3Buckets, setS3BucketPublicRead, type S3Bucket } from "../../api/s3";
 import type { AuthOutletContext } from "../../App";
 import FrontSidebar from "./FrontSidebar";
 
@@ -145,6 +145,80 @@ export default function S3BucketsPage() {
   const [unbindTarget, setUnbindTarget] = useState<S3Bucket | null>(null);
   const [unbindFileCount, setUnbindFileCount] = useState<number | null>(null);
   const [unbindSubmitting, setUnbindSubmitting] = useState(false);
+
+  const [publicTarget, setPublicTarget] = useState<{ bucket: S3Bucket; enabled: boolean } | null>(null);
+  const [publicSubmitting, setPublicSubmitting] = useState(false);
+  const [publicError, setPublicError] = useState<string | null>(null);
+  const [usageTarget, setUsageTarget] = useState<S3Bucket | null>(null);
+  const publicBusyRef = useRef(false);
+  const publicDialogRef = useRef<HTMLDivElement>(null);
+  const publicTriggerRef = useRef<HTMLElement | null>(null);
+
+  // 两个公开读弹窗共用键盘约束，保存中不允许关闭；关闭后恢复触发按钮焦点。
+  useEffect(() => {
+    if (!publicTarget && !usageTarget) return;
+    const dialog = publicDialogRef.current;
+    dialog?.querySelector<HTMLButtonElement>(".dialog-foot button")?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !publicBusyRef.current) {
+        setPublicTarget(null);
+        setUsageTarget(null);
+      }
+      if (event.key !== "Tab" || !dialog) return;
+      const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+      if (!buttons.length) { event.preventDefault(); return; }
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      if (!buttons.includes(document.activeElement as HTMLButtonElement)) {
+        event.preventDefault(); first.focus();
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      if (publicTriggerRef.current?.isConnected) publicTriggerRef.current.focus();
+    };
+  }, [publicTarget, usageTarget]);
+
+  async function handlePublicSave() {
+    if (!publicTarget || publicBusyRef.current) return;
+    publicBusyRef.current = true;
+    setPublicSubmitting(true);
+    setPublicError(null);
+    try {
+      const result = await setS3BucketPublicRead(publicTarget.bucket.id, publicTarget.enabled);
+      setItems(current => current.map(b => b.id === result.id ? { ...b, publicRead: result.publicRead } : b));
+      setPublicTarget(null);
+      setPageAlert({ kind: "success", text: `已${result.publicRead ? "开启" : "关闭"}存储桶 “${publicTarget.bucket.name}” 的公开读。` });
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "NOT_AUTHENTICATED") { onLoggedOut(); return; }
+      if (err instanceof ApiError && err.code === "INVALID_REQUEST") {
+        setPublicError("保存失败，公开读状态未改变。请重试。");
+      } else {
+        setPublicError("未能确认保存结果，请重试。");
+        // 即使响应丢失，服务端可能已经保存。核对列表但不修改重试的目标值。
+        try {
+          const latest = await listS3Buckets();
+          setItems(latest);
+          setLoadState("loaded");
+          if (!latest.some(b => b.id === publicTarget.bucket.id)) {
+            setPublicTarget(null);
+            setPageAlert({ kind: "danger", text: "存储桶已不存在或无法访问，请检查列表。" });
+          }
+        } catch (refreshError) {
+          if (refreshError instanceof ApiError && refreshError.code === "NOT_AUTHENTICATED") onLoggedOut();
+          // 无法核对时保留最后确认的状态和明确目标，供用户重试。
+        }
+      }
+    } finally {
+      publicBusyRef.current = false;
+      setPublicSubmitting(false);
+    }
+  }
 
   function load() {
     setLoadState("loading");
@@ -293,6 +367,7 @@ export default function S3BucketsPage() {
         )}
 
         <div className="content">
+          <p className="bucket-public-intro">公开读适合图床：开启后，任何人都可通过文件链接查看桶内文件。上传、删除和浏览文件列表仍需访问密钥。</p>
           {loadState === "loading" && (
             <div className="table-loading" style={{ flex: "1 1 auto" }}>
               <span className="spinner" aria-hidden="true" />
@@ -335,6 +410,7 @@ export default function S3BucketsPage() {
                       <th>桶名称</th>
                       <th>绑定目录</th>
                       <th>创建时间</th>
+                      <th>公开读</th>
                       <th className="align-right">操作</th>
                     </tr>
                   </thead>
@@ -349,7 +425,14 @@ export default function S3BucketsPage() {
                         </td>
                         <td className="mono">{b.rootPath}</td>
                         <td className="mono">{formatDateTime(b.createdAt)}</td>
+                        <td>
+                          <button type="button" className="bucket-public-toggle" role="switch" aria-checked={b.publicRead} aria-label={`${b.name} 公开读`}
+                            onClick={(event) => { publicTriggerRef.current = event.currentTarget; setPublicError(null); setPublicTarget({ bucket: b, enabled: !b.publicRead }); }}>
+                            <span className="bucket-public-track" aria-hidden="true"></span>{b.publicRead ? "已开启" : "已关闭"}
+                          </button>
+                        </td>
                         <td className="align-right">
+                          {b.publicRead && <button type="button" className="op-btn" onClick={(event) => { publicTriggerRef.current = event.currentTarget; setUsageTarget(b); }}>链接用法</button>}
                           <button type="button" className="op-btn danger" onClick={() => openUnbindDialog(b)}>
                             解绑
                           </button>
@@ -363,6 +446,41 @@ export default function S3BucketsPage() {
           )}
         </div>
       </div>
+
+      {(publicTarget || usageTarget) && (
+        <div className="dialog-mask is-open" onClick={(event) => {
+          if (event.target === event.currentTarget && !publicBusyRef.current) { setPublicTarget(null); setUsageTarget(null); }
+        }}>
+          <div className="dialog-panel" role="dialog" aria-modal="true" aria-labelledby="bucketPublicTitle" ref={publicDialogRef}>
+            <div className="dialog-head">
+              <h2 className="dialog-title" id="bucketPublicTitle">{publicTarget ? (publicTarget.enabled ? "开启公开读" : "关闭公开读") : "图床链接用法"}</h2>
+              <button type="button" className="dialog-close" aria-label="关闭" disabled={publicSubmitting} onClick={() => { setPublicTarget(null); setUsageTarget(null); }}>×</button>
+            </div>
+            <div className="dialog-body">
+              {publicTarget ? <>
+                <p>存储桶 <strong className="target-path">{publicTarget.bucket.name}</strong></p>
+                <p>{publicTarget.enabled
+                  ? "开启后，任何人都可通过链接读取此桶绑定目录中的所有现有文件，以及后续上传或移入的文件。上传、删除和浏览文件列表仍需访问密钥。"
+                  : "关闭后，该桶的文件路径链接将停止接受新的匿名读取请求。已单独开启的文件分享链接仍然有效；已下载或被浏览器、CDN 缓存的副本不会被撤回。"}</p>
+                {publicError && <div className="alert danger" role="alert"><span className="dot" /><div>{publicError}</div></div>}
+              </> : usageTarget && <>
+                <p>在上传客户端中，把自定义域名或链接前缀设置为：</p>
+                <code className="bucket-public-code">https://s3.example.com/{usageTarget.name}/</code>
+                <p>示例中的 https://s3.example.com 请替换成外部可访问的 S3 地址。若客户端会自动追加桶名，前缀只填写 S3 地址。</p>
+                <p>上传路径为 <span className="mono">2026/09/cat.jpg</span> 时：</p>
+                <code className="bucket-public-code">https://s3.example.com/{usageTarget.name}/2026/09/cat.jpg</code>
+                <p>中文和空格等字符需进行 URL 编码，路径中的 / 保留。文件移动或重命名后，请更新图片链接。刚上传的文件可能需要稍等才能打开。</p>
+              </>}
+            </div>
+            <div className="dialog-foot">
+              {publicTarget ? <>
+                <button type="button" className="btn btn-secondary" disabled={publicSubmitting} onClick={() => setPublicTarget(null)}>取消</button>
+                <button type="button" className="btn btn-primary" disabled={publicSubmitting} onClick={handlePublicSave}>{publicSubmitting ? "正在保存…" : publicTarget.enabled ? "确认开启" : "确认关闭"}</button>
+              </> : <button type="button" className="btn btn-primary" onClick={() => setUsageTarget(null)}>知道了</button>}
+            </div>
+          </div>
+        </div>
+      )}
 
       {createOpen && (
         <div

@@ -22,6 +22,7 @@ type Bucket struct {
 	Name       string
 	RootFileID uuid.UUID
 	CreatedAt  time.Time
+	PublicRead bool
 }
 
 // BucketView 是列表接口返回的形状。RootPath 是实时计算的当前虚拟路径,不是
@@ -76,9 +77,9 @@ type bucketPath struct {
 // 全局唯一(桶名不分用户,路径风格寻址没有用户前缀)。
 func (s *Service) getBucketByNameInternal(ctx context.Context, cfg *resolved, name string) (Bucket, bool, error) {
 	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT id, owner_id, name, root_file_id, created_at FROM `%s` WHERE name = ? LIMIT 1", cfg.bucketsTable), name)
+		"SELECT id, owner_id, name, root_file_id, created_at, public_read FROM `%s` WHERE name = ? LIMIT 1", cfg.bucketsTable), name)
 	var b Bucket
-	if err := row.Scan(&b.ID, &b.OwnerID, &b.Name, &b.RootFileID, &b.CreatedAt); err != nil {
+	if err := row.Scan(&b.ID, &b.OwnerID, &b.Name, &b.RootFileID, &b.CreatedAt, &b.PublicRead); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Bucket{}, false, nil
 		}
@@ -272,7 +273,7 @@ func (s *Service) ListBuckets(ctx context.Context, ownerID uuid.UUID) ([]BucketV
 		return nil, &Error{Code: CodeInternal, Err: err}
 	}
 	rows, qerr := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT id, owner_id, name, root_file_id, created_at FROM `%s` WHERE owner_id = ? ORDER BY created_at DESC", cfg.bucketsTable), ownerID[:])
+		"SELECT id, owner_id, name, root_file_id, created_at, public_read FROM `%s` WHERE owner_id = ? ORDER BY created_at DESC", cfg.bucketsTable), ownerID[:])
 	if qerr != nil {
 		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("list buckets: %w", qerr)}
 	}
@@ -281,7 +282,7 @@ func (s *Service) ListBuckets(ctx context.Context, ownerID uuid.UUID) ([]BucketV
 	var items []BucketView
 	for rows.Next() {
 		var b Bucket
-		if serr := rows.Scan(&b.ID, &b.OwnerID, &b.Name, &b.RootFileID, &b.CreatedAt); serr != nil {
+		if serr := rows.Scan(&b.ID, &b.OwnerID, &b.Name, &b.RootFileID, &b.CreatedAt, &b.PublicRead); serr != nil {
 			return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("list buckets scan: %w", serr)}
 		}
 		items = append(items, BucketView{Bucket: b})
@@ -299,6 +300,36 @@ func (s *Service) ListBuckets(ctx context.Context, ownerID uuid.UUID) ([]BucketV
 		}
 	}
 	return items, nil
+}
+
+// SetPublicRead 设置当前用户桶的公开读状态；行锁串行化设置与解绑，重复设置也成功。
+func (s *Service) SetPublicRead(ctx context.Context, ownerID, id uuid.UUID, enabled bool) *Error {
+	cfg, err := s.resolve()
+	if err != nil {
+		return &Error{Code: CodeInternal, Err: err}
+	}
+	tx, err := cfg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return &Error{Code: CodeInternal, Err: err}
+	}
+	defer tx.Rollback()
+	var current bool
+	err = tx.QueryRowContext(ctx, fmt.Sprintf("SELECT public_read FROM `%s` WHERE id = ? AND owner_id = ? FOR UPDATE", cfg.bucketsTable), id[:], ownerID[:]).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &Error{Code: CodeNotFound}
+	}
+	if err != nil {
+		return &Error{Code: CodeInternal, Err: err}
+	}
+	if current != enabled {
+		if _, err = tx.ExecContext(ctx, fmt.Sprintf("UPDATE `%s` SET public_read = ? WHERE id = ? AND owner_id = ?", cfg.bucketsTable), enabled, id[:], ownerID[:]); err != nil {
+			return &Error{Code: CodeInternal, Err: err}
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return &Error{Code: CodeInternal, Err: err}
+	}
+	return nil
 }
 
 // DeleteBucket 是 Web 管理接口的解绑(§4.1):只删 buckets 行,不touch 目录/

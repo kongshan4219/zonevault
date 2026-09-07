@@ -113,3 +113,11 @@ write_files 增量写 → 页面路径变化时 delete_files）；新增的原�
 删除、也不需要跟着实现同步更新——上面"只保留最终确认态"说的是原型内部不为同一路由/组件
 并存多个历史快照，不是说确认过的文件会被清掉；已确认的文件本身长期保留，只是不再因为
 后续代码改动回头修改。
+
+## 切片 31 · 桶级公开读（原型已确认）
+
+可行性到数据库设计均已确认，正式实现待用户验收，见 [切片文档](../../docs/slices/31-s3-bucket-public-read.md)。
+新稿沿用共享样式与存储桶表格；通过
+`pages/front/index.html?view=s3-buckets&prototype=bucket-public-read` 查看完整外壳，
+内容稿为 `pages/front/s3-buckets-public-read.html`。此稿的所有操作都是内存模拟。
+原有 `s3-buckets.html` 保持为已确认稿；新建桶的真实目录选择器以 React 的逐级选择为准。

@@ -1,0 +1,840 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>桶级公开读 · ZoneVault 原型</title>
+    <!-- 切片 31 待确认稿：沿用存储桶页面、共享 token 和外壳；只模拟公开读交互，不调用真实接口。 -->
+    <link rel="stylesheet" href="../../styles.css" />
+    <style>
+      /* 本页专属样式：只是 "/" 下"存储桶"这一个内容视图，侧栏/用户区域这套
+         外壳在 index.html 里定义（本页只在 index.html 的 iframe 里被加载）。
+         结构和 s3-credentials.html/trash.html 同源——一张扁平表格，没有目录
+         导航/网格视图。"绑定目录"选择器复用 all-files.html 移动弹窗里
+         "移动到" 下拉框同一个模式（扁平 <select>，选项文案是完整虚拟路径）。
+         参见 docs/slices/25-s3-endpoint-and-buckets.md §1.3。 */
+      .page-wrap { display: flex; min-height: 100vh; flex-direction: column; }
+      .shell { display: flex; flex: 1 1 auto; align-items: stretch; }
+      .main { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
+
+      .top-row {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 16px 28px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+      }
+
+      .title-area {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        color: var(--text);
+        font-size: 13.5px;
+        font-weight: 600;
+      }
+
+      .title-area svg { width: 16px; height: 16px; flex: 0 0 auto; color: var(--text-muted); }
+
+      .top-row-spacer { flex: 1 1 auto; }
+
+      .btn {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 14px;
+        border-radius: 8px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: border-color 120ms ease, background 120ms ease, color 120ms ease, opacity 120ms ease;
+      }
+
+      .btn svg { width: 15px; height: 15px; flex: 0 0 auto; }
+
+      .btn-secondary {
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text-secondary);
+      }
+
+      .btn-secondary:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+
+      .btn-primary {
+        border: 0;
+        background: var(--accent);
+        color: var(--accent-ink);
+      }
+
+      .btn-primary:hover:not(:disabled) { background: var(--accent-strong); }
+
+      .btn-danger {
+        border: 1px solid var(--danger);
+        background: transparent;
+        color: var(--danger);
+      }
+
+      .btn-danger:hover:not(:disabled) { background: var(--danger-soft); }
+
+      .btn:disabled { cursor: not-allowed; opacity: 0.5; }
+
+      #alertSlot { padding: 16px 28px 0; }
+      #alertSlot .alert { margin: 0; }
+
+      .content {
+        position: relative;
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        padding: 28px 28px 32px;
+      }
+
+      .panel-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 8px;
+      }
+
+      .data-table-wrap { width: 100%; overflow-x: auto; }
+      .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+
+      .data-table th {
+        padding: 10px 14px;
+        text-align: left;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-muted);
+        border-bottom: 1px solid var(--border);
+        white-space: nowrap;
+      }
+
+      .data-table th.align-right, .data-table td.align-right { text-align: right; }
+
+      .data-table td {
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--border);
+        color: var(--text);
+        vertical-align: middle;
+      }
+
+      .data-table tbody tr:last-child td { border-bottom: 0; }
+      .data-table tbody tr:hover { background: var(--bg-well); }
+
+      .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+      .bucket-name {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-family: var(--font-mono);
+        font-weight: 600;
+      }
+
+      .bucket-name svg { width: 15px; height: 15px; flex: 0 0 auto; color: var(--accent); }
+
+      .op-btn {
+        padding: 5px 8px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 120ms ease, color 120ms ease;
+      }
+
+      .op-btn:hover { background: var(--bg-well); color: var(--text); }
+      .op-btn.danger { color: var(--danger); }
+      .op-btn.danger:hover { background: var(--danger-soft); }
+
+      /* ---- 空态 / 错误态 ---- */
+      .empty-state {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        padding: 48px 24px;
+        border: 2px dashed var(--border-strong);
+        border-radius: 20px;
+        text-align: center;
+      }
+
+      .empty-icon-badge {
+        display: grid;
+        place-items: center;
+        width: 92px;
+        height: 92px;
+        border-radius: 50%;
+        background: var(--accent-soft);
+      }
+
+      .empty-icon-badge svg { width: 44px; height: 44px; color: var(--accent); }
+
+      .empty-state h3 { margin: 0; font-size: 15.5px; font-weight: 600; }
+
+      .empty-state p {
+        margin: 0;
+        max-width: 360px;
+        color: var(--text-secondary);
+        font-size: 13px;
+        line-height: 1.6;
+      }
+
+      .empty-state.is-error { border-style: solid; border-color: var(--danger); background: var(--danger-soft); }
+      .empty-state.is-error .empty-icon-badge { background: var(--danger-soft); }
+      .empty-state.is-error .empty-icon-badge svg { color: var(--danger); }
+
+      .table-loading {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 52px 12px;
+        text-align: center;
+      }
+
+      .table-loading .spinner { width: 22px; height: 22px; border-width: 2.5px; border-color: var(--border-strong); border-top-color: var(--accent); }
+      .table-loading p { margin: 0; color: var(--text-muted); font-size: 13px; }
+
+      /* ---- 弹窗 ---- */
+      .dialog-mask {
+        position: fixed;
+        inset: 0;
+        z-index: 900;
+        display: none;
+        align-items: flex-start;
+        justify-content: center;
+        padding: 8vh 16px 16px;
+        background: rgba(15, 18, 24, 0.5);
+        overflow-y: auto;
+      }
+
+      .dialog-mask.is-open { display: flex; }
+
+      .dialog-panel {
+        width: 100%;
+        max-width: 460px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: var(--shadow);
+      }
+
+      .dialog-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 18px 20px 0;
+      }
+
+      .dialog-title { margin: 0; font-size: 15.5px; font-weight: 600; }
+
+      .dialog-close {
+        border: 0;
+        background: transparent;
+        color: var(--text-muted);
+        font-size: 19px;
+        line-height: 1;
+        padding: 3px 7px;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+
+      .dialog-close:hover { background: var(--bg-well); color: var(--text); }
+
+      .dialog-body { padding: 16px 20px; }
+      .dialog-body p { margin: 0 0 14px; color: var(--text-secondary); font-size: 13.5px; line-height: 1.6; }
+      .dialog-body p:last-child { margin-bottom: 0; }
+      .dialog-body .alert { margin: 0 0 14px; }
+
+      .dialog-foot {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 4px 20px 20px;
+      }
+
+      .target-name { font-family: var(--font-mono); color: var(--text); }
+
+      .form-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+      .form-field:last-child { margin-bottom: 0; }
+      .form-field label { color: var(--text-secondary); font-size: 12.5px; font-weight: 600; }
+      .form-field .hint { color: var(--text-muted); font-size: 11.5px; }
+
+      .form-field input, .form-field select {
+        width: 100%;
+        padding: 10px 12px;
+        border: 1px solid var(--border-strong);
+        border-radius: 9px;
+        background: var(--bg-well);
+        color: var(--text);
+        font-size: 13.5px;
+        font-family: inherit;
+        transition: border-color 120ms ease, background 120ms ease;
+      }
+
+      .form-field input:focus, .form-field select:focus { background: var(--surface); border-color: var(--accent); outline: none; }
+      .form-field input.is-invalid, .form-field select.is-invalid { border-color: var(--danger); }
+
+      .field-error { min-height: 15px; margin-top: 2px; color: var(--danger); font-size: 12px; }
+
+      @media (max-width: 760px) {
+        .top-row { padding: 14px 18px; flex-wrap: wrap; }
+        #alertSlot { padding: 14px 18px 0; }
+        .content { padding: 20px 18px 24px; }
+        .empty-state { padding: 36px 18px; }
+      }
+      .public-toggle { display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; white-space: nowrap; padding: 6px 0; }
+      .public-track { width: 30px; height: 18px; border-radius: 12px; background: var(--border-strong); padding: 3px; transition: background 120ms; }
+      .public-track::after { content: ""; display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); transition: transform 120ms; }
+      .public-toggle[aria-checked="true"] { color: var(--success); }
+      .public-toggle[aria-checked="true"] .public-track { background: var(--success); }
+      .public-toggle[aria-checked="true"] .public-track::after { transform: translateX(12px); }
+      .public-intro { margin: 0 0 18px; font-size: 13px; line-height: 1.8; color: var(--text-secondary); }
+      .public-code { display: block; margin: 8px 0 16px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-well); font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+      .public-note { color: var(--text-muted); font-size: 12px; line-height: 1.7; }
+      button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    </style>
+  </head>
+  <body>
+    <div class="page-wrap" data-screen-label="切片 31 · 桶级公开读">
+      <div class="proto-bar">
+        <span class="proto-label">原型场景 · 仅预览用</span>
+        <div class="proto-scenarios" id="scenarios"></div>
+      </div>
+
+      <div class="shell">
+        <div class="main">
+          <header class="top-row">
+            <div class="title-area">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 8h14l-1.4 11.2a2 2 0 0 1-2 1.8H8.4a2 2 0 0 1-2-1.8L5 8z"></path>
+                <path d="M8 8a4 4 0 0 1 8 0"></path>
+              </svg>
+              <span>存储桶</span>
+              <span class="tag tag-neutral" id="bucketCountTag">共 0 个</span>
+            </div>
+
+            <div class="top-row-spacer"></div>
+
+            <button type="button" class="btn btn-primary" id="createBucketBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+              新建桶
+            </button>
+          </header>
+
+          <div id="alertSlot"></div>
+
+          <div class="content" id="contentArea">
+            <p class="public-intro">公开读适合图床：开启后，任何人都可通过文件链接查看桶内文件。上传、删除和浏览文件列表仍需访问密钥。</p>
+            <div class="panel-card" id="listPanel" style="display: none">
+              <div class="data-table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>桶名称</th>
+                      <th>绑定目录</th>
+                      <th>创建时间</th>
+                      <th>公开读</th>
+                      <th class="align-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="bucketTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="table-loading" id="loadingState" style="display: none">
+              <span class="spinner" aria-hidden="true"></span>
+              <p>正在加载存储桶…</p>
+            </div>
+
+            <div class="empty-state" id="emptyState" style="display: none">
+              <div class="empty-icon-badge">
+                <svg id="emptyIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg>
+              </div>
+              <h3 id="emptyTitle">还没有绑定任何存储桶</h3>
+              <p id="emptyDesc">
+                把一个已有目录绑定成"桶"，之后这个目录里的文件既能在"全部文件"里管理，也能被 S3
+                客户端（rclone、aws-cli 等）读写。点击右上角"新建桶"开始。
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 新建桶 -->
+    <div class="dialog-mask" id="createBucketDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">新建存储桶</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <div class="form-field">
+            <label for="newBucketName">桶名称</label>
+            <input type="text" id="newBucketName" placeholder="例如 my-backup-bucket" maxlength="63" />
+            <div class="hint">3-63 位小写字母、数字、连字符或点，且不能以连字符/点开头或结尾，也不能形如 IP 地址</div>
+            <div class="field-error" id="bucketNameError"></div>
+          </div>
+          <div class="form-field">
+            <label for="newBucketFolder">绑定目录</label>
+            <select id="newBucketFolder"></select>
+            <div class="hint">桶内对象就是这个目录下的文件，两边实时同步；一个目录只能绑定一个桶</div>
+            <div class="field-error" id="bucketFolderError"></div>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-primary" id="confirmCreateBucketBtn">创建</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 解绑确认 -->
+    <div class="dialog-mask" id="unbindBucketDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">解绑存储桶</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <p>确定要解绑存储桶 <span class="target-name" id="unbindTargetName">my-bucket</span> 吗？</p>
+          <p>解绑后，绑定的目录 <span class="target-name" id="unbindTargetPath">/备份</span> 和其中的文件<strong>不会被删除</strong>，仍然保留在"全部文件"里，只是不再能通过 S3 访问。</p>
+          <p id="unbindNonEmptyNote" style="display: none; color: var(--text-secondary)">该目录当前包含 <b id="unbindFileCount">0</b> 个文件/文件夹。</p>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-danger" id="confirmUnbindBtn">确认解绑</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 公开读操作弹窗：所有变化仅保存在当前原型内存中。 -->
+    <div class="dialog-mask" id="publicDialog">
+      <div class="dialog-panel" role="dialog" aria-modal="true" aria-labelledby="publicTitle">
+        <div class="dialog-head"><h2 class="dialog-title" id="publicTitle">开启公开读</h2><button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button></div>
+        <div class="dialog-body">
+          <p>存储桶 <strong class="target-name" id="publicBucketName"></strong></p>
+          <p id="publicExplanation"></p>
+          <div class="alert danger" id="publicError" role="alert" style="display:none"><span class="dot"></span><div>保存失败，公开读状态未改变。请重试。</div></div>
+        </div>
+        <div class="dialog-foot"><button type="button" class="btn btn-secondary" data-close-dialog>取消</button><button type="button" class="btn btn-primary" id="confirmPublicBtn">确认开启</button></div>
+      </div>
+    </div>
+    <div class="dialog-mask" id="publicUsageDialog">
+      <div class="dialog-panel" role="dialog" aria-modal="true" aria-labelledby="usageTitle">
+        <div class="dialog-head"><h2 class="dialog-title" id="usageTitle">图床链接用法</h2><button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button></div>
+        <div class="dialog-body">
+          <p>在上传客户端中，把自定义域名或链接前缀设置为：</p>
+          <code class="public-code" id="publicPrefix"></code>
+          <p class="public-note">示例中的 https://s3.example.com 请替换成外部可访问的 S3 地址。若客户端会自动追加桶名，前缀只填写 S3 地址。</p>
+          <p>上传路径为 <span class="mono">2026/09/cat.jpg</span> 时：</p>
+          <code class="public-code" id="publicExample"></code>
+          <p class="public-note">中文和空格等字符需进行 URL 编码，路径中的 / 保留。文件移动或重命名后，请更新图片链接。刚上传的文件可能需要稍等才能打开。</p>
+        </div>
+        <div class="dialog-foot"><button type="button" class="btn btn-primary" data-close-dialog>知道了</button></div>
+      </div>
+    </div>
+    <script src="../../js/prototype-kit.js"></script>
+    <script>
+      (function () {
+        var alertSlot = document.getElementById("alertSlot");
+        var bucketCountTag = document.getElementById("bucketCountTag");
+        var listPanel = document.getElementById("listPanel");
+        var loadingState = document.getElementById("loadingState");
+        var emptyState = document.getElementById("emptyState");
+        var emptyIcon = document.getElementById("emptyIcon");
+        var emptyTitle = document.getElementById("emptyTitle");
+        var emptyDesc = document.getElementById("emptyDesc");
+        var bucketTableBody = document.getElementById("bucketTableBody");
+        var createBucketBtn = document.getElementById("createBucketBtn");
+
+        var bucketIconPath = '<path d="M5 8h14l-1.4 11.2a2 2 0 0 1-2 1.8H8.4a2 2 0 0 1-2-1.8L5 8z"></path><path d="M8 8a4 4 0 0 1 8 0"></path>';
+        var errorIconPath = '<circle cx="12" cy="12" r="9"></circle><line x1="12" y1="8" x2="12" y2="13"></line><line x1="12" y1="16" x2="12.01" y2="16"></line>';
+
+        function svg(paths) {
+          return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + "</svg>";
+        }
+
+        function escapeHtml(s) {
+          return String(s).replace(/[&<>"']/g, function (c) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+          });
+        }
+
+        // ---- 演示数据：一份纯前端模拟的用户目录列表（供"绑定目录"下拉框
+        // 选择），和已绑定的桶列表，不代表真实接口返回结构 ----
+        var demoFolders = ["/", "/项目文档", "/项目文档/2026-Q3", "/备份", "/备份/日志", "/归档日志"];
+
+        var baseBuckets = [
+          { id: "b1", name: "backup-nas", path: "/备份", createdAt: "2026-08-22 11:00", fileCount: 128 },
+          { id: "b2", name: "images", path: "/图片", createdAt: "2026-08-30 09:15", fileCount: 64, publicRead: true },
+          { id: "b3", name: "docs-sync", path: "/项目文档/2026-Q3", createdAt: "2026-09-01 16:40", fileCount: 12 },
+        ];
+
+        var buckets = [];
+        var forcedLoadError = false;
+        var publicTarget = null;
+        var publicSubmitting = false;
+        var failNextPublicSave = false;
+        var publicTimer = null;
+        var publicReturnFocus = null;
+
+        function renderAlert(kind, html) {
+          if (!kind) { alertSlot.innerHTML = ""; return; }
+          alertSlot.innerHTML = '<div class="alert ' + kind + '"><span class="dot"></span><div>' + html + "</div></div>";
+        }
+
+        function openDialog(id) { document.getElementById(id).classList.add("is-open"); }
+        function closeAllDialogs() {
+          if (publicSubmitting) return;
+          if (publicReturnFocus && publicReturnFocus.isConnected) publicReturnFocus.focus();
+          publicReturnFocus = null;
+          ["createBucketDialog", "unbindBucketDialog", "publicDialog", "publicUsageDialog"].forEach(function (id) {
+            document.getElementById(id).classList.remove("is-open");
+          });
+        }
+
+        function opsCell(b) {
+          return (b.publicRead ? '<button type="button" class="op-btn" data-public-usage="' + b.id + '">链接用法</button>' : '') + '<button type="button" class="op-btn danger" data-open-dialog="unbindBucketDialog" data-id="' + b.id + '">解绑</button>';
+        }
+
+        function renderRows() {
+          bucketTableBody.innerHTML = buckets
+            .map(function (b) {
+              return (
+                "<tr>" +
+                "<td><span class=\"bucket-name\">" + svg(bucketIconPath) + escapeHtml(b.name) + "</span></td>" +
+                '<td class="mono">' + escapeHtml(b.path) + "</td>" +
+                '<td class="mono">' + b.createdAt + "</td>" +
+                '<td><button type="button" class="public-toggle" role="switch" aria-label="' + escapeHtml(b.name) + ' 公开读" aria-checked="' + !!b.publicRead + '" data-public-toggle="' + b.id + '"><span class="public-track" aria-hidden="true"></span>' + (b.publicRead ? '已开启' : '已关闭') + '</button></td>' +
+                '<td class="align-right">' + opsCell(b) + "</td>" +
+                "</tr>"
+              );
+            })
+            .join("");
+        }
+
+        function showLoading() {
+          listPanel.style.display = "none";
+          loadingState.style.display = "flex";
+          emptyState.style.display = "none";
+        }
+
+        function showError() {
+          listPanel.style.display = "none";
+          loadingState.style.display = "none";
+          emptyState.style.display = "flex";
+          emptyState.classList.add("is-error");
+          emptyIcon.innerHTML = errorIconPath;
+          emptyTitle.textContent = "加载存储桶失败";
+          emptyDesc.innerHTML =
+            '请检查网络后重试。<br><button type="button" class="btn btn-secondary" id="retryLoadBtn" style="margin-top:10px">' +
+            svg('<path d="M21 12a9 9 0 1 1-3-6.7"></path><polyline points="21 3 21 9 15 9"></polyline>') +
+            "重试</button>";
+        }
+
+        function renderAll() {
+          bucketCountTag.textContent = "共 " + buckets.length + " 个";
+          if (forcedLoadError) { showError(); return; }
+          emptyState.classList.remove("is-error");
+          if (buckets.length === 0) {
+            listPanel.style.display = "none";
+            loadingState.style.display = "none";
+            emptyState.style.display = "flex";
+            emptyIcon.innerHTML = bucketIconPath;
+            emptyTitle.textContent = "还没有绑定任何存储桶";
+            emptyDesc.textContent = '把一个已有目录绑定成"桶"，之后这个目录里的文件既能在"全部文件"里管理，也能被 S3 客户端（rclone、aws-cli 等）读写。点击右上角"新建桶"开始。';
+            return;
+          }
+          listPanel.style.display = "block";
+          loadingState.style.display = "none";
+          emptyState.style.display = "none";
+          renderRows();
+        }
+
+        function resetAll() {
+          window.clearTimeout(publicTimer);
+          setPublicBusy(false);
+          failNextPublicSave = false;
+          closeAllDialogs();
+          forcedLoadError = false;
+          renderAlert(null);
+        }
+
+        // ---- 绑定目录下拉框：和 all-files.html 移动弹窗的 folderOptionsHtml
+        // 同一个模式——扁平 <select>，选项文案是完整虚拟路径 ----
+        function fillFolderSelect() {
+          var select = document.getElementById("newBucketFolder");
+          select.innerHTML = demoFolders
+            .map(function (p) { return '<option value="' + escapeHtml(p) + '">' + escapeHtml(p) + "</option>"; })
+            .join("");
+        }
+
+        function pathConflict(path) {
+          for (var i = 0; i < buckets.length; i++) {
+            var b = buckets[i];
+            if (b.path === path) return { kind: "exact", bucket: b };
+            if (path !== "/" && b.path !== "/" && (path + "/").indexOf(b.path + "/") === 0) return { kind: "nested-inside", bucket: b };
+            if (path !== "/" && b.path !== "/" && (b.path + "/").indexOf(path + "/") === 0) return { kind: "contains", bucket: b };
+          }
+          return null;
+        }
+
+        function validateBucketName(name) {
+          if (!name) return "请输入桶名称";
+          if (name.length < 3 || name.length > 63) return "桶名称长度需在 3-63 位之间";
+          if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(name)) return "只能包含小写字母、数字、连字符或点，且不能以连字符/点开头或结尾";
+          if (/^\d{1,3}(\.\d{1,3}){3}$/.test(name)) return "桶名称不能形如 IP 地址";
+          if (buckets.some(function (b) { return b.name === name; })) return '桶名称 "' + name + '" 已被占用，请换一个';
+          return "";
+        }
+
+        function validateBucketFolder(path) {
+          var conflict = pathConflict(path);
+          if (!conflict) return "";
+          if (conflict.kind === "exact") return '目录 "' + path + '" 已绑定到桶 "' + conflict.bucket.name + '"，一个目录只能绑定一个桶';
+          if (conflict.kind === "nested-inside") return '所选目录在已绑定的桶 "' + conflict.bucket.name + '"（' + conflict.bucket.path + '）内部，不能再绑定为新桶';
+          return '所选目录包含已绑定的桶 "' + conflict.bucket.name + '"（' + conflict.bucket.path + '），不能绑定为新桶';
+        }
+
+        function setPublicBusy(busy) {
+          publicSubmitting = busy;
+          document.querySelectorAll("#publicDialog button").forEach(function (b) { b.disabled = busy; });
+          document.getElementById("confirmPublicBtn").textContent = busy ? "正在保存…" : (publicTarget && publicTarget.publicRead ? "确认关闭" : "确认开启");
+        }
+
+        function openPublicDialog(bucket, trigger) {
+          publicTarget = bucket;
+          publicReturnFocus = trigger || null;
+          setPublicBusy(false);
+          document.getElementById("publicTitle").textContent = bucket.publicRead ? "关闭公开读" : "开启公开读";
+          document.getElementById("publicBucketName").textContent = bucket.name;
+          document.getElementById("publicExplanation").textContent = bucket.publicRead
+            ? "关闭后，该桶的文件路径链接将停止接受新的匿名读取请求。已单独开启的文件分享链接仍然有效；已下载或被浏览器、CDN 缓存的副本不会被撤回。"
+            : "开启后，任何人都可通过链接读取此桶绑定目录中的所有现有文件，以及后续上传或移入的文件。上传、删除和浏览文件列表仍需访问密钥。";
+          document.getElementById("publicError").style.display = "none";
+          openDialog("publicDialog");
+          document.querySelector("#publicDialog .btn-secondary").focus();
+        }
+
+        document.getElementById("confirmPublicBtn").addEventListener("click", function () {
+          if (!publicTarget || publicSubmitting) return;
+          document.getElementById("publicError").style.display = "none";
+          setPublicBusy(true);
+          publicTimer = window.setTimeout(function () {
+            setPublicBusy(false);
+            if (failNextPublicSave) {
+              failNextPublicSave = false;
+              document.getElementById("publicError").style.display = "flex";
+              document.getElementById("confirmPublicBtn").focus();
+              return;
+            }
+            publicTarget.publicRead = !publicTarget.publicRead;
+            var targetId = publicTarget.id;
+            closeAllDialogs();
+            renderAlert("success", '已' + (publicTarget.publicRead ? '开启' : '关闭') + '存储桶 "' + escapeHtml(publicTarget.name) + '" 的公开读。');
+            renderAll();
+            document.querySelector('[data-public-toggle="' + targetId + '"]').focus();
+          }, 900);
+        });
+
+        document.addEventListener("keydown", function (e) {
+          var dialog = document.querySelector("#publicDialog.is-open, #publicUsageDialog.is-open");
+          if (!dialog || e.key !== "Tab") return;
+          var buttons = Array.from(dialog.querySelectorAll("button:not(:disabled)"));
+          if (!buttons.length) { e.preventDefault(); return; }
+          if (e.shiftKey && document.activeElement === buttons[0]) { e.preventDefault(); buttons[buttons.length - 1].focus(); }
+          if (!e.shiftKey && document.activeElement === buttons[buttons.length - 1]) { e.preventDefault(); buttons[0].focus(); }
+        });
+
+        // ---- 事件委托：解绑按钮是动态渲染的 ----
+        document.addEventListener("click", function (e) {
+          var publicToggle = e.target.closest("[data-public-toggle]");
+          var publicUsage = e.target.closest("[data-public-usage]");
+          if (publicToggle || publicUsage) {
+            var bucketId = (publicToggle || publicUsage).getAttribute(publicToggle ? "data-public-toggle" : "data-public-usage");
+            var publicBucket = buckets.find(function (b) { return b.id === bucketId; });
+            if (publicToggle) openPublicDialog(publicBucket, publicToggle);
+            else {
+              publicReturnFocus = publicUsage;
+              document.getElementById("publicPrefix").textContent = "https://s3.example.com/" + publicBucket.name + "/";
+              document.getElementById("publicExample").textContent = "https://s3.example.com/" + publicBucket.name + "/2026/09/cat.jpg";
+              openDialog("publicUsageDialog");
+              document.querySelector("#publicUsageDialog .btn-primary").focus();
+            }
+            return;
+          }
+          var trigger = e.target.closest && e.target.closest("[data-open-dialog]");
+          if (trigger) {
+            var id = trigger.getAttribute("data-id");
+            var bucket = buckets.filter(function (b) { return b.id === id; })[0];
+            if (bucket) {
+              document.getElementById("unbindTargetName").textContent = bucket.name;
+              document.getElementById("unbindTargetPath").textContent = bucket.path;
+              document.getElementById("unbindFileCount").textContent = bucket.fileCount;
+              document.getElementById("unbindNonEmptyNote").style.display = bucket.fileCount > 0 ? "block" : "none";
+              document.getElementById("confirmUnbindBtn").setAttribute("data-id", bucket.id);
+            }
+            openDialog(trigger.getAttribute("data-open-dialog"));
+            return;
+          }
+          if (e.target.id === "retryLoadBtn") {
+            showLoading();
+            window.setTimeout(function () { forcedLoadError = false; renderAll(); }, 700);
+            return;
+          }
+          if (e.target.classList && e.target.classList.contains("dialog-mask")) closeAllDialogs();
+        });
+
+        document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape") closeAllDialogs();
+        });
+
+        Array.prototype.forEach.call(document.querySelectorAll("[data-close-dialog]"), function (btn) {
+          btn.addEventListener("click", closeAllDialogs);
+        });
+
+        createBucketBtn.addEventListener("click", function () {
+          document.getElementById("newBucketName").value = "";
+          document.getElementById("newBucketName").classList.remove("is-invalid");
+          document.getElementById("bucketNameError").textContent = "";
+          document.getElementById("newBucketFolder").classList.remove("is-invalid");
+          document.getElementById("bucketFolderError").textContent = "";
+          fillFolderSelect();
+          openDialog("createBucketDialog");
+        });
+
+        document.getElementById("confirmCreateBucketBtn").addEventListener("click", function () {
+          var nameInput = document.getElementById("newBucketName");
+          var folderSelect = document.getElementById("newBucketFolder");
+          var name = nameInput.value.trim();
+          var path = folderSelect.value;
+
+          var nameErr = validateBucketName(name);
+          var folderErr = validateBucketFolder(path);
+          document.getElementById("bucketNameError").textContent = nameErr;
+          document.getElementById("bucketFolderError").textContent = folderErr;
+          nameInput.classList.toggle("is-invalid", !!nameErr);
+          folderSelect.classList.toggle("is-invalid", !!folderErr);
+          if (nameErr || folderErr) return;
+
+          buckets.push({ id: "new-" + Date.now(), name: name, path: path, createdAt: "刚刚", fileCount: 0 });
+          closeAllDialogs();
+          renderAlert("success", '已创建存储桶 "' + escapeHtml(name) + '"，绑定目录 ' + escapeHtml(path) + '。');
+          renderAll();
+        });
+
+        document.getElementById("confirmUnbindBtn").addEventListener("click", function () {
+          var id = this.getAttribute("data-id");
+          var bucket = buckets.filter(function (b) { return b.id === id; })[0];
+          buckets = buckets.filter(function (b) { return b.id !== id; });
+          closeAllDialogs();
+          renderAlert("success", '已解绑存储桶 "' + (bucket ? escapeHtml(bucket.name) : "") + '"，目录和其中的文件仍然保留。');
+          renderAll();
+        });
+
+        var scenarios = [
+          { key: "public-list", label: "公开读·正常态", apply: function () { resetAll(); buckets = baseBuckets.map(function (b) { return Object.assign({}, b); }); renderAll(); } },
+          { key: "public-on", label: "开启确认", apply: function () { resetAll(); buckets = baseBuckets.map(function (b) { return Object.assign({}, b); }); renderAll(); openPublicDialog(buckets[0]); } },
+          { key: "public-off", label: "关闭确认", apply: function () { resetAll(); buckets = baseBuckets.map(function (b) { return Object.assign({}, b); }); renderAll(); openPublicDialog(buckets[1]); } },
+          { key: "public-error", label: "保存失败·可重试", apply: function () { resetAll(); buckets = baseBuckets.map(function (b) { return Object.assign({}, b); }); renderAll(); openPublicDialog(buckets[0]); document.getElementById("publicError").style.display = "flex"; } },
+          { key: "public-fail-next", label: "模拟下次保存失败", apply: function () { resetAll(); buckets = baseBuckets.map(function (b) { return Object.assign({}, b); }); renderAll(); failNextPublicSave = true; openPublicDialog(buckets[0]); } },
+          {
+            key: "list",
+            label: "正常态·桶列表",
+            apply: function () { resetAll(); buckets = baseBuckets.map(function (b) { return Object.assign({}, b); }); renderAll(); },
+          },
+          {
+            key: "empty",
+            label: "空态·还没有绑定桶",
+            apply: function () { resetAll(); buckets = []; renderAll(); },
+          },
+          {
+            key: "loading",
+            label: "加载中",
+            apply: function () { resetAll(); showLoading(); },
+          },
+          {
+            key: "error",
+            label: "错误·加载失败",
+            apply: function () { resetAll(); buckets = []; forcedLoadError = true; renderAll(); },
+          },
+          {
+            key: "dialog-create",
+            label: "弹窗·新建桶",
+            apply: function () {
+              resetAll();
+              buckets = baseBuckets.map(function (b) { return Object.assign({}, b); });
+              renderAll();
+              createBucketBtn.click();
+            },
+          },
+          {
+            key: "dialog-create-name-conflict",
+            label: "校验·桶名冲突",
+            apply: function () {
+              resetAll();
+              buckets = baseBuckets.map(function (b) { return Object.assign({}, b); });
+              renderAll();
+              createBucketBtn.click();
+              document.getElementById("newBucketName").value = "backup-nas";
+              document.getElementById("newBucketFolder").value = "/项目文档";
+              document.getElementById("confirmCreateBucketBtn").click();
+            },
+          },
+          {
+            key: "dialog-create-folder-conflict",
+            label: "校验·目录已绑定/嵌套",
+            apply: function () {
+              resetAll();
+              buckets = baseBuckets.map(function (b) { return Object.assign({}, b); });
+              renderAll();
+              createBucketBtn.click();
+              document.getElementById("newBucketName").value = "logs-sync";
+              document.getElementById("newBucketFolder").value = "/备份/日志";
+              document.getElementById("confirmCreateBucketBtn").click();
+            },
+          },
+          {
+            key: "dialog-unbind-nonempty",
+            label: "弹窗·解绑确认(非空目录)",
+            apply: function () {
+              resetAll();
+              buckets = baseBuckets.map(function (b) { return Object.assign({}, b); });
+              renderAll();
+              var b = buckets[0];
+              document.getElementById("unbindTargetName").textContent = b.name;
+              document.getElementById("unbindTargetPath").textContent = b.path;
+              document.getElementById("unbindFileCount").textContent = b.fileCount;
+              document.getElementById("unbindNonEmptyNote").style.display = "block";
+              document.getElementById("confirmUnbindBtn").setAttribute("data-id", b.id);
+              openDialog("unbindBucketDialog");
+            },
+          },
+        ];
+
+        var params = new URLSearchParams(location.search);
+        initScenarioBar(document.getElementById("scenarios"), scenarios, params.get("scenario"));
+      })();
+    </script>
+  </body>
+</html>

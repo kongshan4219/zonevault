@@ -239,6 +239,7 @@ func newTestService(t *testing.T, now time.Time) *Service {
 	applyMigration(t, db, "s3_credentials_ids_to_uuid", "s3_credentials", prefix)
 	applyMigration(t, db, "buckets", "buckets", prefix)
 	applyMigration(t, db, "buckets_ids_to_uuid", "buckets", prefix)
+	applyMigration(t, db, "buckets_add_public_read", "buckets", prefix)
 	createFilesTable(t, db, prefix)
 	t.Cleanup(func() { dropPrefixed(t, db, prefix) })
 

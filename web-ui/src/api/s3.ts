@@ -1,7 +1,7 @@
 // docs/slices/25-s3-endpoint-and-buckets.md §4.1 的 S3 密钥/桶 Web 管理接口。
 // 每个用户只能看到/操作自己的密钥和桶,不接受指定别的用户。
 
-import { adminFetch, toApiError } from "./client";
+import { ApiError, adminFetch, toApiError } from "./client";
 
 export interface S3Credential {
   id: string;
@@ -43,6 +43,20 @@ export interface S3Bucket {
   rootFileId: string;
   rootPath: string;
   createdAt: string;
+  publicRead: boolean;
+}
+
+// 使用明确目标状态，网络结果不确定时重试不会再次翻转权限。
+export async function setS3BucketPublicRead(id: string, publicRead: boolean): Promise<{ id: string; publicRead: boolean }> {
+  const res = await adminFetch(`/api/v1/s3/buckets/${id}/public-read`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ publicRead }),
+  });
+  if (!res.ok) throw await toApiError(res);
+  const result = await res.json() as { id?: unknown; publicRead?: unknown };
+  if (result.id !== id || result.publicRead !== publicRead) throw new ApiError("UNKNOWN", "未能确认保存结果，请重试。");
+  return { id, publicRead };
 }
 
 export async function listS3Buckets(): Promise<S3Bucket[]> {

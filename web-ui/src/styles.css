@@ -3392,3 +3392,14 @@ button.grid-name:hover {
   flex: 0 0 auto;
   color: var(--accent);
 }
+
+/* 桶级公开读沿用存储桶表格与全局颜色，开关同时用文字表达状态。 */
+.bucket-public-intro { margin: 0 0 18px; color: var(--text-secondary); font-size: 13px; line-height: 1.8; }
+.bucket-public-toggle { display: inline-flex; align-items: center; gap: 8px; padding: 6px 0; border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; white-space: nowrap; }
+.bucket-public-track { width: 30px; height: 18px; padding: 3px; border-radius: 12px; background: var(--border-strong); transition: background 120ms; }
+.bucket-public-track::after { content: ""; display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); transition: transform 120ms; }
+.bucket-public-toggle[aria-checked="true"] { color: var(--success); }
+.bucket-public-toggle[aria-checked="true"] .bucket-public-track { background: var(--success); }
+.bucket-public-toggle[aria-checked="true"] .bucket-public-track::after { transform: translateX(12px); }
+.bucket-public-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.bucket-public-code { display: block; margin: 8px 0 16px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-well); font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; user-select: all; }

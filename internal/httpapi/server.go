@@ -122,6 +122,7 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	mux.HandleFunc("GET /api/v1/s3/buckets", s.handleListS3Buckets)
 	mux.HandleFunc("POST /api/v1/s3/buckets", s.handleCreateS3Bucket)
 	mux.HandleFunc("DELETE /api/v1/s3/buckets/{id}", s.handleDeleteS3Bucket)
+	mux.HandleFunc("PUT /api/v1/s3/buckets/{id}/public-read", s.handleSetS3BucketPublicRead)
 	return mux
 }
 

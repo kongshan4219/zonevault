@@ -1054,6 +1054,9 @@ NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
 
 ### 14.5 `POST /api/v1/s3/buckets`
 
+切片 31（已实现，待验收）为 §14.4 列表每项和本接口成功响应增加必填布尔字段
+`publicRead`；创建响应固定为 `false`，列表返回当前值。其它字段保持不变。
+
 把一个**已存在**的目录绑定成一个新桶。`rootFileId` 是该目录在"全部文件"里的 `files.id`。
 
 ```json
@@ -1098,6 +1101,22 @@ NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
 Web UI"全部文件"页面对桶根目录的删除/移动按钮呈禁用态并带提示,避免用户先在界面上尝试
 再看到这个错误码。
 
+### 14.8 `PUT /api/v1/s3/buckets/{id}/public-read`
+
+[切片 31](slices/31-s3-bucket-public-read.md)（已实现，待用户验收）。仅当前用户可设置自己桶的
+公开读状态，沿用 Session Cookie 鉴权，不接受指定所有者。
+
+请求：`{ "publicRead": true }`，关闭传 `false`。必须是单个 JSON 对象且仅含一个
+`publicRead` 布尔字段；缺失、null、类型错误、未知/重复字段、尾随非空白内容、超出
+4096 字节上限均返回 `400 INVALID_REQUEST`。
+
+成功：`200 { "id": "<桶UUID>", "publicRead": true }`。明确设置目标值，重复设置幂等成功；
+事务提交后才返回成功，不修改任何文件的单独公开标记。
+
+失败：`401 NOT_AUTHENTICATED`（会话失效）、`404 NOT_FOUND`（ID 非法、桶不存在或不属于
+当前用户）、`500 INTERNAL_ERROR`（内部错误），均使用 Web JSON 错误信封。网络失败或内部
+错误时不能保证未保存，前端重新查询 §14.4 核对状态，重试仍提交同一目标。
+
 ## 15. S3 原生协议端点(独立监听器,非 `/api/v1/`)
 
 切片 [25-s3-endpoint-and-buckets](slices/25-s3-endpoint-and-buckets.md)(桶级操作、
@@ -1113,11 +1132,12 @@ Web UI"全部文件"页面对桶根目录的删除/移动按钮呈禁用态并�
 **架构**:一个桶绑定一个已存在的目录(14.5 节),桶内对象就是该目录下的 `files` 树节点
 本身——同一份数据,S3 客户端传进来的文件在 Web UI 里直接可见,反之亦然。
 
-**鉴权**:`Authorization` 头按 SigV4 解出 `access key id` → 查 14.1 节的密钥表拿
+**签名鉴权**:`Authorization` 头按 SigV4 解出 `access key id` → 查 14.1 节的密钥表拿
 `user_id`+`secret_access_key` 明文 → 按标准算法重算签名并比对。支持三种请求体声明形态:
 `UNSIGNED-PAYLOAD`、直接给出内容 sha256 哈希、`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`
 (aws-chunked 分块编码,逐块验签)。**验签失败一律返回 `403 SignatureDoesNotMatch`**,不
-区分头缺失/密钥不存在/签名不匹配等具体原因。
+区分空认证头/密钥不存在/签名不匹配等具体原因。完全没有认证信息的请求按下方
+“桶级匿名公开读”规则处理（切片 31，已实现、待验收），不再一律报签名错误。
 
 错误信封(S3 标准形状,状态码按 `Code` 决定):
 
@@ -1156,6 +1176,35 @@ bug;`aws-cli`/`rclone` 等同步/备份场景的典型使用方式不依赖立�
 进制,双引号包裹,`zone_contents.md5` 列,切片 25 §2.1 遗留的空 ETag 缺口已在切片 26 补
 上);升级前已存在的历史内容没有 md5,`ListObjectsV2` 输出空字符串 `""` 作为 `ETag`,
 `GetObject`/`HeadObject` 则不带 `ETag` 响应头(不是带空字符串)。
+
+### 桶级匿名公开读（切片 31，待用户验收）
+
+只对独立 S3 监听器的对象 GET/HEAD 放开：`/{bucket}/{key}`。出现 Authorization 头
+（即使为空）必须验签，失败不能降级匿名；查询参数中的 SigV4/旧式 S3 认证字段也不能被
+当成匿名请求，本项目不支持查询参数验签，返回 `403 SignatureDoesNotMatch`。
+有效签名请求仍按原有所有者权限和响应契约处理。
+
+完全匿名请求按桶的 `public_read` 判断：桶不存在、未公开或已解绑均为 `403 AccessDenied`，
+桶内不存在的 key 或目录为 `404 NoSuchKey`；先校验桶公开权限，再定位对象。只允许访问
+绑定目录中的文件。非法 key/路径（空段、`.`、`..`、超长等）返回 `400 InvalidArgument`，
+不会先重定向清理路径。格式错误可以在授权前拒绝。
+
+匿名桶列表、对象列表、桶 HEAD、写入和删除返回 `403 AccessDenied`。匿名对象 GET/HEAD
+通过桶公开权限检查后，带查询参数一律返回 `501 NotImplemented`；不支持 ACL、版本、
+响应头覆盖或缓存破坏参数。Range/条件请求使用请求头，不受这个限制。
+
+成功响应按文件后缀识别 `Content-Type`，未知类型为 `application/octet-stream`，
+`Content-Disposition: inline; filename*=UTF-8''<编码后的文件名>`；保留 S3 MD5 ETag
+（缺失时省略）、Last-Modified、Content-Length、Accept-Ranges 等。Range/条件响应继续由
+ServeContent 处理，可能为 `206/304/412/416`。HEAD 无响应体，不承诺与带 Range 的 GET
+使用相同状态码。
+
+设备不可用返回 `503 ServiceUnavailable`，查询失败或内容元数据异常返回 `500 InternalError`。
+GET 错误使用 S3 XML，416 延续既有 ServeContent 文本错误；所有 HEAD 错误仅状态码、无响应体。
+匿名响应包括错误响应均设置 `Cache-Control: no-cache`，回源先校验权限，再判断条件请求，
+关闭后即使携带旧 ETag 也不能得到 304。无法撤回已下载或被外部缓存保留的副本。
+
+新建桶默认关闭；关闭桶不改变 §16 单文件分享，解绑后重新创建同名桶不继承公开状态。
 
 ## 16. 公开文件访问(独立路由,非 `/api/v1/`)
 

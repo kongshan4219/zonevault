@@ -1,0 +1,19 @@
+{
+  "type": "design",
+  "designSystems": [],
+  "primaryDesignSystem": null,
+  "assets": {
+    "存储桶 · 公开读": {
+      "versions": [
+        {
+          "path": "pages/front/s3-buckets-public-read.html",
+          "createdAt": "2026-09-06T15:51:26.451Z",
+          "status": "approved",
+          "subtitle": "切片 31：开启、关闭、链接用法和错误重试"
+        }
+      ]
+    }
+  },
+  "createdAt": "2026-09-06T15:51:26.451Z",
+  "updatedAt": "2026-09-06T16:00:12.803Z"
+}

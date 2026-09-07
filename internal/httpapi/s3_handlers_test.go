@@ -50,6 +50,11 @@ func newS3TestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *Se
 		}
 	}
 
+	publicMigration := find("buckets_add_public_read")
+	publicDDL := strings.ReplaceAll(publicMigration.SQL, "`buckets`", "`"+prefix+"buckets`")
+	if _, err := db.ExecContext(testCtx(t), publicDDL); err != nil {
+		t.Fatalf("apply public read migration: %v", err)
+	}
 	s := newTestServer(db, prefix, now)
 	s.Files = &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", Now: func() time.Time { return now }}
 	s.S3 = &s3.Service{

@@ -6,6 +6,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"time"
 
@@ -113,6 +114,7 @@ type s3BucketResponse struct {
 	RootFileID uuid.UUID `json:"rootFileId"`
 	RootPath   string    `json:"rootPath"`
 	CreatedAt  string    `json:"createdAt"`
+	PublicRead bool      `json:"publicRead"`
 }
 
 type listS3BucketsResponse struct {
@@ -136,7 +138,7 @@ func (s *Server) handleListS3Buckets(w http.ResponseWriter, r *http.Request) {
 	for i, b := range items {
 		resp.Items[i] = s3BucketResponse{
 			ID: b.ID, Name: b.Name, RootFileID: b.RootFileID, RootPath: b.RootPath,
-			CreatedAt: b.CreatedAt.UTC().Format(time.RFC3339),
+			CreatedAt: b.CreatedAt.UTC().Format(time.RFC3339), PublicRead: b.PublicRead,
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -192,6 +194,55 @@ func (s *Server) handleDeleteS3Bucket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleSetS3BucketPublicRead 只接受一个明确布尔目标，避免缺失字段或重复字段误改权限。
+func (s *Server) handleSetS3BucketPublicRead(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.requireAuthenticated(w, r)
+	if !ok {
+		return
+	}
+	id, ok := parseS3PathID(w, r)
+	if !ok {
+		return
+	}
+	enabled, err := decodePublicRead(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, s3.CodeInvalidRequest, "请求格式不正确", time.Time{})
+		return
+	}
+	if serr := s.S3.SetPublicRead(r.Context(), userID, id, enabled); serr != nil {
+		status, message := mapS3Error(serr)
+		writeError(w, status, serr.Code, message, time.Time{})
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		ID         uuid.UUID `json:"id"`
+		PublicRead bool      `json:"publicRead"`
+	}{id, enabled})
+}
+
+// decodePublicRead 按 token 校验唯一字段，同时拒绝重复字段、null 和尾随 JSON。
+func decodePublicRead(body io.Reader) (bool, error) {
+	dec := json.NewDecoder(body)
+	for _, expected := range []any{json.Delim('{'), "publicRead"} {
+		token, err := dec.Token()
+		if err != nil || token != expected {
+			return false, io.ErrUnexpectedEOF
+		}
+	}
+	token, err := dec.Token()
+	enabled, ok := token.(bool)
+	if err != nil || !ok {
+		return false, io.ErrUnexpectedEOF
+	}
+	if token, err = dec.Token(); err != nil || token != json.Delim('}') {
+		return false, io.ErrUnexpectedEOF
+	}
+	if _, err = dec.Token(); err != io.EOF {
+		return false, io.ErrUnexpectedEOF
+	}
+	return enabled, nil
 }
 
 // parseS3PathID 和 parseFilePathID 是同一个思路:格式不对的 id 必然查不到
