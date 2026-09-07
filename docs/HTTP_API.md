@@ -1054,7 +1054,7 @@ NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
 
 ### 14.5 `POST /api/v1/s3/buckets`
 
-切片 31（已实现，待验收）为 §14.4 列表每项和本接口成功响应增加必填布尔字段
+切片 31 为 §14.4 列表每项和本接口成功响应增加必填布尔字段
 `publicRead`；创建响应固定为 `false`，列表返回当前值。其它字段保持不变。
 
 把一个**已存在**的目录绑定成一个新桶。`rootFileId` 是该目录在"全部文件"里的 `files.id`。
@@ -1103,7 +1103,7 @@ Web UI"全部文件"页面对桶根目录的删除/移动按钮呈禁用态并�
 
 ### 14.8 `PUT /api/v1/s3/buckets/{id}/public-read`
 
-[切片 31](slices/31-s3-bucket-public-read.md)（已实现，待用户验收）。仅当前用户可设置自己桶的
+[切片 31](slices/31-s3-bucket-public-read.md)。仅当前用户可设置自己桶的
 公开读状态，沿用 Session Cookie 鉴权，不接受指定所有者。
 
 请求：`{ "publicRead": true }`，关闭传 `false`。必须是单个 JSON 对象且仅含一个
@@ -1137,7 +1137,7 @@ Web UI"全部文件"页面对桶根目录的删除/移动按钮呈禁用态并�
 `UNSIGNED-PAYLOAD`、直接给出内容 sha256 哈希、`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`
 (aws-chunked 分块编码,逐块验签)。**验签失败一律返回 `403 SignatureDoesNotMatch`**,不
 区分空认证头/密钥不存在/签名不匹配等具体原因。完全没有认证信息的请求按下方
-“桶级匿名公开读”规则处理（切片 31，已实现、待验收），不再一律报签名错误。
+“桶级匿名公开读”规则处理（切片 31），不再一律报签名错误。
 
 错误信封(S3 标准形状,状态码按 `Code` 决定):
 
@@ -1177,7 +1177,7 @@ bug;`aws-cli`/`rclone` 等同步/备份场景的典型使用方式不依赖立�
 上);升级前已存在的历史内容没有 md5,`ListObjectsV2` 输出空字符串 `""` 作为 `ETag`,
 `GetObject`/`HeadObject` 则不带 `ETag` 响应头(不是带空字符串)。
 
-### 桶级匿名公开读（切片 31，待用户验收）
+### 桶级匿名公开读（切片 31）
 
 只对独立 S3 监听器的对象 GET/HEAD 放开：`/{bucket}/{key}`。出现 Authorization 头
 （即使为空）必须验签，失败不能降级匿名；查询参数中的 SigV4/旧式 S3 认证字段也不能被

@@ -116,7 +116,7 @@ write_files 增量写 → 页面路径变化时 delete_files）；新增的原�
 
 ## 切片 31 · 桶级公开读（原型已确认）
 
-可行性到数据库设计均已确认，正式实现待用户验收，见 [切片文档](../../docs/slices/31-s3-bucket-public-read.md)。
+可行性到数据库设计均已确认，正式实现已获用户交付与合并批准，见 [切片文档](../../docs/slices/31-s3-bucket-public-read.md)。
 新稿沿用共享样式与存储桶表格；通过
 `pages/front/index.html?view=s3-buckets&prototype=bucket-public-read` 查看完整外壳，
 内容稿为 `pages/front/s3-buckets-public-read.html`。此稿的所有操作都是内存模拟。

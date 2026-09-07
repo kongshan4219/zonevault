@@ -211,7 +211,7 @@ worker 消费完(观察 `upload_tasks` 行数或 `dir` 占用趋于稳定)再操
 
 ### S3 图床公开读
 
-对应 [切片 31](slices/31-s3-bucket-public-read.md)，已实现、待用户验收。
+对应 [切片 31](slices/31-s3-bucket-public-read.md)。
 在 Web“存储桶”页面开启目标桶的“公开读”，上传仍使用 S3 访问密钥，图片地址为
 `S3外部地址/桶名/key`，例如 `https://s3.example.com/images/2026/09/cat.jpg`。
 这里使用 S3 监听器的外部地址，不是 Web 管理地址；HTTPS 由既有反向代理提供。

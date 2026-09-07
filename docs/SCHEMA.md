@@ -365,7 +365,7 @@ S3 桶绑定关系(切片 [25-s3-endpoint-and-buckets](slices/25-s3-endpoint-and
 | `public_read` | `TINYINT(1) NOT NULL DEFAULT 0` | 桶级匿名对象读取开关，0 关闭、1 开启；不影响单文件分享 |
 
 `public_read` 由 `0034_buckets_add_public_read.up.sql` 添加，对应
-[切片 31](slices/31-s3-bucket-public-read.md)（已实现，待用户验收）。既有桶和新建桶均默认关闭；
+[切片 31](slices/31-s3-bucket-public-read.md)。既有桶和新建桶均默认关闭；
 不新增索引或 CHECK，应用层只写 0/1。设置开关按桶 ID 和所有者在事务内锁定行并写入明确值，
 重复设置成功；解绑删除行，重新建桶不继承公开状态。桶查询直接读库，不缓存公开权限。
 
