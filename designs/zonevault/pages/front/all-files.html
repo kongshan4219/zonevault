@@ -669,6 +669,92 @@
         font-size: 12px;
       }
 
+      /* ---- 文件预览（切片 35）：图片/视频/音频/PDF/文本共用同一个弹窗，
+         按类型切换弹窗内容区；不可预览类型（含 html/svg，见切片文档 §1.3
+         的 XSS 取舍）不出现"预览"入口，不会走到这个弹窗 ---- */
+      .preview-panel { max-width: 720px; }
+
+      .preview-body {
+        min-height: 220px;
+        max-height: 70vh;
+        overflow: auto;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--bg-well);
+        border-radius: 0 0 14px 14px;
+      }
+
+      .preview-text-wrap { align-items: stretch; justify-content: flex-start; background: var(--surface); }
+
+      .preview-text {
+        width: 100%;
+        margin: 0;
+        padding: 16px 20px;
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        line-height: 1.6;
+        white-space: pre-wrap;
+        word-break: break-word;
+        color: var(--text);
+      }
+
+      .preview-placeholder {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        padding: 44px 24px;
+        text-align: center;
+      }
+
+      .preview-placeholder-badge {
+        display: grid;
+        place-items: center;
+        width: 76px;
+        height: 76px;
+        border-radius: 18px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+      }
+
+      .preview-placeholder-badge svg { width: 32px; height: 32px; color: var(--accent); }
+
+      .preview-placeholder .target-name { font-size: 13.5px; }
+
+      .preview-meta { color: var(--text-muted); font-size: 12px; }
+
+      .preview-note { margin: 2px 0 0; max-width: 320px; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+
+      .preview-state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        padding: 28px 12px;
+        text-align: center;
+      }
+
+      .preview-state-badge {
+        display: grid;
+        place-items: center;
+        width: 56px;
+        height: 56px;
+        border-radius: 50%;
+        background: var(--bg-well);
+      }
+
+      .preview-state-badge svg { width: 26px; height: 26px; color: var(--text-muted); }
+
+      .preview-spinner {
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        border: 3px solid var(--border);
+        border-top-color: var(--accent);
+        animation: spin 0.8s linear infinite;
+      }
+
       /* ---- 上传队列悬浮面板 ---- */
       .upload-panel {
         position: fixed;
@@ -1211,6 +1297,50 @@
       </div>
     </div>
 
+    <!-- 文件预览（切片 35）：图片/视频/音频/PDF/文本共用同一个弹窗骨架，
+         内容区按类型/状态切换显隐；不接受重试之外的操作（失败态只能关闭），
+         文本超限态额外给一个"下载"入口 -->
+    <div class="dialog-mask" id="previewDialog">
+      <div class="dialog-panel preview-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title" id="previewDialogTitle">预览</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+
+        <div class="dialog-body" id="previewLoadingBody" style="display: none">
+          <div class="preview-state">
+            <span class="preview-spinner"></span>
+            <p>正在加载内容…</p>
+          </div>
+        </div>
+
+        <div class="dialog-body" id="previewErrorBody" style="display: none">
+          <div class="alert danger">
+            <span class="dot"></span>
+            <div id="previewErrorText">内容暂时无法读取，请稍后重试。</div>
+          </div>
+        </div>
+
+        <div class="dialog-body" id="previewOversizeBody" style="display: none">
+          <div class="preview-state">
+            <div class="preview-state-badge" id="previewOversizeIcon"></div>
+            <p>这个文本文件超过 2MB，不支持预览，请下载后查看。</p>
+          </div>
+        </div>
+
+        <div class="preview-body" id="previewMediaBody" style="display: none"></div>
+
+        <div class="preview-body preview-text-wrap" id="previewTextBody" style="display: none">
+          <pre class="preview-text" id="previewTextEl"></pre>
+        </div>
+
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" id="previewDownloadBtn" style="display: none" data-preview-download>下载</button>
+          <button type="button" class="btn btn-secondary" data-close-dialog>关闭</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 批量移动（切片 22） -->
     <div class="dialog-mask" id="batchMoveDialog">
       <div class="dialog-panel">
@@ -1304,7 +1434,10 @@
         // ---- 演示数据：内存里的一棵目录树，纯前端模拟，不代表真实接口返回结构 ----
         var autoId = 0;
         var tree = {
-          root: { id: "root", type: "folder", name: "全部文件", parent: null, children: ["projdocs", "backup", "f-deploy", "f-devlist"] },
+          root: {
+            id: "root", type: "folder", name: "全部文件", parent: null,
+            children: ["projdocs", "backup", "f-deploy", "f-devlist", "f-video", "f-audio", "f-readme", "f-huge-log", "f-broken-img", "f-icon-svg"],
+          },
           projdocs: {
             id: "projdocs", type: "folder", name: "项目文档", parent: "root", children: ["q3", "f-minutes", "f-arch"],
             isShared: true, shareToken: "5f0aae1b7ec93d24680a12fbc9e7d5a136f4028cbe9a71d305c8f6e4b1a92d7e", shareExpiryLabel: "永久有效",
@@ -1315,6 +1448,27 @@
           "f-devlist": { id: "f-devlist", type: "file", name: "设备清单.xlsx", parent: "root", size: "340 KB", modified: "2026-08-28 09:41" },
           "f-minutes": { id: "f-minutes", type: "file", name: "会议纪要.docx", parent: "projdocs", size: "88 KB", modified: "2026-08-20 16:10" },
           "f-arch": { id: "f-arch", type: "file", name: "架构图.png", parent: "projdocs", size: "1.1 MB", modified: "2026-08-18 11:30", isShared: true, shareToken: "a13f9c2e7d0b4185a6f230de9c7b1a4e5d8c0f1a2b3c4d5e6f7081920a3b4c5d", shareExpiryLabel: "7 天后过期（将于 2026-09-15 14:30 后失效）" },
+          // ---- 以下几个是切片 35"文件预览"新增的演示文件，覆盖预览白名单里
+          // 图片（f-arch 已有）之外的其它类型，以及三个特殊态 ----
+          "f-video": { id: "f-video", type: "file", name: "演示视频.mp4", parent: "root", size: "18.6 MB", modified: "2026-08-27 10:15" },
+          "f-audio": { id: "f-audio", type: "file", name: "会议录音.mp3", parent: "root", size: "6.2 MB", modified: "2026-08-26 17:40" },
+          "f-readme": {
+            id: "f-readme", type: "file", name: "readme.txt", parent: "root", size: "1.2 KB", modified: "2026-08-29 09:05",
+            previewText:
+              "ZoneVault 部署说明\n==================\n\n1. 确认设备已登记且状态正常。\n" +
+              "2. 首次登录使用管理员账号，登录后请尽快修改密码。\n" +
+              "3. 上传的文件会先写入缓存，再由后台异步落盘到 zone。\n\n" +
+              "如遇写入失败，请查看右上角的消息通知。",
+          },
+          // 文本超限态：previewOversize 是原型演示专用标记，真实实现按响应
+          // 体真实字节数判断是否超过 2MB 上限，不是靠这样一个字段
+          "f-huge-log": { id: "f-huge-log", type: "file", name: "运行日志-完整版.log", parent: "root", size: "5.8 MB", modified: "2026-08-24 08:00", previewOversize: true },
+          // 读取失败态：previewFails 同样是原型演示专用标记，真实实现由后端
+          // 返回 503 CONTENT_UNAVAILABLE（docs/HTTP_API.md §7.5）驱动
+          "f-broken-img": { id: "f-broken-img", type: "file", name: "损坏的截图.png", parent: "root", size: "820 KB", modified: "2026-08-22 19:30", previewFails: true },
+          // html/svg 故意不在预览白名单里（XSS 风险，见切片文档 §1.3），
+          // 这个文件用来对照"不可预览类型"的文件名/操作栏保持现状
+          "f-icon-svg": { id: "f-icon-svg", type: "file", name: "站点图标.svg", parent: "root", size: "12 KB", modified: "2026-08-15 10:00" },
         };
 
         // ---- 演示"文件数量过多"目录：126 个生成的归档日志文件，专门用来触发
@@ -1407,6 +1561,10 @@
         var folderIconPath = '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>';
         var fileIconPath = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><polyline points="14 3 14 8 19 8"></polyline>';
         var chevronRightPath = '<polyline points="9 6 15 12 9 18"></polyline>';
+        // ---- 预览弹窗占位内容用到的图标（切片 35），风格延续上面几个图标 ----
+        var imageIconPath = '<rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><path d="M21 15l-5-5L5 21"></path>';
+        var videoIconPath = '<circle cx="12" cy="12" r="9.5"></circle><polygon points="10 8 16 12 10 16 10 8"></polygon>';
+        var audioIconPath = '<path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle>';
 
         function escapeHtml(s) {
           return String(s).replace(/[&<>"']/g, function (c) {
@@ -1417,6 +1575,27 @@
         function extOf(name) {
           var i = name.lastIndexOf(".");
           return i < 0 ? "文件" : name.slice(i + 1).toUpperCase();
+        }
+
+        // ---- 预览白名单（切片 35，docs/slices/35-file-preview.md §1.3/§1.4）----
+        // 只列"浏览器原生只会被动渲染"的类型；html/htm/xhtml/svg 故意不在其中——
+        // inline 预览会被浏览器当成可执行内容解析，存在越权风险，只能下载。
+        var PREVIEW_EXT_MAP = {
+          jpg: "image", jpeg: "image", png: "image", gif: "image", webp: "image", bmp: "image", ico: "image",
+          mp4: "video", webm: "video",
+          mp3: "audio", wav: "audio", ogg: "audio", m4a: "audio",
+          pdf: "pdf",
+          // 文本/代码类统一强制按纯文本展示，不按语言细分 Content-Type，
+          // 即使是 .js/.css/.xml 也不给浏览器按脚本/样式表解析的机会
+          txt: "text", md: "text", log: "text", json: "text", csv: "text", yaml: "text", yml: "text",
+          xml: "text", go: "text", py: "text", js: "text", ts: "text", java: "text", c: "text", cpp: "text",
+          h: "text", sh: "text", ini: "text", conf: "text", toml: "text", css: "text",
+        };
+
+        function previewKindOf(name) {
+          var i = name.lastIndexOf(".");
+          if (i < 0) return null;
+          return PREVIEW_EXT_MAP[name.slice(i + 1).toLowerCase()] || null;
         }
 
         function svg(paths, extraClass) {
@@ -1519,11 +1698,16 @@
               var isSelected = selectedIds.has(node.id);
               var typeTag = isFolder ? '<span class="tag tag-accent">文件夹</span>' : '<span class="tag tag-neutral">' + extOf(node.name) + "</span>";
               var icon = svg(isFolder ? folderIconPath : fileIconPath);
+              // 只有能预览的文件类型，文件名才从纯文本变成可点击按钮（切片 35）
+              var previewKind = isFolder ? null : previewKindOf(node.name);
               var nameCell = isFolder
                 ? '<button type="button" class="entry-name is-folder" data-open-folder="' + node.id + '">' + icon + "<span>" + escapeHtml(node.name) + "</span></button>"
+                : previewKind
+                ? '<button type="button" class="entry-name is-previewable" data-open-preview="' + node.id + '">' + icon + "<span>" + escapeHtml(node.name) + "</span></button>"
                 : '<span class="entry-name">' + icon + "<span>" + escapeHtml(node.name) + "</span></span>";
               var ops =
                 '<div class="row-ops">' +
+                (previewKind ? '<button type="button" class="op-btn" data-open-preview="' + node.id + '">预览</button>' : "") +
                 (isFolder ? "" : '<button type="button" class="op-btn" data-download="' + node.id + '">下载</button>') +
                 '<button type="button" class="' + (node.isShared ? "op-btn is-shared" : "op-btn") + '" data-open-share="' + node.id + '">' + (node.isShared ? "已分享" : "分享") + "</button>" +
                 '<button type="button" class="op-btn" data-open-move="' + node.id + '">重命名/移动</button>' +
@@ -1548,11 +1732,15 @@
               var isFolder = node.type === "folder";
               var isSelected = selectedIds.has(node.id);
               var icon = svg(isFolder ? folderIconPath : fileIconPath);
+              var previewKind = isFolder ? null : previewKindOf(node.name);
               var nameHtml = isFolder
                 ? '<button type="button" class="grid-name entry-name is-folder" data-open-folder="' + node.id + '" style="justify-content:center">' + escapeHtml(node.name) + "</button>"
+                : previewKind
+                ? '<button type="button" class="grid-name entry-name is-previewable" data-open-preview="' + node.id + '" style="justify-content:center">' + escapeHtml(node.name) + "</button>"
                 : '<div class="grid-name">' + escapeHtml(node.name) + "</div>";
               var ops =
                 '<div class="row-ops">' +
+                (previewKind ? '<button type="button" class="op-btn" data-open-preview="' + node.id + '">预览</button>' : "") +
                 (isFolder ? "" : '<button type="button" class="op-btn" data-download="' + node.id + '">下载</button>') +
                 '<button type="button" class="' + (node.isShared ? "op-btn is-shared" : "op-btn") + '" data-open-share="' + node.id + '">' + (node.isShared ? "已分享" : "分享") + "</button>" +
                 '<button type="button" class="op-btn" data-open-move="' + node.id + '">重命名</button>' +
@@ -1739,9 +1927,10 @@
         // ---- 弹窗开关 ----
         function openDialog(id) { document.getElementById(id).classList.add("is-open"); }
         function closeAllDialogs() {
-          ["newFolderDialog", "moveDialog", "deleteDialog", "shareDialog", "batchMoveDialog", "batchDeleteDialog", "changePasswordDialog"].forEach(function (id) {
+          ["newFolderDialog", "moveDialog", "deleteDialog", "shareDialog", "previewDialog", "batchMoveDialog", "batchDeleteDialog", "changePasswordDialog"].forEach(function (id) {
             document.getElementById(id).classList.remove("is-open");
           });
+          currentPreviewId = null;
         }
 
         function renderAlert(kind, html) {
@@ -2007,6 +2196,86 @@
             btn.classList.remove("is-copied");
           }, 1400);
         });
+
+        // ---- 文件预览（切片 35）----
+        // 只有 previewKindOf(node.name) 非空的文件才会走到这里（不可预览类型
+        // 不出现"预览"入口）。真实实现请求 /api/v1/files/{id}/content 拿内容，
+        // 这里纯前端演示：加载态之后用一个不依赖真实二进制内容的占位块代表
+        // 图片/视频/音频/PDF（文本类除外——文本内容不需要真实二进制，直接展示
+        // node.previewText），弹窗骨架本身（标题栏/关闭按钮/底部按钮）就是这个
+        // 切片要确认的正式设计，不是占位。
+        var currentPreviewId = null;
+
+        function hideAllPreviewBodies() {
+          ["previewLoadingBody", "previewErrorBody", "previewOversizeBody", "previewMediaBody", "previewTextBody"].forEach(function (id) {
+            document.getElementById(id).style.display = "none";
+          });
+          document.getElementById("previewDownloadBtn").style.display = "none";
+        }
+
+        function previewPlaceholderHtml(kind, node) {
+          var iconPath = { image: imageIconPath, video: videoIconPath, audio: audioIconPath, pdf: fileIconPath }[kind];
+          var verb = { image: "展示", video: "播放", audio: "播放", pdf: "展示" }[kind];
+          var typeLabel = { image: "图片", video: "视频", audio: "音频", pdf: "PDF" }[kind];
+          return (
+            '<div class="preview-placeholder">' +
+            '<div class="preview-placeholder-badge">' + svg(iconPath) + "</div>" +
+            '<div class="target-name">' + escapeHtml(node.name) + "</div>" +
+            '<div class="preview-meta">' + node.size + " · " + typeLabel + "</div>" +
+            '<p class="preview-note">原型演示：真实实现会在这里' + verb + "文件的真实内容。</p>" +
+            "</div>"
+          );
+        }
+
+        // 真正把内容渲染进弹窗——真实点击走 openPreview 里的 setTimeout 之后
+        // 调用；原型场景需要截图定格在"已加载"态时，直接同步调用这个函数，
+        // 跳过等待（和 setShareBusy(true) 强制定格"生成中"态是同一个套路）。
+        function renderPreviewLoaded(id) {
+          var node = tree[id];
+          var kind = previewKindOf(node.name);
+          hideAllPreviewBodies();
+          if (kind === "text") {
+            document.getElementById("previewTextEl").textContent = node.previewText || "（这个文件没有内容。）";
+            document.getElementById("previewTextBody").style.display = "flex";
+          } else {
+            document.getElementById("previewMediaBody").innerHTML = previewPlaceholderHtml(kind, node);
+            document.getElementById("previewMediaBody").style.display = "flex";
+          }
+        }
+
+        function openPreview(id, opts) {
+          opts = opts || {};
+          currentPreviewId = id;
+          var node = tree[id];
+          var kind = previewKindOf(node.name);
+          document.getElementById("previewDialogTitle").textContent = node.name;
+          hideAllPreviewBodies();
+          openDialog("previewDialog");
+
+          // 读取失败态：设备不可用/内容读取失败，只给"关闭"，不提供重试之外
+          // 的操作（docs/slices/35-file-preview.md §1.4 场景 7）
+          if (node.previewFails) {
+            document.getElementById("previewErrorText").textContent =
+              node.previewFailReason || "存放这个文件的设备当前不可用，请稍后重试。";
+            document.getElementById("previewErrorBody").style.display = "";
+            return;
+          }
+
+          // 文本超限态：直接判定，不需要经过加载态（场景 8）
+          if (kind === "text" && node.previewOversize) {
+            document.getElementById("previewOversizeIcon").innerHTML = svg(fileIconPath);
+            document.getElementById("previewOversizeBody").style.display = "";
+            document.getElementById("previewDownloadBtn").style.display = "";
+            return;
+          }
+
+          document.getElementById("previewLoadingBody").style.display = "";
+          if (opts.freezeLoading) return; // 原型场景专用：定格在加载态，不自动跳转
+          window.setTimeout(function () {
+            if (currentPreviewId !== id) return; // 等待期间弹窗已关闭/换了目标，不再渲染
+            renderPreviewLoaded(id);
+          }, 500);
+        }
 
         // ---- 批量移动（切片 22）----
         // 目标目录候选：对每个被选中的文件夹，都不能移进它自己或它的子孙；
@@ -2587,6 +2856,18 @@
           var openShare = e.target.closest && e.target.closest("[data-open-share]");
           if (openShare) { openShareDialog(openShare.getAttribute("data-open-share")); return; }
 
+          var openPreviewEl = e.target.closest && e.target.closest("[data-open-preview]");
+          if (openPreviewEl) { openPreview(openPreviewEl.getAttribute("data-open-preview")); return; }
+
+          var previewDownload = e.target.closest && e.target.closest("[data-preview-download]");
+          if (previewDownload) {
+            var previewNode = tree[currentPreviewId];
+            closeAllDialogs();
+            renderAlert("success", "已开始下载 “" + escapeHtml(previewNode.name) + "”（原型演示，不会真的下载文件）。");
+            window.setTimeout(function () { renderAlert(null, ""); }, 3000);
+            return;
+          }
+
           var retryLoad = e.target.closest && e.target.closest("#retryLoadBtn");
           if (retryLoad) { forcedLoadError = false; renderDir(); return; }
 
@@ -2921,6 +3202,52 @@
               document.getElementById("shareErrorText").textContent = "这个文件夹已绑定为存储桶的根目录，不支持单独分享，可以在“存储桶”里开启桶的公开读。";
               document.getElementById("shareError").style.display = "";
             },
+          },
+          // ---- 文件预览（切片 35）----
+          {
+            key: "preview-image",
+            label: "预览·图片",
+            apply: function () { resetAll(); navigateTo("projdocs"); openPreview("f-arch"); renderPreviewLoaded("f-arch"); },
+          },
+          {
+            key: "preview-video",
+            label: "预览·视频",
+            apply: function () { resetAll(); navigateTo("root"); openPreview("f-video"); renderPreviewLoaded("f-video"); },
+          },
+          {
+            key: "preview-audio",
+            label: "预览·音频",
+            apply: function () { resetAll(); navigateTo("root"); openPreview("f-audio"); renderPreviewLoaded("f-audio"); },
+          },
+          {
+            key: "preview-pdf",
+            label: "预览·PDF",
+            apply: function () { resetAll(); navigateTo("root"); openPreview("f-deploy"); renderPreviewLoaded("f-deploy"); },
+          },
+          {
+            key: "preview-text",
+            label: "预览·文本",
+            apply: function () { resetAll(); navigateTo("root"); openPreview("f-readme"); renderPreviewLoaded("f-readme"); },
+          },
+          {
+            key: "preview-loading",
+            label: "预览·加载中",
+            apply: function () { resetAll(); navigateTo("root"); openPreview("f-deploy", { freezeLoading: true }); },
+          },
+          {
+            key: "preview-error",
+            label: "预览·读取失败",
+            apply: function () { resetAll(); navigateTo("root"); openPreview("f-broken-img"); },
+          },
+          {
+            key: "preview-oversize",
+            label: "预览·文本超限",
+            apply: function () { resetAll(); navigateTo("root"); openPreview("f-huge-log"); },
+          },
+          {
+            key: "preview-not-available",
+            label: "预览·不可预览类型(对照现状)",
+            apply: function () { resetAll(); viewMode = "list"; navigateTo("root"); },
           },
           {
             key: "change-password",
