@@ -6,15 +6,21 @@ import { logout } from "../../api/auth";
 import {
   batchDeleteFiles,
   batchMoveFiles,
+  checkPreviewAvailable,
   createFolder,
   deleteFile,
   downloadFile,
+  fetchPreviewText,
   listFiles,
   moveFile,
+  previewContentUrl,
+  previewKindOf,
+  PREVIEW_MAX_TEXT_BYTES,
   setFileShare,
   unsetFileShare,
   type FileNode,
   type FolderRef,
+  type PreviewKind,
 } from "../../api/files";
 import { listS3Buckets } from "../../api/s3";
 import type { AuthOutletContext } from "../../App";
@@ -97,6 +103,18 @@ function FileIcon() {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path>
       <polyline points="14 3 14 8 19 8"></polyline>
+    </svg>
+  );
+}
+
+// 预览弹层(切片 35)音频态用的图标——图片/视频/PDF 预览时直接展示真实
+// 内容,不需要占位图标,只有音频用图标+文件名+原生 <audio> 控件的卡片布局。
+function AudioIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 18V5l12-2v13"></path>
+      <circle cx="6" cy="18" r="3"></circle>
+      <circle cx="18" cy="16" r="3"></circle>
     </svg>
   );
 }
@@ -421,6 +439,16 @@ export default function HomeShell() {
   const [deleteTarget, setDeleteTarget] = useState<FileNode | null>(null);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
 
+  // docs/slices/35-file-preview.md §3.3:previewTargetIdRef 是异步竞态守卫——
+  // 快速切换预览目标(或直接关闭弹层)时，晚到达的 HEAD/GET 响应不应该覆盖
+  // 新状态,判定方式是"响应回来时,当前弹层目标是不是还是发起请求时的那个 id"。
+  type PreviewPhase = "loading" | "loaded" | "error" | "oversize";
+  const [previewTarget, setPreviewTarget] = useState<FileNode | null>(null);
+  const [previewPhase, setPreviewPhase] = useState<PreviewPhase>("loading");
+  const [previewErrorMessage, setPreviewErrorMessage] = useState<string | null>(null);
+  const [previewText, setPreviewText] = useState<string | null>(null);
+  const previewTargetIdRef = useRef<string | null>(null);
+
   // docs/slices/33-file-share-links.md §3.6:未分享/已分享两态共用一个弹窗,
   // phase 决定展示哪一半内容,confirm/generating 共用确认表单(含有效期
   // 下拉),shared/regenerating/revoking 共用链接展示。有效期下拉只在
@@ -625,6 +653,62 @@ export default function HomeShell() {
 
   function handleDownload(node: FileNode) {
     downloadFile(node.id);
+  }
+
+  // ---- 预览(docs/slices/35-file-preview.md) ----
+  // 只有 previewKindOf(node.name) 非空的文件才会走到这里(不可预览类型不
+  // 出现"预览"入口/可点文件名,见 §1.4 决策 1/3)。图片/视频/音频/PDF 四类
+  // 先发一次 HEAD 探活(§3.3),成功后把对应原生标签的 src 设成内容地址,
+  // 内容本身交给浏览器原生按 Range 加载,不经过这里的 JS 读字节;文本类
+  // 直接读正文展示。
+
+  function handlePreview(node: FileNode) {
+    void openPreview(node);
+  }
+
+  async function openPreview(node: FileNode) {
+    const kind = previewKindOf(node.name);
+    if (!kind) return;
+
+    previewTargetIdRef.current = node.id;
+    setPreviewTarget(node);
+    setPreviewErrorMessage(null);
+    setPreviewText(null);
+
+    if (kind === "text" && node.sizeBytes > PREVIEW_MAX_TEXT_BYTES) {
+      setPreviewPhase("oversize");
+      return;
+    }
+
+    setPreviewPhase("loading");
+
+    if (kind === "text") {
+      try {
+        const text = await fetchPreviewText(node.id);
+        if (previewTargetIdRef.current !== node.id) return;
+        setPreviewText(text);
+        setPreviewPhase("loaded");
+      } catch (err) {
+        if (previewTargetIdRef.current !== node.id) return;
+        setPreviewErrorMessage(err instanceof Error ? err.message : "内容暂时无法读取，请稍后重试。");
+        setPreviewPhase("error");
+      }
+      return;
+    }
+
+    const failMessage = await checkPreviewAvailable(node.id);
+    if (previewTargetIdRef.current !== node.id) return;
+    if (failMessage) {
+      setPreviewErrorMessage(failMessage);
+      setPreviewPhase("error");
+    } else {
+      setPreviewPhase("loaded");
+    }
+  }
+
+  function closePreview() {
+    previewTargetIdRef.current = null;
+    setPreviewTarget(null);
   }
 
   // ---- 删除 ----
@@ -841,6 +925,8 @@ export default function HomeShell() {
     setDragActive(false);
     if (e.dataTransfer.files) startUploads(e.dataTransfer.files);
   }
+
+  const previewKind: PreviewKind | null = previewTarget ? previewKindOf(previewTarget.name) : null;
 
   return (
     <div className="shell">
@@ -1110,6 +1196,11 @@ export default function HomeShell() {
                               <FolderIcon />
                               <span>{it.name}</span>
                             </button>
+                          ) : previewKindOf(it.name) ? (
+                            <button type="button" className="entry-name is-previewable" onClick={() => handlePreview(it)}>
+                              <FileIcon />
+                              <span>{it.name}</span>
+                            </button>
                           ) : (
                             <span className="entry-name">
                               <FileIcon />
@@ -1128,6 +1219,11 @@ export default function HomeShell() {
                         <td className="muted-cell">{formatDateTime(it.modifiedAt)}</td>
                         <td className="align-right">
                           <div className="row-ops">
+                            {it.type === "file" && previewKindOf(it.name) && (
+                              <button type="button" className="op-btn" onClick={() => handlePreview(it)}>
+                                预览
+                              </button>
+                            )}
                             {it.type === "file" && (
                               <button type="button" className="op-btn" onClick={() => handleDownload(it)}>
                                 下载
@@ -1189,11 +1285,20 @@ export default function HomeShell() {
                     <button type="button" className="grid-name" onClick={() => openFolder(it)}>
                       {it.name}
                     </button>
+                  ) : previewKindOf(it.name) ? (
+                    <button type="button" className="grid-name is-previewable" onClick={() => handlePreview(it)}>
+                      {it.name}
+                    </button>
                   ) : (
                     <div className="grid-name">{it.name}</div>
                   )}
                   <div className="grid-meta">{it.type === "folder" ? "文件夹" : formatBytes(it.sizeBytes)}</div>
                   <div className="row-ops">
+                    {it.type === "file" && previewKindOf(it.name) && (
+                      <button type="button" className="op-btn" onClick={() => handlePreview(it)}>
+                        预览
+                      </button>
+                    )}
                     {it.type === "file" && (
                       <button type="button" className="op-btn" onClick={() => handleDownload(it)}>
                         下载
@@ -1673,6 +1778,103 @@ export default function HomeShell() {
                   </button>
                 </>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {previewTarget && (
+        <div
+          className="dialog-mask is-open"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closePreview();
+          }}
+        >
+          <div className="dialog-panel dialog-wide">
+            <div className="dialog-head">
+              <h2 className="dialog-title">{previewTarget.name}</h2>
+              <button type="button" className="dialog-close" aria-label="关闭" onClick={closePreview}>
+                ×
+              </button>
+            </div>
+
+            {previewPhase === "loading" && (
+              <div className="dialog-body">
+                <div className="preview-state">
+                  <span className="spinner spinner-lg" aria-hidden="true" />
+                  <p>正在加载内容…</p>
+                </div>
+              </div>
+            )}
+
+            {previewPhase === "error" && (
+              <div className="dialog-body">
+                <div className="alert danger">
+                  <span className="dot" />
+                  <div>{previewErrorMessage}</div>
+                </div>
+              </div>
+            )}
+
+            {previewPhase === "oversize" && (
+              <div className="dialog-body">
+                <div className="preview-state">
+                  <div className="preview-state-badge">
+                    <FileIcon />
+                  </div>
+                  <p>这个文本文件超过 2MB，不支持预览，请下载后查看。</p>
+                </div>
+              </div>
+            )}
+
+            {previewPhase === "loaded" && previewKind === "image" && (
+              <div className="preview-body">
+                <img src={previewContentUrl(previewTarget.id)} alt={previewTarget.name} />
+              </div>
+            )}
+
+            {previewPhase === "loaded" && previewKind === "video" && (
+              <div className="preview-body">
+                <video src={previewContentUrl(previewTarget.id)} controls />
+              </div>
+            )}
+
+            {previewPhase === "loaded" && previewKind === "pdf" && (
+              <div className="preview-body">
+                <iframe src={previewContentUrl(previewTarget.id)} title={previewTarget.name} />
+              </div>
+            )}
+
+            {previewPhase === "loaded" && previewKind === "audio" && (
+              <div className="preview-body">
+                <div className="preview-audio-card">
+                  <div className="preview-audio-icon">
+                    <AudioIcon />
+                  </div>
+                  <div className="target-path">{previewTarget.name}</div>
+                  <div className="preview-meta">
+                    {formatBytes(previewTarget.sizeBytes)} · 音频
+                  </div>
+                  <audio src={previewContentUrl(previewTarget.id)} controls />
+                </div>
+              </div>
+            )}
+
+            {previewPhase === "loaded" && previewKind === "text" && (
+              <div className="preview-body preview-text-wrap">
+                <pre className="preview-text">{previewText}</pre>
+              </div>
+            )}
+
+            <div className="dialog-foot">
+              {previewPhase === "oversize" && (
+                <button type="button" className="btn btn-secondary" onClick={() => handleDownload(previewTarget)}>
+                  下载
+                </button>
+              )}
+              <button type="button" className="btn btn-secondary" onClick={closePreview}>
+                关闭
+              </button>
             </div>
           </div>
         </div>

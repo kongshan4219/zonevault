@@ -185,6 +185,69 @@ export function downloadFile(id: string): void {
   a.remove();
 }
 
+// ---- 文件预览(docs/slices/35-file-preview.md) ----
+// 预览白名单和后端 internal/httpapi/file_handlers.go 的
+// previewMIMEByExt/previewTextExt 保持同一份扩展名列表，两处各自维护，
+// 改动时需要同步；后端才是真正决定 Content-Type 的一方(§4.1)，这里的
+// 白名单只用来决定要不要出现"预览"入口。
+export type PreviewKind = "image" | "video" | "audio" | "pdf" | "text";
+
+const PREVIEW_EXT_KIND: Record<string, PreviewKind> = {
+  jpg: "image", jpeg: "image", png: "image", gif: "image", webp: "image", bmp: "image", ico: "image",
+  mp4: "video", webm: "video",
+  mp3: "audio", wav: "audio", ogg: "audio", m4a: "audio",
+  pdf: "pdf",
+  txt: "text", md: "text", log: "text", json: "text", csv: "text", yaml: "text", yml: "text",
+  xml: "text", go: "text", py: "text", js: "text", ts: "text", java: "text", c: "text", cpp: "text",
+  h: "text", sh: "text", conf: "text", toml: "text", css: "text", ini: "text",
+};
+
+export function previewKindOf(name: string): PreviewKind | null {
+  const i = name.lastIndexOf(".");
+  if (i < 0) return null;
+  return PREVIEW_EXT_KIND[name.slice(i + 1).toLowerCase()] ?? null;
+}
+
+// 文本预览大小上限(§1.3):纯前端请求前置判断，用列表里已经带着的
+// sizeBytes 就能决定，不需要为此多发一次网络请求。
+export const PREVIEW_MAX_TEXT_BYTES = 2 * 1024 * 1024;
+
+export function previewContentUrl(id: string): string {
+  return `/api/v1/files/${id}/content?disposition=inline`;
+}
+
+const PREVIEW_STATUS_MESSAGES: Record<number, string> = {
+  503: "存放这个文件的设备当前不可用，请稍后重试。",
+  404: "这个文件可能已经被删除或移动，请刷新页面后重试。",
+};
+
+export const PREVIEW_GENERIC_ERROR = "内容暂时无法读取，请稍后重试。";
+
+// checkPreviewAvailable 给图片/视频/音频/PDF 四类用：先用 HEAD 探活(§3.3,
+// 后端 net/http.ServeContent 原生支持 HEAD，不需要额外改动)，成功返回
+// null，失败返回对应错误文案；调用方确认成功后再把 <img>/<video>/<audio>/
+// <iframe> 的 src 设成 previewContentUrl(id),内容本身交给浏览器原生按需
+// 加载,不经过这里。
+export async function checkPreviewAvailable(id: string): Promise<string | null> {
+  try {
+    const res = await adminFetch(previewContentUrl(id), { method: "HEAD" });
+    if (res.ok) return null;
+    return PREVIEW_STATUS_MESSAGES[res.status] ?? PREVIEW_GENERIC_ERROR;
+  } catch {
+    return PREVIEW_GENERIC_ERROR;
+  }
+}
+
+// fetchPreviewText 给文本类预览用：直接读正文。调用方自己按 sizeBytes 和
+// PREVIEW_MAX_TEXT_BYTES 提前判断是否超限，超限时根本不应该调用这个函数。
+export async function fetchPreviewText(id: string): Promise<string> {
+  const res = await adminFetch(previewContentUrl(id));
+  if (!res.ok) {
+    throw new Error(PREVIEW_STATUS_MESSAGES[res.status] ?? PREVIEW_GENERIC_ERROR);
+  }
+  return res.text();
+}
+
 export interface MoveFileParams {
   name: string;
   parentId: string | null;

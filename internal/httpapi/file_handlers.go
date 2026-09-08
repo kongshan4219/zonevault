@@ -14,7 +14,9 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,6 +33,46 @@ import (
 // 文件节点只要能被 Files.Get 到就已经是写完 zone 的,不再有"内容还没写完"
 // 这个中间态。
 const codeContentUnavailable = "CONTENT_UNAVAILABLE"
+
+// previewMIMEByExt、previewTextExt 是文件预览白名单
+// (docs/slices/35-file-preview.md §3.2/§4.1),前端在
+// web-ui/src/pages/front/HomeShell.tsx 维护一份完全一致的副本，两处各自
+// 维护、需要同步修改。html/htm/xhtml/svg 故意不在其中——inline 返回会被
+// 浏览器当成可执行内容解析，存在越权风险，只能下载。
+var previewMIMEByExt = map[string]string{
+	"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif",
+	"webp": "image/webp", "bmp": "image/bmp", "ico": "image/x-icon",
+	"mp4": "video/mp4", "webm": "video/webm",
+	"mp3": "audio/mpeg", "wav": "audio/wav", "ogg": "audio/ogg", "m4a": "audio/mp4",
+	"pdf": "application/pdf",
+}
+
+var previewTextExt = map[string]bool{
+	"txt": true, "md": true, "log": true, "json": true, "csv": true, "yaml": true, "yml": true,
+	"xml": true, "go": true, "py": true, "js": true, "ts": true, "java": true, "c": true, "cpp": true,
+	"h": true, "sh": true, "conf": true, "toml": true, "css": true, "ini": true,
+}
+
+// previewContentType 返回 disposition=inline 请求下应该使用的
+// Content-Type；ok=false 表示这个扩展名不在预览白名单里，调用方应该忽略
+// inline 请求、按现状（application/octet-stream + attachment）返回——
+// 即使前端存在 bug 对不可预览类型发起了 inline 请求，后端仍然拒绝把它当成
+// 可执行内容 inline 返回，不依赖前端白名单作为唯一防线。文本类统一返回
+// text/plain，不按 .js/.css/.xml 等细分，不给浏览器按脚本/样式表解析的
+// 机会。
+func previewContentType(name string) (contentType string, ok bool) {
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
+	if ext == "" {
+		return "", false
+	}
+	if ct, found := previewMIMEByExt[ext]; found {
+		return ct, true
+	}
+	if previewTextExt[ext] {
+		return "text/plain; charset=utf-8", true
+	}
+	return "", false
+}
 
 // requireAuthenticated 校验请求带有效会话,不检查 is_admin——和
 // requireAdmin/requireSuperAdmin(admin_handlers.go)共用同一次 CheckSession
@@ -458,9 +500,19 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 中文文件名通过 RFC 5987 的 filename* 传递,ASCII 的 filename 作为老浏览器
-	// 兜底,两者都指向同一个名字。
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="download"; filename*=UTF-8''%s`, url.PathEscape(node.Name)))
+	// 兜底,两者都指向同一个名字。disposition=inline 是切片 35 新增的预览
+	// 请求方式：只有命中预览白名单的扩展名才会真的按 inline + 真实类型
+	// 返回，否则忽略这个参数、保持现状（下载）不变。
+	contentType := "application/octet-stream"
+	disposition := "attachment"
+	if r.URL.Query().Get("disposition") == "inline" {
+		if ct, ok := previewContentType(node.Name); ok {
+			contentType = ct
+			disposition = "inline"
+		}
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`%s; filename="download"; filename*=UTF-8''%s`, disposition, url.PathEscape(node.Name)))
 	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
 	defer func() {
 		if cerr := segReader.Close(); cerr != nil {
