@@ -531,6 +531,27 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 `If-Range`/`If-Match`/`If-None-Match`/`If-Modified-Since`/`If-Unmodified-Since` 等条件
 请求头(可能返回 `304`/`412`)。响应始终带 `Accept-Ranges: bytes`。这些都是标准库
 `net/http.ServeContent` 提供的行为,不是 ZoneVault 自定义扩展;不带这些头的请求行为不变。
+`HEAD` 请求同样受支持(只返回响应头,不传输响应体)。
+
+**预览**(查询参数 `?disposition=inline`,切片 [35-file-preview](slices/35-file-preview.md)):
+不带这个参数,或值不是 `inline`,行为和上面完全一致(向后兼容)。`disposition=inline`
+时,按真实文件名后缀查一张服务端白名单:
+
+| 类别 | 扩展名 | 返回的 `Content-Type` |
+| :--- | :--- | :--- |
+| 图片 | jpg jpeg png gif webp bmp ico | 对应真实图片类型(如 `image/png`) |
+| 视频 | mp4 webm | 对应真实视频类型(如 `video/mp4`) |
+| 音频 | mp3 wav ogg m4a | 对应真实音频类型(如 `audio/mpeg`) |
+| PDF | pdf | `application/pdf` |
+| 文本/代码 | txt md log json csv yaml yml xml go py js ts java c cpp h sh conf toml css ini | 统一 `text/plain; charset=utf-8`,不按语言/格式细分 |
+
+命中以上任一类别时 `Content-Disposition` 换成 `inline; filename*=UTF-8''<真实文件名>`。
+**未命中白名单的扩展名(含 `html`/`htm`/`xhtml`/`svg`)一律忽略 `disposition=inline`
+请求,按现状返回**(`application/octet-stream` + `attachment`)——html/svg 即使内容
+本身无害,浏览器也会把 inline 返回的 `text/html`/`image/svg+xml` 当成可执行文档解析,
+存在越权调用同源接口的风险,所以服务端不依赖前端白名单作为唯一防线,直接拒绝这两类的
+inline 请求。文本类的预览大小上限(2MB)只在前端请求前做判断,服务端不做任何基于大小
+的限制或拒绝。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
