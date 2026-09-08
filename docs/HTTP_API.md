@@ -1297,14 +1297,23 @@ GET 错误使用 S3 XML，416 延续既有 ServeContent 文本错误；所有 HE
 以上情况统一返回 `404`(标准库 `http.NotFound`,纯文本 `404 page not found`),
 不区分,避免通过响应差异探测出"这个 token/路径曾经有效"。
 
-### 16.1 目标解析到文件:原始内容(与切片 33 完全一致)
+### 16.1 目标解析到文件:原始内容
 
-内容所在设备当前不可用返回 `503`(纯文本)。成功响应:`Content-Type` 按
-文件名后缀用标准库 `mime.TypeByExtension` 猜真实 MIME 类型(猜不出时回退
-`application/octet-stream`),`Content-Disposition: inline;
-filename*=UTF-8''<真实文件名>`(**不是** `attachment`——图床场景要求浏览器直接
-内联展示图片,不弹下载框;和 §7.5 下载接口的"强制下载"语义刻意不同)。响应体是
-真实 zone 内容,按 `content_id` 从 zonefs 读出。
+内容所在设备当前不可用返回 `503`(纯文本)。成功响应:`Content-Type`/
+`Content-Disposition` 按 §7.5"预览"小节同一张服务端白名单判定——命中
+(图片/视频/音频/PDF/文本)用真实类型 + `Content-Disposition: inline;
+filename*=UTF-8''<真实文件名>`(**不是** `attachment`——图床场景要求浏览器
+直接内联展示图片,不弹下载框;和 §7.5 不带 `disposition` 参数时"强制下载"
+的默认语义刻意不同);未命中白名单(含 html/htm/xhtml/svg)一律回退成
+`application/octet-stream` + `attachment`,只能下载。响应体是真实 zone
+内容,按 `content_id` 从 zonefs 读出。
+
+**历史缺口(已修复,分支 `fix/shared-content-inline-mime-whitelist`)**:
+上线时曾无差别用 `mime.TypeByExtension` 猜类型再无条件 `inline` 返回,
+`html`/`svg` 也会被浏览器当成可执行文档解析——这条路由本身无认证,访问者
+(包括点开链接的登录用户)的浏览器会在 ZoneVault 自己的 Origin 下执行分享
+者上传的任意脚本,存在越权调用同源接口的风险。修复后改成和 §7.5 预览
+共用同一张白名单,不再无差别 inline。
 
 支持标准 HTTP Range/条件请求,行为和 §7.5/§15 的 `GetObject` 完全一致(同样复用
 `net/http.ServeContent`,见切片 [28-range-reads](slices/28-range-reads.md)):带
