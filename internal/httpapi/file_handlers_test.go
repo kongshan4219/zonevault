@@ -699,6 +699,85 @@ func TestDownloadFileReturnsRealContent(t *testing.T) {
 	}
 }
 
+// TestDownloadFileInlinePreview 覆盖 docs/slices/35-file-preview.md §4.1：
+// disposition=inline 只对命中预览白名单的扩展名生效，图片类用真实
+// Content-Type，文本类统一 text/plain；不带这个参数时行为和现状完全一致。
+func TestDownloadFileInlinePreview(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	doMultipartUpload(t, s, cookie, "", "架构图.png", "fake-png-bytes")
+	doMultipartUpload(t, s, cookie, "", "readme.txt", "hello preview")
+	drainQueue(t, s)
+	png := mustFindFileByName(t, s, cookie, "架构图.png")
+	txt := mustFindFileByName(t, s, cookie, "readme.txt")
+
+	rec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content?disposition=inline", cookie, "", png.ID.String())
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Content-Type"); got != "image/png" {
+		t.Errorf("Content-Type = %q, want image/png", got)
+	}
+	if got := rec.Header().Get("Content-Disposition"); !strings.HasPrefix(got, "inline;") {
+		t.Errorf("Content-Disposition = %q, want inline for a previewable image", got)
+	}
+
+	rec = doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content?disposition=inline", cookie, "", txt.ID.String())
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want text/plain; charset=utf-8", got)
+	}
+	if got := rec.Header().Get("Content-Disposition"); !strings.HasPrefix(got, "inline;") {
+		t.Errorf("Content-Disposition = %q, want inline for a previewable text file", got)
+	}
+
+	// 不带 disposition 参数，行为和现状完全一致（向后兼容）。
+	rec = doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", cookie, "", png.ID.String())
+	if got := rec.Header().Get("Content-Type"); got != "application/octet-stream" {
+		t.Errorf("Content-Type without disposition = %q, want application/octet-stream", got)
+	}
+	if got := rec.Header().Get("Content-Disposition"); !strings.HasPrefix(got, "attachment;") {
+		t.Errorf("Content-Disposition without disposition = %q, want attachment", got)
+	}
+}
+
+// TestDownloadFileInlinePreviewRejectsUnwhitelistedTypes 是 §1.3/§4.1 的
+// 关键安全断言：html/svg 和任何不在白名单里的扩展名，即使显式请求
+// disposition=inline，后端也必须忽略这个请求、落回现状的
+// attachment+octet-stream，不能把它们当成可执行内容 inline 返回——不依赖
+// 前端白名单作为唯一防线。
+func TestDownloadFileInlinePreviewRejectsUnwhitelistedTypes(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	names := []string{"page.html", "icon.svg", "archive.zip"}
+	for _, name := range names {
+		doMultipartUpload(t, s, cookie, "", name, "<script>alert(1)</script>")
+	}
+	drainQueue(t, s)
+
+	for _, name := range names {
+		node := mustFindFileByName(t, s, cookie, name)
+		rec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content?disposition=inline", cookie, "", node.ID.String())
+		if rec.Code != 200 {
+			t.Fatalf("%s: status = %d, body = %s", name, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Content-Type"); got != "application/octet-stream" {
+			t.Errorf("%s: Content-Type = %q, want application/octet-stream (inline request must be ignored)", name, got)
+		}
+		if got := rec.Header().Get("Content-Disposition"); !strings.HasPrefix(got, "attachment;") {
+			t.Errorf("%s: Content-Disposition = %q, want attachment (inline request must be ignored)", name, got)
+		}
+	}
+}
+
 // doRangeDownloadRequest 和 doAdminRequest 类似,但支持带任意请求头(Range/
 // If-Range 等)——docs/slices/28-range-reads.md 的测试需要这个能力,
 // doAdminRequest 本身不支持自定义头,不改动它的签名(避免影响其它调用方)。

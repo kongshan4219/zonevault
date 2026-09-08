@@ -2315,6 +2315,111 @@ form {
   color: var(--text);
 }
 
+/* ---- 文件预览(切片 35)：弹窗骨架复用 .dialog-panel.dialog-wide(720px)/
+   .spinner.spinner-lg，这里只补内容区自己的样式。图片/视频/PDF 直接放真实
+   的 <img>/<video>/<iframe>，音频用图标+文件名+原生 <audio> 控件。 */
+.preview-body {
+  min-height: 220px;
+  max-height: 70vh;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-well);
+  border-radius: 0 0 14px 14px;
+}
+
+.preview-body img,
+.preview-body video {
+  max-width: 100%;
+  max-height: 70vh;
+  display: block;
+}
+
+.preview-body iframe {
+  width: 100%;
+  height: 70vh;
+  border: 0;
+  display: block;
+}
+
+.preview-text-wrap {
+  align-items: stretch;
+  justify-content: flex-start;
+  background: var(--surface);
+}
+
+.preview-text {
+  width: 100%;
+  margin: 0;
+  padding: 16px 20px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+}
+
+.preview-audio-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 44px 24px;
+  text-align: center;
+}
+
+.preview-audio-icon {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--accent);
+}
+
+.preview-audio-icon svg {
+  width: 32px;
+  height: 32px;
+}
+
+.preview-audio-card audio {
+  width: 100%;
+  max-width: 360px;
+}
+
+.preview-meta {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.preview-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 28px 12px;
+  text-align: center;
+}
+
+.preview-state-badge {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--bg-well);
+  color: var(--text-muted);
+}
+
+.preview-state-badge svg {
+  width: 26px;
+  height: 26px;
+}
+
 @media (max-width: 760px) {
   .admin-shell {
     flex-direction: column;
