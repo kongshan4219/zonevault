@@ -1,6 +1,6 @@
 # 切片 33：文件分享链接（替代切片 29 公开链接机制）
 
-状态：原型草案已产出，待用户确认。
+状态：字段/接口/数据设计草案已产出，待用户确认。
 
 分支：`feature/slice-33-file-share-links`。
 
@@ -162,3 +162,210 @@ Token 生成算法（`crypto/rand` 随机字节 + `hex.EncodeToString`，字节�
   是否顺带改有效期"这个语义歧义（详见上方已分享态说明）。
 - 链接生成/重新生成/取消分享都建模成有网络延迟的异步操作（700ms
   `setTimeout` 模拟，按钮禁用 + spinner），和切片 29 一致。
+
+## 3. 字段与状态
+
+### 3.1 `internal/files.Node` 新增字段（替换 `IsPublic`）
+
+```go
+type Node struct {
+    // ...既有字段不变（去掉 IsPublic）...
+    Share *Share // nil 表示当前未分享；仅 Type == TypeFile 的节点可能非 nil
+}
+
+// Share 是一条活跃分享记录的内存镜像，和 file_shares 表一行对应。
+type Share struct {
+    Token     string     // 64 位十六进制，是 /public/s/{Token} 的路径参数
+    ExpiresAt *time.Time // nil 表示永久有效（UTC）
+}
+```
+
+`Service` 内存结构除了既有的 `nodes map[uuid.UUID]Node`，新增一个反向索引
+`shareTokens map[string]uuid.UUID`（token → file id），供 `GET /public/s/{token}`
+按 token 反查文件用——这条路由高频、无认证、必须快，不能每次都线性扫
+`nodes` 找 `Share.Token` 匹配的那一个。`shareTokens` 和 `nodes` 用同一把
+`s.mu` 保护，在 `LoadAll`/生成/重新生成/取消分享/文件被删除五个入口一起
+维护，不允许出现和 `nodes` 不同步的中间态。
+
+### 3.2 "过期"在读的时候才判定，不做后台清理
+
+`file_shares` 行到期后不会被立即物理删除或标记，`Node.Share` 会继续保留这
+条"技术上已过期"的记录，直到用户重新生成或取消分享。所有对外可见的地方
+（§3.3 的列表响应、§4.3 的公开内容路由）在返回结果前都要用当前时间和
+`ExpiresAt` 比较一次，过期就当成"未分享"处理——不需要额外的定时清理任务
+（沿用 §1.7 已确认结论，这里落实为具体的读时判断而不是写时/定时清理）。
+
+### 3.3 `GET /api/v1/files`、移动/新建等既有接口的响应形状
+
+`items[]` 每个元素新增一个可能为 `null` 的 `share` 对象（不是切片 29 那样
+两个平铺字段——这次多了过期时间，摊平成三个字段可读性更差）：
+
+```json
+{ "id": "0197...", "name": "架构图.png", "type": "file", "sizeBytes": 1150000,
+  "modifiedAt": "2026-08-18T11:30:00Z",
+  "share": {
+    "url": "https://vault.example.com/public/s/a13f9c2e7d0b4185a6f230de9c7b1a4e...",
+    "expiresAt": "2026-09-15T14:30:00Z"
+  }
+}
+```
+
+- 未分享，或分享已过期（按 §3.2 读时判定），或文件夹：`share` 为 `null`。
+- `expiresAt` 为 `null` 表示永久有效；非 `null` 是 RFC3339 绝对时间。
+- 这两条规则出现在所有返回"节点形状"的响应里，复用同一个序列化函数，和
+  切片 29 §3.2 的做法一致。
+
+### 3.4 有效期展示文案由前端动态计算，后端不记忆"用户选的哪个预设"
+
+后端只存/只还一个绝对时间 `expiresAt`，不知道、也不需要知道用户当初是选了
+下拉里的"7 天"还是自定义选了同一个时刻。前端展示"已分享"态的有效期说明
+文字时，用 `expiresAt` 和当前时间现算相对文案（比如"约 7 天后过期"）,
+兜底展示绝对时间，不依赖后端回传一个现成的中文文案。这是对 §2 原型的一处
+修正——原型里 `shareExpiryLabel` 是写死的模拟文案，真实实现按这条动态算。
+
+### 3.5 "重新生成"只换 token，不改过期时间
+
+只更新 `file_shares.token`，`expires_at` 原样不动（把当前 `share.expiresAt`
+原样带回请求体即可，见 §4.1）。想换过期时间只能先"取消分享"再重新走一次
+生成流程。这是 §1.6/§1.7 已确认结论在字段层面的具体落实。
+
+### 3.6 前端弹窗状态
+
+```ts
+type ExpiryChoice = "forever" | "1h" | "1d" | "7d" | "30d" | "custom";
+
+type ShareDialogState =
+  | null
+  | { fileId: string; phase: "confirm" | "generating";
+      expiryChoice: ExpiryChoice; customAt: string; errorText: string | null }
+  | { fileId: string; phase: "shared" | "regenerating" | "revoking";
+      share: { url: string; expiresAt: string | null }; errorText: string | null };
+```
+
+`confirm`/`generating` 共用确认表单骨架，`shared`/`regenerating`/
+`revoking` 共用链接展示骨架，和 §2 原型的 `all-files.html` 状态机一致，
+实现时把原型里的 `setShareBusy`/`showShareConfirmState`/
+`showShareSuccessState` 等函数原样搬进 `HomeShell.tsx`。
+
+## 4. 接口
+
+### 4.1 `POST /api/v1/files/{id}/share`（生成或重新生成分享链接）
+
+合并了"从未分享生成"和"已分享时重新生成"两个交互到同一个接口——不管
+调用前是否已有活跃分享，效果都是：生成一个新 token，按请求体设置/覆盖
+`expires_at`，旧 token（如果有）立刻失效。数据层面是对 `file_shares` 按
+`file_id` 做 upsert（§5.1），不是"先查状态再决定报错还是覆盖"。
+
+前端"生成链接"（未分享确认表单）和"重新生成"（已分享态）调用同一个
+函数：前者把下拉框选项换算成的绝对时间传进请求体，后者把当前
+`share.expiresAt` 原样传回去（对应 §3.5）。
+
+请求体（可选）：
+
+```json
+{ "expiresAt": "2026-09-15T14:30:00Z" }
+```
+
+省略请求体或 `expiresAt` 为 `null`：永久有效。`expiresAt` 只接受绝对
+时间——1 小时/1 天/7 天/30 天这些预设是前端下拉的语义糖，选中后由前端用
+`当前时间 + 偏移量` 现算出绝对时间再发送；后端不理解、也不存储"这是从哪个
+预设算出来的"，避免两边为"1 天到底是不是 24 小时整"这类边界扯皮。
+
+成功 `200`，响应体形状同 §3.3 `items[]` 元素（含新算出的 `share` 字段）。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 404 | `NOT_FOUND` | `{id}` 不存在或不属于当前用户 |
+| 400 | `INVALID_REQUEST` | `{id}` 指向一个文件夹；或 `expiresAt` 不是合法 RFC3339；或 `expiresAt` 不晚于当前时间 |
+
+### 4.2 `DELETE /api/v1/files/{id}/share`（取消分享）
+
+无请求体，成功 `204`。幂等：没有活跃分享（含"从没分享过"和"分享已过期"
+两种情况）时再调用同样直接成功。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 404 | `NOT_FOUND` | `{id}` 不存在或不属于当前用户 |
+| 400 | `INVALID_REQUEST` | `{id}` 指向一个文件夹 |
+
+### 4.3 `GET /public/s/{token}`（新增，无认证，替代切片 29 的 `/public/files/{id}`）
+
+路径参数从 `files.id` 换成分享 token。挂载方式沿用切片 29 §4.3 已确认的
+`NewPublicMux`/`main.go` 独立前缀机制不变，只是这次是 `/public/s/` 这个
+前缀（和历史的 `/public/files/` 区分，避免混淆）：
+
+```go
+mux.Handle("/api/v1/", httpapi.NewMux(...))
+mux.Handle("/public/s/", httpapi.NewPublicMux(filesService, zoneWrite))
+mux.Handle("/", ui)
+```
+
+处理逻辑（`internal/files.Service` 新增
+`GetSharedContent(ctx, token) (Node, *Error)`，替代切片 29 的 `GetPublic`）：
+
+1. 按 §3.1 的 `shareTokens` 反查 `file_id`，查不到 / 反查到的节点不是文件
+   / 分享已过期（§3.2 读时判定）→ 统一 `404`，不区分，纯文本
+   `http.NotFound`（沿用切片 29 §1.6/§4.3 已确认的"不区分"和"纯文本"两条
+   结论）。
+2. 找到内容位置失败 / 设备不可用 → `503`，纯文本。
+3. 成功：`Content-Type`/`Content-Disposition: inline`/`ServeContent`
+   Range 支持，全部沿用切片 29 §1.5/§4.3 已确认的行为，不重新设计。
+
+| HTTP 状态 | 触发条件 |
+| :--- | :--- |
+| 404 | token 不存在 / 对应文件不是文件 / 分享已过期（三种情况完全相同的响应） |
+| 503 | 内容所在设备当前不可用 |
+| 200/206/304/412/416 | 正常内容响应及标准 Range/条件请求分支 |
+
+## 5. 数据
+
+### 5.1 新表 `file_shares`
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `file_id` | `BINARY(16) NOT NULL` | 主键，直接是 `files.id`；不建外键（项目一贯做法），文件被删除时由应用层在同一个事务里一并删除这一行（§5.3） |
+| `token` | `CHAR(64) NOT NULL` | 64 位十六进制，`UNIQUE`。**明文存储，不哈希**——和 `internal/auth` 的会话 token（哈希存储，只做等值比对，从不回显）不同，分享链接需要在"已分享"弹窗里随时原样再展示给用户，产品要求本身就要求可逆，哈希后无法满足 |
+| `expires_at` | `DATETIME NULL` | `NULL` 表示永久有效 |
+| `created_at` | `DATETIME NOT NULL` | 生成/最近一次"重新生成"的时间 |
+
+索引：`PRIMARY KEY (file_id)`（天然保证 §1.6 的"一个文件至多一条活跃分享
+记录"，生成/重新生成用 `INSERT ... ON DUPLICATE KEY UPDATE` 按这个主键
+upsert）；`UNIQUE KEY (token)`（`GET /public/s/{token}` 的查询入口，虽然
+64 位随机十六进制碰撞概率可忽略，仍加防御性唯一约束）。
+
+### 5.2 迁移 `internal/migrate/sql/0035_files_share_links.up.sql`
+
+```sql
+CREATE TABLE `file_shares` (
+  `file_id`     BINARY(16)  NOT NULL COMMENT '主键,直接是 files.id,应用层维护,无外键约束',
+  `token`       CHAR(64)    NOT NULL COMMENT '分享链接 /public/s/{token} 的路径参数,64 位十六进制,明文存储',
+  `expires_at`  DATETIME    NULL     COMMENT 'NULL 表示永久有效',
+  `created_at`  DATETIME    NOT NULL COMMENT '生成/最近一次重新生成的时间(UTC)',
+  PRIMARY KEY (`file_id`),
+  UNIQUE KEY `uq_file_shares_token` (`token`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin
+  COMMENT='文件分享链接:一个 file_id 至多一条活跃记录,替代 files.is_public(切片33)';
+
+-- 把存量 is_public=1 的行迁移成分享记录:永久有效(NULL),token 用 MySQL
+-- 8.4 自带的 RANDOM_BYTES 逐行生成,不需要应用层代码介入这次迁移。
+INSERT INTO `file_shares` (`file_id`, `token`, `expires_at`, `created_at`)
+SELECT `id`, LOWER(HEX(RANDOM_BYTES(32))), NULL, NOW()
+FROM `files` WHERE `is_public` = 1;
+
+ALTER TABLE `files` DROP COLUMN `is_public`;
+```
+
+生产库现有 2 条 `is_public=1` 的行（§1.5 只读诊断结果）会在这一条迁移里
+自动生成两条新的 `file_shares` 记录，旧的 `/public/files/{id}` 形式链接
+随 `is_public` 列一起下线失效。
+
+### 5.3 文件删除时联动清理 `file_shares`
+
+`internal/files.go` 里物理删除 `files` 行的两处入口——单个删除
+`trashOne`、批量删除 `BatchDelete`——各自已有的事务里，在
+`DELETE FROM files WHERE id IN (...)` 旁边加一条
+`DELETE FROM file_shares WHERE file_id IN (...)`（同一个 `doomed` id
+列表，无条件删，不管这些文件当初有没有分享过）。内存侧同步：这两个函数
+本来就会把 `doomed` 里的每个 id 从 `s.nodes` 整行删除，这次额外要求把
+其中带 `Share != nil` 的节点的 `Share.Token` 从 `s.shareTokens` 反向索引
+里一并摘除，避免留下指向已删除节点的悬空 token 索引。
