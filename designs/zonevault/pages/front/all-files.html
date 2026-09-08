@@ -420,9 +420,10 @@
       .op-btn:hover { background: var(--bg-well); color: var(--text); }
       .op-btn.danger { color: var(--danger); }
       .op-btn.danger:hover { background: var(--danger-soft); }
-      /* 公开链接（切片 29）：已公开的文件用强调色标出，和"文件夹"标签同一个语义色 */
-      .op-btn.is-public { color: var(--accent); font-weight: 600; }
-      .op-btn.is-public:hover { background: var(--accent-soft); }
+      /* 分享链接（切片 33，替代切片 29 的公开链接）：已分享的文件用强调色标出，
+         和"文件夹"标签同一个语义色 */
+      .op-btn.is-shared { color: var(--accent); font-weight: 600; }
+      .op-btn.is-shared:hover { background: var(--accent-soft); }
 
       /* ---- 网格视图 ---- */
       .grid-wrap {
@@ -656,6 +657,8 @@
         border-color: var(--accent);
         outline: none;
       }
+
+      .share-expiry-note { margin: 10px 0 0; color: var(--text-muted); font-size: 12.5px; }
 
       .form-field input.is-invalid { border-color: var(--danger); }
 
@@ -1134,51 +1137,76 @@
       </div>
     </div>
 
-    <!-- 公开链接（切片 29）：只对文件生效，未公开/已公开两态共用一个弹窗，
-         按 node.isPublic 切换 body/foot 里的两组内容显隐。 -->
-    <div class="dialog-mask" id="publicDialog">
+    <!-- 分享链接（切片 33，替代切片 29 的公开链接）：只对文件生效，未分享/已分享
+         两态共用一个弹窗，按 node.isShared 切换 body/foot 里的两组内容显隐。
+         过期时间下拉只在"未分享"表单里可编辑；"已分享"态展示的是生成时定下的
+         有效期（纯文本），不支持在这里改有效期——要换有效期就"重新生成"，
+         重新生成沿用生成时选的同一个有效期，不重新弹出选择（docs/slices/
+         33-file-share-links.md §1.6/§1.7）。 -->
+    <div class="dialog-mask" id="shareDialog">
       <div class="dialog-panel">
         <div class="dialog-head">
-          <h2 class="dialog-title" id="publicDialogTitle">公开这个文件</h2>
+          <h2 class="dialog-title" id="shareDialogTitle">分享这个文件</h2>
           <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
         </div>
         <div class="dialog-body">
-          <div class="alert danger" id="publicError" style="display: none">
+          <div class="alert danger" id="shareError" style="display: none">
             <span class="dot"></span>
-            <div id="publicErrorText"></div>
+            <div id="shareErrorText"></div>
           </div>
-          <div id="publicConfirmBody">
+          <div id="shareConfirmBody">
             <p>
-              公开后，任何拿到链接的人都可以直接查看 / 下载
-              <span class="target-name" id="publicTargetName">架构图.png</span>
-              ，不需要登录 ZoneVault。适合把图片当图床贴到别处使用。
+              分享后，任何拿到链接的人都可以直接查看 / 下载
+              <span class="target-name" id="shareTargetName">架构图.png</span>
+              ，不需要登录 ZoneVault。适合把图片当图床贴到别处，或者临时把文件
+              发给别人看。
             </p>
+            <div class="form-field">
+              <label for="shareExpirySelect">链接有效期</label>
+              <select id="shareExpirySelect">
+                <option value="forever" selected>永久有效</option>
+                <option value="1h">1 小时后过期</option>
+                <option value="1d">1 天后过期</option>
+                <option value="7d">7 天后过期</option>
+                <option value="30d">30 天后过期</option>
+                <option value="custom">自定义…</option>
+              </select>
+            </div>
+            <div class="form-field" id="shareExpiryCustomField" style="display: none">
+              <label for="shareExpiryCustomInput">过期时间</label>
+              <input type="datetime-local" id="shareExpiryCustomInput" />
+            </div>
           </div>
-          <div id="publicSuccessBody" style="display: none">
+          <div id="shareSuccessBody" style="display: none">
             <div class="alert warning">
               <span class="dot"></span>
-              <div><strong>这个文件现在任何人都能通过下面的链接直接查看</strong>，不需要登录。取消公开后链接立即失效。</div>
+              <div><strong>这个文件现在任何拿到链接的人都能直接查看</strong>，不需要登录。取消分享后链接立即失效。</div>
             </div>
             <div class="credential-row">
-              <label>公开链接</label>
+              <label>分享链接</label>
               <div class="credential-value-box">
-                <span class="mono" id="publicLinkText"></span>
-                <button type="button" class="copy-btn" id="publicCopyBtn">复制</button>
+                <span class="mono" id="shareLinkText"></span>
+                <button type="button" class="copy-btn" id="shareCopyBtn">复制</button>
               </div>
             </div>
+            <p class="share-expiry-note" id="shareExpiryNote">永久有效</p>
           </div>
         </div>
         <div class="dialog-foot">
-          <button type="button" class="btn btn-secondary" id="publicCancelBtn" data-close-dialog>取消</button>
-          <button type="button" class="btn btn-primary" id="confirmPublicBtn">
-            <span class="spinner" id="publicSpinner" style="display: none"></span>
-            <span id="publicConfirmBtnLabel">生成链接</span>
+          <button type="button" class="btn btn-secondary" id="shareCancelBtn" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-primary" id="confirmShareBtn">
+            <span class="spinner" id="shareSpinner" style="display: none"></span>
+            <span id="shareConfirmBtnLabel">生成链接</span>
           </button>
-          <button type="button" class="btn btn-danger" id="revokePublicBtn" style="display: none">
-            <span class="spinner" id="publicRevokeSpinner" style="display: none"></span>
-            <span id="publicRevokeBtnLabel">取消公开</span>
+          <button type="button" class="btn btn-secondary" id="regenerateShareBtn" style="display: none">
+            <span class="spinner" id="shareRegenerateSpinner" style="display: none"></span>
+            <span id="shareRegenerateBtnLabel">重新生成</span>
           </button>
-          <button type="button" class="btn btn-secondary" id="publicCloseBtn" style="display: none" data-close-dialog>关闭</button>
+          <button type="button" class="btn btn-danger" id="revokeShareBtn" style="display: none">
+            <span class="spinner" id="shareRevokeSpinner" style="display: none"></span>
+            <span id="shareRevokeBtnLabel">取消分享</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="shareCloseBtn" style="display: none" data-close-dialog>关闭</button>
         </div>
       </div>
     </div>
@@ -1283,7 +1311,7 @@
           "f-deploy": { id: "f-deploy", type: "file", name: "部署手册.pdf", parent: "root", size: "2.4 MB", modified: "2026-08-25 14:02" },
           "f-devlist": { id: "f-devlist", type: "file", name: "设备清单.xlsx", parent: "root", size: "340 KB", modified: "2026-08-28 09:41" },
           "f-minutes": { id: "f-minutes", type: "file", name: "会议纪要.docx", parent: "projdocs", size: "88 KB", modified: "2026-08-20 16:10" },
-          "f-arch": { id: "f-arch", type: "file", name: "架构图.png", parent: "projdocs", size: "1.1 MB", modified: "2026-08-18 11:30", isPublic: true },
+          "f-arch": { id: "f-arch", type: "file", name: "架构图.png", parent: "projdocs", size: "1.1 MB", modified: "2026-08-18 11:30", isShared: true, shareToken: "a13f9c2e7d0b4185a6f230de9c7b1a4e5d8c0f1a2b3c4d5e6f7081920a3b4c5d", shareExpiryLabel: "7 天后过期（将于 2026-09-15 14:30 后失效）" },
         };
 
         // ---- 演示"文件数量过多"目录：126 个生成的归档日志文件，专门用来触发
@@ -1494,7 +1522,7 @@
               var ops =
                 '<div class="row-ops">' +
                 (isFolder ? "" : '<button type="button" class="op-btn" data-download="' + node.id + '">下载</button>') +
-                (isFolder ? "" : '<button type="button" class="' + (node.isPublic ? "op-btn is-public" : "op-btn") + '" data-open-public="' + node.id + '">' + (node.isPublic ? "已公开" : "公开") + "</button>") +
+                (isFolder ? "" : '<button type="button" class="' + (node.isShared ? "op-btn is-shared" : "op-btn") + '" data-open-share="' + node.id + '">' + (node.isShared ? "已分享" : "分享") + "</button>") +
                 '<button type="button" class="op-btn" data-open-move="' + node.id + '">重命名/移动</button>' +
                 '<button type="button" class="op-btn danger" data-open-delete="' + node.id + '">删除</button>' +
                 "</div>";
@@ -1523,7 +1551,7 @@
               var ops =
                 '<div class="row-ops">' +
                 (isFolder ? "" : '<button type="button" class="op-btn" data-download="' + node.id + '">下载</button>') +
-                (isFolder ? "" : '<button type="button" class="' + (node.isPublic ? "op-btn is-public" : "op-btn") + '" data-open-public="' + node.id + '">' + (node.isPublic ? "已公开" : "公开") + "</button>") +
+                (isFolder ? "" : '<button type="button" class="' + (node.isShared ? "op-btn is-shared" : "op-btn") + '" data-open-share="' + node.id + '">' + (node.isShared ? "已分享" : "分享") + "</button>") +
                 '<button type="button" class="op-btn" data-open-move="' + node.id + '">重命名</button>' +
                 '<button type="button" class="op-btn danger" data-open-delete="' + node.id + '">删除</button>' +
                 "</div>";
@@ -1708,7 +1736,7 @@
         // ---- 弹窗开关 ----
         function openDialog(id) { document.getElementById(id).classList.add("is-open"); }
         function closeAllDialogs() {
-          ["newFolderDialog", "moveDialog", "deleteDialog", "publicDialog", "batchMoveDialog", "batchDeleteDialog", "changePasswordDialog"].forEach(function (id) {
+          ["newFolderDialog", "moveDialog", "deleteDialog", "shareDialog", "batchMoveDialog", "batchDeleteDialog", "changePasswordDialog"].forEach(function (id) {
             document.getElementById(id).classList.remove("is-open");
           });
         }
@@ -1815,91 +1843,150 @@
           renderDir();
         });
 
-        // ---- 公开链接（切片 29）----
-        // 只做单文件公开链接（不含文件夹），地址直接用 files.id（docs/slices/29-public-file-links.md §1.4）。
-        var publicTargetId = null;
+        // ---- 分享链接（切片 33，替代切片 29 的公开链接）----
+        // 链接改用不可预测 token（不再是 files.id），可选过期时间，同一文件
+        // 同时只有一条活跃分享记录，"重新生成"沿用生成时选的有效期换发新
+        // token（docs/slices/33-file-share-links.md §1.6/§1.7）。
+        var shareTargetId = null;
 
-        function publicLinkFor(id) {
-          return "https://vault.example.com/public/files/" + id;
+        function fakeShareToken() {
+          var chars = "0123456789abcdef";
+          var out = "";
+          for (var i = 0; i < 64; i++) out += chars[Math.floor(Math.random() * chars.length)];
+          return out;
         }
 
-        function setPublicBusy(busy) {
-          document.getElementById("publicSpinner").style.display = busy ? "" : "none";
-          document.getElementById("publicConfirmBtnLabel").textContent = busy ? "生成中…" : "生成链接";
-          document.getElementById("confirmPublicBtn").disabled = busy;
-          document.getElementById("publicCancelBtn").disabled = busy;
+        function shareLinkFor(node) {
+          return "https://vault.example.com/public/s/" + node.shareToken;
         }
 
-        function setPublicRevokeBusy(busy) {
-          document.getElementById("publicRevokeSpinner").style.display = busy ? "" : "none";
-          document.getElementById("publicRevokeBtnLabel").textContent = busy ? "取消中…" : "取消公开";
-          document.getElementById("revokePublicBtn").disabled = busy;
-          document.getElementById("publicCloseBtn").disabled = busy;
+        function shareExpiryLabelFor(value, customValue) {
+          switch (value) {
+            case "1h": return "1 小时后过期";
+            case "1d": return "1 天后过期";
+            case "7d": return "7 天后过期";
+            case "30d": return "30 天后过期";
+            case "custom": return customValue ? "将于 " + customValue.replace("T", " ") + " 后过期" : "自定义过期时间";
+            default: return "永久有效";
+          }
         }
 
-        function showPublicConfirmState() {
-          document.getElementById("publicDialogTitle").textContent = "公开这个文件";
-          document.getElementById("publicConfirmBody").style.display = "";
-          document.getElementById("publicSuccessBody").style.display = "none";
-          document.getElementById("publicCancelBtn").style.display = "";
-          document.getElementById("confirmPublicBtn").style.display = "";
-          document.getElementById("revokePublicBtn").style.display = "none";
-          document.getElementById("publicCloseBtn").style.display = "none";
-          setPublicBusy(false);
+        function updateShareExpiryCustomVisibility() {
+          var isCustom = document.getElementById("shareExpirySelect").value === "custom";
+          document.getElementById("shareExpiryCustomField").style.display = isCustom ? "" : "none";
         }
 
-        function showPublicSuccessState(node) {
-          document.getElementById("publicDialogTitle").textContent = "公开链接";
-          document.getElementById("publicConfirmBody").style.display = "none";
-          document.getElementById("publicSuccessBody").style.display = "";
-          document.getElementById("publicLinkText").textContent = publicLinkFor(node.id);
-          var copyBtn = document.getElementById("publicCopyBtn");
+        document.getElementById("shareExpirySelect").addEventListener("change", updateShareExpiryCustomVisibility);
+
+        function setShareBusy(busy) {
+          document.getElementById("shareSpinner").style.display = busy ? "" : "none";
+          document.getElementById("shareConfirmBtnLabel").textContent = busy ? "生成中…" : "生成链接";
+          document.getElementById("confirmShareBtn").disabled = busy;
+          document.getElementById("shareCancelBtn").disabled = busy;
+        }
+
+        function setShareRegenerateBusy(busy) {
+          document.getElementById("shareRegenerateSpinner").style.display = busy ? "" : "none";
+          document.getElementById("shareRegenerateBtnLabel").textContent = busy ? "生成中…" : "重新生成";
+          document.getElementById("regenerateShareBtn").disabled = busy;
+          document.getElementById("revokeShareBtn").disabled = busy;
+          document.getElementById("shareCloseBtn").disabled = busy;
+        }
+
+        function setShareRevokeBusy(busy) {
+          document.getElementById("shareRevokeSpinner").style.display = busy ? "" : "none";
+          document.getElementById("shareRevokeBtnLabel").textContent = busy ? "取消中…" : "取消分享";
+          document.getElementById("revokeShareBtn").disabled = busy;
+          document.getElementById("regenerateShareBtn").disabled = busy;
+          document.getElementById("shareCloseBtn").disabled = busy;
+        }
+
+        function showShareConfirmState() {
+          document.getElementById("shareDialogTitle").textContent = "分享这个文件";
+          document.getElementById("shareConfirmBody").style.display = "";
+          document.getElementById("shareSuccessBody").style.display = "none";
+          document.getElementById("shareExpirySelect").value = "forever";
+          updateShareExpiryCustomVisibility();
+          document.getElementById("shareCancelBtn").style.display = "";
+          document.getElementById("confirmShareBtn").style.display = "";
+          document.getElementById("regenerateShareBtn").style.display = "none";
+          document.getElementById("revokeShareBtn").style.display = "none";
+          document.getElementById("shareCloseBtn").style.display = "none";
+          setShareBusy(false);
+        }
+
+        function showShareSuccessState(node) {
+          document.getElementById("shareDialogTitle").textContent = "分享链接";
+          document.getElementById("shareConfirmBody").style.display = "none";
+          document.getElementById("shareSuccessBody").style.display = "";
+          document.getElementById("shareLinkText").textContent = shareLinkFor(node);
+          document.getElementById("shareExpiryNote").textContent = node.shareExpiryLabel || "永久有效";
+          var copyBtn = document.getElementById("shareCopyBtn");
           copyBtn.textContent = "复制";
           copyBtn.classList.remove("is-copied");
-          document.getElementById("publicCancelBtn").style.display = "none";
-          document.getElementById("confirmPublicBtn").style.display = "none";
-          document.getElementById("revokePublicBtn").style.display = "";
-          document.getElementById("publicCloseBtn").style.display = "";
-          setPublicRevokeBusy(false);
+          document.getElementById("shareCancelBtn").style.display = "none";
+          document.getElementById("confirmShareBtn").style.display = "none";
+          document.getElementById("regenerateShareBtn").style.display = "";
+          document.getElementById("revokeShareBtn").style.display = "";
+          document.getElementById("shareCloseBtn").style.display = "";
+          setShareRegenerateBusy(false);
+          setShareRevokeBusy(false);
         }
 
-        function openPublicDialog(id) {
-          publicTargetId = id;
+        function openShareDialog(id) {
+          shareTargetId = id;
           var node = tree[id];
-          document.getElementById("publicError").style.display = "none";
-          document.getElementById("publicTargetName").textContent = node.name;
-          if (node.isPublic) {
-            showPublicSuccessState(node);
+          document.getElementById("shareError").style.display = "none";
+          document.getElementById("shareTargetName").textContent = node.name;
+          if (node.isShared) {
+            showShareSuccessState(node);
           } else {
-            showPublicConfirmState();
+            showShareConfirmState();
           }
-          openDialog("publicDialog");
+          openDialog("shareDialog");
         }
 
-        document.getElementById("confirmPublicBtn").addEventListener("click", function () {
-          document.getElementById("publicError").style.display = "none";
-          setPublicBusy(true);
+        document.getElementById("confirmShareBtn").addEventListener("click", function () {
+          document.getElementById("shareError").style.display = "none";
+          var expiryValue = document.getElementById("shareExpirySelect").value;
+          var customValue = document.getElementById("shareExpiryCustomInput").value;
+          setShareBusy(true);
           window.setTimeout(function () {
-            var node = tree[publicTargetId];
-            node.isPublic = true;
-            showPublicSuccessState(node);
+            var node = tree[shareTargetId];
+            node.isShared = true;
+            node.shareToken = fakeShareToken();
+            node.shareExpiryLabel = shareExpiryLabelFor(expiryValue, customValue);
+            showShareSuccessState(node);
             renderDir();
           }, 700);
         });
 
-        document.getElementById("revokePublicBtn").addEventListener("click", function () {
-          document.getElementById("publicError").style.display = "none";
-          setPublicRevokeBusy(true);
+        document.getElementById("regenerateShareBtn").addEventListener("click", function () {
+          document.getElementById("shareError").style.display = "none";
+          setShareRegenerateBusy(true);
           window.setTimeout(function () {
-            var node = tree[publicTargetId];
-            node.isPublic = false;
+            var node = tree[shareTargetId];
+            node.shareToken = fakeShareToken();
+            showShareSuccessState(node);
+            renderDir();
+          }, 700);
+        });
+
+        document.getElementById("revokeShareBtn").addEventListener("click", function () {
+          document.getElementById("shareError").style.display = "none";
+          setShareRevokeBusy(true);
+          window.setTimeout(function () {
+            var node = tree[shareTargetId];
+            node.isShared = false;
+            delete node.shareToken;
+            delete node.shareExpiryLabel;
             closeAllDialogs();
             renderDir();
           }, 700);
         });
 
-        document.getElementById("publicCopyBtn").addEventListener("click", function () {
-          var btn = document.getElementById("publicCopyBtn");
+        document.getElementById("shareCopyBtn").addEventListener("click", function () {
+          var btn = document.getElementById("shareCopyBtn");
           btn.textContent = "已复制";
           btn.classList.add("is-copied");
           window.setTimeout(function () {
@@ -2484,8 +2571,8 @@
           var openDelete = e.target.closest && e.target.closest("[data-open-delete]");
           if (openDelete) { openDeleteDialog(openDelete.getAttribute("data-open-delete")); return; }
 
-          var openPublic = e.target.closest && e.target.closest("[data-open-public]");
-          if (openPublic) { openPublicDialog(openPublic.getAttribute("data-open-public")); return; }
+          var openShare = e.target.closest && e.target.closest("[data-open-share]");
+          if (openShare) { openShareDialog(openShare.getAttribute("data-open-share")); return; }
 
           var retryLoad = e.target.closest && e.target.closest("#retryLoadBtn");
           if (retryLoad) { forcedLoadError = false; renderDir(); return; }
@@ -2761,32 +2848,46 @@
             apply: function () { resetAll(); navigateTo("root"); openDeleteDialog("projdocs"); },
           },
           {
-            key: "public-confirm",
-            label: "公开·未公开·确认弹窗",
-            apply: function () { resetAll(); navigateTo("root"); openPublicDialog("f-devlist"); },
+            key: "share-confirm",
+            label: "分享·未分享·确认弹窗",
+            apply: function () { resetAll(); navigateTo("root"); openShareDialog("f-devlist"); },
           },
           {
-            key: "public-generating",
-            label: "公开·生成中",
-            apply: function () { resetAll(); navigateTo("root"); openPublicDialog("f-devlist"); setPublicBusy(true); },
-          },
-          {
-            key: "public-success",
-            label: "公开·已公开·展示链接",
-            apply: function () { resetAll(); navigateTo("projdocs"); openPublicDialog("f-arch"); },
-          },
-          {
-            key: "public-revoking",
-            label: "公开·取消公开中",
-            apply: function () { resetAll(); navigateTo("projdocs"); openPublicDialog("f-arch"); setPublicRevokeBusy(true); },
-          },
-          {
-            key: "public-error",
-            label: "公开·生成失败",
+            key: "share-confirm-custom-expiry",
+            label: "分享·未分享·自定义有效期",
             apply: function () {
-              resetAll(); navigateTo("root"); openPublicDialog("f-devlist");
-              document.getElementById("publicErrorText").textContent = "网络异常，公开失败，请重试。";
-              document.getElementById("publicError").style.display = "";
+              resetAll(); navigateTo("root"); openShareDialog("f-devlist");
+              document.getElementById("shareExpirySelect").value = "custom";
+              updateShareExpiryCustomVisibility();
+            },
+          },
+          {
+            key: "share-generating",
+            label: "分享·生成中",
+            apply: function () { resetAll(); navigateTo("root"); openShareDialog("f-devlist"); setShareBusy(true); },
+          },
+          {
+            key: "share-success",
+            label: "分享·已分享·展示链接",
+            apply: function () { resetAll(); navigateTo("projdocs"); openShareDialog("f-arch"); },
+          },
+          {
+            key: "share-regenerating",
+            label: "分享·重新生成中",
+            apply: function () { resetAll(); navigateTo("projdocs"); openShareDialog("f-arch"); setShareRegenerateBusy(true); },
+          },
+          {
+            key: "share-revoking",
+            label: "分享·取消分享中",
+            apply: function () { resetAll(); navigateTo("projdocs"); openShareDialog("f-arch"); setShareRevokeBusy(true); },
+          },
+          {
+            key: "share-error",
+            label: "分享·生成失败",
+            apply: function () {
+              resetAll(); navigateTo("root"); openShareDialog("f-devlist");
+              document.getElementById("shareErrorText").textContent = "网络异常，分享失败，请重试。";
+              document.getElementById("shareError").style.display = "";
             },
           },
           {
