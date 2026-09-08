@@ -106,8 +106,9 @@ type Node struct {
 	ContentID  *uuid.UUID
 	ModifiedAt time.Time
 	// Share 非 nil 表示当前有一条活跃分享记录(docs/slices/33-file-share-links.md
-	// §3.1);仅 Type == TypeFile 的节点可能非 nil,由 SetShare 入口处校验保证,
-	// 不加 DB 层 CHECK 约束。"活跃"不含过期判断——过期是读的时候才算,见
+	// §3.1);文件、文件夹节点都可能非 nil(docs/slices/34-folder-share-links.md
+	// §3.1 起文件夹也能分享),但绑定为 S3 桶根目录的文件夹由 SetShare 入口处
+	// 拒绝,不加 DB 层 CHECK 约束。"活跃"不含过期判断——过期是读的时候才算,见
 	// Node.ActiveShare。
 	Share *Share
 }
@@ -1086,18 +1087,54 @@ func (s *Service) GetSharedContent(_ context.Context, token string) (Node, *Erro
 		return Node{}, &Error{Code: CodeNotFound}
 	}
 	n, ok := s.nodes[id]
-	if !ok || n.Type != TypeFile || n.ActiveShare(s.now()) == nil {
+	if !ok || n.ActiveShare(s.now()) == nil {
 		return Node{}, &Error{Code: CodeNotFound}
 	}
 	return n, nil
 }
 
-// SetShare 生成或重新生成一个文件节点的分享链接(docs/slices/
-// 33-file-share-links.md §4.1):不管调用前是否已有活跃分享,效果都是换发
-// 一个新 token、按 expiresAt 覆盖过期时间,旧 token(如果有)立刻失效——
-// 对 file_shares 按 file_id 做 upsert,不是"先查状态再决定报错还是覆盖"。
-// expiresAt 为 nil 表示永久有效,非 nil 时必须晚于当前时间。只允许
-// type=file,文件夹直接 400。
+// ResolveSharedPath 在 GetSharedContent 定位到的分享根节点基础上,按
+// segments 逐级在子节点里按名字查找(docs/slices/34-folder-share-links.md
+// §1.5 选定的递归浏览)。segments 为空时 root 和 target 是同一个节点,等价
+// 于 GetSharedContent 本身。中途任何一段找不到、或者路径没走完就在一个
+// 文件上(文件没有子节点)——统一按"token 本身无效"同一种 404 处理,不额外
+// 区分,理由和切片 29/33 里"不区分不存在/已过期"一致:都是为了不让访问者
+// 从错误类型反推出"这个路径以前存在过"这类信息。每一步都是"在当前节点的
+// 子节点里按名字找",天然把访问者限制在分享出去的子树内,不需要额外的越权
+// 检查。
+//
+// 同时返回 root 是因为访问者浏览到子文件夹时,面包屑要显示"分享根目录的
+// 真实名字 / .../ 当前目录",而分享根目录的名字不会出现在 URL 路径里
+// (URL 路径只由 segments 这些"往下钻"的子节点名字组成,根节点本身只由
+// token 代表)——调用方(httpapi)不用再单独发一次 GetSharedContent 来问
+// 根目录叫什么。
+func (s *Service) ResolveSharedPath(ctx context.Context, token string, segments []string) (root Node, target Node, ferr *Error) {
+	root, ferr = s.GetSharedContent(ctx, token)
+	if ferr != nil {
+		return Node{}, Node{}, ferr
+	}
+	target = root
+	for _, seg := range segments {
+		if target.Type != TypeFolder {
+			return Node{}, Node{}, &Error{Code: CodeNotFound}
+		}
+		child, ok := s.FindChild(ctx, target.OwnerID, &target.ID, seg)
+		if !ok {
+			return Node{}, Node{}, &Error{Code: CodeNotFound}
+		}
+		target = child
+	}
+	return root, target, nil
+}
+
+// SetShare 生成或重新生成一个文件/文件夹节点的分享链接(docs/slices/
+// 33-file-share-links.md §4.1,docs/slices/34-folder-share-links.md
+// §3.1 扩展到文件夹):不管调用前是否已有活跃分享,效果都是换发一个新
+// token、按 expiresAt 覆盖过期时间,旧 token(如果有)立刻失效——对
+// file_shares 按 file_id 做 upsert,不是"先查状态再决定报错还是覆盖"。
+// expiresAt 为 nil 表示永久有效,非 nil 时必须晚于当前时间。文件夹如果是
+// 某个 S3 桶的根目录直接拒绝(FOLDER_BOUND_AS_BUCKET),避免和切片 31 的
+// 桶公开读机制重叠。
 func (s *Service) SetShare(ctx context.Context, ownerID, id uuid.UUID, expiresAt *time.Time) (Node, *Error) {
 	cfg, err := s.resolve()
 	if err != nil {
@@ -1115,8 +1152,8 @@ func (s *Service) SetShare(ctx context.Context, ownerID, id uuid.UUID, expiresAt
 	if !ok {
 		return Node{}, &Error{Code: CodeNotFound}
 	}
-	if n.Type != TypeFile {
-		return Node{}, &Error{Code: CodeInvalidRequest}
+	if ferr := s.checkNotBucketRoot(ctx, id); ferr != nil {
+		return Node{}, ferr
 	}
 
 	token, terr := newShareToken()
@@ -1141,9 +1178,11 @@ func (s *Service) SetShare(ctx context.Context, ownerID, id uuid.UUID, expiresAt
 	return n, nil
 }
 
-// RevokeShare 取消一个文件节点的分享(docs/slices/33-file-share-links.md
-// §4.2)。幂等:没有活跃分享(含从没分享过、分享已过期但记录还没被覆盖)
-// 时再调用同样直接成功,不报错、不写库。
+// RevokeShare 取消一个文件/文件夹节点的分享(docs/slices/
+// 33-file-share-links.md §4.2,docs/slices/34-folder-share-links.md §3.1
+// 扩展到文件夹)。幂等:没有活跃分享(含从没分享过、分享已过期但记录还没
+// 被覆盖)时再调用同样直接成功,不报错、不写库。桶根目录检查和 SetShare
+// 保持一致(即使桶根目录理论上不可能已经有分享记录)。
 func (s *Service) RevokeShare(ctx context.Context, ownerID, id uuid.UUID) *Error {
 	cfg, err := s.resolve()
 	if err != nil {
@@ -1158,8 +1197,8 @@ func (s *Service) RevokeShare(ctx context.Context, ownerID, id uuid.UUID) *Error
 	if !ok {
 		return &Error{Code: CodeNotFound}
 	}
-	if n.Type != TypeFile {
-		return &Error{Code: CodeInvalidRequest}
+	if ferr := s.checkNotBucketRoot(ctx, id); ferr != nil {
+		return ferr
 	}
 	if n.Share == nil {
 		return nil

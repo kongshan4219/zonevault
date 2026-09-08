@@ -998,18 +998,24 @@ func TestMoveRenamesAndReturnsUpdatedNode(t *testing.T) {
 
 // ---- 公开链接(docs/slices/29-public-file-links.md) ----
 
-// doPublicFileContentRequest 直接调用 handlePublicFileContent,不经过真实
+// doPublicSharedRequest 直接调用 handlePublicShared,不经过真实
 // mux/NewPublicMux——道理和 doAdminRequest 一样,这条路由本身也不需要认证,
-// 不用带 cookie。
-func doPublicFileContentRequest(t *testing.T, s *Server, token string, headers map[string]string) *httptest.ResponseRecorder {
+// 不用带 cookie。path 是 token 之后的剩余路径段(不带前导 "/"),空字符串
+// 对应裸 token 请求(docs/slices/34-folder-share-links.md §4.1)。
+func doPublicSharedRequest(t *testing.T, s *Server, token, path string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest("GET", "/public/s/"+token, nil)
+	url := "/public/s/" + token
+	if path != "" {
+		url += "/" + path
+	}
+	req := httptest.NewRequest("GET", url, nil)
 	req.SetPathValue("token", token)
+	req.SetPathValue("path", path)
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
 	rec := httptest.NewRecorder()
-	s.handlePublicFileContent(rec, req)
+	s.handlePublicShared(rec, req)
 	return rec
 }
 
@@ -1041,7 +1047,7 @@ func TestSetShareThenPublicContentReturnsRealContentWithoutAuth(t *testing.T) {
 	token := updated.Share.URL[strings.LastIndex(updated.Share.URL, "/")+1:]
 
 	// 无 cookie、不带任何认证信息,应该也能拿到真实内容。
-	contentRec := doPublicFileContentRequest(t, s, token, nil)
+	contentRec := doPublicSharedRequest(t, s, token, "", nil)
 	if contentRec.Code != 200 {
 		t.Fatalf("public content status = %d, body = %s", contentRec.Code, contentRec.Body.String())
 	}
@@ -1066,7 +1072,7 @@ func TestPublicFileContentRejectsPrivateFile(t *testing.T) {
 	doMultipartUpload(t, s, cookie, "", "私有文件.txt", "内容")
 	drainQueue(t, s)
 
-	rec := doPublicFileContentRequest(t, s, "no-such-token", nil)
+	rec := doPublicSharedRequest(t, s, "no-such-token", "", nil)
 	if rec.Code != 404 {
 		t.Fatalf("status = %d, want 404 for a never-shared file", rec.Code)
 	}
@@ -1077,7 +1083,7 @@ func TestPublicFileContentRejectsMissingOrInvalidToken(t *testing.T) {
 	s := newFileTestServer(t, db, prefix, epoch)
 
 	for _, token := range []string{"", "not-a-real-token"} {
-		rec := doPublicFileContentRequest(t, s, token, nil)
+		rec := doPublicSharedRequest(t, s, token, "", nil)
 		if rec.Code != 404 {
 			t.Errorf("token=%q status = %d, want 404", token, rec.Code)
 		}
@@ -1097,7 +1103,7 @@ func TestRevokeShareRemovesPublicAccess(t *testing.T) {
 	setRec := doAdminRequest(t, s, s.handleSetShare, "POST", "/api/v1/files/{id}/share", cookie, "", node.ID.String())
 	token := decodeFileNode(t, setRec).Share.URL
 	token = token[strings.LastIndex(token, "/")+1:]
-	if rec := doPublicFileContentRequest(t, s, token, nil); rec.Code != 200 {
+	if rec := doPublicSharedRequest(t, s, token, "", nil); rec.Code != 200 {
 		t.Fatalf("status before revoke = %d, want 200", rec.Code)
 	}
 
@@ -1106,22 +1112,112 @@ func TestRevokeShareRemovesPublicAccess(t *testing.T) {
 		t.Fatalf("handleRevokeShare status = %d, body = %s", revokeRec.Code, revokeRec.Body.String())
 	}
 
-	if rec := doPublicFileContentRequest(t, s, token, nil); rec.Code != 404 {
+	if rec := doPublicSharedRequest(t, s, token, "", nil); rec.Code != 404 {
 		t.Fatalf("status after revoke = %d, want 404", rec.Code)
 	}
 }
 
-func TestSetShareRejectsFolder(t *testing.T) {
+// TestSetShareAllowsFolderThenBrowseRecursively 覆盖 docs/slices/
+// 34-folder-share-links.md §1.5/§4.1:文件夹现在也能分享,分享链接可以
+// 递归浏览子文件夹、下载子树里的真实文件,导航全程只按名字走,不暴露内部
+// id。
+func TestSetShareAllowsFolderThenBrowseRecursively(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
 	s := newFileTestServer(t, db, prefix, epoch)
 	cookie := loginAndGetCookie(t, s, "member", "correct horse")
 
 	folder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"项目文档"}`, ""))
+	doMultipartUpload(t, s, cookie, folder.ID.String(), "笔记.txt", "笔记内容")
+	sub := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders",
+		cookie, `{"name":"2026-Q3","parentId":"`+folder.ID.String()+`"}`, ""))
+	doMultipartUpload(t, s, cookie, sub.ID.String(), "预算.txt", "预算内容")
+	drainQueue(t, s)
+
+	setRec := doAdminRequest(t, s, s.handleSetShare, "POST", "/api/v1/files/{id}/share", cookie, "", folder.ID.String())
+	if setRec.Code != 200 {
+		t.Fatalf("handleSetShare status = %d, body = %s", setRec.Code, setRec.Body.String())
+	}
+	updated := decodeFileNode(t, setRec)
+	if updated.Share == nil {
+		t.Fatalf("share = nil after handleSetShare on a folder")
+	}
+	token := updated.Share.URL[strings.LastIndex(updated.Share.URL, "/")+1:]
+
+	// 裸 token:根目录清单,应该包含子文件夹和文件。
+	rootRec := doPublicSharedRequest(t, s, token, "", nil)
+	if rootRec.Code != 200 {
+		t.Fatalf("root listing status = %d, body = %s", rootRec.Code, rootRec.Body.String())
+	}
+	var rootListing sharedFolderResponse
+	if err := json.Unmarshal(rootRec.Body.Bytes(), &rootListing); err != nil {
+		t.Fatalf("decode root listing: %v", err)
+	}
+	if rootListing.RootName != "项目文档" || rootListing.Name != "项目文档" {
+		t.Fatalf("root listing = %+v, want rootName=name=项目文档", rootListing)
+	}
+	if len(rootListing.Items) != 2 {
+		t.Fatalf("root listing items = %+v, want 2 (笔记.txt + 2026-Q3)", rootListing.Items)
+	}
+
+	// 按名字下钻一层:子文件夹清单,rootName 仍然是分享根目录的名字。
+	subRec := doPublicSharedRequest(t, s, token, "2026-Q3", nil)
+	if subRec.Code != 200 {
+		t.Fatalf("subfolder listing status = %d, body = %s", subRec.Code, subRec.Body.String())
+	}
+	var subListing sharedFolderResponse
+	if err := json.Unmarshal(subRec.Body.Bytes(), &subListing); err != nil {
+		t.Fatalf("decode subfolder listing: %v", err)
+	}
+	if subListing.RootName != "项目文档" || subListing.Name != "2026-Q3" {
+		t.Fatalf("subfolder listing = %+v, want rootName=项目文档 name=2026-Q3", subListing)
+	}
+	if len(subListing.Items) != 1 || subListing.Items[0].Name != "预算.txt" {
+		t.Fatalf("subfolder listing items = %+v, want [预算.txt]", subListing.Items)
+	}
+
+	// 子树里的真实文件可以直接下载,和单文件分享的字节流行为一致。
+	fileRec := doPublicSharedRequest(t, s, token, "2026-Q3/预算.txt", nil)
+	if fileRec.Code != 200 || fileRec.Body.String() != "预算内容" {
+		t.Fatalf("nested file content status = %d, body = %q, want 200/预算内容", fileRec.Code, fileRec.Body.String())
+	}
+
+	// 分享子树以外的路径不存在。
+	if rec := doPublicSharedRequest(t, s, token, "不存在的名字", nil); rec.Code != 404 {
+		t.Fatalf("status for unknown path = %d, want 404", rec.Code)
+	}
+}
+
+// TestSetShareRejectsBucketRootFolder 覆盖 docs/slices/
+// 34-folder-share-links.md §1.6/§3.1/§4.2:桶根目录不支持单独分享,报
+// FOLDER_BOUND_AS_BUCKET(和改名/移动/删除桶根目录同一个错误码),这里顺带
+// verify 了 mapFilesError 对这个错误码的映射(此前没有任何 HTTP 层测试覆盖
+// 过这个错误码,曾经会错误地落到 500)。
+func TestSetShareRejectsBucketRootFolder(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	folder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"图库"}`, ""))
+	s.Files.BucketRootFileIDs = func(context.Context) (map[uuid.UUID]struct{}, error) {
+		return map[uuid.UUID]struct{}{folder.ID: {}}, nil
+	}
 
 	rec := doAdminRequest(t, s, s.handleSetShare, "POST", "/api/v1/files/{id}/share", cookie, "", folder.ID.String())
 	if rec.Code != 400 {
-		t.Fatalf("status = %d, want 400 for a folder", rec.Code)
+		t.Fatalf("status = %d, want 400 for a bucket root folder", rec.Code)
+	}
+	var body struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode error body: %v, body = %s", err, rec.Body.String())
+	}
+	if body.Error.Code != files.CodeFolderBoundAsBucket {
+		t.Fatalf("error.code = %q, want %q", body.Error.Code, files.CodeFolderBoundAsBucket)
 	}
 }
 

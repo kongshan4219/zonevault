@@ -389,13 +389,14 @@ func(ctx) (map[uuid.UUID]struct{}, error)`,由 `cmd/zonevaultd/main.go` 组装�
 
 ### 3.13 `file_shares`
 
-单个文件的分享链接(切片 [33-file-share-links](slices/33-file-share-links.md)
-§5,替代 `files.is_public`):一个 `file_id` 至多一条**活跃**记录,`POST
-/api/v1/files/{id}/share`(HTTP_API.md §7.14)按 `file_id` upsert(`INSERT ...
-ON DUPLICATE KEY UPDATE`),不管调用前是否已有记录都会换发新 `token`。由
-`0035_files_share_links.up.sql` 创建,同一份迁移把存量 `files.is_public=1`
-的行迁移成本表记录(`token` 用 MySQL 自带的 `RANDOM_BYTES(32)` 逐行生成)、
-随后删掉 `is_public` 列。
+单个文件或文件夹的分享链接(切片 [33-file-share-links](slices/33-file-share-links.md)
+§5,替代 `files.is_public`;切片 [34-folder-share-links](slices/34-folder-share-links.md)
+§5 把适用范围从"仅文件"放开到"文件或文件夹",表结构本身未变):一个
+`file_id` 至多一条**活跃**记录,`POST /api/v1/files/{id}/share`(HTTP_API.md
+§7.14)按 `file_id` upsert(`INSERT ... ON DUPLICATE KEY UPDATE`),不管调用前
+是否已有记录都会换发新 `token`。由 `0035_files_share_links.up.sql` 创建,
+同一份迁移把存量 `files.is_public=1` 的行迁移成本表记录(`token` 用 MySQL
+自带的 `RANDOM_BYTES(32)` 逐行生成)、随后删掉 `is_public` 列。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |

@@ -380,6 +380,14 @@ export default function HomeShell() {
     return name ? `这是存储桶 “${name}” 绑定的目录，请先解绑后再删除/移动` : undefined;
   }
 
+  // docs/slices/34-folder-share-links.md §1.6/§3.1:桶根目录不支持单独分享
+  // ——公开访问已经有切片 31 的桶公开读，复用同一份 bucketRoots 判断，只是
+  // 提示文案换成分享场景自己的说法。
+  function shareBucketBoundTooltip(id: string): string | undefined {
+    const name = bucketRoots.get(id);
+    return name ? `这是存储桶 “${name}” 绑定的目录，不支持单独分享，可以在“存储桶”里开启桶的公开读` : undefined;
+  }
+
   // docs/slices/20-file-list-pagination.md:paged 关闭=无限滚动,打开=传统分页
   // (默认);两种模式共用 pageSize/page/total,只是渲染和加载方式不同。
   const [paged, setPaged] = useState(true);
@@ -643,7 +651,9 @@ export default function HomeShell() {
     }
   }
 
-  // ---- 分享链接(docs/slices/33-file-share-links.md,替代切片29公开链接) ----
+  // ---- 分享链接(docs/slices/33-file-share-links.md,替代切片29公开链接;
+  // docs/slices/34-folder-share-links.md 扩展到文件夹,状态机/接口调用不变,
+  // 只在弹窗文案上按 shareTarget.type 区分文件/文件夹) ----
 
   function updateItemShareState(id: string, share: FileNode["share"]) {
     setItems((prev) => prev.map((it) => (it.id === id ? { ...it, share } : it)));
@@ -1123,15 +1133,15 @@ export default function HomeShell() {
                                 下载
                               </button>
                             )}
-                            {it.type === "file" && (
-                              <button
-                                type="button"
-                                className={"op-btn" + (it.share ? " is-shared" : "")}
-                                onClick={() => openShareDialog(it)}
-                              >
-                                {it.share ? "已分享" : "分享"}
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              className={"op-btn" + (it.share ? " is-shared" : "")}
+                              disabled={bucketRoots.has(it.id)}
+                              title={shareBucketBoundTooltip(it.id)}
+                              onClick={() => openShareDialog(it)}
+                            >
+                              {it.share ? "已分享" : "分享"}
+                            </button>
                             <button
                               type="button"
                               className="op-btn"
@@ -1189,15 +1199,15 @@ export default function HomeShell() {
                         下载
                       </button>
                     )}
-                    {it.type === "file" && (
-                      <button
-                        type="button"
-                        className={"op-btn" + (it.share ? " is-shared" : "")}
-                        onClick={() => openShareDialog(it)}
-                      >
-                        {it.share ? "已分享" : "分享"}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className={"op-btn" + (it.share ? " is-shared" : "")}
+                      disabled={bucketRoots.has(it.id)}
+                      title={shareBucketBoundTooltip(it.id)}
+                      onClick={() => openShareDialog(it)}
+                    >
+                      {it.share ? "已分享" : "分享"}
+                    </button>
                     <button
                       type="button"
                       className="op-btn"
@@ -1504,7 +1514,13 @@ export default function HomeShell() {
         >
           <div className="dialog-panel">
             <div className="dialog-head">
-              <h2 className="dialog-title">{sharePhase === "confirm" || sharePhase === "generating" ? "分享这个文件" : "分享链接"}</h2>
+              <h2 className="dialog-title">
+                {sharePhase === "confirm" || sharePhase === "generating"
+                  ? shareTarget.type === "folder"
+                    ? "分享这个文件夹"
+                    : "分享这个文件"
+                  : "分享链接"}
+              </h2>
               <button
                 type="button"
                 className="dialog-close"
@@ -1525,8 +1541,18 @@ export default function HomeShell() {
               {(sharePhase === "confirm" || sharePhase === "generating") && (
                 <>
                   <p>
-                    分享后，任何拿到链接的人都可以直接查看/下载 <span className="target-path">{shareTarget.name}</span>
-                    ，不需要登录 ZoneVault。适合把图片当图床贴到别处，或者临时把文件发给别人看。
+                    {shareTarget.type === "folder" ? (
+                      <>
+                        分享后，任何拿到链接的人都可以不登录 ZoneVault 直接浏览{" "}
+                        <span className="target-path">{shareTarget.name}</span>{" "}
+                        里的内容（含子文件夹），并查看/下载里面的文件。适合把一批文件、相册整体分享给别人看。
+                      </>
+                    ) : (
+                      <>
+                        分享后，任何拿到链接的人都可以直接查看/下载 <span className="target-path">{shareTarget.name}</span>
+                        ，不需要登录 ZoneVault。适合把图片当图床贴到别处，或者临时把文件发给别人看。
+                      </>
+                    )}
                   </p>
                   <div className="form-field">
                     <label htmlFor="shareExpirySelect">链接有效期</label>
@@ -1563,7 +1589,15 @@ export default function HomeShell() {
                   <div className="alert warning">
                     <span className="dot" />
                     <div>
-                      <strong>这个文件现在任何拿到链接的人都能直接查看</strong>，不需要登录。取消分享后链接立即失效。
+                      {shareTarget.type === "folder" ? (
+                        <>
+                          <strong>这个文件夹现在任何拿到链接的人都能直接浏览</strong>（含子文件夹），不需要登录。取消分享后链接立即失效。
+                        </>
+                      ) : (
+                        <>
+                          <strong>这个文件现在任何拿到链接的人都能直接查看</strong>，不需要登录。取消分享后链接立即失效。
+                        </>
+                      )}
                     </div>
                   </div>
                   <div className="credential-row">

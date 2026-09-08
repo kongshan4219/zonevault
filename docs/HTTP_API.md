@@ -435,9 +435,11 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 之后才会出现在这里(见 §7.3),能列出来的文件必然可以下载,不存在"还在写入中"的中间态。
 
 `share`(切片 [33-file-share-links](slices/33-file-share-links.md)
-§3.3,替代切片 29 的 `isPublic`/`publicUrl` 两个平铺字段):文件夹、未分享、
-分享已过期(读时判定,不等实际清理)恒为 `null`;有活跃分享时是一个对象,
-`url` 是后端按请求的 scheme/host 拼好的完整地址(§16),`expiresAt` 为
+§3.3,替代切片 29 的 `isPublic`/`publicUrl` 两个平铺字段;切片
+[34-folder-share-links](slices/34-folder-share-links.md) 放开到文件夹):
+未分享、分享已过期(读时判定,不等实际清理)恒为 `null`;有活跃分享时是
+一个对象,`url` 是后端按请求的 scheme/host 拼好的完整地址,文件是
+`/public/s/{token}`、文件夹是 `/shared/{token}`(§16),`expiresAt` 为
 `null` 表示永久有效,否则是 RFC3339 绝对时间。这个字段出现在所有返回
 "节点形状"的接口里,不止列表接口——§7.2 新建文件夹、§7.6 移动/重命名、
 §7.8/§7.11 批量移动/还原都是同一个响应元素形状。
@@ -696,7 +698,8 @@ GC——底层内容引用消失之后由既有的浅/深 GC 流程(§9/§11)按
 
 ### 7.14 `POST /api/v1/files/{id}/share`(生成或重新生成分享链接,切片
 [33-file-share-links](slices/33-file-share-links.md),替代切片 29 的
-`POST .../public`)
+`POST .../public`;切片 [34-folder-share-links](slices/34-folder-share-links.md)
+放开到文件夹)
 
 请求体可选:
 
@@ -708,21 +711,28 @@ GC——底层内容引用消失之后由既有的浅/深 GC 流程(§9/§11)按
 绝对时间(RFC3339),不接受"1 天"这类预设——预设是前端下拉框的语义糖,由前端
 自己用"当前时间 + 偏移量"算出绝对时间再发送。
 
-只对文件生效,文件夹返回 `400`。**不是幂等 no-op**:不管调用前是否已有活跃
-分享,每次调用都会生成一个新 token 并按请求体设置/覆盖 `expiresAt`,旧
-token(如果有)立刻失效——这个接口同时承担"生成"和"重新生成"两个交互,
-前端的"生成链接"(未分享→已分享)和"重新生成"(已分享,换新链接)按钮
-调的是同一个接口,后者只是把当前的 `expiresAt` 原样传回去。
+`{id}` 可以指向文件或文件夹(切片 34 前只对文件生效),但文件夹如果是某个 S3
+桶的根目录(`buckets.root_file_id`)返回 `400 FOLDER_BOUND_AS_BUCKET`——桶的
+公开访问已经有专门机制(§15),不允许目录分享和桶公开读同时作用于同一批数据。
+**不是幂等 no-op**:不管调用前是否已有活跃分享,每次调用都会生成一个新 token
+并按请求体设置/覆盖 `expiresAt`,旧 token(如果有)立刻失效——这个接口同时
+承担"生成"和"重新生成"两个交互,前端的"生成链接"(未分享→已分享)和"重新
+生成"(已分享,换新链接)按钮调的是同一个接口,后者只是把当前的 `expiresAt`
+原样传回去。
 
 成功 `200`,响应体形状同 §7.1 `items[]` 元素(含新算出的 `share` 字段)。
+`share.url` 按 `{id}` 的类型分两种形态(§16):文件是
+`{scheme}://{host}/public/s/{token}`(直接指向内容本身);文件夹是
+`{scheme}://{host}/shared/{token}`(指向可浏览的前端页面)。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 404 | `NOT_FOUND` | `{id}` 不存在或不属于当前用户 |
-| 400 | `INVALID_REQUEST` | `{id}` 指向一个文件夹;或 `expiresAt` 不是合法 RFC3339;或 `expiresAt` 不晚于当前时间 |
+| 400 | `INVALID_REQUEST` | `expiresAt` 不是合法 RFC3339,或不晚于当前时间 |
+| 400 | `FOLDER_BOUND_AS_BUCKET` | `{id}` 指向的文件夹是某个 S3 桶的根目录 |
 
 ### 7.15 `DELETE /api/v1/files/{id}/share`(取消分享,替代切片 29 的
-`DELETE .../public`)
+`DELETE .../public`;切片 34 同样放开到文件夹)
 
 无请求体,成功 `204`。幂等:没有活跃分享(含从没分享过、分享已过期)时再
 调用同样直接成功。
@@ -730,7 +740,7 @@ token(如果有)立刻失效——这个接口同时承担"生成"和"重新生�
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 404 | `NOT_FOUND` | `{id}` 不存在或不属于当前用户 |
-| 400 | `INVALID_REQUEST` | `{id}` 指向一个文件夹 |
+| 400 | `FOLDER_BOUND_AS_BUCKET` | `{id}` 指向的文件夹是某个 S3 桶的根目录 |
 
 ## 8. 后台看板接口(`/api/v1/admin/overview`)
 
@@ -1129,6 +1139,11 @@ NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
 这一种情况,不保护"移动一个桶根的祖先目录"这种更外层的场景(docs/slices/25 §3.4 已确认
 的范围)。
 
+切片 [34-folder-share-links](slices/34-folder-share-links.md) 把同一条保护复用到
+`POST`/`DELETE /api/v1/files/{id}/share`(§7.14/§7.15):对桶根目录调用生成/取消分享
+同样返回 `400 FOLDER_BOUND_AS_BUCKET`——桶已经有专门的公开读机制(§14.8),不允许
+目录分享和桶公开读同时作用于同一批数据。
+
 Web UI"全部文件"页面对桶根目录的删除/移动按钮呈禁用态并带提示,避免用户先在界面上尝试
 再看到这个错误码。
 
@@ -1237,28 +1252,35 @@ GET 错误使用 S3 XML，416 延续既有 ServeContent 文本错误；所有 HE
 
 新建桶默认关闭；关闭桶不改变 §16 单文件分享，解绑后重新创建同名桶不继承公开状态。
 
-## 16. 分享文件访问(独立路由,非 `/api/v1/`)
+## 16. 分享内容访问(独立路由,非 `/api/v1/`)
 
 切片 [33-file-share-links](slices/33-file-share-links.md),替代切片 29 的
-`/public/files/{id}`。**这一节描述的端点不遵守第 1 节的通用约定**:无认证
-(不校验 `zv_session`),响应不是 `{error:{code,message}}` JSON 信封而是标准
-HTTP 状态+纯文本/二进制内容——这条路由面向的是浏览器地址栏、`<img>` 标签、
-CDN 回源,不是本项目自己的 API 客户端。和 `/api/v1/`、Web UI 的 `/` 平级注册
-在同一个监听端口上(`config.json` 的顶层 `listen_addr`),不需要像 S3 协议
-(§15)那样单独配置端口。
+`/public/files/{id}`;切片 [34-folder-share-links](slices/34-folder-share-links.md)
+把同一路由前缀放开到支持文件夹递归浏览。**这一节描述的端点不遵守第 1 节的
+通用约定**:无认证(不校验 `zv_session`),文件内容的响应不是
+`{error:{code,message}}` JSON 信封而是标准 HTTP 状态+纯文本/二进制内容;
+目录清单的响应是普通 JSON 但同样没有 `{error:...}` 信封,错误态一律纯文本
+——这条路由面向的是浏览器地址栏、`<img>` 标签、CDN 回源、以及 §16.3 的前端
+浏览页面自身发起的 `fetch`,不是本项目自己鉴权后的 API 客户端。和
+`/api/v1/`、Web UI 的 `/` 平级注册在同一个监听端口上(`config.json` 的顶层
+`listen_addr`),不需要像 S3 协议(§15)那样单独配置端口。
 
 | 方法 + 路径 | 说明 |
 | :--- | :--- |
-| `GET /public/s/{token}` | 仅当 `{token}` 对应一条存在且未过期的活跃分享记录时返回内容 |
+| `GET /public/s/{token}` | `{token}` 对应的分享根节点本身(文件或文件夹) |
+| `GET /public/s/{token}/{path...}` | 从分享根节点按 `path` 逐级向下按名字查找(仅当根节点是文件夹时有意义) |
 
-`{token}` 不存在、对应的文件节点已不存在、或分享已过期(按当前时间和
-`file_shares.expires_at` 比较,读时判定,不等实际清理)——这三种情况统一
-返回 `404`(标准库 `http.NotFound`,纯文本 `404 page not found`),不区分,
-避免通过响应差异探测出"这个 token 曾经有效"。内容所在设备当前不可用返回
-`503`(纯文本)。
+`{token}` 不存在、对应的节点已不存在、分享已过期(按当前时间和
+`file_shares.expires_at` 比较,读时判定,不等实际清理)、`path` 中任意一段
+按名字找不到、或者 `path` 没走完就落在了一个文件上(文件没有子节点)——
+以上情况统一返回 `404`(标准库 `http.NotFound`,纯文本 `404 page not found`),
+不区分,避免通过响应差异探测出"这个 token/路径曾经有效"。
 
-成功响应:`Content-Type` 按文件名后缀用标准库 `mime.TypeByExtension` 猜真实 MIME
-类型(猜不出时回退 `application/octet-stream`),`Content-Disposition: inline;
+### 16.1 目标解析到文件:原始内容(与切片 33 完全一致)
+
+内容所在设备当前不可用返回 `503`(纯文本)。成功响应:`Content-Type` 按
+文件名后缀用标准库 `mime.TypeByExtension` 猜真实 MIME 类型(猜不出时回退
+`application/octet-stream`),`Content-Disposition: inline;
 filename*=UTF-8''<真实文件名>`(**不是** `attachment`——图床场景要求浏览器直接
 内联展示图片,不弹下载框;和 §7.5 下载接口的"强制下载"语义刻意不同)。响应体是
 真实 zone 内容,按 `content_id` 从 zonefs 读出。
@@ -1270,3 +1292,38 @@ filename*=UTF-8''<真实文件名>`(**不是** `attachment`——图床场景要
 `Accept-Ranges: bytes`。`416` 响应体是标准库纯文本 `Content-Range: bytes */<total>`,
 和 §15 `GetObject` 的已知遗留问题(§7.5 的实现记录)是同一个标准库行为,不是本切
 片新引入的缺口。
+
+### 16.2 目标解析到文件夹:目录清单 JSON(切片 34 新增)
+
+成功 `200`,`Content-Type: application/json; charset=utf-8`:
+
+```json
+{
+  "rootName": "项目文档",
+  "name": "2026-Q3",
+  "items": [
+    { "name": "子文件夹", "type": "folder" },
+    { "name": "预算.txt", "type": "file", "sizeBytes": 88, "modifiedAt": "2026-09-08T13:35:00Z" }
+  ]
+}
+```
+
+`rootName` 是分享根节点(`{token}` 本身对应的节点,不是当前这一层)的真实
+名字——根节点的名字不出现在 `path` 里(`path` 只由"往下钻"的子节点名字
+组成),前端拼面包屑"根目录名 / ... / 当前目录名"需要这个字段。`name` 是
+当前这一层(即 `path` 解析到的目标节点)的名字,裸 `{token}` 请求时
+`rootName == name`。`items` 只列出**这一层**直接子节点(不递归展开整棵
+子树,下一层由前端携带更长的 `path` 再发一次请求),排序规则和 §7.1
+"我的文件"列表一致:文件夹在前、按名称排序。文件夹条目没有
+`sizeBytes`/`modifiedAt`。不返回 `id`/`share` 等内部字段——访问者的整个
+导航过程只按名字走,子树里某个文件/文件夹自己另外持有的独立分享记录也
+不在这个清单里体现(两者互不影响)。
+
+### 16.3 前端浏览页面 `/shared/{token}[/path...]`(切片 34 新增,非本节 API,供参照)
+
+文件夹的 `share.url`(§7.14)指向的是这个前端路由,不是 §16.2 的 JSON 接口
+本身——Web UI 里新增的无认证 React 路由,内部用 §16.2 的接口取数据渲染
+面包屑+文件/文件夹列表,子文件夹可点击继续下钻,文件行的"下载"直接链接
+到 §16.1 的 URL。这个路由和 `/api/v1/`、`/public/s/` 一样在同一个监听
+端口上,由现有 SPA 兜底路由(不匹配任何后端路由的路径均返回前端
+`index.html`)自然承载,后端未新增路由注册。

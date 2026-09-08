@@ -99,10 +99,10 @@ type fileNodeResponse struct {
 // toFileNodeResponse 把一个已经落库的节点(文件夹,或已经写完 zone 的文件)
 // 转成响应体形状。docs/slices/16-defer-file-commit.md 删除了切片 10 引入的
 // status 字段——文件节点不再有"还没写完"的中间态,能查到就是完整的。
-// docs/slices/33-file-share-links.md §3.3:share 恒对文件夹、未分享、分享
-// 已过期是 nil;url 由后端按请求的 scheme/host 拼出完整地址,前端不需要
-// 知道 /public/s/ 这个路径前缀。过期判定用 filesSvc.Clock() 而不是
-// time.Now(),这样测试注入的固定时钟在这里也生效。
+// docs/slices/33-file-share-links.md §3.3:未分享、分享已过期是 nil;url
+// 由后端按请求的 scheme/host 拼出完整地址,前端不需要知道 /public/s/、
+// /shared/ 这些路径前缀。过期判定用 filesSvc.Clock() 而不是 time.Now(),
+// 这样测试注入的固定时钟在这里也生效。
 func toFileNodeResponse(r *http.Request, filesSvc *files.Service, n files.Node) fileNodeResponse {
 	resp := fileNodeResponse{
 		ID:         n.ID,
@@ -112,21 +112,26 @@ func toFileNodeResponse(r *http.Request, filesSvc *files.Service, n files.Node) 
 		ModifiedAt: n.ModifiedAt.UTC().Format(time.RFC3339),
 	}
 	if share := n.ActiveShare(filesSvc.Clock()); share != nil {
-		resp.Share = &shareResponse{URL: shareURL(r, share.Token), ExpiresAt: share.ExpiresAt}
+		resp.Share = &shareResponse{URL: shareURL(r, share.Token, n.Type), ExpiresAt: share.ExpiresAt}
 	}
 	return resp
 }
 
-// shareURL 拼出 §4.3 GET /public/s/{token} 的完整地址。docs/DEPLOYMENT.md
+// shareURL 拼出分享链接的完整地址(docs/slices/34-folder-share-links.md
+// §3.3):文件指向 GET /public/s/{token} 本身(内容直出,能贴图床);文件夹
+// 指向 GET /shared/{token} 这个前端浏览页面(不是内容本身)。docs/DEPLOYMENT.md
 // 记录过"本项目不做 TLS,部署在不受信任网络时由运维自己在前面加反向代理终结
 // TLS"是已确认的产品决策——这种部署下 zonevaultd 收到的始终是明文 HTTP,
 // 只能靠反向代理转发的 X-Forwarded-Proto 才能拼出正确的 https 外部地址,
 // 否则生成的分享链接会带错 scheme。Host 不需要同样处理:反向代理默认原样
 // 转发客户端的 Host 头,r.Host 已经是外部可见的域名。
-func shareURL(r *http.Request, token string) string {
+func shareURL(r *http.Request, token string, nodeType files.NodeType) string {
 	scheme := "http"
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 		scheme = "https"
+	}
+	if nodeType == files.TypeFolder {
+		return fmt.Sprintf("%s://%s/shared/%s", scheme, r.Host, token)
 	}
 	return fmt.Sprintf("%s://%s/public/s/%s", scheme, r.Host, token)
 }
@@ -503,7 +508,9 @@ type setShareRequest struct {
 
 // handleSetShare 实现 docs/slices/33-file-share-links.md §4.1
 // POST /api/v1/files/{id}/share(生成或重新生成分享链接,替代切片 29 的
-// "开启公开")。
+// "开启公开")。{id} 可以是文件也可以是文件夹(docs/slices/
+// 34-folder-share-links.md §3.1/§4.2),文件夹是桶根目录时 s.Files.SetShare
+// 会返回 CodeFolderBoundAsBucket,走下面的 mapFilesError 报 400。
 func (s *Server) handleSetShare(w http.ResponseWriter, r *http.Request) {
 	userID, ok := s.requireAuthenticated(w, r)
 	if !ok {
@@ -771,6 +778,8 @@ func mapFilesError(e *files.Error) (status int, message string) {
 		return http.StatusConflict, "该目录下已存在同名文件或文件夹"
 	case files.CodeCannotMoveIntoDescendant:
 		return http.StatusConflict, "不能把文件夹移动到它自己的子目录下"
+	case files.CodeFolderBoundAsBucket:
+		return http.StatusBadRequest, "这个文件夹已绑定为存储桶的根目录，不支持这个操作"
 	default:
 		return http.StatusInternalServerError, "服务器内部错误，请稍后重试"
 	}
