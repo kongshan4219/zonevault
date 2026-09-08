@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>分享的文件夹 · ZoneVault 原型</title>
+    <link rel="stylesheet" href="../../styles.css" />
+    <style>
+      /* 无认证的目录分享浏览页（切片 34），对应 docs/slices/34-folder-share-links.md
+         §1.5/§1.8 选定的 A1+B1 方案：URL 形态 /public/s/{token}/子文件夹/...，逐级
+         解析；这个原型只模拟"访问者打开分享链接后看到什么"这一件事——不登录、
+         不挂侧栏/上传/多选等任何写操作，只有面包屑导航 + 列表 + 下载。真实实现时
+         这是一个独立的无认证前端路由（暂定 /shared/:token），和 pages/front/index.html
+         那个鉴权后的"我的文件"外壳完全不共用组件。 */
+      html, body { min-height: 100%; }
+
+      body { background: var(--bg); }
+
+      .shared-page {
+        max-width: 880px;
+        margin: 0 auto;
+        padding: 40px 20px 96px;
+      }
+
+      .shared-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 28px;
+      }
+
+      .shared-header .brand-text p { color: var(--text-muted); }
+
+      .shared-panel {
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+        overflow: hidden;
+      }
+
+      .shared-panel-head {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 18px 22px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .shared-title-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .shared-title-row svg {
+        width: 20px;
+        height: 20px;
+        flex: 0 0 auto;
+        color: var(--accent);
+      }
+
+      .shared-title-row h2 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .breadcrumb {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+        color: var(--text-secondary);
+        font-size: 12.5px;
+      }
+
+      .crumb {
+        padding: 2px 4px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--text-secondary);
+        font: inherit;
+        cursor: pointer;
+      }
+
+      .crumb:hover { background: var(--bg-well); color: var(--text); }
+
+      .crumb.is-current { color: var(--text); font-weight: 600; cursor: default; }
+      .crumb.is-current:hover { background: transparent; }
+
+      .crumb-sep { color: var(--text-muted); }
+
+      table.file-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+
+      .file-table th {
+        padding: 10px 22px;
+        text-align: left;
+        font-weight: 500;
+        font-size: 11.5px;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .file-table td {
+        padding: 11px 22px;
+        border-bottom: 1px solid var(--border);
+        vertical-align: middle;
+      }
+
+      .file-table tr:last-child td { border-bottom: 0; }
+
+      .entry-name {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+        border: 0;
+        background: transparent;
+        padding: 0;
+        color: var(--text);
+        font: inherit;
+        text-align: left;
+      }
+
+      .entry-name svg { width: 17px; height: 17px; flex: 0 0 auto; color: var(--text-muted); }
+      .entry-name.is-folder svg { color: var(--accent); }
+      button.entry-name { cursor: pointer; }
+      button.entry-name:hover span { text-decoration: underline; }
+
+      .entry-name span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .muted-cell { color: var(--text-muted); white-space: nowrap; }
+      .align-right { text-align: right; white-space: nowrap; }
+
+      .dl-btn {
+        padding: 5px 11px;
+        border: 1px solid var(--border-strong);
+        border-radius: 7px;
+        background: var(--surface);
+        color: var(--text-secondary);
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .dl-btn:hover { background: var(--bg-well); color: var(--text); }
+
+      .shared-empty,
+      .shared-invalid,
+      .shared-loading {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        padding: 64px 24px;
+        text-align: center;
+      }
+
+      .shared-empty svg,
+      .shared-invalid svg {
+        width: 40px;
+        height: 40px;
+        color: var(--text-muted);
+      }
+
+      .shared-invalid svg { color: var(--danger); }
+
+      .shared-empty h3,
+      .shared-invalid h3 {
+        margin: 4px 0 0;
+        font-size: 15px;
+        font-weight: 600;
+      }
+
+      .shared-empty p,
+      .shared-invalid p {
+        margin: 0;
+        max-width: 320px;
+        color: var(--text-muted);
+        font-size: 13px;
+        line-height: 1.6;
+      }
+
+      .shared-loading .spinner {
+        width: 20px;
+        height: 20px;
+        border-width: 2.5px;
+        border-color: var(--border-strong);
+        border-top-color: var(--accent);
+      }
+
+      .shared-footnote {
+        margin: 18px 4px 0;
+        color: var(--text-muted);
+        font-size: 12px;
+        text-align: center;
+      }
+
+      #alertSlot { max-width: 880px; margin: 0 auto 14px; padding: 0 20px; }
+      #alertSlot .alert { margin: 0; }
+    </style>
+  </head>
+  <body>
+    <div class="proto-bar">
+      <span class="proto-label">原型场景</span>
+      <div class="proto-scenarios" id="scenarios"></div>
+    </div>
+
+    <div id="alertSlot"></div>
+
+    <div class="shared-page">
+      <header class="shared-header">
+        <div class="brand-row">
+          <div class="brand-mark">Z</div>
+          <div class="brand-text">
+            <h1>ZoneVault</h1>
+            <p>分享的文件夹 · 只读浏览，无需登录</p>
+          </div>
+        </div>
+      </header>
+
+      <div class="shared-panel">
+        <div class="shared-panel-head" id="panelHead">
+          <div class="shared-title-row">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path></svg>
+            <h2 id="panelTitle">项目文档</h2>
+          </div>
+          <div class="breadcrumb" id="breadcrumb"></div>
+        </div>
+
+        <div id="listState">
+          <table class="file-table">
+            <thead>
+              <tr>
+                <th>名称</th>
+                <th>大小</th>
+                <th>修改时间</th>
+                <th class="align-right">操作</th>
+              </tr>
+            </thead>
+            <tbody id="fileTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="shared-empty" id="emptyState" style="display: none">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8v-1a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8z"></path></svg>
+          <h3>这个文件夹是空的</h3>
+          <p>分享这条链接的人还没有往这个文件夹里放东西。</p>
+        </div>
+
+        <div class="shared-loading" id="loadingState" style="display: none">
+          <span class="spinner"></span>
+          <p>正在加载…</p>
+        </div>
+      </div>
+
+      <div class="shared-panel" id="invalidPanel" style="display: none">
+        <div class="shared-invalid">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="8" x2="12" y2="13"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+          <h3>链接不可用</h3>
+          <p>这个分享链接不存在、已经过期，或者分享的文件夹已经被删除——具体原因不会展示，避免暴露这个链接以前是否有效过。</p>
+        </div>
+      </div>
+
+      <p class="shared-footnote">由 ZoneVault 用户分享 · 只读浏览，不能在这里登录或管理文件</p>
+    </div>
+
+    <script src="../../js/prototype-kit.js"></script>
+    <script>
+      (function () {
+        // ---- 演示数据：模拟一个已经被分享出去的文件夹子树，纯前端，不代表真实
+        // 接口返回结构。root 就是分享链接指向的那个文件夹本身（对应真实场景里
+        // token 解析到的节点），面包屑从它开始，不会显示它在真实目录树里的祖先
+        // ——分享出去的这棵子树对访问者来说就是"根"。 ----
+        var tree = {
+          root: { id: "root", type: "folder", name: "项目文档", parent: null, children: ["q3", "f-minutes", "f-arch", "f-draft"] },
+          q3: { id: "q3", type: "folder", name: "2026-Q3", parent: "root", children: ["f-recap", "f-budget"] },
+          "f-draft": { id: "f-draft", type: "folder", name: "废弃草稿", parent: "root", children: [] },
+          "f-minutes": { id: "f-minutes", type: "file", name: "会议纪要.docx", parent: "root", size: "88 KB", modified: "2026-08-20 16:10" },
+          "f-arch": { id: "f-arch", type: "file", name: "架构图.png", parent: "root", size: "1.1 MB", modified: "2026-08-18 11:30" },
+          "f-recap": { id: "f-recap", type: "file", name: "Q3 复盘.pptx", parent: "q3", size: "3.6 MB", modified: "2026-09-02 10:05" },
+          "f-budget": { id: "f-budget", type: "file", name: "预算表.xlsx", parent: "q3", size: "62 KB", modified: "2026-09-01 09:20" },
+        };
+
+        var currentId = "root";
+
+        var panelTitleEl = document.getElementById("panelTitle");
+        var breadcrumbEl = document.getElementById("breadcrumb");
+        var listStateEl = document.getElementById("listState");
+        var emptyStateEl = document.getElementById("emptyState");
+        var loadingStateEl = document.getElementById("loadingState");
+        var invalidPanelEl = document.getElementById("invalidPanel");
+        var panelHeadEl = document.getElementById("panelHead");
+        var mainPanelEl = document.querySelector(".shared-panel");
+        var fileTableBody = document.getElementById("fileTableBody");
+        var alertSlot = document.getElementById("alertSlot");
+
+        var folderIconPath = '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>';
+        var fileIconPath = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><polyline points="14 3 14 8 19 8"></polyline>';
+
+        function svg(inner) {
+          return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + inner + "</svg>";
+        }
+
+        function escapeHtml(s) {
+          return String(s).replace(/[&<>"']/g, function (c) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+          });
+        }
+
+        function pathChain(id) {
+          var chain = [];
+          var cur = tree[id];
+          while (cur) {
+            chain.unshift(cur);
+            cur = cur.parent ? tree[cur.parent] : null;
+          }
+          return chain;
+        }
+
+        function childrenOf(id) {
+          return tree[id].children.map(function (cid) { return tree[cid]; });
+        }
+
+        function renderAlert(kind, text) {
+          if (!kind) { alertSlot.innerHTML = ""; return; }
+          alertSlot.innerHTML = '<div class="alert ' + kind + '"><span class="dot"></span><div>' + text + "</div></div>";
+        }
+
+        function renderBreadcrumb() {
+          var chain = pathChain(currentId);
+          // 在分享根目录本身时，面包屑只有一段，和标题栏的文件夹名完全重复，
+          // 不再重复展示——面包屑只在"往下钻了至少一层"时才有导航意义。
+          if (chain.length <= 1) {
+            breadcrumbEl.innerHTML = "";
+            breadcrumbEl.style.display = "none";
+            return;
+          }
+          breadcrumbEl.style.display = "";
+          var html = "";
+          chain.forEach(function (node, idx) {
+            if (idx > 0) html += '<span class="crumb-sep">/</span>';
+            var isLast = idx === chain.length - 1;
+            html += isLast
+              ? '<span class="crumb is-current">' + escapeHtml(node.name) + "</span>"
+              : '<button type="button" class="crumb" data-crumb="' + node.id + '">' + escapeHtml(node.name) + "</button>";
+          });
+          breadcrumbEl.innerHTML = html;
+        }
+
+        function renderTable(kids) {
+          fileTableBody.innerHTML = kids
+            .map(function (node) {
+              var isFolder = node.type === "folder";
+              var icon = svg(isFolder ? folderIconPath : fileIconPath);
+              var nameCell = isFolder
+                ? '<button type="button" class="entry-name is-folder" data-open-folder="' + node.id + '">' + icon + "<span>" + escapeHtml(node.name) + "</span></button>"
+                : '<span class="entry-name">' + icon + "<span>" + escapeHtml(node.name) + "</span></span>";
+              var ops = isFolder ? "" : '<button type="button" class="dl-btn" data-download="' + node.id + '">下载</button>';
+              return (
+                "<tr><td>" + nameCell + "</td>" +
+                '<td class="muted-cell">' + (isFolder ? "—" : node.size) + "</td>" +
+                '<td class="muted-cell">' + (isFolder ? "—" : node.modified) + "</td>" +
+                '<td class="align-right">' + ops + "</td></tr>"
+              );
+            })
+            .join("");
+        }
+
+        function showList() {
+          panelHeadEl.style.display = "";
+          mainPanelEl.style.display = "";
+          invalidPanelEl.style.display = "none";
+          listStateEl.style.display = "";
+          emptyStateEl.style.display = "none";
+          loadingStateEl.style.display = "none";
+        }
+
+        function renderDir() {
+          var node = tree[currentId];
+          panelTitleEl.textContent = node.name;
+          renderBreadcrumb();
+          var kids = childrenOf(currentId);
+          // 文件夹排前面、按名称排序，和"我的文件"列表的默认排序规则一致
+          kids.sort(function (a, b) {
+            if (a.type !== b.type) return a.type === "folder" ? -1 : 1;
+            return a.name.localeCompare(b.name, "zh-CN");
+          });
+          if (kids.length === 0) {
+            showList();
+            listStateEl.style.display = "none";
+            emptyStateEl.style.display = "";
+            return;
+          }
+          showList();
+          renderTable(kids);
+        }
+
+        function navigateTo(id) {
+          currentId = id;
+          renderDir();
+        }
+
+        function showLoading() {
+          panelHeadEl.style.display = "none";
+          invalidPanelEl.style.display = "none";
+          mainPanelEl.style.display = "";
+          listStateEl.style.display = "none";
+          emptyStateEl.style.display = "none";
+          loadingStateEl.style.display = "";
+        }
+
+        function showInvalidLink() {
+          mainPanelEl.style.display = "none";
+          invalidPanelEl.style.display = "";
+        }
+
+        document.addEventListener("click", function (e) {
+          var crumb = e.target.closest && e.target.closest("[data-crumb]");
+          if (crumb) { navigateTo(crumb.getAttribute("data-crumb")); return; }
+
+          var openFolder = e.target.closest && e.target.closest("[data-open-folder]");
+          if (openFolder) { navigateTo(openFolder.getAttribute("data-open-folder")); return; }
+
+          var download = e.target.closest && e.target.closest("[data-download]");
+          if (download) {
+            var node = tree[download.getAttribute("data-download")];
+            renderAlert("success", "已开始下载 “" + escapeHtml(node.name) + "”（原型演示，不会真的下载文件）。");
+            window.setTimeout(function () { renderAlert(null, ""); }, 3000);
+            return;
+          }
+        });
+
+        function resetAll() {
+          renderAlert(null, "");
+          currentId = "root";
+        }
+
+        var scenarios = [
+          {
+            key: "root",
+            label: "正常·分享根目录",
+            apply: function () { resetAll(); navigateTo("root"); },
+          },
+          {
+            key: "subfolder",
+            label: "正常·进入子文件夹",
+            apply: function () { resetAll(); navigateTo("q3"); },
+          },
+          {
+            key: "empty-folder",
+            label: "空态·空文件夹",
+            apply: function () { resetAll(); navigateTo("f-draft"); },
+          },
+          {
+            key: "loading",
+            label: "加载中",
+            apply: function () { resetAll(); showLoading(); },
+          },
+          {
+            key: "invalid-link",
+            label: "错误态·链接不可用",
+            apply: function () { resetAll(); showInvalidLink(); },
+          },
+        ];
+
+        initScenarioBar(document.getElementById("scenarios"), scenarios, new URLSearchParams(location.search).get("scenario") || "root");
+      })();
+    </script>
+  </body>
+</html>

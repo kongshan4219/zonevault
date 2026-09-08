@@ -1155,7 +1155,7 @@
             <div id="shareErrorText"></div>
           </div>
           <div id="shareConfirmBody">
-            <p>
+            <p id="shareConfirmDesc">
               分享后，任何拿到链接的人都可以直接查看 / 下载
               <span class="target-name" id="shareTargetName">架构图.png</span>
               ，不需要登录 ZoneVault。适合把图片当图床贴到别处，或者临时把文件
@@ -1180,7 +1180,7 @@
           <div id="shareSuccessBody" style="display: none">
             <div class="alert warning">
               <span class="dot"></span>
-              <div><strong>这个文件现在任何拿到链接的人都能直接查看</strong>，不需要登录。取消分享后链接立即失效。</div>
+              <div id="shareSuccessWarningText"><strong>这个文件现在任何拿到链接的人都能直接查看</strong>，不需要登录。取消分享后链接立即失效。</div>
             </div>
             <div class="credential-row">
               <label>分享链接</label>
@@ -1305,7 +1305,10 @@
         var autoId = 0;
         var tree = {
           root: { id: "root", type: "folder", name: "全部文件", parent: null, children: ["projdocs", "backup", "f-deploy", "f-devlist"] },
-          projdocs: { id: "projdocs", type: "folder", name: "项目文档", parent: "root", children: ["q3", "f-minutes", "f-arch"] },
+          projdocs: {
+            id: "projdocs", type: "folder", name: "项目文档", parent: "root", children: ["q3", "f-minutes", "f-arch"],
+            isShared: true, shareToken: "5f0aae1b7ec93d24680a12fbc9e7d5a136f4028cbe9a71d305c8f6e4b1a92d7e", shareExpiryLabel: "永久有效",
+          },
           backup: { id: "backup", type: "folder", name: "备份", parent: "root", children: [] },
           q3: { id: "q3", type: "folder", name: "2026-Q3", parent: "projdocs", children: [] },
           "f-deploy": { id: "f-deploy", type: "file", name: "部署手册.pdf", parent: "root", size: "2.4 MB", modified: "2026-08-25 14:02" },
@@ -1522,7 +1525,7 @@
               var ops =
                 '<div class="row-ops">' +
                 (isFolder ? "" : '<button type="button" class="op-btn" data-download="' + node.id + '">下载</button>') +
-                (isFolder ? "" : '<button type="button" class="' + (node.isShared ? "op-btn is-shared" : "op-btn") + '" data-open-share="' + node.id + '">' + (node.isShared ? "已分享" : "分享") + "</button>") +
+                '<button type="button" class="' + (node.isShared ? "op-btn is-shared" : "op-btn") + '" data-open-share="' + node.id + '">' + (node.isShared ? "已分享" : "分享") + "</button>" +
                 '<button type="button" class="op-btn" data-open-move="' + node.id + '">重命名/移动</button>' +
                 '<button type="button" class="op-btn danger" data-open-delete="' + node.id + '">删除</button>' +
                 "</div>";
@@ -1551,7 +1554,7 @@
               var ops =
                 '<div class="row-ops">' +
                 (isFolder ? "" : '<button type="button" class="op-btn" data-download="' + node.id + '">下载</button>') +
-                (isFolder ? "" : '<button type="button" class="' + (node.isShared ? "op-btn is-shared" : "op-btn") + '" data-open-share="' + node.id + '">' + (node.isShared ? "已分享" : "分享") + "</button>") +
+                '<button type="button" class="' + (node.isShared ? "op-btn is-shared" : "op-btn") + '" data-open-share="' + node.id + '">' + (node.isShared ? "已分享" : "分享") + "</button>" +
                 '<button type="button" class="op-btn" data-open-move="' + node.id + '">重命名</button>' +
                 '<button type="button" class="op-btn danger" data-open-delete="' + node.id + '">删除</button>' +
                 "</div>";
@@ -1902,7 +1905,14 @@
         }
 
         function showShareConfirmState() {
-          document.getElementById("shareDialogTitle").textContent = "分享这个文件";
+          var node = tree[shareTargetId];
+          var isFolder = node.type === "folder";
+          document.getElementById("shareDialogTitle").textContent = isFolder ? "分享这个文件夹" : "分享这个文件";
+          document.getElementById("shareConfirmDesc").innerHTML = isFolder
+            ? '分享后，任何拿到链接的人都可以不登录 ZoneVault 直接浏览 <span class="target-name">' + escapeHtml(node.name) +
+              "</span> 里的内容（含子文件夹），并查看 / 下载里面的文件。适合把一批文件、相册整体分享给别人看。"
+            : '分享后，任何拿到链接的人都可以直接查看 / 下载 <span class="target-name">' + escapeHtml(node.name) +
+              "</span>，不需要登录 ZoneVault。适合把图片当图床贴到别处，或者临时把文件发给别人看。";
           document.getElementById("shareConfirmBody").style.display = "";
           document.getElementById("shareSuccessBody").style.display = "none";
           document.getElementById("shareExpirySelect").value = "forever";
@@ -1916,9 +1926,13 @@
         }
 
         function showShareSuccessState(node) {
+          var isFolder = node.type === "folder";
           document.getElementById("shareDialogTitle").textContent = "分享链接";
           document.getElementById("shareConfirmBody").style.display = "none";
           document.getElementById("shareSuccessBody").style.display = "";
+          document.getElementById("shareSuccessWarningText").innerHTML = isFolder
+            ? "<strong>这个文件夹现在任何拿到链接的人都能直接浏览</strong>（含子文件夹），不需要登录。取消分享后链接立即失效。"
+            : "<strong>这个文件现在任何拿到链接的人都能直接查看</strong>，不需要登录。取消分享后链接立即失效。";
           document.getElementById("shareLinkText").textContent = shareLinkFor(node);
           document.getElementById("shareExpiryNote").textContent = node.shareExpiryLabel || "永久有效";
           var copyBtn = document.getElementById("shareCopyBtn");
@@ -1937,7 +1951,6 @@
           shareTargetId = id;
           var node = tree[id];
           document.getElementById("shareError").style.display = "none";
-          document.getElementById("shareTargetName").textContent = node.name;
           if (node.isShared) {
             showShareSuccessState(node);
           } else {
@@ -2887,6 +2900,25 @@
             apply: function () {
               resetAll(); navigateTo("root"); openShareDialog("f-devlist");
               document.getElementById("shareErrorText").textContent = "网络异常，分享失败，请重试。";
+              document.getElementById("shareError").style.display = "";
+            },
+          },
+          {
+            key: "share-folder-confirm",
+            label: "分享文件夹·未分享·确认弹窗",
+            apply: function () { resetAll(); navigateTo("root"); openShareDialog("backup"); },
+          },
+          {
+            key: "share-folder-success",
+            label: "分享文件夹·已分享·展示链接",
+            apply: function () { resetAll(); navigateTo("root"); openShareDialog("projdocs"); },
+          },
+          {
+            key: "share-folder-error-bucket-root",
+            label: "分享文件夹·桶根目录·不可分享",
+            apply: function () {
+              resetAll(); navigateTo("root"); openShareDialog("backup");
+              document.getElementById("shareErrorText").textContent = "这个文件夹已绑定为存储桶的根目录，不支持单独分享，可以在“存储桶”里开启桶的公开读。";
               document.getElementById("shareError").style.display = "";
             },
           },
