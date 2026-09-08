@@ -1913,12 +1913,39 @@ func TestGetSharedContentRejectsUnknownToken(t *testing.T) {
 	}
 }
 
-func TestSetShareRejectsFolder(t *testing.T) {
+// TestSetShareAllowsFolder 覆盖 docs/slices/34-folder-share-links.md
+// §1.5/§3.1:文件夹现在也能分享,SetShare 不再对 Type == TypeFolder 报错,
+// 分享记录能通过 GetSharedContent 正确取回同一个文件夹节点。
+func TestSetShareAllowsFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	folder := mustFolder(t, s, testOwnerID, nil, "项目文档")
 
-	if _, ferr := s.SetShare(context.Background(), testOwnerID, folder.ID, nil); ferr == nil || ferr.Code != CodeInvalidRequest {
-		t.Fatalf("SetShare(folder) = %v, want CodeInvalidRequest", ferr)
+	shared, ferr := s.SetShare(context.Background(), testOwnerID, folder.ID, nil)
+	if ferr != nil {
+		t.Fatalf("SetShare(folder) = %v, want success", ferr)
+	}
+	if shared.Share == nil {
+		t.Fatalf("SetShare(folder) 返回的节点 Share = nil")
+	}
+	got, gerr := s.GetSharedContent(context.Background(), shared.Share.Token)
+	if gerr != nil {
+		t.Fatalf("GetSharedContent: %v", gerr)
+	}
+	if got.ID != folder.ID || got.Type != TypeFolder {
+		t.Fatalf("GetSharedContent = %+v, want folder id=%v", got, folder.ID)
+	}
+}
+
+// TestSetShareRejectsBucketRootFolder 覆盖 §1.6/§3.1:桶根目录不支持单独
+// 分享,和改名/移动/删除桶根目录报同一个错误码,复用切片 25 已有的
+// withBucketRoots 测试装置。
+func TestSetShareRejectsBucketRootFolder(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	folder := mustFolder(t, s, testOwnerID, nil, "图库")
+	withBucketRoots(s, folder.ID)
+
+	if _, ferr := s.SetShare(context.Background(), testOwnerID, folder.ID, nil); ferr == nil || ferr.Code != CodeFolderBoundAsBucket {
+		t.Fatalf("SetShare(bucket root folder) = %v, want CodeFolderBoundAsBucket", ferr)
 	}
 }
 
@@ -2009,12 +2036,33 @@ func TestRevokeShareIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestRevokeShareRejectsFolder(t *testing.T) {
+// TestRevokeShareAllowsFolder 覆盖 §3.1:文件夹分享和文件分享一样能被
+// 取消。
+func TestRevokeShareAllowsFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	folder := mustFolder(t, s, testOwnerID, nil, "项目文档")
 
-	if ferr := s.RevokeShare(context.Background(), testOwnerID, folder.ID); ferr == nil || ferr.Code != CodeInvalidRequest {
-		t.Fatalf("RevokeShare(folder) = %v, want CodeInvalidRequest", ferr)
+	shared, ferr := s.SetShare(context.Background(), testOwnerID, folder.ID, nil)
+	if ferr != nil {
+		t.Fatalf("SetShare: %v", ferr)
+	}
+	if ferr := s.RevokeShare(context.Background(), testOwnerID, folder.ID); ferr != nil {
+		t.Fatalf("RevokeShare(folder): %v", ferr)
+	}
+	if _, gerr := s.GetSharedContent(context.Background(), shared.Share.Token); gerr == nil || gerr.Code != CodeNotFound {
+		t.Fatalf("GetSharedContent after revoke = %v, want CodeNotFound", gerr)
+	}
+}
+
+// TestRevokeShareRejectsBucketRootFolder 覆盖 §1.6/§3.1,和 SetShare 那侧的
+// 保护对称。
+func TestRevokeShareRejectsBucketRootFolder(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	folder := mustFolder(t, s, testOwnerID, nil, "图库")
+	withBucketRoots(s, folder.ID)
+
+	if ferr := s.RevokeShare(context.Background(), testOwnerID, folder.ID); ferr == nil || ferr.Code != CodeFolderBoundAsBucket {
+		t.Fatalf("RevokeShare(bucket root folder) = %v, want CodeFolderBoundAsBucket", ferr)
 	}
 }
 
@@ -2101,5 +2149,94 @@ func TestShareSurvivesLoadAll(t *testing.T) {
 	}
 	if got.Share == nil || got.Share.ExpiresAt == nil || !got.Share.ExpiresAt.Equal(expiresAt) {
 		t.Fatalf("Share after LoadAll = %+v, want ExpiresAt = %v", got.Share, expiresAt)
+	}
+}
+
+// ---- 切片 34:目录分享的递归路径解析(docs/slices/34-folder-share-links.md
+// §1.5/§3.2)。----
+
+func TestResolveSharedPathEmptySegmentsEqualsGetSharedContent(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	folder := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	shared, ferr := s.SetShare(context.Background(), testOwnerID, folder.ID, nil)
+	if ferr != nil {
+		t.Fatalf("SetShare: %v", ferr)
+	}
+
+	root, target, ferr := s.ResolveSharedPath(context.Background(), shared.Share.Token, nil)
+	if ferr != nil {
+		t.Fatalf("ResolveSharedPath: %v", ferr)
+	}
+	if root.ID != folder.ID || target.ID != folder.ID {
+		t.Fatalf("ResolveSharedPath(nil segments) root=%v target=%v, want both = %v", root.ID, target.ID, folder.ID)
+	}
+}
+
+func TestResolveSharedPathWalksNestedFolders(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	root := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	sub := mustFolder(t, s, testOwnerID, &root.ID, "2026-Q3")
+	f := mustFile(t, s, testOwnerID, &sub.ID, "预算.txt", 10)
+	shared, ferr := s.SetShare(context.Background(), testOwnerID, root.ID, nil)
+	if ferr != nil {
+		t.Fatalf("SetShare: %v", ferr)
+	}
+
+	gotRoot, gotTarget, ferr := s.ResolveSharedPath(context.Background(), shared.Share.Token, []string{"2026-Q3", "预算.txt"})
+	if ferr != nil {
+		t.Fatalf("ResolveSharedPath: %v", ferr)
+	}
+	if gotRoot.ID != root.ID {
+		t.Fatalf("ResolveSharedPath root = %v, want %v(分享根目录本身,不随路径下钻变化)", gotRoot.ID, root.ID)
+	}
+	if gotTarget.ID != f.ID || gotTarget.Type != TypeFile {
+		t.Fatalf("ResolveSharedPath target = %+v, want file id=%v", gotTarget, f.ID)
+	}
+}
+
+func TestResolveSharedPathRejectsUnknownSegment(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	folder := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	shared, ferr := s.SetShare(context.Background(), testOwnerID, folder.ID, nil)
+	if ferr != nil {
+		t.Fatalf("SetShare: %v", ferr)
+	}
+
+	if _, _, ferr := s.ResolveSharedPath(context.Background(), shared.Share.Token, []string{"不存在"}); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("ResolveSharedPath(unknown segment) = %v, want CodeNotFound", ferr)
+	}
+}
+
+// TestResolveSharedPathRejectsDescendingIntoFile 覆盖"路径没走完就在一个
+// 文件上"这种情况——文件没有子节点，继续下钻按 404 处理。
+func TestResolveSharedPathRejectsDescendingIntoFile(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	folder := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	mustFile(t, s, testOwnerID, &folder.ID, "笔记.txt", 10)
+	shared, ferr := s.SetShare(context.Background(), testOwnerID, folder.ID, nil)
+	if ferr != nil {
+		t.Fatalf("SetShare: %v", ferr)
+	}
+
+	if _, _, ferr := s.ResolveSharedPath(context.Background(), shared.Share.Token, []string{"笔记.txt", "更深一层"}); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("ResolveSharedPath(descend into file) = %v, want CodeNotFound", ferr)
+	}
+}
+
+// TestResolveSharedPathStaysWithinSharedSubtree 覆盖 §3.2 的"天然限制在
+// 分享出去的子树内"结论:分享的是子文件夹,同一个属主名下、子树外的另一个
+// 同名文件不会被误解析进来。
+func TestResolveSharedPathStaysWithinSharedSubtree(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	root := mustFolder(t, s, testOwnerID, nil, "根")
+	sharedFolder := mustFolder(t, s, testOwnerID, &root.ID, "分享出去的")
+	mustFolder(t, s, testOwnerID, &root.ID, "子树外的") // 和分享出去的子树同级,不应该被访问到
+	shared, ferr := s.SetShare(context.Background(), testOwnerID, sharedFolder.ID, nil)
+	if ferr != nil {
+		t.Fatalf("SetShare: %v", ferr)
+	}
+
+	if _, _, ferr := s.ResolveSharedPath(context.Background(), shared.Share.Token, []string{"子树外的"}); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("ResolveSharedPath(sibling outside shared subtree) = %v, want CodeNotFound", ferr)
 	}
 }

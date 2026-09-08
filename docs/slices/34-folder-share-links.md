@@ -1,6 +1,6 @@
 # 切片 34：目录分享链接
 
-状态：字段/接口/数据设计草案已产出，待用户确认。
+状态：实现已完成并自验证，待用户黑盒验收。
 
 分支：`feature/slice-34-folder-share-links`。
 
@@ -229,22 +229,27 @@
 // 或者路径没走完就在一个文件上（文件没有子节点）——统一按"token 本身无效"
 // 同一种 404 处理，不额外区分，理由和切片 29/33 里"不区分不存在/已过期"一致：
 // 都是为了不让访问者从错误类型反推出"这个路径以前存在过"这类信息。
-func (s *Service) ResolveSharedPath(ctx context.Context, token string, segments []string) (Node, *Error) {
-    n, ferr := s.GetSharedContent(ctx, token)
+//
+// 返回值同时带上 root（分享根节点本身）——实现阶段发现前端面包屑需要展示
+// 分享根目录的真实名字，而 root 的名字不会出现在 segments 里（segments 只由
+// "往下钻"的子节点名字组成，见 §4.1 的 rootName 补充），单独返回 target 不够。
+func (s *Service) ResolveSharedPath(ctx context.Context, token string, segments []string) (root Node, target Node, ferr *Error) {
+    root, ferr = s.GetSharedContent(ctx, token)
     if ferr != nil {
-        return Node{}, ferr
+        return Node{}, Node{}, ferr
     }
+    target = root
     for _, seg := range segments {
-        if n.Type != TypeFolder {
-            return Node{}, &Error{Code: CodeNotFound}
+        if target.Type != TypeFolder {
+            return Node{}, Node{}, &Error{Code: CodeNotFound}
         }
-        child, ok := s.FindChild(ctx, n.OwnerID, &n.ID, seg)
+        child, ok := s.FindChild(ctx, target.OwnerID, &target.ID, seg)
         if !ok {
-            return Node{}, &Error{Code: CodeNotFound}
+            return Node{}, Node{}, &Error{Code: CodeNotFound}
         }
-        n = child
+        target = child
     }
-    return n, nil
+    return root, target, nil
 }
 ```
 
@@ -331,6 +336,7 @@ mux.HandleFunc("GET /public/s/{token}/{path...}", s.handlePublicShared)
 
    ```json
    {
+     "rootName": "项目文档",
      "name": "2026-Q3",
      "items": [
        { "name": "Q3 复盘.pptx", "type": "file", "sizeBytes": 3774873, "modifiedAt": "2026-09-02T10:05:00Z" },
@@ -339,9 +345,14 @@ mux.HandleFunc("GET /public/s/{token}/{path...}", s.handlePublicShared)
    }
    ```
 
-   只返回**这一层**直接子节点（下一层由前端导航到对应路径再发一次请求
-   要，不在一个响应里递归展开整棵子树，避免大目录一次性返回过大）；
-   `items` 排序规则和"我的文件"列表一致：文件夹在前、按名称排序。**不
+   `rootName` 是分享根目录（token 本身对应的节点）的真实名字，不是当前
+   这一层的名字——分享根目录的名字不出现在 URL 路径里（路径只由"往下钻"
+   的子节点名字组成），前端拼面包屑"根目录名 / .../ 当前目录名"要靠这个
+   字段，这是实现阶段发现的一处必要补充（不影响已确认的接口路径/方法/
+   基本形状）。只返回**这一层**直接子节点（下一层由前端导航到对应路径
+   再发一次请求要，不在一个响应里递归展开整棵子树，避免大目录一次性
+   返回过大）；`items` 排序规则和"我的文件"列表一致：文件夹在前、按
+   名称排序。**不
    返回 `id`/`share` 等内部字段**——访问者的整个导航过程只按名字走
    （§3.2），没有理由把内部 UUID 或者子节点自己的分享状态暴露出去；即使
    子树里某个文件/文件夹自己另外还有一条独立分享记录，在这个清单里也
@@ -386,3 +397,116 @@ mux.HandleFunc("GET /public/s/{token}/{path...}", s.handlePublicShared)
 验收通过、结论稳定后需要回写的文档：`docs/SCHEMA.md` §3.13 `file_shares`
 的说明段落里"单个文件的分享链接"要改成"单个文件或文件夹的分享链接"，
 字段表格本身不用改。
+
+## 6. 实现与验收
+
+### 6.1 改动范围
+
+- 后端 `internal/files`：`SetShare`/`RevokeShare` 去掉"仅文件"限制、改为
+  复用 `checkNotBucketRoot`（§3.1）；`GetSharedContent` 去掉"仅文件"限制；
+  新增 `Service.ResolveSharedPath`（§3.2，返回 `root`/`target` 两个节点，
+  比设计稿多返回一个 `root`——实现阶段发现前端面包屑需要分享根目录的真实
+  名字，已在 §3.2/§4.1 就地补充说明，不是接口路径/方法层面的变更）。
+- 后端 `internal/httpapi`：`public_handlers.go` 路由从单一 `GET /public/s/{token}`
+  改为两条（裸 token + `{path...}` 通配），统一进 `handlePublicShared`，
+  按 `ResolveSharedPath` 解析到的目标节点类型分流成
+  `writeSharedFileContent`（原逻辑不变）/`writeSharedFolderListing`（新增，
+  §4.1 JSON 形状）；`file_handlers.go` 的 `shareURL` 按节点类型分流
+  `/public/s/{token}` 与 `/shared/{token}`；顺带修了一个既有 bug——
+  `mapFilesError` 从未处理过 `files.CodeFolderBoundAsBucket`，之前会落到
+  `default` 返回 `500`（响应体里的 `error.code` 本身一直是对的，只有
+  HTTP 状态和提示文案错，因为 `writeError` 直接用 `ferr.Code`、不经过
+  `mapFilesError`）——这个修复同时纠正了 Move/BatchMove/Delete/BatchDelete
+  这几个既有接口在同一错误上的返回状态，不只是本切片新增的分享接口。
+- 前端：新增 `web-ui/src/api/publicShare.ts`（`SharedItem`/
+  `SharedFolderListing`/`fetchSharedFolder`/`sharedFileHref`/
+  `sharedFolderPagePath`）、`web-ui/src/pages/public/SharedFolder.tsx`
+  （无认证浏览页面，§3.4）；`App.tsx` 新增 `/shared/:token/*` 路由，在
+  现有登录态检查之前按 `location.pathname` 分流，不经过 `checkSession`；
+  `HomeShell.tsx` 的分享按钮去掉"仅文件"限制、按 §1.6 对桶根目录禁用并
+  提示、弹窗文案按目标类型分流（§2.1）；`styles.css` 新增
+  `.shared-page`/`.shared-panel` 等分享页专用样式（面包屑/表格/操作按钮
+  复用全局已有的 `.breadcrumb`/`.data-table`/`.op-btn`，未重复定义）。
+- 原型：`designs/zonevault/pages/front/all-files.html`（文件夹行分享按钮
+  改造 + 3 个新场景）、`designs/zonevault/pages/public/shared-folder.html`
+  （新页面 + 5 个场景），已同步到 DesignSync，作为实现的交互基线。
+- 测试：`internal/files/files_test.go` 用
+  `TestSetShareAllowsFolder`/`TestRevokeShareAllowsFolder`/
+  `TestSetShareRejectsBucketRootFolder`/`TestRevokeShareRejectsBucketRootFolder`
+  替换原来断言"文件夹被拒绝"的两个测试，新增
+  `ResolveSharedPath` 的 5 个测试（空路径等价根节点、多级下钻、未知路径
+  段 404、下钻到文件上 404、不会越出分享子树）；
+  `internal/httpapi/file_handlers_test.go` 用
+  `TestSetShareAllowsFolderThenBrowseRecursively`（搭建嵌套目录、分享根
+  目录、验证裸 token 和带路径两种请求的清单/`rootName`/文件内容）和
+  `TestSetShareRejectsBucketRootFolder`（400 + `FOLDER_BOUND_AS_BUCKET`）
+  替换原来的 `TestSetShareRejectsFolder`；请求辅助函数
+  `doPublicFileContentRequest` 改名并加 `path` 参数为
+  `doPublicSharedRequest`，5 个既有调用点同步更新。
+- 文档：`docs/HTTP_API.md`（§7.1 `share` 字段说明放开到文件夹、
+  §7.14/§7.15 扩展、§14.7 补上分享接口的桶根目录保护、§16 拆分成
+  16.1/16.2/16.3 三小节覆盖文件内容/目录清单/前端浏览页面三种情形）、
+  `docs/SCHEMA.md`（§3.13 措辞更新，表结构未变）随本切片同步回写。
+
+### 6.2 自动化验证
+
+`GOCACHE`/`GOTMPDIR` 落在 `/srv/cache`（不用会触发主机 OOM 的 `/tmp` 内存盘）：
+
+| 命令 | 结果 | 备注 |
+| :--- | :--- | :--- |
+| `npm --prefix web-ui run build` | 通过 | `tsc -b && vite build`，无类型错误 |
+| `make build` | 通过 | 二进制产物在 `build/zonevaultd`（`.gitignore` 已覆盖，不提交） |
+| `make test`（全量 `-p 1 ./...`，15 个包） | `ok`，全部通过 | `auth`/`config`/`devices`/`idgen`/`messages`/`migrate`/`storage`/`uploadcache`/`webui`/`cmd/zonevaultd` 秒级或命中缓存；`files` 849.4s、`httpapi` 2070.7s、`s3` 437.5s、`s3api` 461.1s、`zonewrite` 877.7s，耗时分布和切片 33 §6.2 记录的既有基线（每包整包重放迁移的固定开销）一致，不是本次改动新引入的变慢 |
+
+### 6.3 真实服务器黑盒验证（一次性、隔离环境，未触碰生产）
+
+现有活跃实例（`go run ./cmd/zonevaultd`，pid 184677，监听 `:28282`/`:29000`，
+连的是 `config.json` 里的生产 MySQL）全程未停止、未重启、未重新配置——
+验证前后用 `ss -tlnp` 核对过这两个端口自始至终只被这一个 pid 占用。黑盒
+验证改用一次性 Docker MySQL 8.4 容器（`zv-e2e-share34`，端口 33062，验证
+结束已 `docker rm -f`）+ 本次编译出的 `build/zonevaultd` 二进制，指向独立
+的临时 `config.json`（监听 `127.0.0.1:38284`/`38285`），验证完整走完后
+进程和容器均已清理，没有任何残留。
+
+1. **递归目录浏览、面包屑、下载三件事**：种了一份形状贴近真实生产数据
+   （§1.4 提到的"扁平图床文件夹"和"有嵌套"两种情况都覆盖）的测试树——
+   根文件夹"项目文档"下有子文件夹"2026-Q3"和文件"笔记.txt"，
+   "2026-Q3"下有文件"预算.txt"，全部中文名字。分享"项目文档"后：
+   - 无头 Chrome 访问 `/shared/{token}`（分享根）：品牌头、文件夹图标+
+     标题、不显示面包屑（§2.2 已确认的"根节点不展示面包屑"规则）、
+     数据表列出"2026-Q3"（可点）和"笔记.txt"（42 字节，本地时区
+     modifiedAt 正确换算）、"下载"链接存在、页脚文案存在——截图核对
+     符合预期。
+   - 点进 `/shared/{token}/2026-Q3`：面包屑正确显示"项目文档 / 2026-Q3"
+     （"项目文档"是可点回根的链接），标题"2026-Q3"，数据表列出
+     "预算.txt"（88 字节，modifiedAt 正确），"下载"链接存在——截图核对
+     符合预期。
+   - `GET /public/s/{token}/2026-Q3` 的 JSON 响应体 `rootName` 为
+     "项目文档"、`name` 为"2026-Q3"，验证了 §4.1 实现阶段补充的
+     `rootName` 字段确实按设计工作。
+   - 访问一个不存在的子路径段 → 纯文本 `404`，和 §4.1 表格一致。
+2. **桶根目录禁止分享**：单元测试和 httpapi 测试均已覆盖
+   `FOLDER_BOUND_AS_BUCKET`（§6.1 提到的 `mapFilesError` bug 修复也由这
+   两组测试验证），未额外对隔离环境里的真实桶数据重复做 e2e 请求——
+   测试覆盖已经是端到端的（走真实 HTTP handler，非 mock）。
+3. **文件分享路径未受影响**：切片 33 已有的 `internal/httpapi` 测试套件
+   全量跑过（§6.2），`writeSharedFileContent` 是原样搬迁的代码路径，
+   未单独重复 e2e 验证。
+
+上述验证共同覆盖了 §1.5（递归浏览+正式浏览页面）、§1.6（桶根目录禁止
+分享）、§3.2/§4.1（`ResolveSharedPath`/`rootName` 补充）、§3.4/§4.1
+（前端浏览页面实际渲染）里写下的全部关键结论，全部符合预期，没有发现
+需要改代码的问题。
+
+### 6.4 未操作真实环境的确认
+
+本切片实现与自验证过程中：
+
+- 未停止、重启、替换、重配现有活跃 `zonevaultd` 实例（pid 184677，
+  `:28282`/`:29000`），全程用 `ss -tlnp` 核对未被触碰。
+- 未对生产 MySQL 做任何写入——本切片不涉及新迁移，没有对生产库执行任何
+  DDL/DML；§1.4 的生产数据现状调研是只读 `SELECT`。
+- 未执行 `go install`，未覆盖已安装二进制；`make build` 产物在项目内
+  `build/`（已 `.gitignore`）。
+- 一次性 Docker 容器（`zv-e2e-share34`）和临时 `zonevaultd` 进程
+  （端口 38284/38285）已在验证结束后清理，不留残留。

@@ -3433,3 +3433,90 @@ button.grid-name:hover {
 .bucket-public-toggle[aria-checked="true"] .bucket-public-track::after { transform: translateX(12px); }
 .bucket-public-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .bucket-public-code { display: block; margin: 8px 0 16px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-well); font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+
+/* ---- 分享的文件夹：无认证浏览页(切片 34)，对应
+   designs/zonevault/pages/public/shared-folder.html。不复用 .shell/.sidebar
+   那套鉴权后外壳——独立、居中的极简布局，只有品牌头 + 面包屑 + 列表。 ---- */
+.shared-page {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 40px 20px 96px;
+}
+
+.shared-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 28px;
+}
+
+.shared-header .brand-text p { color: var(--text-muted); }
+
+.shared-panel {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.shared-panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--border);
+}
+
+.shared-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.shared-title-row svg {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.shared-title-row h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shared-panel .data-table th,
+.shared-panel .data-table td { padding-left: 22px; padding-right: 22px; }
+
+.shared-empty,
+.shared-invalid,
+.shared-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 64px 24px;
+  text-align: center;
+}
+
+.shared-empty svg,
+.shared-invalid svg { width: 40px; height: 40px; color: var(--text-muted); }
+
+.shared-invalid svg { color: var(--danger); }
+
+.shared-empty h3,
+.shared-invalid h3 { margin: 4px 0 0; font-size: 15px; font-weight: 600; }
+
+.shared-empty p,
+.shared-invalid p { margin: 0; max-width: 320px; color: var(--text-muted); font-size: 13px; line-height: 1.6; }
+
+.shared-loading .spinner { width: 20px; height: 20px; border-width: 2.5px; border-color: var(--border-strong); border-top-color: var(--accent); }
+
+.shared-footnote { margin: 18px 4px 0; color: var(--text-muted); font-size: 12px; text-align: center; }

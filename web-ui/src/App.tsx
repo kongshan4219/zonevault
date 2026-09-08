@@ -9,6 +9,7 @@ import AdminLayout from "./pages/admin/AdminLayout";
 import AdminDashboardPage from "./pages/admin/AdminDashboardPage";
 import UserManagementPage from "./pages/admin/UserManagementPage";
 import DeviceManagementPage from "./pages/admin/DeviceManagementPage";
+import SharedFolderPage from "./pages/public/SharedFolder";
 import SessionCheck from "./components/SessionCheck";
 import ForcedChangePassword from "./components/ForcedChangePassword";
 import { ApiError } from "./api/client";
@@ -40,12 +41,23 @@ export interface AuthOutletContext {
   onLoggedOut: () => void;
 }
 
+// isSharedRoute 判断当前地址是不是无认证的目录分享浏览页(docs/slices/
+// 34-folder-share-links.md §3.4)。这条路由是访问者打开分享链接时的入口,
+// 不该等这里的会话校验跑完才渲染——和下面 mustChangePassword 那条注释说的
+// "同一层级的分支"是一回事:发现是这条路由就直接跳过 checkSession()，不占
+// 一次多余的 /api/v1/auth/session 请求，也不会先闪一下会话校验的加载态。
+function isSharedRoute(): boolean {
+  return window.location.pathname.startsWith("/shared/");
+}
+
 export default function App() {
-  const [checking, setChecking] = useState(true);
+  const sharedRoute = isSharedRoute();
+  const [checking, setChecking] = useState(!sharedRoute);
   const [session, setSession] = useState<Session | null>(null);
   const [sessionCheckError, setSessionCheckError] = useState<ApiError | undefined>(undefined);
 
   useEffect(() => {
+    if (sharedRoute) return;
     let cancelled = false;
     checkSession()
       .then((result) => {
@@ -87,6 +99,16 @@ export default function App() {
   // /api/v1/auth/session(docs/slices/19-web-change-password.md §3)。
   function handlePasswordChanged() {
     setSession((s) => (s ? { ...s, mustChangePassword: false } : s));
+  }
+
+  if (sharedRoute) {
+    return (
+      <BrowserRouter>
+        <Routes>
+          <Route path="/shared/:token/*" element={<SharedFolderPage />} />
+        </Routes>
+      </BrowserRouter>
+    );
   }
 
   if (checking) {
