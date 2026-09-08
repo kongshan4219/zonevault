@@ -9,17 +9,22 @@ export type FileNodeType = "folder" | "file";
 
 // docs/slices/16-defer-file-commit.md:文件节点不再有 pending 中间态——能
 // 出现在这里的文件必然已经写完 zone,不再带 status 字段。
-// docs/slices/29-public-file-links.md §3.2:isPublic/publicUrl 恒对文件夹是
-// false/null;publicUrl 由后端拼好完整地址,前端不需要知道 /public/files/
-// 这个路径前缀。
+// docs/slices/33-file-share-links.md §3.3:share 恒对文件夹/未分享/分享已
+// 过期是 null;url 由后端拼好完整地址,前端不需要知道 /public/s/ 这个路径
+// 前缀。expiresAt 为 null 表示永久有效,是绝对时间——前端展示相对文案时
+// 自己拿它和当前时间现算,不依赖后端记住"用户当初选的哪个预设"。
+export interface FileShare {
+  url: string;
+  expiresAt: string | null;
+}
+
 export interface FileNode {
   id: string;
   name: string;
   type: FileNodeType;
   sizeBytes: number;
   modifiedAt: string;
-  isPublic: boolean;
-  publicUrl: string | null;
+  share: FileShare | null;
 }
 
 export interface FolderRef {
@@ -200,17 +205,24 @@ export async function deleteFile(id: string): Promise<void> {
   if (!res.ok) throw await toApiError(res);
 }
 
-// ---- docs/slices/29-public-file-links.md §4 的公开链接接口 ----
-// 只对文件生效,幂等——对已经处于目标状态的文件重复调用同样成功。
+// ---- docs/slices/33-file-share-links.md §4 的分享链接接口 ----
+// 只对文件生效。setFileShare 同时承担"生成"和"重新生成"两个交互——不管
+// 调用前是否已有活跃分享,效果都是换发一个新 token(替代切片 29"目标状态
+// 相同就 no-op"的幂等结论);expiresAt 省略或为 undefined 表示永久有效。
+// unsetFileShare 幂等,取消一个本来就没有分享的文件同样成功。
 
-export async function setFilePublic(id: string): Promise<FileNode> {
-  const res = await adminFetch(`/api/v1/files/${id}/public`, { method: "POST" });
+export async function setFileShare(id: string, expiresAt?: string): Promise<FileNode> {
+  const res = await adminFetch(`/api/v1/files/${id}/share`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(expiresAt ? { expiresAt } : {}),
+  });
   if (!res.ok) throw await toApiError(res);
   return (await res.json()) as FileNode;
 }
 
-export async function unsetFilePublic(id: string): Promise<void> {
-  const res = await adminFetch(`/api/v1/files/${id}/public`, { method: "DELETE" });
+export async function unsetFileShare(id: string): Promise<void> {
+  const res = await adminFetch(`/api/v1/files/${id}/share`, { method: "DELETE" });
   if (!res.ok) throw await toApiError(res);
 }
 

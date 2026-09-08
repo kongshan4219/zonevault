@@ -56,7 +56,7 @@ func newS3TestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *Se
 		t.Fatalf("apply public read migration: %v", err)
 	}
 	s := newTestServer(db, prefix, now)
-	s.Files = &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", Now: func() time.Time { return now }}
+	s.Files = &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", SharesTable: prefix + "file_shares", Now: func() time.Time { return now }}
 	s.S3 = &s3.Service{
 		DB: db, Files: s.Files,
 		CredentialsTable: prefix + "s3_credentials", BucketsTable: prefix + "buckets",

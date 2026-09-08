@@ -110,18 +110,19 @@ func TestPublicObjectAccess(t *testing.T) {
 	request("GET", "http://s3.example.internal/images?list-type=2", nil, 403)
 	// 桶公开不会自动开启单文件分享，单文件分享也不依赖桶开关。
 	node, found := env.files.FindChild(ctx, testOwnerID, &root.ID, "cat.png")
-	if !found || node.IsPublic {
+	if !found || node.Share != nil {
 		t.Fatal("桶开关修改了单文件状态")
 	}
-	if _, err := env.files.SetPublic(ctx, testOwnerID, node.ID, true); err != nil {
-		t.Fatal(err)
+	shared, ferr := env.files.SetShare(ctx, testOwnerID, node.ID, nil)
+	if ferr != nil {
+		t.Fatal(ferr)
 	}
 	if err := env.s3.SetPublicRead(ctx, testOwnerID, b.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	request("GET", target, map[string]string{"If-None-Match": etag}, 403)
-	if _, err := env.files.GetPublic(ctx, node.ID); err != nil {
-		t.Fatal(err)
+	if _, ferr := env.files.GetSharedContent(ctx, shared.Share.Token); ferr != nil {
+		t.Fatal(ferr)
 	}
 	if err := env.s3.DeleteBucket(ctx, testOwnerID, b.ID); err != nil {
 		t.Fatal(err)

@@ -224,6 +224,15 @@ func createFilesTable(t *testing.T, db *sql.DB, prefix string) {
 	if _, err := db.ExecContext(ctx, "ALTER TABLE `"+prefix+"files` DROP COLUMN `id_old`"); err != nil {
 		t.Fatalf("drop id_old from %sfiles: %v", prefix, err)
 	}
+
+	// docs/slices/33-file-share-links.md §5:0035 建 file_shares 表 + 收尾
+	// 迁移存量 is_public 数据/删列,同时触达 files/file_shares 两张表。
+	shareLinks := find("files_share_links")
+	shareLinksDDL := strings.ReplaceAll(shareLinks.SQL, "`files`", "`"+prefix+"files`")
+	shareLinksDDL = strings.ReplaceAll(shareLinksDDL, "`file_shares`", "`"+prefix+"file_shares`")
+	if _, err := db.ExecContext(ctx, shareLinksDDL); err != nil {
+		t.Fatalf("apply files_share_links migration against %sfile_shares: %v", prefix, err)
+	}
 }
 
 var testEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -244,10 +253,11 @@ func newTestService(t *testing.T, now time.Time) *Service {
 	t.Cleanup(func() { dropPrefixed(t, db, prefix) })
 
 	filesService := &files.Service{
-		DB:         db,
-		FilesTable: prefix + "files",
-		TrashTable: prefix + "trashed_files_unused", // 本包测试不涉及回收站,给个不会被用到的占位表名
-		Now:        func() time.Time { return now },
+		DB:          db,
+		FilesTable:  prefix + "files",
+		TrashTable:  prefix + "trashed_files_unused", // 本包测试不涉及回收站,给个不会被用到的占位表名
+		SharesTable: prefix + "file_shares",
+		Now:         func() time.Time { return now },
 	}
 
 	return &Service{

@@ -257,6 +257,40 @@ func createFilesTable(t *testing.T, db *sql.DB, prefix string) {
 	}
 }
 
+// createFileSharesTable 建好一张专属的 file_shares 表(docs/slices/
+// 33-file-share-links.md §5),同时重放 0035 里对 files 表的收尾改动(迁移
+// 存量 is_public 数据 + 删列)——fixture 是空表,迁移那句 INSERT...SELECT
+// 天然是 0 行,但按前缀原样重放一遍,保证 fixture 表结构和生产环境最终形态
+// 一致(和 createFilesTable 里其它步骤同一个思路)。调用方必须已经建好
+// <prefix>files 表(含 is_public 列)。
+func createFileSharesTable(t *testing.T, db *sql.DB, prefix string) {
+	t.Helper()
+	source, err := migrate.EmbeddedSource()
+	if err != nil {
+		t.Fatalf("load embedded migrations: %v", err)
+	}
+	ctx := testCtx(t)
+	var m migrate.Migration
+	var found bool
+	for _, cand := range source {
+		if cand.Name == "files_share_links" {
+			m, found = cand, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("embedded migration %q not found", "files_share_links")
+	}
+	ddl := strings.ReplaceAll(m.SQL, "`files`", "`"+prefix+"files`")
+	ddl = strings.ReplaceAll(ddl, "`file_shares`", "`"+prefix+"file_shares`")
+	if !strings.Contains(ddl, "`"+prefix+"file_shares`") {
+		t.Fatalf("could not point the files_share_links migration at %sfile_shares", prefix)
+	}
+	if _, err := db.ExecContext(ctx, ddl); err != nil {
+		t.Fatalf("apply files_share_links migration against %sfile_shares: %v", prefix, err)
+	}
+}
+
 // createTrashedFilesTable 建好一张专属的 trashed_files 表(docs/slices/
 // 23-recycle-bin.md §5 第二版设计),和 createFilesTable 同一套前缀改写思路。
 func createTrashedFilesTable(t *testing.T, db *sql.DB, prefix string) {
@@ -313,13 +347,15 @@ func newTestService(t *testing.T, now time.Time) *Service {
 	dropPrefixed(t, db, prefix)
 	createFilesTable(t, db, prefix)
 	createTrashedFilesTable(t, db, prefix)
+	createFileSharesTable(t, db, prefix)
 	t.Cleanup(func() { dropPrefixed(t, db, prefix) })
 
 	return &Service{
-		DB:         db,
-		FilesTable: prefix + "files",
-		TrashTable: prefix + "trashed_files",
-		Now:        func() time.Time { return now },
+		DB:          db,
+		FilesTable:  prefix + "files",
+		TrashTable:  prefix + "trashed_files",
+		SharesTable: prefix + "file_shares",
+		Now:         func() time.Time { return now },
 	}
 }
 
@@ -758,7 +794,7 @@ func TestLoadAllRebuildsTreeAcrossServiceInstances(t *testing.T) {
 	}
 	emptyFolder := mustFolder(t, s1, testOwnerID, nil, "空文件夹")
 
-	s2 := &Service{DB: s1.DB, FilesTable: s1.FilesTable, TrashTable: s1.TrashTable, Now: s1.Now}
+	s2 := &Service{DB: s1.DB, FilesTable: s1.FilesTable, TrashTable: s1.TrashTable, SharesTable: s1.SharesTable, Now: s1.Now}
 	if err := s2.LoadAll(context.Background()); err != nil {
 		t.Fatalf("LoadAll: %v", err)
 	}
@@ -1304,7 +1340,7 @@ func TestPurgeDeletedRemovesRowsPermanently(t *testing.T) {
 
 	// 用一个全新的 Service 重新 LoadAll,确认行是真的物理消失了,不是内存
 	// 镜像和 DB 不一致导致的假象。
-	s2 := &Service{DB: s.DB, FilesTable: s.FilesTable, TrashTable: s.TrashTable, Now: s.Now}
+	s2 := &Service{DB: s.DB, FilesTable: s.FilesTable, TrashTable: s.TrashTable, SharesTable: s.SharesTable, Now: s.Now}
 	if err := s2.LoadAll(context.Background()); err != nil {
 		t.Fatalf("LoadAll: %v", err)
 	}
@@ -1844,145 +1880,226 @@ func TestPutFileRejectsWhenTargetIsFolder(t *testing.T) {
 	}
 }
 
-// ---- 公开链接(docs/slices/29-public-file-links.md) ----
+// ---- 分享链接(docs/slices/33-file-share-links.md,替代切片 29 的公开链接) ----
 
-func TestSetPublicThenGetPublicSucceeds(t *testing.T) {
+func TestSetShareThenGetSharedContentSucceeds(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	f := mustFile(t, s, testOwnerID, nil, "架构图.png", 100)
 
-	n, ferr := s.SetPublic(context.Background(), testOwnerID, f.ID, true)
+	n, ferr := s.SetShare(context.Background(), testOwnerID, f.ID, nil)
 	if ferr != nil {
-		t.Fatalf("SetPublic(true): %v", ferr)
+		t.Fatalf("SetShare(nil): %v", ferr)
 	}
-	if !n.IsPublic {
-		t.Fatalf("IsPublic = false after SetPublic(true)")
+	if n.Share == nil || n.Share.Token == "" {
+		t.Fatalf("Share = %+v after SetShare, want non-nil with a token", n.Share)
+	}
+	if n.Share.ExpiresAt != nil {
+		t.Fatalf("ExpiresAt = %v after SetShare(nil), want nil(永久有效)", n.Share.ExpiresAt)
 	}
 
-	got, gerr := s.GetPublic(context.Background(), f.ID)
+	got, gerr := s.GetSharedContent(context.Background(), n.Share.Token)
 	if gerr != nil {
-		t.Fatalf("GetPublic: %v", gerr)
+		t.Fatalf("GetSharedContent: %v", gerr)
 	}
 	if got.ID != f.ID {
-		t.Fatalf("GetPublic returned id=%d, want %d", got.ID, f.ID)
+		t.Fatalf("GetSharedContent returned id=%v, want %v", got.ID, f.ID)
 	}
 }
 
-func TestGetPublicRejectsPrivateFile(t *testing.T) {
+func TestGetSharedContentRejectsUnknownToken(t *testing.T) {
 	s := newTestService(t, testEpoch)
-	f := mustFile(t, s, testOwnerID, nil, "私有文件.txt", 10)
-
-	if _, ferr := s.GetPublic(context.Background(), f.ID); ferr == nil || ferr.Code != CodeNotFound {
-		t.Fatalf("GetPublic(private) = %v, want CodeNotFound", ferr)
+	if _, ferr := s.GetSharedContent(context.Background(), "no-such-token"); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("GetSharedContent(unknown) = %v, want CodeNotFound", ferr)
 	}
 }
 
-func TestGetPublicRejectsFolder(t *testing.T) {
+func TestSetShareRejectsFolder(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	folder := mustFolder(t, s, testOwnerID, nil, "项目文档")
 
-	// 文件夹永远拿不到 is_public=true(SetPublic 从入口就拒绝),这里直接验证
-	// GetPublic 对一个"假装是公开的"文件夹 id 同样返回 CodeNotFound。
-	if _, ferr := s.GetPublic(context.Background(), folder.ID); ferr == nil || ferr.Code != CodeNotFound {
-		t.Fatalf("GetPublic(folder) = %v, want CodeNotFound", ferr)
+	if _, ferr := s.SetShare(context.Background(), testOwnerID, folder.ID, nil); ferr == nil || ferr.Code != CodeInvalidRequest {
+		t.Fatalf("SetShare(folder) = %v, want CodeInvalidRequest", ferr)
 	}
 }
 
-func TestGetPublicRejectsMissingID(t *testing.T) {
-	s := newTestService(t, testEpoch)
-	if _, ferr := s.GetPublic(context.Background(), uuid.New()); ferr == nil || ferr.Code != CodeNotFound {
-		t.Fatalf("GetPublic(missing) = %v, want CodeNotFound", ferr)
-	}
-}
-
-func TestSetPublicRejectsFolder(t *testing.T) {
-	s := newTestService(t, testEpoch)
-	folder := mustFolder(t, s, testOwnerID, nil, "项目文档")
-
-	if _, ferr := s.SetPublic(context.Background(), testOwnerID, folder.ID, true); ferr == nil || ferr.Code != CodeInvalidRequest {
-		t.Fatalf("SetPublic(folder) = %v, want CodeInvalidRequest", ferr)
-	}
-}
-
-func TestSetPublicRejectsOtherOwnersFile(t *testing.T) {
+func TestSetShareRejectsOtherOwnersFile(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	f := mustFile(t, s, testOwnerID, nil, "别人的.txt", 10)
 
-	if _, ferr := s.SetPublic(context.Background(), testOwnerID2, f.ID, true); ferr == nil || ferr.Code != CodeNotFound {
-		t.Fatalf("SetPublic(other owner) = %v, want CodeNotFound", ferr)
+	if _, ferr := s.SetShare(context.Background(), testOwnerID2, f.ID, nil); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("SetShare(other owner) = %v, want CodeNotFound", ferr)
 	}
 }
 
-// TestSetPublicIsIdempotent 覆盖 §4.1/§4.2 的幂等结论:对已经处于目标状态的
-// 文件重复调用直接成功,不报错。
-func TestSetPublicIsIdempotent(t *testing.T) {
+// TestSetSharePastExpiryRejected 覆盖 §4.1 的校验结论:expiresAt 不晚于当前
+// 时间直接 400,不生成分享。
+func TestSetSharePastExpiryRejected(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	f := mustFile(t, s, testOwnerID, nil, "架构图.png", 100)
 
-	if _, ferr := s.SetPublic(context.Background(), testOwnerID, f.ID, false); ferr != nil {
-		t.Fatalf("SetPublic(false) on already-private file: %v", ferr)
-	}
-
-	if _, ferr := s.SetPublic(context.Background(), testOwnerID, f.ID, true); ferr != nil {
-		t.Fatalf("SetPublic(true): %v", ferr)
-	}
-	if _, ferr := s.SetPublic(context.Background(), testOwnerID, f.ID, true); ferr != nil {
-		t.Fatalf("SetPublic(true) again on already-public file: %v", ferr)
+	past := testEpoch.Add(-time.Hour)
+	if _, ferr := s.SetShare(context.Background(), testOwnerID, f.ID, &past); ferr == nil || ferr.Code != CodeInvalidRequest {
+		t.Fatalf("SetShare(past expiresAt) = %v, want CodeInvalidRequest", ferr)
 	}
 }
 
-func TestSetPublicThenUnsetRemovesPublicAccess(t *testing.T) {
+// TestSetShareRegeneratesTokenAndRevokesOld 覆盖 §4.1 的核心结论:不管调用前
+// 是否已有活跃分享,再次调用都会换发一个新 token,旧 token 立刻失效——这是
+// "生成"和"重新生成"复用同一个接口的语义(替代切片 29"目标状态相同就
+// no-op"的幂等结论)。
+func TestSetShareRegeneratesTokenAndRevokesOld(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	f := mustFile(t, s, testOwnerID, nil, "架构图.png", 100)
 
-	if _, ferr := s.SetPublic(context.Background(), testOwnerID, f.ID, true); ferr != nil {
-		t.Fatalf("SetPublic(true): %v", ferr)
+	first, ferr := s.SetShare(context.Background(), testOwnerID, f.ID, nil)
+	if ferr != nil {
+		t.Fatalf("SetShare #1: %v", ferr)
 	}
-	if _, ferr := s.SetPublic(context.Background(), testOwnerID, f.ID, false); ferr != nil {
-		t.Fatalf("SetPublic(false): %v", ferr)
+	oldToken := first.Share.Token
+
+	second, ferr := s.SetShare(context.Background(), testOwnerID, f.ID, nil)
+	if ferr != nil {
+		t.Fatalf("SetShare #2: %v", ferr)
 	}
-	if _, ferr := s.GetPublic(context.Background(), f.ID); ferr == nil || ferr.Code != CodeNotFound {
-		t.Fatalf("GetPublic after unset = %v, want CodeNotFound", ferr)
+	if second.Share.Token == oldToken {
+		t.Fatalf("token unchanged across two SetShare calls, want a fresh token each time")
+	}
+
+	if _, ferr := s.GetSharedContent(context.Background(), oldToken); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("GetSharedContent(old token) = %v, want CodeNotFound", ferr)
+	}
+	if _, ferr := s.GetSharedContent(context.Background(), second.Share.Token); ferr != nil {
+		t.Fatalf("GetSharedContent(new token): %v", ferr)
 	}
 }
 
-// TestDeleteRemovesPublicAccess 验证 §1.7 的联动结论:文件被删除(移入回收站,
-// 物理移出 files 表)后,公开访问自然跟着失效,不需要额外清理代码。
-func TestDeleteRemovesPublicAccess(t *testing.T) {
+func TestRevokeShareThenGetSharedContentFails(t *testing.T) {
 	s := newTestService(t, testEpoch)
 	f := mustFile(t, s, testOwnerID, nil, "架构图.png", 100)
-	if _, ferr := s.SetPublic(context.Background(), testOwnerID, f.ID, true); ferr != nil {
-		t.Fatalf("SetPublic(true): %v", ferr)
+
+	n, ferr := s.SetShare(context.Background(), testOwnerID, f.ID, nil)
+	if ferr != nil {
+		t.Fatalf("SetShare: %v", ferr)
+	}
+	if ferr := s.RevokeShare(context.Background(), testOwnerID, f.ID); ferr != nil {
+		t.Fatalf("RevokeShare: %v", ferr)
+	}
+	if _, ferr := s.GetSharedContent(context.Background(), n.Share.Token); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("GetSharedContent after revoke = %v, want CodeNotFound", ferr)
+	}
+}
+
+// TestRevokeShareIsIdempotent 覆盖 §4.2 的幂等结论:没有活跃分享(含从没
+// 分享过)时再调用同样直接成功。
+func TestRevokeShareIsIdempotent(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	f := mustFile(t, s, testOwnerID, nil, "架构图.png", 100)
+
+	if ferr := s.RevokeShare(context.Background(), testOwnerID, f.ID); ferr != nil {
+		t.Fatalf("RevokeShare on never-shared file: %v", ferr)
+	}
+	if _, ferr := s.SetShare(context.Background(), testOwnerID, f.ID, nil); ferr != nil {
+		t.Fatalf("SetShare: %v", ferr)
+	}
+	if ferr := s.RevokeShare(context.Background(), testOwnerID, f.ID); ferr != nil {
+		t.Fatalf("RevokeShare: %v", ferr)
+	}
+	if ferr := s.RevokeShare(context.Background(), testOwnerID, f.ID); ferr != nil {
+		t.Fatalf("RevokeShare again on already-unshared file: %v", ferr)
+	}
+}
+
+func TestRevokeShareRejectsFolder(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	folder := mustFolder(t, s, testOwnerID, nil, "项目文档")
+
+	if ferr := s.RevokeShare(context.Background(), testOwnerID, folder.ID); ferr == nil || ferr.Code != CodeInvalidRequest {
+		t.Fatalf("RevokeShare(folder) = %v, want CodeInvalidRequest", ferr)
+	}
+}
+
+// TestGetSharedContentRejectsExpiredShare 覆盖 §3.2 的"读时判定"结论:分享
+// 记录本身还在,但 expiresAt 已经过了,GetSharedContent 照样按 404 处理,
+// 不需要额外的定时清理任务。
+func TestGetSharedContentRejectsExpiredShare(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	f := mustFile(t, s, testOwnerID, nil, "架构图.png", 100)
+
+	expiresAt := testEpoch.Add(time.Hour)
+	n, ferr := s.SetShare(context.Background(), testOwnerID, f.ID, &expiresAt)
+	if ferr != nil {
+		t.Fatalf("SetShare: %v", ferr)
+	}
+	if _, ferr := s.GetSharedContent(context.Background(), n.Share.Token); ferr != nil {
+		t.Fatalf("GetSharedContent before expiry: %v", ferr)
+	}
+
+	// 用同一张 fixture 表、但时钟走到过期之后的另一个 Service 实例模拟"时间
+	// 流逝"——记录本身没有被改写或删除,单纯是判定过期的那一刻的时钟变了。
+	later := &Service{DB: s.DB, FilesTable: s.FilesTable, TrashTable: s.TrashTable, SharesTable: s.SharesTable,
+		Now: func() time.Time { return expiresAt.Add(time.Minute) }}
+	if err := later.LoadAll(context.Background()); err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+	if _, ferr := later.GetSharedContent(context.Background(), n.Share.Token); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("GetSharedContent after expiry = %v, want CodeNotFound", ferr)
+	}
+}
+
+// TestDeleteRemovesShareAccess 验证 §5.3 的联动结论:文件被删除(移入回收站,
+// 物理移出 files 表)后,分享访问自然跟着失效,file_shares 里对应的行也在
+// 同一个事务里被清理,不需要额外清理代码。
+func TestDeleteRemovesShareAccess(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	f := mustFile(t, s, testOwnerID, nil, "架构图.png", 100)
+	n, ferr := s.SetShare(context.Background(), testOwnerID, f.ID, nil)
+	if ferr != nil {
+		t.Fatalf("SetShare: %v", ferr)
 	}
 
 	if ferr := s.Delete(context.Background(), testOwnerID, f.ID); ferr != nil {
 		t.Fatalf("Delete: %v", ferr)
 	}
 
-	if _, ferr := s.GetPublic(context.Background(), f.ID); ferr == nil || ferr.Code != CodeNotFound {
-		t.Fatalf("GetPublic after delete = %v, want CodeNotFound", ferr)
+	if _, ferr := s.GetSharedContent(context.Background(), n.Share.Token); ferr == nil || ferr.Code != CodeNotFound {
+		t.Fatalf("GetSharedContent after delete = %v, want CodeNotFound", ferr)
+	}
+	var count int
+	if err := s.DB.QueryRowContext(context.Background(),
+		"SELECT COUNT(*) FROM `"+s.SharesTable+"` WHERE file_id = ?", f.ID[:]).Scan(&count); err != nil {
+		t.Fatalf("count file_shares rows: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("file_shares row survived Delete: count = %d, want 0", count)
 	}
 }
 
-// TestIsPublicSurvivesLoadAll 验证 is_public 列和其它字段一样,是 DB 支撑的
-// 持久状态,不是只在内存里存在的运行时标记(道理同
-// TestLoadAllRebuildsTreeAcrossServiceInstances)。
-func TestIsPublicSurvivesLoadAll(t *testing.T) {
+// TestShareSurvivesLoadAll 验证 file_shares 和其它字段一样,是 DB 支撑的持久
+// 状态,不是只在内存里存在的运行时标记(道理同
+// TestLoadAllRebuildsTreeAcrossServiceInstances),同时验证 shareTokens 反向
+// 索引在重新加载后依然可用。
+func TestShareSurvivesLoadAll(t *testing.T) {
 	s1 := newTestService(t, testEpoch)
 	f := mustFile(t, s1, testOwnerID, nil, "架构图.png", 100)
-	if _, ferr := s1.SetPublic(context.Background(), testOwnerID, f.ID, true); ferr != nil {
-		t.Fatalf("SetPublic(true): %v", ferr)
+	expiresAt := testEpoch.Add(7 * 24 * time.Hour)
+	n, ferr := s1.SetShare(context.Background(), testOwnerID, f.ID, &expiresAt)
+	if ferr != nil {
+		t.Fatalf("SetShare: %v", ferr)
 	}
 
-	s2 := &Service{DB: s1.DB, FilesTable: s1.FilesTable, TrashTable: s1.TrashTable, Now: s1.Now}
+	s2 := &Service{DB: s1.DB, FilesTable: s1.FilesTable, TrashTable: s1.TrashTable, SharesTable: s1.SharesTable, Now: s1.Now}
 	if err := s2.LoadAll(context.Background()); err != nil {
 		t.Fatalf("LoadAll: %v", err)
 	}
 
-	got, ferr := s2.GetPublic(context.Background(), f.ID)
+	got, ferr := s2.GetSharedContent(context.Background(), n.Share.Token)
 	if ferr != nil {
-		t.Fatalf("GetPublic after LoadAll: %v", ferr)
+		t.Fatalf("GetSharedContent after LoadAll: %v", ferr)
 	}
-	if !got.IsPublic {
-		t.Fatalf("IsPublic = false after LoadAll, want true")
+	if got.ID != f.ID {
+		t.Fatalf("GetSharedContent after LoadAll returned id=%v, want %v", got.ID, f.ID)
+	}
+	if got.Share == nil || got.Share.ExpiresAt == nil || !got.Share.ExpiresAt.Equal(expiresAt) {
+		t.Fatalf("Share after LoadAll = %+v, want ExpiresAt = %v", got.Share, expiresAt)
 	}
 }

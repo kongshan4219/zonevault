@@ -80,50 +80,55 @@ func parseOptionalParentID(w http.ResponseWriter, r *http.Request) (*uuid.UUID, 
 	return &id, true
 }
 
+// shareResponse 是 §3.3 的 share 字段形状,未分享/文件夹/分享已过期时整个
+// fileNodeResponse.Share 是 nil,不是这个结构体内部某个字段为零值。
+type shareResponse struct {
+	URL       string     `json:"url"`
+	ExpiresAt *time.Time `json:"expiresAt"`
+}
+
 type fileNodeResponse struct {
-	ID         uuid.UUID `json:"id"`
-	Name       string    `json:"name"`
-	Type       string    `json:"type"`
-	SizeBytes  int64     `json:"sizeBytes"`
-	ModifiedAt string    `json:"modifiedAt"`
-	IsPublic   bool      `json:"isPublic"`
-	PublicURL  *string   `json:"publicUrl"`
+	ID         uuid.UUID      `json:"id"`
+	Name       string         `json:"name"`
+	Type       string         `json:"type"`
+	SizeBytes  int64          `json:"sizeBytes"`
+	ModifiedAt string         `json:"modifiedAt"`
+	Share      *shareResponse `json:"share"`
 }
 
 // toFileNodeResponse 把一个已经落库的节点(文件夹,或已经写完 zone 的文件)
 // 转成响应体形状。docs/slices/16-defer-file-commit.md 删除了切片 10 引入的
 // status 字段——文件节点不再有"还没写完"的中间态,能查到就是完整的。
-// docs/slices/29-public-file-links.md §3.2:isPublic/publicUrl 恒对文件夹是
-// false/nil;publicUrl 由后端按请求的 scheme/host 拼出完整地址,前端不需要
-// 知道 /public/files/ 这个路径前缀。
-func toFileNodeResponse(r *http.Request, n files.Node) fileNodeResponse {
+// docs/slices/33-file-share-links.md §3.3:share 恒对文件夹、未分享、分享
+// 已过期是 nil;url 由后端按请求的 scheme/host 拼出完整地址,前端不需要
+// 知道 /public/s/ 这个路径前缀。过期判定用 filesSvc.Clock() 而不是
+// time.Now(),这样测试注入的固定时钟在这里也生效。
+func toFileNodeResponse(r *http.Request, filesSvc *files.Service, n files.Node) fileNodeResponse {
 	resp := fileNodeResponse{
 		ID:         n.ID,
 		Name:       n.Name,
 		Type:       string(n.Type),
 		SizeBytes:  n.SizeBytes,
 		ModifiedAt: n.ModifiedAt.UTC().Format(time.RFC3339),
-		IsPublic:   n.IsPublic,
 	}
-	if n.IsPublic {
-		url := publicFileURL(r, n.ID)
-		resp.PublicURL = &url
+	if share := n.ActiveShare(filesSvc.Clock()); share != nil {
+		resp.Share = &shareResponse{URL: shareURL(r, share.Token), ExpiresAt: share.ExpiresAt}
 	}
 	return resp
 }
 
-// publicFileURL 拼出 §4.3 GET /public/files/{id} 的完整地址。docs/DEPLOYMENT.md
+// shareURL 拼出 §4.3 GET /public/s/{token} 的完整地址。docs/DEPLOYMENT.md
 // 记录过"本项目不做 TLS,部署在不受信任网络时由运维自己在前面加反向代理终结
 // TLS"是已确认的产品决策——这种部署下 zonevaultd 收到的始终是明文 HTTP,
 // 只能靠反向代理转发的 X-Forwarded-Proto 才能拼出正确的 https 外部地址,
-// 否则生成的公开链接会带错 scheme。Host 不需要同样处理:反向代理默认原样
+// 否则生成的分享链接会带错 scheme。Host 不需要同样处理:反向代理默认原样
 // 转发客户端的 Host 头,r.Host 已经是外部可见的域名。
-func publicFileURL(r *http.Request, id uuid.UUID) string {
+func shareURL(r *http.Request, token string) string {
 	scheme := "http"
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 		scheme = "https"
 	}
-	return fmt.Sprintf("%s://%s/public/files/%s", scheme, r.Host, id)
+	return fmt.Sprintf("%s://%s/public/s/%s", scheme, r.Host, token)
 }
 
 // uploadAcceptedResponse 是 handleUploadFile/handleUploadCommit 的成功响应
@@ -178,7 +183,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		resp.Folder = &folderRefResponse{ID: folder.ID, Name: folder.Name, ParentID: folder.ParentID}
 	}
 	for i, it := range items {
-		resp.Items[i] = toFileNodeResponse(r, it)
+		resp.Items[i] = toFileNodeResponse(r, s.Files, it)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -206,7 +211,7 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return
 	}
-	writeJSON(w, http.StatusCreated, toFileNodeResponse(r, node))
+	writeJSON(w, http.StatusCreated, toFileNodeResponse(r, s.Files, node))
 }
 
 // handleUploadFile 实现 docs/slices/09-upload-cache.md §4.2 POST
@@ -487,12 +492,19 @@ func (s *Server) handleMoveFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return
 	}
-	writeJSON(w, http.StatusOK, toFileNodeResponse(r, node))
+	writeJSON(w, http.StatusOK, toFileNodeResponse(r, s.Files, node))
 }
 
-// handleSetPublic 实现 docs/slices/29-public-file-links.md §4.1
-// POST /api/v1/files/{id}/public(开启公开)。
-func (s *Server) handleSetPublic(w http.ResponseWriter, r *http.Request) {
+// setShareRequest 是 §4.1 的请求体,请求体本身可选(省略/`{}`/`expiresAt`
+// 为 `null` 都表示永久有效)。
+type setShareRequest struct {
+	ExpiresAt *time.Time `json:"expiresAt"`
+}
+
+// handleSetShare 实现 docs/slices/33-file-share-links.md §4.1
+// POST /api/v1/files/{id}/share(生成或重新生成分享链接,替代切片 29 的
+// "开启公开")。
+func (s *Server) handleSetShare(w http.ResponseWriter, r *http.Request) {
 	userID, ok := s.requireAuthenticated(w, r)
 	if !ok {
 		return
@@ -501,17 +513,24 @@ func (s *Server) handleSetPublic(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	node, ferr := s.Files.SetPublic(r.Context(), userID, id, true)
+	var req setShareRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err := dec.Decode(&req); err != nil && err != io.EOF {
+		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求格式不正确", time.Time{})
+		return
+	}
+	node, ferr := s.Files.SetShare(r.Context(), userID, id, req.ExpiresAt)
 	if ferr != nil {
 		status, message := mapFilesError(ferr)
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return
 	}
-	writeJSON(w, http.StatusOK, toFileNodeResponse(r, node))
+	writeJSON(w, http.StatusOK, toFileNodeResponse(r, s.Files, node))
 }
 
-// handleUnsetPublic 实现 §4.2 DELETE /api/v1/files/{id}/public(取消公开)。
-func (s *Server) handleUnsetPublic(w http.ResponseWriter, r *http.Request) {
+// handleRevokeShare 实现 §4.2 DELETE /api/v1/files/{id}/share(取消分享,
+// 替代切片 29 的"取消公开")。
+func (s *Server) handleRevokeShare(w http.ResponseWriter, r *http.Request) {
 	userID, ok := s.requireAuthenticated(w, r)
 	if !ok {
 		return
@@ -520,7 +539,7 @@ func (s *Server) handleUnsetPublic(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, ferr := s.Files.SetPublic(r.Context(), userID, id, false); ferr != nil {
+	if ferr := s.Files.RevokeShare(r.Context(), userID, id); ferr != nil {
 		status, message := mapFilesError(ferr)
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return
@@ -583,7 +602,7 @@ func (s *Server) handleBatchMoveFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := make([]fileNodeResponse, len(nodes))
 	for i, n := range nodes {
-		resp[i] = toFileNodeResponse(r, n)
+		resp[i] = toFileNodeResponse(r, s.Files, n)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -699,7 +718,7 @@ func (s *Server) handleRestoreFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := make([]fileNodeResponse, len(nodes))
 	for i, n := range nodes {
-		resp[i] = toFileNodeResponse(r, n)
+		resp[i] = toFileNodeResponse(r, s.Files, n)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

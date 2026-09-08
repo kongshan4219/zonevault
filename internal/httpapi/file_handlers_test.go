@@ -146,6 +146,41 @@ func setupFilesTable(t *testing.T, prefix string) {
 	if _, err := db.ExecContext(testCtx(t), "ALTER TABLE `"+prefix+"files` DROP COLUMN `id_old`"); err != nil {
 		t.Fatalf("drop id_old from %sfiles: %v", prefix, err)
 	}
+	setupFileSharesTable(t, prefix)
+}
+
+// setupFileSharesTable 建好一张专属的 file_shares 表(docs/slices/
+// 33-file-share-links.md §5),同时重放 0035 对 files 表的收尾改动(迁移
+// 存量 is_public 数据 + 删列)。这条迁移同时触达 files/file_shares 两张表,
+// applyPrefixedMigration 只按一个表名做替换不够用,单写一份,和
+// setupFilesTable 里其它步骤一样只调用一次(newS3TestServer 复用
+// setupFilesTable,连带复用这一步,不用各自重复建)。
+func setupFileSharesTable(t *testing.T, prefix string) {
+	t.Helper()
+	db := testDB(t)
+	source, err := migrate.EmbeddedSource()
+	if err != nil {
+		t.Fatalf("load embedded migrations: %v", err)
+	}
+	var m migrate.Migration
+	var found bool
+	for _, cand := range source {
+		if cand.Name == "files_share_links" {
+			m, found = cand, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("embedded migration %q not found", "files_share_links")
+	}
+	ddl := strings.ReplaceAll(m.SQL, "`files`", "`"+prefix+"files`")
+	ddl = strings.ReplaceAll(ddl, "`file_shares`", "`"+prefix+"file_shares`")
+	if !strings.Contains(ddl, "`"+prefix+"file_shares`") {
+		t.Fatalf("could not point the files_share_links migration at %sfile_shares", prefix)
+	}
+	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
+		t.Fatalf("apply files_share_links migration against %sfile_shares: %v", prefix, err)
+	}
 }
 
 // setupTrashedFilesTable 建好一张专属的 trashed_files 表(docs/slices/
@@ -264,7 +299,7 @@ func newFileTestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *
 	setupDevicesTable(t, prefix)
 
 	s := newTestServer(db, prefix, now)
-	s.Files = &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", Now: func() time.Time { return now }}
+	s.Files = &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", SharesTable: prefix + "file_shares", Now: func() time.Time { return now }}
 	s.UploadCache = &uploadcache.Service{
 		Dir:        t.TempDir(),
 		MaxBytes:   1 << 30,
@@ -966,10 +1001,10 @@ func TestMoveRenamesAndReturnsUpdatedNode(t *testing.T) {
 // doPublicFileContentRequest 直接调用 handlePublicFileContent,不经过真实
 // mux/NewPublicMux——道理和 doAdminRequest 一样,这条路由本身也不需要认证,
 // 不用带 cookie。
-func doPublicFileContentRequest(t *testing.T, s *Server, id string, headers map[string]string) *httptest.ResponseRecorder {
+func doPublicFileContentRequest(t *testing.T, s *Server, token string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest("GET", "/public/files/"+id, nil)
-	req.SetPathValue("id", id)
+	req := httptest.NewRequest("GET", "/public/s/"+token, nil)
+	req.SetPathValue("token", token)
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -978,7 +1013,7 @@ func doPublicFileContentRequest(t *testing.T, s *Server, id string, headers map[
 	return rec
 }
 
-func TestSetPublicThenPublicContentReturnsRealContentWithoutAuth(t *testing.T) {
+func TestSetShareThenPublicContentReturnsRealContentWithoutAuth(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
 	s := newFileTestServer(t, db, prefix, epoch)
@@ -989,20 +1024,24 @@ func TestSetPublicThenPublicContentReturnsRealContentWithoutAuth(t *testing.T) {
 	drainQueue(t, s)
 	node := mustFindFileByName(t, s, cookie, "架构图.png")
 
-	setRec := doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", node.ID.String())
+	setRec := doAdminRequest(t, s, s.handleSetShare, "POST", "/api/v1/files/{id}/share", cookie, "", node.ID.String())
 	if setRec.Code != 200 {
-		t.Fatalf("handleSetPublic status = %d, body = %s", setRec.Code, setRec.Body.String())
+		t.Fatalf("handleSetShare status = %d, body = %s", setRec.Code, setRec.Body.String())
 	}
 	updated := decodeFileNode(t, setRec)
-	if !updated.IsPublic {
-		t.Fatalf("isPublic = false after handleSetPublic")
+	if updated.Share == nil {
+		t.Fatalf("share = nil after handleSetShare")
 	}
-	if updated.PublicURL == nil || !strings.Contains(*updated.PublicURL, "/public/files/"+node.ID.String()) {
-		t.Fatalf("publicUrl = %v, want it to contain /public/files/%s", updated.PublicURL, node.ID)
+	if !strings.Contains(updated.Share.URL, "/public/s/") {
+		t.Fatalf("share.url = %v, want it to contain /public/s/", updated.Share.URL)
 	}
+	if updated.Share.ExpiresAt != nil {
+		t.Fatalf("share.expiresAt = %v, want nil(永久有效,请求体为空)", updated.Share.ExpiresAt)
+	}
+	token := updated.Share.URL[strings.LastIndex(updated.Share.URL, "/")+1:]
 
 	// 无 cookie、不带任何认证信息,应该也能拿到真实内容。
-	contentRec := doPublicFileContentRequest(t, s, node.ID.String(), nil)
+	contentRec := doPublicFileContentRequest(t, s, token, nil)
 	if contentRec.Code != 200 {
 		t.Fatalf("public content status = %d, body = %s", contentRec.Code, contentRec.Body.String())
 	}
@@ -1026,27 +1065,26 @@ func TestPublicFileContentRejectsPrivateFile(t *testing.T) {
 
 	doMultipartUpload(t, s, cookie, "", "私有文件.txt", "内容")
 	drainQueue(t, s)
-	node := mustFindFileByName(t, s, cookie, "私有文件.txt")
 
-	rec := doPublicFileContentRequest(t, s, node.ID.String(), nil)
+	rec := doPublicFileContentRequest(t, s, "no-such-token", nil)
 	if rec.Code != 404 {
-		t.Fatalf("status = %d, want 404 for a never-published file", rec.Code)
+		t.Fatalf("status = %d, want 404 for a never-shared file", rec.Code)
 	}
 }
 
-func TestPublicFileContentRejectsMissingOrInvalidID(t *testing.T) {
+func TestPublicFileContentRejectsMissingOrInvalidToken(t *testing.T) {
 	db, prefix := newFixture(t)
 	s := newFileTestServer(t, db, prefix, epoch)
 
-	for _, id := range []string{"999999", "not-a-number"} {
-		rec := doPublicFileContentRequest(t, s, id, nil)
+	for _, token := range []string{"", "not-a-real-token"} {
+		rec := doPublicFileContentRequest(t, s, token, nil)
 		if rec.Code != 404 {
-			t.Errorf("id=%q status = %d, want 404", id, rec.Code)
+			t.Errorf("token=%q status = %d, want 404", token, rec.Code)
 		}
 	}
 }
 
-func TestUnsetPublicRemovesPublicAccess(t *testing.T) {
+func TestRevokeShareRemovesPublicAccess(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
 	s := newFileTestServer(t, db, prefix, epoch)
@@ -1056,22 +1094,24 @@ func TestUnsetPublicRemovesPublicAccess(t *testing.T) {
 	drainQueue(t, s)
 	node := mustFindFileByName(t, s, cookie, "架构图.png")
 
-	doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", node.ID.String())
-	if rec := doPublicFileContentRequest(t, s, node.ID.String(), nil); rec.Code != 200 {
-		t.Fatalf("status before unset = %d, want 200", rec.Code)
+	setRec := doAdminRequest(t, s, s.handleSetShare, "POST", "/api/v1/files/{id}/share", cookie, "", node.ID.String())
+	token := decodeFileNode(t, setRec).Share.URL
+	token = token[strings.LastIndex(token, "/")+1:]
+	if rec := doPublicFileContentRequest(t, s, token, nil); rec.Code != 200 {
+		t.Fatalf("status before revoke = %d, want 200", rec.Code)
 	}
 
-	unsetRec := doAdminRequest(t, s, s.handleUnsetPublic, "DELETE", "/api/v1/files/{id}/public", cookie, "", node.ID.String())
-	if unsetRec.Code != 204 {
-		t.Fatalf("handleUnsetPublic status = %d, body = %s", unsetRec.Code, unsetRec.Body.String())
+	revokeRec := doAdminRequest(t, s, s.handleRevokeShare, "DELETE", "/api/v1/files/{id}/share", cookie, "", node.ID.String())
+	if revokeRec.Code != 204 {
+		t.Fatalf("handleRevokeShare status = %d, body = %s", revokeRec.Code, revokeRec.Body.String())
 	}
 
-	if rec := doPublicFileContentRequest(t, s, node.ID.String(), nil); rec.Code != 404 {
-		t.Fatalf("status after unset = %d, want 404", rec.Code)
+	if rec := doPublicFileContentRequest(t, s, token, nil); rec.Code != 404 {
+		t.Fatalf("status after revoke = %d, want 404", rec.Code)
 	}
 }
 
-func TestSetPublicRejectsFolder(t *testing.T) {
+func TestSetShareRejectsFolder(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
 	s := newFileTestServer(t, db, prefix, epoch)
@@ -1079,13 +1119,15 @@ func TestSetPublicRejectsFolder(t *testing.T) {
 
 	folder := decodeFileNode(t, doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"项目文档"}`, ""))
 
-	rec := doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", folder.ID.String())
+	rec := doAdminRequest(t, s, s.handleSetShare, "POST", "/api/v1/files/{id}/share", cookie, "", folder.ID.String())
 	if rec.Code != 400 {
 		t.Fatalf("status = %d, want 400 for a folder", rec.Code)
 	}
 }
 
-func TestSetPublicIsIdempotentOverHTTP(t *testing.T) {
+// TestSetShareOverHTTPRegeneratesToken 覆盖 §4.1 的接口结论:重复调用
+// POST .../share 不是幂等 no-op,而是每次都换发一个新 token。
+func TestSetShareOverHTTPRegeneratesToken(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
 	s := newFileTestServer(t, db, prefix, epoch)
@@ -1095,21 +1137,26 @@ func TestSetPublicIsIdempotentOverHTTP(t *testing.T) {
 	drainQueue(t, s)
 	node := mustFindFileByName(t, s, cookie, "架构图.png")
 
+	var urls []string
 	for i := 0; i < 2; i++ {
-		rec := doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", node.ID.String())
+		rec := doAdminRequest(t, s, s.handleSetShare, "POST", "/api/v1/files/{id}/share", cookie, "", node.ID.String())
 		if rec.Code != 200 {
 			t.Fatalf("call %d: status = %d, want 200", i, rec.Code)
 		}
+		urls = append(urls, decodeFileNode(t, rec).Share.URL)
+	}
+	if urls[0] == urls[1] {
+		t.Fatalf("share url unchanged across two POST .../share calls, want a fresh token each time")
 	}
 	for i := 0; i < 2; i++ {
-		rec := doAdminRequest(t, s, s.handleUnsetPublic, "DELETE", "/api/v1/files/{id}/public", cookie, "", node.ID.String())
+		rec := doAdminRequest(t, s, s.handleRevokeShare, "DELETE", "/api/v1/files/{id}/share", cookie, "", node.ID.String())
 		if rec.Code != 204 {
 			t.Fatalf("call %d: status = %d, want 204", i, rec.Code)
 		}
 	}
 }
 
-func TestListFilesReflectsPublicState(t *testing.T) {
+func TestListFilesReflectsShareState(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
 	s := newFileTestServer(t, db, prefix, epoch)
@@ -1118,14 +1165,14 @@ func TestListFilesReflectsPublicState(t *testing.T) {
 	doMultipartUpload(t, s, cookie, "", "架构图.png", "内容")
 	drainQueue(t, s)
 	node := mustFindFileByName(t, s, cookie, "架构图.png")
-	if node.IsPublic || node.PublicURL != nil {
-		t.Fatalf("newly uploaded file = %+v, want isPublic=false and publicUrl=nil", node)
+	if node.Share != nil {
+		t.Fatalf("newly uploaded file = %+v, want share=nil", node)
 	}
 
-	doAdminRequest(t, s, s.handleSetPublic, "POST", "/api/v1/files/{id}/public", cookie, "", node.ID.String())
+	doAdminRequest(t, s, s.handleSetShare, "POST", "/api/v1/files/{id}/share", cookie, "", node.ID.String())
 	updated := mustFindFileByName(t, s, cookie, "架构图.png")
-	if !updated.IsPublic || updated.PublicURL == nil {
-		t.Fatalf("after publishing = %+v, want isPublic=true and a non-nil publicUrl", updated)
+	if updated.Share == nil {
+		t.Fatalf("after sharing = %+v, want a non-nil share", updated)
 	}
 }
 
@@ -1330,7 +1377,7 @@ func TestFileRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	setupDevicesTable(t, prefix)
 	authSvc := &auth.Service{DB: db, UsersTable: prefix + "users", SessionsTable: prefix + "sessions", Now: func() time.Time { return epoch }}
 	uploadCacheSvc := &uploadcache.Service{Dir: t.TempDir(), MaxBytes: 1 << 30, DB: db, TasksTable: prefix + "upload_tasks", Now: func() time.Time { return epoch }}
-	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", Now: func() time.Time { return epoch }}
+	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", SharesTable: prefix + "file_shares", Now: func() time.Time { return epoch }}
 	scanner, deviceID, devicePath, _ := newRegisterableDevice(t, 4)
 	insertRegisteredDevice(t, db, prefix, deviceID, devicePath, epoch)
 	devicesSvc := &devices.Service{DB: db, DevicesTable: prefix + "devices", Storage: scanner}

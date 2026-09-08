@@ -11,8 +11,8 @@ import {
   downloadFile,
   listFiles,
   moveFile,
-  setFilePublic,
-  unsetFilePublic,
+  setFileShare,
+  unsetFileShare,
   type FileNode,
   type FolderRef,
 } from "../../api/files";
@@ -413,14 +413,19 @@ export default function HomeShell() {
   const [deleteTarget, setDeleteTarget] = useState<FileNode | null>(null);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
 
-  // docs/slices/29-public-file-links.md §3.3:未公开/已公开两态共用一个弹窗,
-  // phase 决定展示哪一半内容,confirm/loading 共用确认表单，success/revoking
-  // 共用链接展示。
-  type PublicDialogPhase = "confirm" | "loading" | "success" | "revoking";
-  const [publicTarget, setPublicTarget] = useState<FileNode | null>(null);
-  const [publicPhase, setPublicPhase] = useState<PublicDialogPhase>("confirm");
-  const [publicError, setPublicError] = useState<string | null>(null);
-  const [publicCopied, setPublicCopied] = useState(false);
+  // docs/slices/33-file-share-links.md §3.6:未分享/已分享两态共用一个弹窗,
+  // phase 决定展示哪一半内容,confirm/generating 共用确认表单(含有效期
+  // 下拉),shared/regenerating/revoking 共用链接展示。有效期下拉只在
+  // confirm 态可编辑,shared 态展示的是只读文案(§2 关键交互结论:"重新生成"
+  // 沿用当前有效期,不重新选)。
+  type ShareDialogPhase = "confirm" | "generating" | "shared" | "regenerating" | "revoking";
+  type ShareExpiryChoice = "forever" | "1h" | "1d" | "7d" | "30d" | "custom";
+  const [shareTarget, setShareTarget] = useState<FileNode | null>(null);
+  const [sharePhase, setSharePhase] = useState<ShareDialogPhase>("confirm");
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [shareExpiryChoice, setShareExpiryChoice] = useState<ShareExpiryChoice>("forever");
+  const [shareExpiryCustom, setShareExpiryCustom] = useState("");
 
   // docs/slices/22-batch-file-operations.md §3.1:不做跨页多选，选中集合只
   // 存 id，随时对着当前 items 解出名称/类型，不需要单独的快照结构。
@@ -638,56 +643,98 @@ export default function HomeShell() {
     }
   }
 
-  // ---- 公开链接(docs/slices/29-public-file-links.md) ----
+  // ---- 分享链接(docs/slices/33-file-share-links.md,替代切片29公开链接) ----
 
-  function updateItemPublicState(id: string, isPublic: boolean, publicUrl: string | null) {
-    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, isPublic, publicUrl } : it)));
+  function updateItemShareState(id: string, share: FileNode["share"]) {
+    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, share } : it)));
   }
 
-  function openPublicDialog(node: FileNode) {
-    setPublicTarget(node);
-    setPublicPhase(node.isPublic ? "success" : "confirm");
-    setPublicError(null);
-    setPublicCopied(false);
+  function openShareDialog(node: FileNode) {
+    setShareTarget(node);
+    setSharePhase(node.share ? "shared" : "confirm");
+    setShareError(null);
+    setShareCopied(false);
+    setShareExpiryChoice("forever");
+    setShareExpiryCustom("");
   }
 
-  async function handleConfirmPublish() {
-    if (!publicTarget) return;
-    setPublicPhase("loading");
-    setPublicError(null);
+  // 把"未分享"表单的下拉选项换算成绝对时间——预设只是前端语义糖,后端只认
+  // 一个具体的 expiresAt(docs/slices/33-file-share-links.md §4.1)。
+  function computeExpiresAt(choice: ShareExpiryChoice, customValue: string): string | undefined {
+    if (choice === "forever") return undefined;
+    if (choice === "custom") return customValue ? new Date(customValue).toISOString() : undefined;
+    const offsetMs = { "1h": 3600_000, "1d": 86400_000, "7d": 7 * 86400_000, "30d": 30 * 86400_000 }[choice];
+    return new Date(Date.now() + offsetMs).toISOString();
+  }
+
+  // 有效期展示文案由前端动态算,后端不记忆用户当初选的哪个预设(§3.4)。
+  function shareExpiryLabel(expiresAt: string | null): string {
+    if (!expiresAt) return "永久有效";
+    const target = new Date(expiresAt);
+    const abs = target.toLocaleString("zh-CN", { hour12: false });
+    const diffMs = target.getTime() - Date.now();
+    if (diffMs <= 0) return `已于 ${abs} 过期`;
+    const days = Math.round(diffMs / 86400_000);
+    if (days >= 1) return `约 ${days} 天后过期（${abs}）`;
+    const hours = Math.round(diffMs / 3600_000);
+    if (hours >= 1) return `约 ${hours} 小时后过期（${abs}）`;
+    const minutes = Math.max(1, Math.round(diffMs / 60_000));
+    return `约 ${minutes} 分钟后过期（${abs}）`;
+  }
+
+  async function handleGenerateShare() {
+    if (!shareTarget) return;
+    setSharePhase("generating");
+    setShareError(null);
     try {
-      const updated = await setFilePublic(publicTarget.id);
-      updateItemPublicState(updated.id, true, updated.publicUrl);
-      setPublicTarget(updated);
-      setPublicPhase("success");
+      const updated = await setFileShare(shareTarget.id, computeExpiresAt(shareExpiryChoice, shareExpiryCustom));
+      updateItemShareState(updated.id, updated.share);
+      setShareTarget(updated);
+      setSharePhase("shared");
     } catch (err) {
-      setPublicError(errorMessage(err));
-      setPublicPhase("confirm");
+      setShareError(errorMessage(err));
+      setSharePhase("confirm");
     }
   }
 
-  async function handleConfirmRevokePublic() {
-    if (!publicTarget) return;
-    setPublicPhase("revoking");
-    setPublicError(null);
+  // "重新生成"只换 token,沿用当前有效期原样传回,不重新弹出选择(§2)。
+  async function handleRegenerateShare() {
+    if (!shareTarget?.share) return;
+    setSharePhase("regenerating");
+    setShareError(null);
     try {
-      await unsetFilePublic(publicTarget.id);
-      updateItemPublicState(publicTarget.id, false, null);
-      setPublicTarget(null);
+      const updated = await setFileShare(shareTarget.id, shareTarget.share.expiresAt ?? undefined);
+      updateItemShareState(updated.id, updated.share);
+      setShareTarget(updated);
+      setSharePhase("shared");
     } catch (err) {
-      setPublicError(errorMessage(err));
-      setPublicPhase("success");
+      setShareError(errorMessage(err));
+      setSharePhase("shared");
+    }
+  }
+
+  async function handleRevokeShare() {
+    if (!shareTarget) return;
+    setSharePhase("revoking");
+    setShareError(null);
+    try {
+      await unsetFileShare(shareTarget.id);
+      updateItemShareState(shareTarget.id, null);
+      setShareTarget(null);
+    } catch (err) {
+      setShareError(errorMessage(err));
+      setSharePhase("shared");
     }
   }
 
   // 与密钥页共用 HTTP 兼容复制，仅成功后展示“已复制”。
-  function handleCopyPublicLink() {
-    if (!publicTarget?.publicUrl) return;
+  function handleCopyShareLink() {
+    if (!shareTarget?.share) return;
     const mark = () => {
-      setPublicCopied(true);
-      window.setTimeout(() => setPublicCopied(false), 1400);
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 1400);
     };
-    void copyText(publicTarget.publicUrl).then((ok) => {
+    void copyText(shareTarget.share.url).then((ok) => {
       if (ok) mark();
     });
   }
@@ -1079,10 +1126,10 @@ export default function HomeShell() {
                             {it.type === "file" && (
                               <button
                                 type="button"
-                                className={"op-btn" + (it.isPublic ? " is-public" : "")}
-                                onClick={() => openPublicDialog(it)}
+                                className={"op-btn" + (it.share ? " is-shared" : "")}
+                                onClick={() => openShareDialog(it)}
                               >
-                                {it.isPublic ? "已公开" : "公开"}
+                                {it.share ? "已分享" : "分享"}
                               </button>
                             )}
                             <button
@@ -1145,10 +1192,10 @@ export default function HomeShell() {
                     {it.type === "file" && (
                       <button
                         type="button"
-                        className={"op-btn" + (it.isPublic ? " is-public" : "")}
-                        onClick={() => openPublicDialog(it)}
+                        className={"op-btn" + (it.share ? " is-shared" : "")}
+                        onClick={() => openShareDialog(it)}
                       >
-                        {it.isPublic ? "已公开" : "公开"}
+                        {it.share ? "已分享" : "分享"}
                       </button>
                     )}
                     <button
@@ -1447,67 +1494,99 @@ export default function HomeShell() {
         </div>
       )}
 
-      {publicTarget && (
+      {shareTarget && (
         <div
           className="dialog-mask is-open"
           onClick={(e) => {
-            if (e.target === e.currentTarget && publicPhase !== "loading" && publicPhase !== "revoking") setPublicTarget(null);
+            if (e.target === e.currentTarget && sharePhase !== "generating" && sharePhase !== "regenerating" && sharePhase !== "revoking")
+              setShareTarget(null);
           }}
         >
           <div className="dialog-panel">
             <div className="dialog-head">
-              <h2 className="dialog-title">{publicPhase === "success" || publicPhase === "revoking" ? "公开链接" : "公开这个文件"}</h2>
+              <h2 className="dialog-title">{sharePhase === "confirm" || sharePhase === "generating" ? "分享这个文件" : "分享链接"}</h2>
               <button
                 type="button"
                 className="dialog-close"
                 aria-label="关闭"
-                disabled={publicPhase === "loading" || publicPhase === "revoking"}
-                onClick={() => setPublicTarget(null)}
+                disabled={sharePhase === "generating" || sharePhase === "regenerating" || sharePhase === "revoking"}
+                onClick={() => setShareTarget(null)}
               >
                 ×
               </button>
             </div>
             <div className="dialog-body">
-              {publicError && (
+              {shareError && (
                 <div className="alert danger">
                   <span className="dot" />
-                  <div>{publicError}</div>
+                  <div>{shareError}</div>
                 </div>
               )}
-              {(publicPhase === "confirm" || publicPhase === "loading") && (
-                <p>
-                  公开后，任何拿到链接的人都可以直接查看/下载 <span className="target-path">{publicTarget.name}</span>
-                  ，不需要登录 ZoneVault。适合把图片当图床贴到别处使用。
-                </p>
+              {(sharePhase === "confirm" || sharePhase === "generating") && (
+                <>
+                  <p>
+                    分享后，任何拿到链接的人都可以直接查看/下载 <span className="target-path">{shareTarget.name}</span>
+                    ，不需要登录 ZoneVault。适合把图片当图床贴到别处，或者临时把文件发给别人看。
+                  </p>
+                  <div className="form-field">
+                    <label htmlFor="shareExpirySelect">链接有效期</label>
+                    <select
+                      id="shareExpirySelect"
+                      value={shareExpiryChoice}
+                      disabled={sharePhase === "generating"}
+                      onChange={(e) => setShareExpiryChoice(e.target.value as ShareExpiryChoice)}
+                    >
+                      <option value="forever">永久有效</option>
+                      <option value="1h">1 小时后过期</option>
+                      <option value="1d">1 天后过期</option>
+                      <option value="7d">7 天后过期</option>
+                      <option value="30d">30 天后过期</option>
+                      <option value="custom">自定义…</option>
+                    </select>
+                  </div>
+                  {shareExpiryChoice === "custom" && (
+                    <div className="form-field">
+                      <label htmlFor="shareExpiryCustomInput">过期时间</label>
+                      <input
+                        type="datetime-local"
+                        id="shareExpiryCustomInput"
+                        disabled={sharePhase === "generating"}
+                        value={shareExpiryCustom}
+                        onChange={(e) => setShareExpiryCustom(e.target.value)}
+                      />
+                    </div>
+                  )}
+                </>
               )}
-              {(publicPhase === "success" || publicPhase === "revoking") && (
+              {(sharePhase === "shared" || sharePhase === "regenerating" || sharePhase === "revoking") && shareTarget.share && (
                 <>
                   <div className="alert warning">
                     <span className="dot" />
                     <div>
-                      <strong>这个文件现在任何人都能通过下面的链接直接查看</strong>，不需要登录。取消公开后链接立即失效。
+                      <strong>这个文件现在任何拿到链接的人都能直接查看</strong>，不需要登录。取消分享后链接立即失效。
                     </div>
                   </div>
                   <div className="credential-row">
-                    <label>公开链接</label>
+                    <label>分享链接</label>
                     <div className="credential-value-box">
-                      <span className="mono">{publicTarget.publicUrl}</span>
-                      <button type="button" className={"copy-btn" + (publicCopied ? " is-copied" : "")} onClick={handleCopyPublicLink}>
-                        {publicCopied ? "已复制" : "复制"}
+                      <span className="mono">{shareTarget.share.url}</span>
+                      <button type="button" className={"copy-btn" + (shareCopied ? " is-copied" : "")} onClick={handleCopyShareLink}>
+                        {shareCopied ? "已复制" : "复制"}
                       </button>
                     </div>
                   </div>
+                  <p className="share-expiry-note">{shareExpiryLabel(shareTarget.share.expiresAt)}</p>
                 </>
               )}
             </div>
             <div className="dialog-foot">
-              {(publicPhase === "confirm" || publicPhase === "loading") && (
+              {(sharePhase === "confirm" || sharePhase === "generating") && (
                 <>
-                  <button type="button" className="btn btn-secondary" disabled={publicPhase === "loading"} onClick={() => setPublicTarget(null)}>
+                  <button type="button" className="btn btn-secondary" disabled={sharePhase === "generating"} onClick={() => setShareTarget(null)}>
                     取消
                   </button>
-                  <button type="button" className="btn btn-primary" disabled={publicPhase === "loading"} onClick={handleConfirmPublish}>
-                    {publicPhase === "loading" ? (
+                  <button type="button" className="btn btn-primary" disabled={sharePhase === "generating"} onClick={handleGenerateShare}>
+                    {sharePhase === "generating" ? (
                       <>
                         <span className="spinner" aria-hidden="true" />
                         生成中…
@@ -1518,19 +1597,44 @@ export default function HomeShell() {
                   </button>
                 </>
               )}
-              {(publicPhase === "success" || publicPhase === "revoking") && (
+              {(sharePhase === "shared" || sharePhase === "regenerating" || sharePhase === "revoking") && (
                 <>
-                  <button type="button" className="btn btn-danger" disabled={publicPhase === "revoking"} onClick={handleConfirmRevokePublic}>
-                    {publicPhase === "revoking" ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={sharePhase === "regenerating" || sharePhase === "revoking"}
+                    onClick={handleRegenerateShare}
+                  >
+                    {sharePhase === "regenerating" ? (
+                      <>
+                        <span className="spinner" aria-hidden="true" />
+                        生成中…
+                      </>
+                    ) : (
+                      "重新生成"
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={sharePhase === "regenerating" || sharePhase === "revoking"}
+                    onClick={handleRevokeShare}
+                  >
+                    {sharePhase === "revoking" ? (
                       <>
                         <span className="spinner" aria-hidden="true" />
                         取消中…
                       </>
                     ) : (
-                      "取消公开"
+                      "取消分享"
                     )}
                   </button>
-                  <button type="button" className="btn btn-secondary" disabled={publicPhase === "revoking"} onClick={() => setPublicTarget(null)}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={sharePhase === "regenerating" || sharePhase === "revoking"}
+                    onClick={() => setShareTarget(null)}
+                  >
                     关闭
                   </button>
                 </>

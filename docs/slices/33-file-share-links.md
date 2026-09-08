@@ -1,6 +1,6 @@
 # 切片 33：文件分享链接（替代切片 29 公开链接机制）
 
-状态：字段/接口/数据设计草案已产出，待用户确认。
+状态：实现已完成并自验证，待用户黑盒验收。
 
 分支：`feature/slice-33-file-share-links`。
 
@@ -369,3 +369,131 @@ ALTER TABLE `files` DROP COLUMN `is_public`;
 本来就会把 `doomed` 里的每个 id 从 `s.nodes` 整行删除，这次额外要求把
 其中带 `Share != nil` 的节点的 `Share.Token` 从 `s.shareTokens` 反向索引
 里一并摘除，避免留下指向已删除节点的悬空 token 索引。
+
+## 6. 实现与验收
+
+### 6.1 改动范围
+
+- 迁移：新增 `internal/migrate/sql/0035_files_share_links.up.sql`（建表 +
+  存量数据迁移 + 删列，见 §5.2 原文）。
+- 后端 `internal/files`：`Node.Share`/`Share` 类型替换 `IsPublic`；
+  `Service` 新增 `SharesTable`、`shareTokens` 反向索引；`LoadAll` 新增
+  `loadFileShares`；新增 `SetShare`/`RevokeShare`/`GetSharedContent`
+  替代 `SetPublic`/`GetPublic`；`trashOne` 联动清理 `file_shares`（DB 行
+  + 内存反向索引，见 §5.3）；新增 `Service.Clock()` 供响应层复用同一个
+  可注入时钟判断过期。
+- 后端 `internal/httpapi`：`public_handlers.go` 路由改为
+  `GET /public/s/{token}`；`file_handlers.go` 新增
+  `handleSetShare`/`handleRevokeShare`、`fileNodeResponse.Share`/
+  `shareResponse`/`shareURL`；`server.go` 路由改为
+  `POST/DELETE /api/v1/files/{id}/share`。
+- `cmd/zonevaultd/main.go`：无认证前缀由 `/public/files/` 改为
+  `/public/s/`。
+- 前端：`web-ui/src/api/files.ts`（`FileShare`/`setFileShare`/
+  `unsetFileShare` 替代 `isPublic`/`publicUrl`/`setFilePublic`/
+  `unsetFilePublic`）；`web-ui/src/pages/front/HomeShell.tsx`（六态分享
+  弹窗状态机，字段/接口/交互和 §2/§3 设计一一对应）；
+  `web-ui/src/styles.css`（`.op-btn.is-shared`、`.share-expiry-note`）。
+- 原型：`designs/zonevault/pages/front/all-files.html` 已在 §2 阶段改造
+  并同步到 DesignSync，作为实现的交互基线。
+- 测试：`internal/files/files_test.go`、
+  `internal/httpapi/file_handlers_test.go`、
+  `internal/httpapi/s3_handlers_test.go`、
+  `internal/s3api/handlers_test.go`、`internal/s3api/objects_test.go`、
+  `internal/s3api/public_test.go`、`internal/s3/s3_test.go`、
+  `internal/zonewrite/zonewrite_test.go`——五个包（`files`/`httpapi`/
+  `s3api`/`s3`/`zonewrite`）各自独立的 fixture 都补上了 `file_shares`
+  表的迁移重放和 `SharesTable` 字段，新增 13 个 `internal/files` 分享
+  行为测试 + `internal/httpapi` 里对应的 7 个分享 HTTP 测试。
+- 文档：`docs/HTTP_API.md`（§7.1 示例、§7.14/§7.15 接口、§16 分享文件
+  访问）、`docs/SCHEMA.md`（§3.6 `files` 更新、新增 §3.13
+  `file_shares`）、`docs/DEPLOYMENT.md`（措辞更新）随本切片同步回写。
+- 全仓库检索确认无 `isPublic`/`publicUrl` 残留引用（Go 和 TypeScript
+  源码）。
+
+### 6.2 自动化验证
+
+按 §7 门禁逐项跑通，`GOCACHE`/`GOTMPDIR` 落在 `/srv/cache`（不用会触发
+主机 OOM 的 `/tmp` 内存盘）：
+
+| 命令 | 结果 | 备注 |
+| :--- | :--- | :--- |
+| `go test ./internal/files/...` | `ok`，803.5s | 13 个新分享测试 + 全量既有测试 |
+| `go test ./internal/httpapi/...` | `ok`，2885.2s | 需要把 `-timeout` 从默认/600s 逐步加到 3600s 才跑完；纯粹是本包既有的"每个测试都要整包重放迁移"的固定开销随分享测试增多进一步累积，不是本次改动引入的挂起（`Makefile` 里已有注释记录这个包实测约 30 分钟） |
+| `go test ./internal/s3api/...` | `ok`，839.8s | |
+| `go test ./internal/s3/...` | `ok`，800.0s | |
+| `go test ./internal/zonewrite/...` | `ok`，1642.7s | |
+| `npm --prefix web-ui run build` | 通过 | `tsc -b && vite build`，无类型错误 |
+| `make build` | 通过 | 二进制产物在 `build/zonevaultd`（`.gitignore` 已覆盖，不提交） |
+| `make test`（全量 `-p 1 ./...`） | `ok`，全部 15 个包 | `internal/httpapi`/`internal/config`/`internal/storage` 命中 Go 测试缓存（源码未变），其余包实跑；总耗时约 55 分钟（`auth` 273.1s、`devices` 48.0s、`files` 805.9s、`messages` 6.6s、`migrate` 16.4s、`s3` 436.8s、`s3api` 459.2s、`uploadcache` 49.9s、`zonewrite` 889.0s，其余 <10s） |
+
+### 6.3 真实服务器黑盒验证（一次性、隔离环境，未触碰生产）
+
+现有活跃实例（`go run ./cmd/zonevaultd`，pid 106906/106963，监听
+`:28282`/`:29000`，连的是 `config.json` 里的生产 MySQL）全程未停止、未
+重启、未重新配置。黑盒验证改用一次性 Docker MySQL 8.4 容器
+（`zv-e2e-share`，端口 33061，验证结束已 `docker rm -f`）+ 本次编译出的
+`build/zonevaultd` 二进制，全部指向一份独立的临时 `config.json`
+（监听 `127.0.0.1:38282`），验证完整走完后进程和容器均已清理，没有任何
+残留：
+
+1. **迁移正确性**（关键：验证生产环境真实存在的 2 条 `is_public=1`
+   数据会被正确迁移）：在一份干净数据库上手工按顺序重放
+   `0001`–`0034` 号迁移文件，插入 3 行 `files`（2 行 `is_public=1`
+   模拟生产现状、1 行 `is_public=0` 作对照），再执行 `0035` 迁移。结果：
+   - `files.is_public` 列被删除。
+   - `file_shares` 恰好新增 2 行，`file_id` 精确对应两条 `is_public=1`
+     的行，第 3 行（`is_public=0`）没有被迁移。
+   - 每行 `token` 都是 64 位十六进制（`RANDOM_BYTES(32)` + `HEX()`
+     的预期长度），`expires_at` 为 `NULL`（永久有效）。
+2. **真实二进制端到端 HTTP 验证**：用 `zonevaultd` 自身的迁移逻辑（不再
+   手工重放）在另一份干净数据库上从 0000 正常迁移到 0035，插入一个测试
+   用户和一个文件/一个文件夹节点后重启（内存缓存架构，`LoadAll` 只在
+   启动时执行一次，见 `feedback`/`project` 记忆），依次验证：
+   - 登录 → `GET /api/v1/files` 初始 `share: null`。
+   - `POST .../share`（无请求体）→ 返回 `share.url`/`expiresAt: null`。
+   - 对文件夹调用 `POST .../share` → `400 INVALID_REQUEST`。
+   - 用返回的 token 访问 `GET /public/s/{token}` → 命中
+     `GetSharedContent`（因为是手工插入的节点、`content_id` 为
+     `NULL`，落到 `handlePublicFileContent` 里"理论上不会发生"的
+     500 防御分支——这是测试数据本身的局限，不是本次改动的问题：该
+     分支的存在和触发条件都在 §4.3/代码注释里有明确记录，真实文件
+     的 `content_id` 由 `internal/files` 唯一写者保证不为空）。
+   - 用一个不存在的 token 访问 → 纯文本 `404`（不套 JSON 信封，符合
+     §4.3 已确认的"不区分 + 纯文本"设计）。
+   - 再次 `POST .../share` → 拿到新 token，旧 token 立刻变成 `404`
+     （验证"重新生成使旧链接失效"）。
+   - `DELETE .../share` → `204`；再次 `DELETE` → 仍然 `204`（幂等）；
+     `GET /api/v1/files` 里该文件 `share` 回到 `null`。
+   - `expiresAt` 传过去时间 → `400 INVALID_REQUEST`；传未来时间 →
+     `200`，返回体里的 `expiresAt` 原样回显。
+
+上述两轮验证共同覆盖了 §1.5（生产数据迁移安全性）、§4.1/§4.2/§4.3
+（接口行为）、§3.3（列表响应形状）里写下的全部关键结论，全部符合预期，
+没有发现需要改代码的问题。
+
+### 6.4 需要你手动处理的事项（迁移合并到生产后）
+
+生产库当前 2 条 `is_public=1` 的记录，迁移执行后会各自拿到一个新的
+分享链接，旧的 `/public/files/{id}` 形式链接失效。方便你去找到贴在别处
+的旧链接并换成新的：
+
+| `file_id` | 文件名 | 属主 `owner_id` |
+| :--- | :--- | :--- |
+| `01a0768e-2914-7338-9608-36887c5fd5d2` | `13.jpg` | `1678dfd8-a9d5-11f1-9626-0242ac120002` |
+| `192ea98e-a9d5-11f1-9626-0242ac120002` | `111 - 副本.jpeg` | `1678dfd8-a9d5-11f1-9626-0242ac120002` |
+
+迁移执行后，新链接可以在 Web UI 里对这两个文件点开"已分享"按钮看到
+（此时展示的就是自动生成的新 token），不需要你直接查数据库。
+
+### 6.5 未操作真实环境的确认
+
+本切片实现与自验证过程中：
+
+- 未停止、重启、替换、重配现有活跃 `zonevaultd` 实例。
+- 未对生产 MySQL 做任何写入——§1.5、6.4 涉及的生产数据查询均为
+  只读 `SELECT`。
+- 未执行 `go install`，未覆盖已安装二进制；`make build` 产物在项目内
+  `build/`（已 `.gitignore`）。
+- 迁移 `0035` 尚未在生产库上执行，会在你确认合并后由你或按你的指示
+  执行。
