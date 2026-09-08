@@ -1,6 +1,6 @@
 # 切片 34：目录分享链接
 
-状态：原型已产出，待用户确认。
+状态：字段/接口/数据设计草案已产出，待用户确认。
 
 分支：`feature/slice-34-folder-share-links`。
 
@@ -202,3 +202,187 @@
   文案"这个分享链接不存在、已经过期，或者分享的文件夹已经被删除"，和
   切片 33 §1.7"不区分"的结论保持一致）。用无头 Chrome 逐一截图核对过，
   五个状态视觉和交互均符合预期。
+
+## 3. 字段与状态
+
+### 3.1 `internal/files.Node.Share` 的限制去掉，不新增字段
+
+切片 33 的 `Node.Share`/`Share` 结构原样复用，不新增字段。唯一要改的是
+`Node.Share` 字段注释里"仅 `Type == TypeFile` 的节点可能非 nil"这句话，
+以及背后 `SetShare`/`GetSharedContent` 里对应的校验逻辑：
+
+- `SetShare`：去掉"`n.Type != TypeFile` 就拒绝"这条限制，换成"文件/文件夹
+  都可以，但文件夹如果是桶根目录（复用 `checkNotBucketRoot`）就拒绝"
+  （对应 §1.6 已确认结论，报错复用现成的 `CodeFolderBoundAsBucket`）。
+- `RevokeShare`：同样补上桶根目录检查，和改名/移动/删除等其它写操作的
+  防御范围保持一致（即使桶根目录理论上不可能已经有分享记录）。
+- `GetSharedContent`：去掉"`n.Type != TypeFile` 就当不存在"这条限制——
+  token 解析到的节点现在可能是文件也可能是文件夹，类型判断交给调用方
+  （§3.2 的 `ResolveSharedPath`）。
+
+### 3.2 新增 `Service.ResolveSharedPath`：在分享根节点基础上按路径逐级下钻
+
+```go
+// ResolveSharedPath 在 GetSharedContent 定位到的分享根节点基础上，按 segments
+// 逐级在子节点里按名字查找（docs/slices/34-folder-share-links.md §1.5 选定的
+// 递归浏览）。segments 为空等价于 GetSharedContent 本身。中途任何一段找不到、
+// 或者路径没走完就在一个文件上（文件没有子节点）——统一按"token 本身无效"
+// 同一种 404 处理，不额外区分，理由和切片 29/33 里"不区分不存在/已过期"一致：
+// 都是为了不让访问者从错误类型反推出"这个路径以前存在过"这类信息。
+func (s *Service) ResolveSharedPath(ctx context.Context, token string, segments []string) (Node, *Error) {
+    n, ferr := s.GetSharedContent(ctx, token)
+    if ferr != nil {
+        return Node{}, ferr
+    }
+    for _, seg := range segments {
+        if n.Type != TypeFolder {
+            return Node{}, &Error{Code: CodeNotFound}
+        }
+        child, ok := s.FindChild(ctx, n.OwnerID, &n.ID, seg)
+        if !ok {
+            return Node{}, &Error{Code: CodeNotFound}
+        }
+        n = child
+    }
+    return n, nil
+}
+```
+
+路径分段复用 `ResolvePath`（`internal/files.go:1014`）已有的
+`strings.TrimPrefix(path, "/")` + `strings.Split(..., "/")` 规则，保持和
+现有"按路径定位节点"逻辑一致，不重新发明一套分段规则。
+
+这个方法天然把访问者限制在分享出去的子树内：每一步都是"在当前节点的
+子节点里按名字找"，不存在"输入 `..` 或者拼一个已知 id 跳出子树"的问题
+——从头到尾没有出现除分享根节点以外的任何节点 id，访问者也拿不到。
+
+### 3.3 分享链接展示的 URL：文件和文件夹不是同一个地址空间
+
+延续 §1.5 选定的 B1（正式浏览页面），生成/重新生成接口返回给前端展示的
+`share.url` 按节点类型分两种：
+
+- **文件**：`{scheme}://{host}/public/s/{token}`——不变，直接指向内容
+  本身（可以贴到 `<img>`/聊天工具直接预览），沿用切片 33。
+- **文件夹**：`{scheme}://{host}/shared/{token}`——新增，指向可浏览的
+  前端页面（§3.4），不是内容本身。
+
+`GET /public/s/{token}[/路径...]` 这个后端路由本身**同时**承载两件事
+（按解析到的目标节点类型分流，见 §4.1）：文件返回字节流，文件夹返回
+目录清单 JSON。`/shared/{token}` 这个前端路由只是那个"浏览页面"的壳，
+真正的数据来自它内部调用的、和文件下载同一个 `/public/s/{token}/...`
+入口——没有另开一套无认证 API 前缀。
+
+### 3.4 前端新增无认证路由 `/shared/:token/*`
+
+`web-ui/src/App.tsx` 的路由树里，在 `<BrowserRouter>` 顶层新增一条**不
+经过登录态检查**的路由（和 `/login` 同级，不在现有鉴权后的 `<Outlet>`
+子树里）：
+
+```tsx
+<Route path="/shared/:token/*" element={<SharedFolderPage />} />
+```
+
+新页面 `web-ui/src/pages/public/SharedFolder.tsx`：
+
+- 不引入侧栏/上传/多选等任何 `HomeShell` 的组件——独立、极简的页面，
+  对应原型 `designs/zonevault/pages/public/shared-folder.html`。
+- 当前路径从路由的 `*` 通配段解析（每段先 `decodeURIComponent`），不
+  单独维护一份"当前目录"状态——面包屑、请求参数都从 URL 现算，浏览器
+  前进/后退、直接分享某个子路径的深链接都天然可用。
+- 请求 `GET /public/s/{token}/{编码后的路径}`（无 cookie，不需要
+  `adminFetch` 那层鉴权封装，用普通 `fetch`）：
+  - 响应是 `Content-Type: application/json` → 渲染目录清单（§4.1）。
+  - 响应非 2xx（含 404）→ 展示"链接不可用"错误态。
+  - 其它情况（比如响应是文件字节流）理论上不会发生——URL 里的路径
+    如果指向一个文件，浏览器地址栏直接打开这个 React 路由是不对的用法
+    （正常入口应该是清单里的"下载"链接，指向的是 `/public/s/...` 而不是
+    `/shared/...`），出现时按错误态兜底处理，不专门为它设计状态。
+- 文件行的"下载"是普通 `<a href="/public/s/{token}/{路径}/{文件名（编码
+  后）}">`，不发 XHR——复用 §4.1 现有的字节流响应，浏览器原生处理。
+- 文件夹行点击用 `react-router` 的 `<Link>` 导航到
+  `/shared/{token}/{路径}/{子文件夹名（编码后）}`，触发新一轮的
+  `GET /public/s/{token}/...` 请求。
+
+## 4. 接口
+
+### 4.1 `GET /public/s/{token}` 与 `GET /public/s/{token}/{path...}`（改造，替代原来的单一文件字节流路由）
+
+`internal/httpapi/public_handlers.go` 里的路由从一条改成两条，指向同一个
+处理函数（Go 1.22+ 的 `{path...}` 通配段不匹配"没有多余路径"的裸
+`{token}` 情况，两条都要注册）：
+
+```go
+mux.HandleFunc("GET /public/s/{token}", s.handlePublicShared)
+mux.HandleFunc("GET /public/s/{token}/{path...}", s.handlePublicShared)
+```
+
+处理逻辑：
+
+1. 取 `token`、`path`（裸 token 请求时 `path` 为空字符串），按 §3.2 的
+   分段规则切成 `segments`，调用 `Files.ResolveSharedPath(ctx, token,
+   segments)`。
+2. 解析失败（`CodeNotFound`，含 token 不存在/已过期/中途任意一段找不到/
+   文件被当文件夹下钻）→ 纯文本 `404`，不套 JSON 信封，沿用切片 33 §4.3
+   已确认的"不区分 + 纯文本"结论。
+3. 解析到的节点是**文件**：字节流响应，逻辑和切片 33 完全一致（内容位置
+   解析失败/设备不可用 `503`，成功走 `ServeContent`，`Content-Type` 猜
+   后缀、`Content-Disposition: inline`，Range/条件请求全支持）。
+4. 解析到的节点是**文件夹**：`200 application/json`，响应体：
+
+   ```json
+   {
+     "name": "2026-Q3",
+     "items": [
+       { "name": "Q3 复盘.pptx", "type": "file", "sizeBytes": 3774873, "modifiedAt": "2026-09-02T10:05:00Z" },
+       { "name": "子文件夹", "type": "folder" }
+     ]
+   }
+   ```
+
+   只返回**这一层**直接子节点（下一层由前端导航到对应路径再发一次请求
+   要，不在一个响应里递归展开整棵子树，避免大目录一次性返回过大）；
+   `items` 排序规则和"我的文件"列表一致：文件夹在前、按名称排序。**不
+   返回 `id`/`share` 等内部字段**——访问者的整个导航过程只按名字走
+   （§3.2），没有理由把内部 UUID 或者子节点自己的分享状态暴露出去；即使
+   子树里某个文件/文件夹自己另外还有一条独立分享记录，在这个清单里也
+   不体现（和该文件/文件夹是否被单独分享互不影响，见 §1.7 已确认结论）。
+
+| HTTP 状态 | 触发条件 |
+| :--- | :--- |
+| 404 | token 不存在 / 已过期 / 路径中任意一段找不到 / 路径没走完就在文件上 |
+| 503 | 目标是文件，但内容所在设备当前不可用 |
+| 200 | 目标是文件夹：`application/json` 目录清单；目标是文件：原始内容 |
+| 206/304/412/416 | 目标是文件时的标准 Range/条件请求分支，不变 |
+
+### 4.2 `POST/DELETE /api/v1/files/{id}/share`（行为扩展，路径和方法不变）
+
+延续切片 33 的接口形状（请求体 `{expiresAt}`、成功 `200`/`204`），扩展点：
+
+- `{id}` 现在可以指向文件**或**文件夹（原来只接受文件）。
+- 新增一种 400 错误：`{id}` 指向的文件夹是某个 S3 桶的根目录（对应
+  §1.6/§3.1 的 `checkNotBucketRoot`），复用 `FOLDER_BOUND_AS_BUCKET`
+  （和改名/移动/删除桶根目录报同一个错误码，`docs/HTTP_API.md` 已有
+  先例）。
+- 响应体（§3.3 的 `toFileNodeResponse`）里 `share.url` 按节点类型分流：
+  文件夹返回 `/shared/{token}` 形式，文件仍是 `/public/s/{token}` 形式。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 404 | `NOT_FOUND` | `{id}` 不存在或不属于当前用户（不变） |
+| 400 | `INVALID_REQUEST` | `expiresAt` 不是合法 RFC3339，或不晚于当前时间（不变；去掉了切片 33 里"`{id}` 是文件夹就报错"这一条） |
+| 400 | `FOLDER_BOUND_AS_BUCKET` | `{id}` 指向的文件夹是某个 S3 桶的根目录（新增） |
+
+`DELETE /api/v1/files/{id}/share`（取消分享）同理：去掉"文件夹报
+`INVALID_REQUEST`"这条限制，新增桶根目录的 `FOLDER_BOUND_AS_BUCKET`。
+
+## 5. 数据
+
+**不新增表，不新增迁移**——`file_shares` 表（`0035_files_share_links.up.sql`）
+的 `file_id` 从设计之初就是通用的 `files.id`，本来就没有区分过文件还是
+文件夹，切片 33 只是在应用层（`SetShare`）人为加了一条"仅文件"的限制。
+本切片纯粹是去掉这条应用层限制（§3.1），数据库表结构和现有 5 个字段
+`file_id`/`token`/`expires_at`/`created_at` 原样不动。
+
+验收通过、结论稳定后需要回写的文档：`docs/SCHEMA.md` §3.13 `file_shares`
+的说明段落里"单个文件的分享链接"要改成"单个文件或文件夹的分享链接"，
+字段表格本身不用改。
