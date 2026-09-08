@@ -240,9 +240,33 @@ func newFixture(t *testing.T) *fixture {
 	dropIDOld(t, db, prefix, "files")
 	dropIDOld(t, db, prefix, "zone_contents")
 
+	// docs/slices/33-file-share-links.md §5:0035 建 file_shares 表 + 收尾
+	// 迁移存量 is_public 数据/删列,同时触达 files/file_shares 两张表,
+	// applyMigration 只按一个表名做替换不够用,单独处理。
+	source, err := migrate.EmbeddedSource()
+	if err != nil {
+		t.Fatalf("load embedded migrations: %v", err)
+	}
+	var shareLinks migrate.Migration
+	var shareLinksFound bool
+	for _, cand := range source {
+		if cand.Name == "files_share_links" {
+			shareLinks, shareLinksFound = cand, true
+			break
+		}
+	}
+	if !shareLinksFound {
+		t.Fatalf("embedded migration %q not found", "files_share_links")
+	}
+	shareLinksDDL := strings.ReplaceAll(shareLinks.SQL, "`files`", "`"+prefix+"files`")
+	shareLinksDDL = strings.ReplaceAll(shareLinksDDL, "`file_shares`", "`"+prefix+"file_shares`")
+	if _, err := db.ExecContext(testCtx(t), shareLinksDDL); err != nil {
+		t.Fatalf("apply files_share_links migration against %sfile_shares: %v", prefix, err)
+	}
+
 	nowFn := func() time.Time { return epoch }
 
-	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", Now: nowFn}
+	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", SharesTable: prefix + "file_shares", Now: nowFn}
 	ucSvc := &uploadcache.Service{Dir: t.TempDir(), MaxBytes: 1 << 30, DB: db, TasksTable: prefix + "upload_tasks", Now: nowFn}
 
 	scanner, deviceID, devicePath, mountPoint := newRegisterableDevice(t, 4)

@@ -1845,14 +1845,21 @@ form {
   color: var(--text-muted);
 }
 
-/* 公开链接(docs/slices/29-public-file-links.md):已公开的文件用强调色标出。 */
-.op-btn.is-public {
+/* 分享链接(docs/slices/33-file-share-links.md,替代切片29公开链接):已分享
+   的文件用强调色标出。 */
+.op-btn.is-shared {
   color: var(--accent);
   font-weight: 600;
 }
 
-.op-btn.is-public:hover:not(:disabled) {
+.op-btn.is-shared:hover:not(:disabled) {
   background: var(--accent-soft);
+}
+
+.share-expiry-note {
+  margin: 10px 0 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
 }
 
 .table-empty,

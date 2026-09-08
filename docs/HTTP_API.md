@@ -422,9 +422,10 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 {
   "folder": { "id": "01926e42-9e4c-7d51-ab3f-3c4d5e6f7081", "name": "项目文档", "parentId": null },
   "items": [
-    { "id": "01926e42-af5d-7e61-bc40-4d5e6f708192", "name": "2026-Q3", "type": "folder", "sizeBytes": 0, "modifiedAt": "2026-08-20T10:00:00Z", "isPublic": false, "publicUrl": null },
-    { "id": "01926e42-c06e-7f71-cd51-5e6f708192a3", "name": "会议纪要.docx", "type": "file", "sizeBytes": 90112, "modifiedAt": "2026-08-20T16:10:00Z", "isPublic": false, "publicUrl": null },
-    { "id": "01926e42-d17f-7081-de62-6f708192a3b4", "name": "架构图.png", "type": "file", "sizeBytes": 1150000, "modifiedAt": "2026-08-18T11:30:00Z", "isPublic": true, "publicUrl": "https://vault.example.com/public/files/01926e42-d17f-7081-de62-6f708192a3b4" }
+    { "id": "01926e42-af5d-7e61-bc40-4d5e6f708192", "name": "2026-Q3", "type": "folder", "sizeBytes": 0, "modifiedAt": "2026-08-20T10:00:00Z", "share": null },
+    { "id": "01926e42-c06e-7f71-cd51-5e6f708192a3", "name": "会议纪要.docx", "type": "file", "sizeBytes": 90112, "modifiedAt": "2026-08-20T16:10:00Z", "share": null },
+    { "id": "01926e42-d17f-7081-de62-6f708192a3b4", "name": "架构图.png", "type": "file", "sizeBytes": 1150000, "modifiedAt": "2026-08-18T11:30:00Z",
+      "share": { "url": "https://vault.example.com/public/s/a13f9c2e7d0b4185a6f230de9c7b1a4e5d8c0f1a2b3c4d5e6f7081920a3b4c5d", "expiresAt": null } }
   ],
   "total": 3
 }
@@ -433,11 +434,13 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 根目录时 `"folder": null`。节点不带 `status` 字段——文件节点只在后台 worker 真正写完 zone
 之后才会出现在这里(见 §7.3),能列出来的文件必然可以下载,不存在"还在写入中"的中间态。
 
-`isPublic`/`publicUrl`(切片 [29-public-file-links](slices/29-public-file-links.md)
-§3.2):文件夹恒为 `false`/`null`;文件按 `files.is_public` 列,`true` 时
-`publicUrl` 是后端按请求的 scheme/host 拼好的完整地址(§16),`false` 时为
-`null`。这两个字段出现在所有返回"节点形状"的接口里,不止列表接口——§7.2 新建
-文件夹、§7.6 移动/重命名、§7.8/§7.11 批量移动/还原都是同一个响应元素形状。
+`share`(切片 [33-file-share-links](slices/33-file-share-links.md)
+§3.3,替代切片 29 的 `isPublic`/`publicUrl` 两个平铺字段):文件夹、未分享、
+分享已过期(读时判定,不等实际清理)恒为 `null`;有活跃分享时是一个对象,
+`url` 是后端按请求的 scheme/host 拼好的完整地址(§16),`expiresAt` 为
+`null` 表示永久有效,否则是 RFC3339 绝对时间。这个字段出现在所有返回
+"节点形状"的接口里,不止列表接口——§7.2 新建文件夹、§7.6 移动/重命名、
+§7.8/§7.11 批量移动/还原都是同一个响应元素形状。
 
 `total` 是当前目录下的条目总数。`pageSize` 省略或 `<=0` 时**不分页**,`items` 是目录下全部
 条目,`total === items.length`,和分页功能上线前的行为完全一致(是 §7.3
@@ -691,22 +694,38 @@ GC——底层内容引用消失之后由既有的浅/深 GC 流程(§9/§11)按
 无条件物理删除当前用户回收站里的**全部**项,不可撤销。回收站本来就是空的也一样成功
 (幂等)。无请求体,无响应体,成功 `204`。除 §7 开头的鉴权失败外没有其它失败态。
 
-### 7.14 `POST /api/v1/files/{id}/public`(开启公开,切片
-[29-public-file-links](slices/29-public-file-links.md))
+### 7.14 `POST /api/v1/files/{id}/share`(生成或重新生成分享链接,切片
+[33-file-share-links](slices/33-file-share-links.md),替代切片 29 的
+`POST .../public`)
 
-无请求体。成功 `200`,响应体形状同 §7.1 `items[]` 元素(`isPublic` 恒为 `true`)。
-只对文件生效,文件夹返回 `400`。幂等:对已经公开的文件再次调用直接返回当前状态,
-不重新生成链接——公开链接就是 `files.id` 本身,没有"刷新链接使旧链接失效"的
-概念。
+请求体可选:
+
+```json
+{ "expiresAt": "2026-09-15T14:30:00Z" }
+```
+
+省略请求体、`{}`、或 `expiresAt` 为 `null` 都表示永久有效。`expiresAt` 只接受
+绝对时间(RFC3339),不接受"1 天"这类预设——预设是前端下拉框的语义糖,由前端
+自己用"当前时间 + 偏移量"算出绝对时间再发送。
+
+只对文件生效,文件夹返回 `400`。**不是幂等 no-op**:不管调用前是否已有活跃
+分享,每次调用都会生成一个新 token 并按请求体设置/覆盖 `expiresAt`,旧
+token(如果有)立刻失效——这个接口同时承担"生成"和"重新生成"两个交互,
+前端的"生成链接"(未分享→已分享)和"重新生成"(已分享,换新链接)按钮
+调的是同一个接口,后者只是把当前的 `expiresAt` 原样传回去。
+
+成功 `200`,响应体形状同 §7.1 `items[]` 元素(含新算出的 `share` 字段)。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 404 | `NOT_FOUND` | `{id}` 不存在或不属于当前用户 |
-| 400 | `INVALID_REQUEST` | `{id}` 指向一个文件夹 |
+| 400 | `INVALID_REQUEST` | `{id}` 指向一个文件夹;或 `expiresAt` 不是合法 RFC3339;或 `expiresAt` 不晚于当前时间 |
 
-### 7.15 `DELETE /api/v1/files/{id}/public`(取消公开)
+### 7.15 `DELETE /api/v1/files/{id}/share`(取消分享,替代切片 29 的
+`DELETE .../public`)
 
-无请求体,成功 `204`。幂等:对已经是非公开状态的文件再次调用同样直接成功。
+无请求体,成功 `204`。幂等:没有活跃分享(含从没分享过、分享已过期)时再
+调用同样直接成功。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
@@ -1218,23 +1237,25 @@ GET 错误使用 S3 XML，416 延续既有 ServeContent 文本错误；所有 HE
 
 新建桶默认关闭；关闭桶不改变 §16 单文件分享，解绑后重新创建同名桶不继承公开状态。
 
-## 16. 公开文件访问(独立路由,非 `/api/v1/`)
+## 16. 分享文件访问(独立路由,非 `/api/v1/`)
 
-切片 [29-public-file-links](slices/29-public-file-links.md)。**这一节描述的端点
-不遵守第 1 节的通用约定**:无认证(不校验 `zv_session`),响应不是
-`{error:{code,message}}` JSON 信封而是标准 HTTP 状态+纯文本/二进制内容——这条路由
-面向的是浏览器地址栏、`<img>` 标签、CDN 回源,不是本项目自己的 API 客户端。和
-`/api/v1/`、Web UI 的 `/` 平级注册在同一个监听端口上(`config.json` 的顶层
-`listen_addr`),不需要像 S3 协议(§15)那样单独配置端口。
+切片 [33-file-share-links](slices/33-file-share-links.md),替代切片 29 的
+`/public/files/{id}`。**这一节描述的端点不遵守第 1 节的通用约定**:无认证
+(不校验 `zv_session`),响应不是 `{error:{code,message}}` JSON 信封而是标准
+HTTP 状态+纯文本/二进制内容——这条路由面向的是浏览器地址栏、`<img>` 标签、
+CDN 回源,不是本项目自己的 API 客户端。和 `/api/v1/`、Web UI 的 `/` 平级注册
+在同一个监听端口上(`config.json` 的顶层 `listen_addr`),不需要像 S3 协议
+(§15)那样单独配置端口。
 
 | 方法 + 路径 | 说明 |
 | :--- | :--- |
-| `GET /public/files/{id}` | 仅当 `{id}` 指向一个存在的、`is_public=true` 的文件节点时返回内容 |
+| `GET /public/s/{token}` | 仅当 `{token}` 对应一条存在且未过期的活跃分享记录时返回内容 |
 
-`{id}` 不是合法 UUID、不存在、指向一个文件夹、或存在但未公开(`is_public=false`)—
-—这四种情况统一返回 `404`(标准库 `http.NotFound`,纯文本 `404 page not found`),
-不区分,避免通过响应差异探测出"这个 id 存在但是私有的"。内容所在设备当前不可用
-返回 `503`(纯文本)。
+`{token}` 不存在、对应的文件节点已不存在、或分享已过期(按当前时间和
+`file_shares.expires_at` 比较,读时判定,不等实际清理)——这三种情况统一
+返回 `404`(标准库 `http.NotFound`,纯文本 `404 page not found`),不区分,
+避免通过响应差异探测出"这个 token 曾经有效"。内容所在设备当前不可用返回
+`503`(纯文本)。
 
 成功响应:`Content-Type` 按文件名后缀用标准库 `mime.TypeByExtension` 猜真实 MIME
 类型(猜不出时回退 `application/octet-stream`),`Content-Disposition: inline;

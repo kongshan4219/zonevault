@@ -200,7 +200,7 @@ func newObjectTestEnvWithMaxBytes(t *testing.T, now time.Time, maxObjectBytes ui
 	t.Cleanup(func() { handlerDropPrefixed(t, db, prefix) })
 
 	nowFn := func() time.Time { return now }
-	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", Now: nowFn}
+	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", SharesTable: prefix + "file_shares", Now: nowFn}
 	s3Svc := &s3.Service{
 		DB: db, Files: filesSvc,
 		CredentialsTable: prefix + "s3_credentials", BucketsTable: prefix + "buckets", Now: nowFn,

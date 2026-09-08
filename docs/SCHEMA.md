@@ -185,12 +185,15 @@
 `0015_files_drop_soft_delete.up.sql` 又把这两列删掉、唯一键换回直接约束
 `name`——回收站改成第二版设计(独立的 `trashed_files` 表,见 §3.9),`files` 表重新
 回到"只装存活节点"的单一形态,删除即把节点物理移出这张表。
-`0021_files_add_is_public.up.sql` 加了 `is_public` 列(切片
-[29-public-file-links](slices/29-public-file-links.md)):无认证的
-`GET /public/files/{id}`(HTTP_API.md §16)只对 `is_public=1` 的文件生效,文件被
-删除(物理移出这张表)后公开访问自然跟着失效,不需要额外清理逻辑。
-`0027_files_ids_to_uuid.up.sql` 把 `id`/`owner_id`/`parent_id`/`content_id` 换成 UUID
-(§1 通用约定),根目录哨兵值同时从整数 `0` 换成全零 UUID。
+`0021_files_add_is_public.up.sql` 曾加过 `is_public` 列(切片
+[29-public-file-links](slices/29-public-file-links.md),单文件公开链接的第一版
+设计)。`0027_files_ids_to_uuid.up.sql` 把 `id`/`owner_id`/`parent_id`/`content_id`
+换成 UUID(§1 通用约定),根目录哨兵值同时从整数 `0` 换成全零 UUID。
+`0035_files_share_links.up.sql`(切片
+[33-file-share-links](slices/33-file-share-links.md))把公开链接改造成分享
+链接:存量 `is_public=1` 的行自动迁移成 `file_shares`(§3.13)记录,`is_public`
+列随之删除——文件是否有活跃分享现在完全由 `file_shares` 判断,`files` 表不再
+携带这个状态。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
@@ -201,17 +204,18 @@
 | `type` | `VARCHAR(16) NOT NULL` | `folder` 或 `file`(`CHECK` 约束) |
 | `size_bytes` | `BIGINT UNSIGNED NOT NULL DEFAULT 0` | 文件夹恒为 `0`;文件是创建时已知的真实字节数 |
 | `content_id` | `BINARY(16) NULL` | 仅 `type=file` 有值,对应 `zone_contents.id`(UUID),应用层维护,无外键约束;文件行创建时必然已知(不落 DB 层 `NOT NULL`/`CHECK` 约束,由应用层保证) |
-| `is_public` | `TINYINT(1) NOT NULL DEFAULT 0` | 仅 `type=file` 的行可能是 `1`;`type=folder` 恒为 `0`,应用层保证,不加 `CHECK` 约束(和 `content_id` 现有做法一致)。不加索引——公开路由按主键 `id` 查询,这一列只是查出来之后的过滤条件 |
 | `created_at` | `DATETIME(3) NOT NULL` | 创建时间(UTC) |
 | `modified_at` | `DATETIME(3) NOT NULL` | 最近一次改名或移动的时间(UTC) |
 
 主键 `(id)`,唯一键 `uq_files_owner_parent_name (owner_id, parent_id, name)`。
 
-`zonevaultd` 启动时用 `LoadAll` 把这张表和 `trashed_files` 表(§3.9)一起整体读进内存
-重建 `internal/files.Service` 的镜像,此后读写都走内存、同步写穿透回对应的表——和
-`devices` 表"实时探测不落库"的路数不同,这两张表是浏览树/回收站的唯一真相来源。
+`zonevaultd` 启动时用 `LoadAll` 把这张表、`trashed_files` 表(§3.9)、`file_shares`
+表(§3.13)一起整体读进内存重建 `internal/files.Service` 的镜像,此后读写都走内存、
+同步写穿透回对应的表——和 `devices` 表"实时探测不落库"的路数不同,这几张表是浏览
+树/回收站/分享状态的唯一真相来源。
 `DELETE /api/v1/files/{id}` 及其批量版本(§7.7/§7.9,切片 23)把节点连同其子树物理从这张
-表移出,子树里的文件各自写一行到 `trashed_files`(目录本身不留任何行);彻底删除
+表移出,子树里的文件各自写一行到 `trashed_files`(目录本身不留任何行),同一个事务里
+还会把这些节点在 `file_shares`(§3.13)里对应的行一并删除(切片 33 §5.3);彻底删除
 (`trash/purge`/`trash/empty`,§7.12/§7.13)只操作 `trashed_files`,不涉及这张表。物理
 移出 `files` 表不联动 `zone_contents`/缓存文件(见 [09-upload-cache.md §1 决策
 10](slices/09-upload-cache.md)和 §3.5)——真正的 GC 由管理员手动触发的浅 GC(切片
@@ -382,6 +386,32 @@ func(ctx) (map[uuid.UUID]struct{}, error)`,由 `cmd/zonevaultd/main.go` 组装�
 §14.7)——删除会检查整个待删除子树(防止删除祖先目录连带摧毁子树里的桶根),移动只检查
 被移动节点自身。不参与 `zonevaultd` 启动时的 `LoadAll` 内存树——`internal/s3.Service`
 直接查库。
+
+### 3.13 `file_shares`
+
+单个文件的分享链接(切片 [33-file-share-links](slices/33-file-share-links.md)
+§5,替代 `files.is_public`):一个 `file_id` 至多一条**活跃**记录,`POST
+/api/v1/files/{id}/share`(HTTP_API.md §7.14)按 `file_id` upsert(`INSERT ...
+ON DUPLICATE KEY UPDATE`),不管调用前是否已有记录都会换发新 `token`。由
+`0035_files_share_links.up.sql` 创建,同一份迁移把存量 `files.is_public=1`
+的行迁移成本表记录(`token` 用 MySQL 自带的 `RANDOM_BYTES(32)` 逐行生成)、
+随后删掉 `is_public` 列。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `file_id` | `BINARY(16) NOT NULL` | 主键,直接是 `files.id`,应用层维护,无外键约束;是主键这一点本身就保证了"一个文件至多一条活跃分享" |
+| `token` | `CHAR(64) NOT NULL` | 64 位十六进制,`GET /public/s/{token}`(HTTP_API.md §16)的路径参数。**明文存储,不哈希**——和 `sessions.token_hash` 不同,分享链接要能在"已分享"弹窗里随时原样再展示给用户,产品要求本身就要求可逆 |
+| `expires_at` | `DATETIME NULL` | `NULL` 表示永久有效 |
+| `created_at` | `DATETIME NOT NULL` | 生成/最近一次"重新生成"的时间(UTC) |
+
+主键 `(file_id)`,唯一键 `uq_file_shares_token (token)`(`GET /public/s/{token}`
+的查询入口)。过期是**读的时候才判定**,不做定时清理:`expires_at` 已经过了
+的行还留在表里,`internal/files.Service` 在响应列表接口、处理
+`GET /public/s/{token}` 时按当前时间现算,超时一律当"未分享"/`404` 处理
+(`Node.ActiveShare`)。文件被删除(`DELETE /api/v1/files/{id}` 及批量版本,
+§3.6)时,这张表里对应的行在同一个事务里被物理删除,分享访问随之自然失效。
+`zonevaultd` 启动时的 `LoadAll` 把这张表一起读进 `internal/files.Service`
+的内存镜像(§3.6),不是独立生命周期。
 
 ## 4. 启动时的校验
 

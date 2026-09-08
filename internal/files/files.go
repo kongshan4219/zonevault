@@ -21,7 +21,9 @@ package files
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -65,6 +67,7 @@ const maxNameLength = 255
 
 const defaultFilesTable = "files"
 const defaultTrashTable = "trashed_files"
+const defaultSharesTable = "file_shares"
 
 // rootParentID 是 docs/slices/10-zone-write.md §3.2 确认的根目录哨兵值,改用
 // UUID 主键(docs/slices/29 之后的分支)后延续同一个思路:全零 UUID 永远不是
@@ -102,9 +105,33 @@ type Node struct {
 	SizeBytes  int64
 	ContentID  *uuid.UUID
 	ModifiedAt time.Time
-	// IsPublic 仅 Type == TypeFile 时可能为 true(docs/slices/29-public-file-links.md
-	// §3.1);文件夹恒为 false，由 SetPublic 入口处校验保证，不加 DB 层 CHECK 约束。
-	IsPublic bool
+	// Share 非 nil 表示当前有一条活跃分享记录(docs/slices/33-file-share-links.md
+	// §3.1);仅 Type == TypeFile 的节点可能非 nil,由 SetShare 入口处校验保证,
+	// 不加 DB 层 CHECK 约束。"活跃"不含过期判断——过期是读的时候才算,见
+	// Node.ActiveShare。
+	Share *Share
+}
+
+// Share 是 file_shares 表一行的内存镜像(docs/slices/33-file-share-links.md §3.1)。
+type Share struct {
+	// Token 是 64 位十六进制字符串,GET /public/s/{Token} 的路径参数。
+	Token string
+	// ExpiresAt 为 nil 表示永久有效(UTC)。
+	ExpiresAt *time.Time
+}
+
+// ActiveShare 在 Share 已过期时返回 nil,否则原样返回——过期是读的时候才
+// 判定,不做后台清理(docs/slices/33-file-share-links.md §3.2),所有对外
+// 可见的地方(列表响应、公开内容路由)都要经过这个函数,不能直接读
+// n.Share。
+func (n Node) ActiveShare(now time.Time) *Share {
+	if n.Share == nil {
+		return nil
+	}
+	if n.Share.ExpiresAt != nil && !n.Share.ExpiresAt.After(now) {
+		return nil
+	}
+	return n.Share
 }
 
 // TrashRow 是 trashed_files 表的一行(docs/slices/23-recycle-bin.md §4 第二版
@@ -166,6 +193,8 @@ type Service struct {
 	FilesTable string
 	// TrashTable 默认是 "trashed_files"。测试指向 zvtest_<pid>_<n>_ 前缀表。
 	TrashTable string
+	// SharesTable 默认是 "file_shares"。测试指向 zvtest_<pid>_<n>_ 前缀表。
+	SharesTable string
 
 	// Now 默认是 time.Now。
 	Now func() time.Time
@@ -182,13 +211,19 @@ type Service struct {
 	mu    sync.Mutex
 	nodes map[uuid.UUID]Node
 	trash map[uuid.UUID]TrashRow
+	// shareTokens 是 token -> file id 的反向索引,给 GetSharedContent 用
+	// (docs/slices/33-file-share-links.md §3.1):这条路由无认证、高频,不能
+	// 每次都线性扫 nodes 找 Share.Token 匹配的那一个。和 nodes 用同一把 mu
+	// 保护,在 LoadAll/SetShare/RevokeShare/trashOne 四处一起维护。
+	shareTokens map[string]uuid.UUID
 }
 
 type resolved struct {
-	db         *sql.DB
-	filesTable string
-	trashTable string
-	now        func() time.Time
+	db          *sql.DB
+	filesTable  string
+	trashTable  string
+	sharesTable string
+	now         func() time.Time
 }
 
 // execer 是 *sql.DB 和 *sql.Tx 的公共子集,让写入 SQL 的辅助函数既能直接用
@@ -217,11 +252,18 @@ func (s *Service) resolve() (*resolved, error) {
 	if !identifierPattern.MatchString(trashTable) {
 		return nil, fmt.Errorf("files: invalid trash table name %q", trashTable)
 	}
+	sharesTable := s.SharesTable
+	if sharesTable == "" {
+		sharesTable = defaultSharesTable
+	}
+	if !identifierPattern.MatchString(sharesTable) {
+		return nil, fmt.Errorf("files: invalid shares table name %q", sharesTable)
+	}
 	now := s.Now
 	if now == nil {
 		now = time.Now
 	}
-	return &resolved{db: s.DB, filesTable: table, trashTable: trashTable, now: now}, nil
+	return &resolved{db: s.DB, filesTable: table, trashTable: trashTable, sharesTable: sharesTable, now: now}, nil
 }
 
 func (s *Service) now() time.Time {
@@ -231,12 +273,23 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
+// Clock 返回该 Service 当前使用的时钟(注入的 Now,或者默认 time.Now)。
+// 供 internal/httpapi 序列化响应时判断分享是否已过期用(docs/slices/
+// 33-file-share-links.md §3.2 的"读时判定"要在 HTTP 层复用同一个时钟,
+// 不能各自各的,否则测试注入的固定时间在这里就失效了)。
+func (s *Service) Clock() time.Time {
+	return s.now()
+}
+
 func (s *Service) ensureInit() {
 	if s.nodes == nil {
 		s.nodes = make(map[uuid.UUID]Node)
 	}
 	if s.trash == nil {
 		s.trash = make(map[uuid.UUID]TrashRow)
+	}
+	if s.shareTokens == nil {
+		s.shareTokens = make(map[string]uuid.UUID)
 	}
 }
 
@@ -404,17 +457,22 @@ func (s *Service) LoadAll(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	shareTokens, err := loadFileShares(ctx, cfg, nodes)
+	if err != nil {
+		return err
+	}
 
 	s.mu.Lock()
 	s.nodes = nodes
 	s.trash = trash
+	s.shareTokens = shareTokens
 	s.mu.Unlock()
 	return nil
 }
 
 func loadFilesTable(ctx context.Context, cfg *resolved) (map[uuid.UUID]Node, error) {
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT id, owner_id, parent_id, name, type, size_bytes, content_id, modified_at, is_public FROM `%s`",
+		"SELECT id, owner_id, parent_id, name, type, size_bytes, content_id, modified_at FROM `%s`",
 		cfg.filesTable))
 	if err != nil {
 		return nil, fmt.Errorf("files: load all: %w", err)
@@ -429,12 +487,11 @@ func loadFilesTable(ctx context.Context, cfg *resolved) (map[uuid.UUID]Node, err
 			sizeBytes             int64
 			contentID             uuid.NullUUID
 			modifiedAt            time.Time
-			isPublic              bool
 		)
-		if err := rows.Scan(&id, &ownerID, &parentID, &name, &typ, &sizeBytes, &contentID, &modifiedAt, &isPublic); err != nil {
+		if err := rows.Scan(&id, &ownerID, &parentID, &name, &typ, &sizeBytes, &contentID, &modifiedAt); err != nil {
 			return nil, fmt.Errorf("files: scan row: %w", err)
 		}
-		n := Node{ID: id, OwnerID: ownerID, Name: name, Type: NodeType(typ), SizeBytes: sizeBytes, ModifiedAt: modifiedAt, IsPublic: isPublic}
+		n := Node{ID: id, OwnerID: ownerID, Name: name, Type: NodeType(typ), SizeBytes: sizeBytes, ModifiedAt: modifiedAt}
 		if parentID != rootParentID {
 			pid := parentID
 			n.ParentID = &pid
@@ -449,6 +506,48 @@ func loadFilesTable(ctx context.Context, cfg *resolved) (map[uuid.UUID]Node, err
 		return nil, fmt.Errorf("files: iterate rows: %w", err)
 	}
 	return nodes, nil
+}
+
+// loadFileShares 读出 file_shares 全表,填进对应节点的 Share 字段(不判断
+// 过期——过期是读的时候才算,见 Node.ActiveShare),并返回 token -> file id
+// 的反向索引。悬空行(file_id 在 nodes 里已经不存在)理论上不该出现——
+// 删除文件时 file_shares 行和 files 行在同一个事务里一起清理(trashOne)
+// ——出现时直接跳过,不阻塞启动。
+func loadFileShares(ctx context.Context, cfg *resolved, nodes map[uuid.UUID]Node) (map[string]uuid.UUID, error) {
+	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
+		"SELECT file_id, token, expires_at FROM `%s`", cfg.sharesTable))
+	if err != nil {
+		return nil, fmt.Errorf("files: load shares: %w", err)
+	}
+	defer rows.Close()
+
+	shareTokens := make(map[string]uuid.UUID)
+	for rows.Next() {
+		var (
+			fileID    uuid.UUID
+			token     string
+			expiresAt sql.NullTime
+		)
+		if err := rows.Scan(&fileID, &token, &expiresAt); err != nil {
+			return nil, fmt.Errorf("files: scan share row: %w", err)
+		}
+		n, ok := nodes[fileID]
+		if !ok {
+			continue
+		}
+		share := &Share{Token: token}
+		if expiresAt.Valid {
+			t := expiresAt.Time
+			share.ExpiresAt = &t
+		}
+		n.Share = share
+		nodes[fileID] = n
+		shareTokens[token] = fileID
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("files: iterate share rows: %w", err)
+	}
+	return shareTokens, nil
 }
 
 func loadTrashTable(ctx context.Context, cfg *resolved) (map[uuid.UUID]TrashRow, error) {
@@ -972,30 +1071,40 @@ func (s *Service) GetNode(_ context.Context, ownerID, id uuid.UUID) (Node, *Erro
 	return n, nil
 }
 
-// GetPublic 返回 id 对应的、已公开的存活文件节点,给无认证的
-// GET /public/files/{id} 用(docs/slices/29-public-file-links.md §4.3)。不存在、
-// 是文件夹、存在但未公开三种情况统一返回 CodeNotFound,不区分——避免通过错误
-// 差异探测出"这个 id 存在但是私有的"(§1.6)。
-func (s *Service) GetPublic(_ context.Context, id uuid.UUID) (Node, *Error) {
+// GetSharedContent 返回 token 对应的、当前处于活跃分享状态的存活文件节点,
+// 给无认证的 GET /public/s/{token} 用(docs/slices/33-file-share-links.md
+// §4.3),替代切片 29 的 GetPublic。token 不存在、对应节点不是文件、分享
+// 已过期三种情况统一返回 CodeNotFound,不区分——避免通过错误差异探测出
+// "这个 token 曾经有效"(沿用切片 29 §1.6 的思路)。
+func (s *Service) GetSharedContent(_ context.Context, token string) (Node, *Error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureInit()
 
+	id, ok := s.shareTokens[token]
+	if !ok {
+		return Node{}, &Error{Code: CodeNotFound}
+	}
 	n, ok := s.nodes[id]
-	if !ok || n.Type != TypeFile || !n.IsPublic {
+	if !ok || n.Type != TypeFile || n.ActiveShare(s.now()) == nil {
 		return Node{}, &Error{Code: CodeNotFound}
 	}
 	return n, nil
 }
 
-// SetPublic 打开/关闭一个文件节点的公开状态(docs/slices/29-public-file-links.md
-// §4.1/§4.2)。幂等:目标状态和当前状态相同时直接返回、不写库、不报错——公开
-// 链接就是 files.id 本身,没有"重新生成链接"的概念。只允许 type=file,文件夹
-// 直接 400,不是"不适用"这类静默忽略。
-func (s *Service) SetPublic(ctx context.Context, ownerID, id uuid.UUID, public bool) (Node, *Error) {
+// SetShare 生成或重新生成一个文件节点的分享链接(docs/slices/
+// 33-file-share-links.md §4.1):不管调用前是否已有活跃分享,效果都是换发
+// 一个新 token、按 expiresAt 覆盖过期时间,旧 token(如果有)立刻失效——
+// 对 file_shares 按 file_id 做 upsert,不是"先查状态再决定报错还是覆盖"。
+// expiresAt 为 nil 表示永久有效,非 nil 时必须晚于当前时间。只允许
+// type=file,文件夹直接 400。
+func (s *Service) SetShare(ctx context.Context, ownerID, id uuid.UUID, expiresAt *time.Time) (Node, *Error) {
 	cfg, err := s.resolve()
 	if err != nil {
 		return Node{}, &Error{Code: CodeInternal, Err: err}
+	}
+	if expiresAt != nil && !expiresAt.After(s.now()) {
+		return Node{}, invalidRequest("expiresAt 必须晚于当前时间")
 	}
 
 	s.mu.Lock()
@@ -1009,19 +1118,75 @@ func (s *Service) SetPublic(ctx context.Context, ownerID, id uuid.UUID, public b
 	if n.Type != TypeFile {
 		return Node{}, &Error{Code: CodeInvalidRequest}
 	}
-	if n.IsPublic == public {
-		return n, nil
+
+	token, terr := newShareToken()
+	if terr != nil {
+		return Node{}, &Error{Code: CodeInternal, Err: fmt.Errorf("generate share token: %w", terr)}
 	}
 
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"UPDATE `%s` SET is_public = ? WHERE id = ?", cfg.filesTable),
-		public, id[:]); err != nil {
-		return Node{}, &Error{Code: CodeInternal, Err: fmt.Errorf("set public: %w", err)}
+		"INSERT INTO `%s` (file_id, token, expires_at, created_at) VALUES (?, ?, ?, ?) "+
+			"ON DUPLICATE KEY UPDATE token = VALUES(token), expires_at = VALUES(expires_at), created_at = VALUES(created_at)",
+		cfg.sharesTable),
+		id[:], token, expiresAt, s.now()); err != nil {
+		return Node{}, &Error{Code: CodeInternal, Err: fmt.Errorf("set share: %w", err)}
 	}
 
-	n.IsPublic = public
+	if n.Share != nil {
+		delete(s.shareTokens, n.Share.Token)
+	}
+	n.Share = &Share{Token: token, ExpiresAt: expiresAt}
 	s.nodes[id] = n
+	s.shareTokens[token] = id
 	return n, nil
+}
+
+// RevokeShare 取消一个文件节点的分享(docs/slices/33-file-share-links.md
+// §4.2)。幂等:没有活跃分享(含从没分享过、分享已过期但记录还没被覆盖)
+// 时再调用同样直接成功,不报错、不写库。
+func (s *Service) RevokeShare(ctx context.Context, ownerID, id uuid.UUID) *Error {
+	cfg, err := s.resolve()
+	if err != nil {
+		return &Error{Code: CodeInternal, Err: err}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	n, ok := s.findOwned(ownerID, id)
+	if !ok {
+		return &Error{Code: CodeNotFound}
+	}
+	if n.Type != TypeFile {
+		return &Error{Code: CodeInvalidRequest}
+	}
+	if n.Share == nil {
+		return nil
+	}
+
+	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
+		"DELETE FROM `%s` WHERE file_id = ?", cfg.sharesTable),
+		id[:]); err != nil {
+		return &Error{Code: CodeInternal, Err: fmt.Errorf("revoke share: %w", err)}
+	}
+
+	delete(s.shareTokens, n.Share.Token)
+	n.Share = nil
+	s.nodes[id] = n
+	return nil
+}
+
+// newShareToken 生成一个 64 位十六进制的分享 token,和 internal/auth 的
+// 会话 token、internal/s3 的访问密钥用同一套 crypto/rand + hex 办法
+// (docs/slices/33-file-share-links.md §1.8/§5.1:明文存储,不像会话 token
+// 那样哈希——分享链接要能在"已分享"弹窗里随时原样再展示给用户)。
+func newShareToken() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw), nil
 }
 
 // FullPath 返回 id 当前的完整虚拟路径(含它自己的名字),和 TrashRow.FullPath
@@ -1242,6 +1407,13 @@ func (s *Service) trashOne(ctx context.Context, cfg *resolved, ownerID uuid.UUID
 		cfg.filesTable, strings.Join(placeholders, ",")), args...); err != nil {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete: %w", err)}
 	}
+	// 分享记录跟着一起清理(docs/slices/33-file-share-links.md §5.3):
+	// file_shares 没有外键,靠这里在同一个事务里手动删除,无条件删——不管
+	// doomed 里的每个 id 当初有没有分享过。
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE file_id IN (%s)",
+		cfg.sharesTable, strings.Join(placeholders, ",")), args...); err != nil {
+		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete: clear shares: %w", err)}
+	}
 
 	if err := tx.Commit(); err != nil {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete: commit: %w", err)}
@@ -1251,6 +1423,9 @@ func (s *Service) trashOne(ctx context.Context, cfg *resolved, ownerID uuid.UUID
 		s.trash[r.ID] = r
 	}
 	for _, id := range doomed {
+		if n, ok := s.nodes[id]; ok && n.Share != nil {
+			delete(s.shareTokens, n.Share.Token)
+		}
 		delete(s.nodes, id)
 	}
 	return nil

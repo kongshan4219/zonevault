@@ -92,10 +92,10 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	mux.HandleFunc("POST /api/v1/files/upload/commit", s.handleUploadCommit)
 	mux.HandleFunc("GET /api/v1/files/{id}/content", s.handleDownloadFile)
 	mux.HandleFunc("POST /api/v1/files/{id}/move", s.handleMoveFile)
-	// docs/slices/29-public-file-links.md §4.1/§4.2:"{id}/public" 同样是比
-	// "{id}" 更长的字面量路径,共存道理不变。
-	mux.HandleFunc("POST /api/v1/files/{id}/public", s.handleSetPublic)
-	mux.HandleFunc("DELETE /api/v1/files/{id}/public", s.handleUnsetPublic)
+	// docs/slices/33-file-share-links.md §4.1/§4.2:"{id}/share" 同样是比
+	// "{id}" 更长的字面量路径,共存道理不变。替代切片 29 的 "{id}/public"。
+	mux.HandleFunc("POST /api/v1/files/{id}/share", s.handleSetShare)
+	mux.HandleFunc("DELETE /api/v1/files/{id}/share", s.handleRevokeShare)
 	mux.HandleFunc("DELETE /api/v1/files/{id}", s.handleDeleteFile)
 	// docs/slices/22-batch-file-operations.md §4:批量移动/删除,同样是
 	// "batch/move"/"batch/delete" 字面量路径先于 "{id}" 通配符匹配。
