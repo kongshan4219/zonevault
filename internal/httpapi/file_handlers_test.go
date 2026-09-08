@@ -1142,6 +1142,50 @@ func TestSetShareThenPublicContentReturnsRealContentWithoutAuth(t *testing.T) {
 	}
 }
 
+// TestSetShareThenPublicContentRejectsExecutableTypes 是 fix/
+// shared-content-inline-mime-whitelist 补的关键安全断言：分享链接是无认证
+// 路由,如果对 html/svg 也无差别按真实 MIME inline 返回,访问者(包括点开
+// 链接的登录用户)的浏览器会把它们当成可执行文档解析,在 ZoneVault 自己的
+// Origin 下执行分享者上传的任意脚本。修复后未命中预览白名单的一律落回
+// application/octet-stream + attachment,和切片 35 认证态预览的白名单
+// (previewContentType)保持同一套规则。
+func TestSetShareThenPublicContentRejectsExecutableTypes(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	names := []string{"page.html", "icon.svg"}
+	for _, name := range names {
+		doMultipartUpload(t, s, cookie, "", name, "<script>alert(1)</script>")
+	}
+	drainQueue(t, s)
+
+	for _, name := range names {
+		node := mustFindFileByName(t, s, cookie, name)
+		setRec := doAdminRequest(t, s, s.handleSetShare, "POST", "/api/v1/files/{id}/share", cookie, "", node.ID.String())
+		if setRec.Code != 200 {
+			t.Fatalf("%s: handleSetShare status = %d, body = %s", name, setRec.Code, setRec.Body.String())
+		}
+		updated := decodeFileNode(t, setRec)
+		if updated.Share == nil {
+			t.Fatalf("%s: share = nil after handleSetShare", name)
+		}
+		token := updated.Share.URL[strings.LastIndex(updated.Share.URL, "/")+1:]
+
+		contentRec := doPublicSharedRequest(t, s, token, "", nil)
+		if contentRec.Code != 200 {
+			t.Fatalf("%s: public content status = %d, body = %s", name, contentRec.Code, contentRec.Body.String())
+		}
+		if got := contentRec.Header().Get("Content-Type"); got != "application/octet-stream" {
+			t.Errorf("%s: Content-Type = %q, want application/octet-stream (must not inline executable content)", name, got)
+		}
+		if got := contentRec.Header().Get("Content-Disposition"); !strings.HasPrefix(got, "attachment;") {
+			t.Errorf("%s: Content-Disposition = %q, want attachment", name, got)
+		}
+	}
+}
+
 func TestPublicFileContentRejectsPrivateFile(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")

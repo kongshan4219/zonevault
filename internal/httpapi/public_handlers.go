@@ -12,10 +12,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"mime"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -128,15 +126,26 @@ func (s *Server) writeSharedFileContent(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	// 图床场景要求浏览器能内联展示图片,不能像 handleDownloadFile 那样固定
+	// 图床场景要求浏览器能内联展示图片,不能像 handleDownloadFile 默认那样固定
 	// application/octet-stream + attachment(docs/slices/29-public-file-links.md
-	// §1.5):按文件名后缀猜真实 MIME 类型,猜不出时回退成二进制流。
-	contentType := mime.TypeByExtension(filepath.Ext(node.Name))
-	if contentType == "" {
-		contentType = "application/octet-stream"
+	// §1.5)。但只对预览白名单(file_handlers.go 的 previewContentType,和
+	// docs/slices/35-file-preview.md §3.2/§4.1 是同一张表)里的类型才用真实
+	// MIME + inline——这条路由本身不需要登录就能访问,如果对 html/svg 这类
+	// 文件也不加区分地按真实 MIME inline 返回,浏览器会把它们当成可执行文档
+	// 解析,访问者(包括点开链接的登录用户)的浏览器会在 ZoneVault 自己的
+	// Origin 下执行分享者上传的任意脚本,存在越权调用同源接口的风险——
+	// 这是切片 35 处理认证态预览时发现、回头一并修的历史缺口(fix/
+	// shared-content-inline-mime-whitelist,和切片 29/33/34 本身的分享语义
+	// 无关,不改分享的生成/撤销/过期逻辑)。未命中白名单的一律回退成
+	// application/octet-stream + attachment,只能下载,不再无差别 inline。
+	contentType := "application/octet-stream"
+	disposition := "attachment"
+	if ct, ok := previewContentType(node.Name); ok {
+		contentType = ct
+		disposition = "inline"
 	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename*=UTF-8''%s`, url.PathEscape(node.Name)))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`%s; filename*=UTF-8''%s`, disposition, url.PathEscape(node.Name)))
 
 	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
 	defer func() {
