@@ -108,9 +108,11 @@ export default function FailureMessages() {
           ) : (
             messages.map((m) => (
               <div className="msg-item" key={m.id}>
-                <div className="msg-item-path">{m.path}</div>
+                <div className="msg-item-path">{m.kind === "sync_failure" ? m.detail : m.path}</div>
                 <div className="msg-item-row">
-                  <span className="msg-item-text">上传失败，请重新上传</span>
+                  <span className="msg-item-text">
+                    {m.kind === "sync_failure" ? "自动同步失败，请前往“同步”页面查看详情" : "上传失败，请重新上传"}
+                  </span>
                   <span className="msg-item-time">{formatTime(m.createdAt)}</span>
                 </div>
               </div>

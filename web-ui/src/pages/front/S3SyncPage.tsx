@@ -73,16 +73,64 @@ function targetLabel(t: S3SyncTarget): string {
   return `${t.bucketName} ↔ ${t.remoteBucket}`;
 }
 
+// scheduleCell 是列表页"定时同步"列的展示逻辑(docs/slices/
+// 37-s3-scheduled-sync.md §3.2):不持久存"下次执行时间",前端按
+// lastSyncAt+interval 自己算,允许有最多 1 分钟量级的误差(由后台扫描
+// 周期决定)。
+function scheduleCell(t: S3SyncTarget) {
+  if (!t.scheduleEnabled) return <span className="muted-cell">未开启</span>;
+  const interval = scheduleIntervalLabel(t.scheduleIntervalMinutes);
+  if (t.lastSyncAt === null) {
+    return (
+      <>
+        <div>{interval}</div>
+        <div className="hint">开启后将尽快执行首次同步</div>
+      </>
+    );
+  }
+  const next = new Date(new Date(t.lastSyncAt).getTime() + t.scheduleIntervalMinutes * 60_000).toISOString();
+  return (
+    <>
+      <div>{interval}</div>
+      <div className="hint mono">下次约 {formatDateTime(next)}</div>
+    </>
+  );
+}
+
 interface FormState {
   bucketId: string;
   endpoint: string;
   remoteBucket: string;
   region: string;
+  scheduleEnabled: boolean;
+  scheduleIntervalMinutes: number;
   accessKeyId: string;
   secretAccessKey: string;
 }
 
-const emptyForm: FormState = { bucketId: "", endpoint: "", remoteBucket: "", region: "", accessKeyId: "", secretAccessKey: "" };
+const emptyForm: FormState = {
+  bucketId: "", endpoint: "", remoteBucket: "", region: "",
+  scheduleEnabled: false, scheduleIntervalMinutes: 120,
+  accessKeyId: "", secretAccessKey: "",
+};
+
+// scheduleIntervalOptions 是原型确认的 8 档预设(designs/zonevault/pages/
+// front/s3-sync.html),接口/数据库只做范围校验(30~10080),不强制离散
+// 枚举,这里只是前端展示用的固定选项。
+const scheduleIntervalOptions: { minutes: number; label: string }[] = [
+  { minutes: 30, label: "每 30 分钟" },
+  { minutes: 60, label: "每 1 小时" },
+  { minutes: 120, label: "每 2 小时" },
+  { minutes: 360, label: "每 6 小时" },
+  { minutes: 720, label: "每 12 小时" },
+  { minutes: 1440, label: "每 1 天" },
+  { minutes: 4320, label: "每 3 天" },
+  { minutes: 10080, label: "每 7 天" },
+];
+
+function scheduleIntervalLabel(minutes: number): string {
+  return scheduleIntervalOptions.find((o) => o.minutes === minutes)?.label ?? `每 ${minutes} 分钟`;
+}
 
 export default function S3SyncPage() {
   const { onLoggedOut } = useOutletContext<AuthOutletContext>();
@@ -178,7 +226,11 @@ export default function S3SyncPage() {
 
   function openEditDialog(t: S3SyncTarget) {
     setEditing(t);
-    setForm({ bucketId: t.bucketId, endpoint: t.endpoint, remoteBucket: t.remoteBucket, region: t.region, accessKeyId: t.accessKeyId, secretAccessKey: "" });
+    setForm({
+      bucketId: t.bucketId, endpoint: t.endpoint, remoteBucket: t.remoteBucket, region: t.region,
+      scheduleEnabled: t.scheduleEnabled, scheduleIntervalMinutes: t.scheduleIntervalMinutes,
+      accessKeyId: t.accessKeyId, secretAccessKey: "",
+    });
     clearFormErrors();
     setFormOpen(true);
     setBucketsLoadState("loaded");
@@ -232,12 +284,14 @@ export default function S3SyncPage() {
 
     setSubmitting(true);
     try {
+      const scheduleEnabled = form.scheduleEnabled;
+      const scheduleIntervalMinutes = form.scheduleIntervalMinutes;
       if (editing) {
-        await updateS3SyncTarget(editing.id, { endpoint, remoteBucket, region, accessKeyId, secretAccessKey });
+        await updateS3SyncTarget(editing.id, { endpoint, remoteBucket, region, scheduleEnabled, scheduleIntervalMinutes, accessKeyId, secretAccessKey });
         setFormOpen(false);
         setPageAlert({ kind: "success", text: `已保存同步目标 "${editing.bucketName} ↔ ${remoteBucket}"。` });
       } else {
-        const created = await createS3SyncTarget({ bucketId, endpoint, remoteBucket, region, accessKeyId, secretAccessKey });
+        const created = await createS3SyncTarget({ bucketId, endpoint, remoteBucket, region, scheduleEnabled, scheduleIntervalMinutes, accessKeyId, secretAccessKey });
         setFormOpen(false);
         setPageAlert({ kind: "success", text: `已创建同步目标 "${created.bucketName} ↔ ${remoteBucket}"，可以点击"立即同步"开始第一次同步。` });
       }
@@ -456,6 +510,7 @@ export default function S3SyncPage() {
                       <th>外部目标</th>
                       <th>上次同步</th>
                       <th>状态</th>
+                      <th>定时同步</th>
                       <th className="align-right">操作</th>
                     </tr>
                   </thead>
@@ -479,6 +534,7 @@ export default function S3SyncPage() {
                           </td>
                           {t.lastSyncAt === null ? <td className="muted-cell">从未同步</td> : <td className="mono">{formatDateTime(t.lastSyncAt)}</td>}
                           <td>{statusTag(t, busy)}</td>
+                          <td>{scheduleCell(t)}</td>
                           <td className="align-right">
                             <button type="button" className="op-btn accent" disabled={busy || loadingPreview} onClick={(e) => void handleSyncClick(t, e.currentTarget)}>
                               {loadingPreview ? "正在生成预览…" : "立即同步"}
@@ -602,6 +658,42 @@ export default function S3SyncPage() {
                 {testState.status === "ok" && <span className="test-connection-result ok">{testState.message}</span>}
                 {testState.status === "fail" && <span className="test-connection-result fail">{testState.message}</span>}
               </div>
+              <div className="form-field">
+                <div className="sync-schedule-row">
+                  <div>
+                    <label style={{ marginBottom: 2 }}>定时同步</label>
+                    <div className="hint">按固定间隔自动执行，不需要每次手动点“立即同步”</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="sync-schedule-toggle"
+                    role="switch"
+                    aria-checked={form.scheduleEnabled}
+                    aria-label="定时同步"
+                    onClick={() => setForm((f) => ({ ...f, scheduleEnabled: !f.scheduleEnabled }))}
+                  >
+                    <span className="sync-schedule-track" aria-hidden="true" />
+                    {form.scheduleEnabled ? "已开启" : "已关闭"}
+                  </button>
+                </div>
+              </div>
+              {form.scheduleEnabled && (
+                <div className="form-field">
+                  <label htmlFor="syncScheduleInterval">同步间隔</label>
+                  <select
+                    id="syncScheduleInterval"
+                    value={form.scheduleIntervalMinutes}
+                    onChange={(e) => setForm((f) => ({ ...f, scheduleIntervalMinutes: Number(e.target.value) }))}
+                  >
+                    {scheduleIntervalOptions.map((o) => (
+                      <option key={o.minutes} value={o.minutes}>{o.label}</option>
+                    ))}
+                  </select>
+                  <div className="hint">
+                    开启后，到点会自动执行同步，<strong>不会再弹出同步预览或首次同步确认</strong>——包括镜像删除在内的变更都会自动生效。执行失败会通过消息通知提醒。
+                  </div>
+                </div>
+              )}
             </div>
             <div className="dialog-foot">
               <button type="button" className="btn btn-secondary" disabled={submitting} onClick={() => setFormOpen(false)}>取消</button>

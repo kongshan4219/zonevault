@@ -13,6 +13,10 @@ export interface S3SyncTarget {
   // 文档 §6)。列表/详情接口总是回显实际生效的值(留空时就是 "us-east-1"
   // 本身),不会回显空字符串。
   region: string;
+  // 定时同步(docs/slices/37-s3-scheduled-sync.md §3.1/§4.2):默认关闭,
+  // 开启时按固定间隔(分钟)自动执行,不弹出预览/首次同步确认。
+  scheduleEnabled: boolean;
+  scheduleIntervalMinutes: number;
   accessKeyId: string;
   lastSyncAt: string | null;
   lastSyncFailed: boolean;
@@ -31,6 +35,10 @@ export interface CreateS3SyncTargetInput {
   remoteBucket: string;
   // 选填,留空按 us-east-1 处理。
   region: string;
+  // 定时同步选填,scheduleEnabled=false 时 scheduleIntervalMinutes 不参与
+  // 校验(§3.1)。
+  scheduleEnabled: boolean;
+  scheduleIntervalMinutes: number;
   accessKeyId: string;
   secretAccessKey: string;
 }
@@ -51,6 +59,9 @@ export interface UpdateS3SyncTargetInput {
   // 选填,留空按 us-east-1 处理——和 secretAccessKey 不是同一种"留空"
   // 语义,不是"保留原值"。
   region: string;
+  // 和 region 一样每次都按传入值覆盖,不是"保留原值"的语义。
+  scheduleEnabled: boolean;
+  scheduleIntervalMinutes: number;
   accessKeyId: string;
   // 留空字符串 = 不修改已保存的密钥(§3.3)。
   secretAccessKey: string;
