@@ -23,6 +23,7 @@ func newMessageTestServer(t *testing.T, prefix string) *Server {
 	db := testDB(t)
 	applyPrefixedMigration(t, db, prefix, "failure_messages", "failure_messages")
 	applyPrefixedMigration(t, db, prefix, "failure_messages_ids_to_uuid", "failure_messages")
+	applyPrefixedMigration(t, db, prefix, "failure_messages_add_kind", "failure_messages")
 	s := newTestServer(db, prefix, epoch)
 	s.Messages = &messages.Service{DB: db, Table: prefix + "failure_messages", Now: func() time.Time { return epoch }}
 	return s
@@ -128,4 +129,60 @@ func TestMessageHandlers(t *testing.T) {
 			t.Fatalf("user 2 after user 1's Clear: items=%d unread=%d, want 1/1 (Clear must not touch other users)", len(otherItems), otherUnread)
 		}
 	})
+}
+
+// TestHandleListMessagesKindAndDetail 覆盖 docs/slices/
+// 37-s3-scheduled-sync.md §4.3:write_failure 消息回显 path、省略 detail;
+// sync_failure 消息回显 detail、省略 path(omitempty)。
+func TestHandleListMessagesKindAndDetail(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newMessageTestServer(t, prefix)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+	memberID := idOf(t, db, prefix, "member")
+
+	if err := s.Messages.RecordFailure(testCtx(t), memberID, "/a.txt"); err != nil {
+		t.Fatalf("RecordFailure: %v", err)
+	}
+	if err := s.Messages.RecordSyncFailure(testCtx(t), memberID, "backup-nas ↔ my-offsite-backup"); err != nil {
+		t.Fatalf("RecordSyncFailure: %v", err)
+	}
+
+	rec := doAdminRequest(t, s, s.handleListMessages, "GET", "/api/v1/messages", cookie, "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// 先按裸 map 解一遍,确认 omitempty 真的省略了字段,而不是序列化成空
+	// 字符串("path":"")——两者对前端 JS 的意义不同(有 key 就能 .length 到
+	// undefined 以外的值)。
+	var raw struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode raw: %v, body = %s", err, rec.Body.String())
+	}
+	if len(raw.Items) != 2 {
+		t.Fatalf("len(items) = %d, want 2", len(raw.Items))
+	}
+	// List 按 created_at 倒序,后插入的 sync_failure 排在前面。
+	syncItem, writeItem := raw.Items[0], raw.Items[1]
+	if syncItem["kind"] != "sync_failure" {
+		t.Fatalf("syncItem[kind] = %v, want sync_failure", syncItem["kind"])
+	}
+	if syncItem["detail"] != "backup-nas ↔ my-offsite-backup" {
+		t.Fatalf("syncItem[detail] = %v, want the bucket pair", syncItem["detail"])
+	}
+	if _, ok := syncItem["path"]; ok {
+		t.Fatalf("syncItem has a \"path\" key = %v, want it omitted entirely", syncItem["path"])
+	}
+	if writeItem["kind"] != "write_failure" {
+		t.Fatalf("writeItem[kind] = %v, want write_failure", writeItem["kind"])
+	}
+	if writeItem["path"] != "/a.txt" {
+		t.Fatalf("writeItem[path] = %v, want /a.txt", writeItem["path"])
+	}
+	if _, ok := writeItem["detail"]; ok {
+		t.Fatalf("writeItem has a \"detail\" key = %v, want it omitted entirely", writeItem["detail"])
+	}
 }
