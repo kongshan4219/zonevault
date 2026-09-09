@@ -29,6 +29,7 @@ import (
 	"zonevault/internal/migrate"
 	"zonevault/internal/s3"
 	"zonevault/internal/s3api"
+	"zonevault/internal/s3sync"
 	"zonevault/internal/uploadcache"
 	"zonevault/internal/webui"
 	"zonevault/internal/zonewrite"
@@ -149,6 +150,10 @@ func serve(cfg *config.Config, out io.Writer) error {
 	// file id 是不是任意桶的根目录(docs/slices/25-s3-endpoint-and-buckets.md §5.3)。
 	filesService.BucketRootFileIDs = s3Service.BucketRootFileIDs
 	zoneWrite := &zonewrite.Service{DB: db, UploadCache: uploadCache, Files: filesService, Devices: devicesService, Messages: messagesService}
+	// docs/slices/36-s3-bucket-sync.md:S3 桶双向同步,ZoneVault 反过来作为
+	// S3 客户端连接外部端点,复用同一套 Files/UploadCache/ZoneWrite/S3
+	// 依赖,不新增监听端口,挂在下面同一个 /api/v1/ mux 上。
+	s3SyncService := &s3sync.Service{DB: db, Files: filesService, UploadCache: uploadCache, ZoneWrite: zoneWrite, S3: s3Service}
 	// docs/slices/10-zone-write.md §3.5:zonewrite.Reconcile 在 files.LoadAll
 	// 之前跑(顺序不严格要求,但和文档记录的顺序保持一致)——它只碰
 	// zone_contents/zone_content_segments/upload_tasks,不改 files 表。
@@ -179,7 +184,7 @@ func serve(cfg *config.Config, out io.Writer) error {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}, devicesService, filesService, uploadCache, zoneWrite, messagesService, s3Service, cfg.CookieSecure))
+	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}, devicesService, filesService, uploadCache, zoneWrite, messagesService, s3Service, s3SyncService, cfg.CookieSecure))
 	// docs/slices/33-file-share-links.md §4.3:无认证的分享文件路由,和
 	// "/api/v1/"、"/"(SPA)平级单独注册,不能挂在 httpapi.NewMux 返回的
 	// /api/v1/ 子树里(那样实际地址会变成 "/api/v1/public/s/{token}")。

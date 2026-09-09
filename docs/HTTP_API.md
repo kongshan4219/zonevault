@@ -1357,3 +1357,158 @@ filename*=UTF-8''<真实文件名>`(**不是** `attachment`——图床场景要
 到 §16.1 的 URL。这个路由和 `/api/v1/`、`/public/s/` 一样在同一个监听
 端口上,由现有 SPA 兜底路由(不匹配任何后端路由的路径均返回前端
 `index.html`)自然承载,后端未新增路由注册。
+
+## 17. S3 桶双向同步接口(`/api/v1/s3-sync/targets*`)
+
+切片 [36-s3-bucket-sync](slices/36-s3-bucket-sync.md)。让 `zonevaultd` 主动把已绑定的
+本地 S3 桶和一个外部 S3 兼容端点(AWS S3/MinIO/Ceph RGW 等)双向镜像同步,不依赖
+`rclone`/`aws-cli`/`mc` 等外部程序,客户端角色用 `aws-sdk-go-v2`(ZoneVault 自己的第
+15 节原生 S3 服务端角色不受影响,继续手写 SigV4)。
+
+鉴权是 `requireAuthenticated`,和 §14 同一档:只要求会话有效,不要求 `is_admin`。每个
+用户只能看到/操作自己的同步目标,不接受调用方指定别的用户;§7 开头列出的 `401
+NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
+
+同步目标响应形状(列表/创建/编辑共用):
+
+```json
+{
+  "id": "01926e43-15b3-74c1-92a6-a3b4c5d6e7f8",
+  "bucketId": "01926e43-04a2-73b1-8195-92a3b4c5d6e7",
+  "bucketName": "backup-nas",
+  "endpoint": "https://s3.us-west-2.amazonaws.com",
+  "remoteBucket": "my-remote-bucket",
+  "region": "us-west-2",
+  "accessKeyId": "AKIAABCDEFGHIJKLMNOP",
+  "lastSyncAt": "2026-09-09T10:33:00Z",
+  "lastSyncFailed": false,
+  "createdAt": "2026-09-04T02:32:00Z"
+}
+```
+
+`secretAccessKey` 不在任何响应里回显(和 §14.1 `s3_credentials` 省略 secret 同一个
+约定)。`lastSyncAt` 为 `null` 表示从未执行过同步——同时是判断"点立即同步走首次同步
+路径(零删除并集)还是走带预览的常规路径"的依据,不单独存一列"状态"。`region` 留空
+按 `us-east-1` 处理,列表/详情接口总是回显实际生效的值,不回显空字符串。
+
+### 17.1 `GET /api/v1/s3-sync/targets`
+
+列出当前用户的全部同步目标,响应体 `{ "items": [...] }`,每项形状同上。
+
+### 17.2 `POST /api/v1/s3-sync/targets`
+
+新建同步目标。
+
+```json
+{
+  "bucketId": "01926e43-04a2-73b1-8195-92a3b4c5d6e7",
+  "endpoint": "https://s3.us-west-2.amazonaws.com",
+  "remoteBucket": "my-remote-bucket",
+  "region": "us-west-2",
+  "accessKeyId": "AKIAABCDEFGHIJKLMNOP",
+  "secretAccessKey": "…"
+}
+```
+
+`region` 选填,留空按 `us-east-1` 处理。成功 `201`,响应体同上(带回显的 `bucketName`,
+不含 `secretAccessKey`)。
+
+### 17.3 `PATCH /api/v1/s3-sync/targets/{id}`
+
+编辑,请求体字段同 §17.2 但不含 `bucketId`(桶绑定不可更改,改桶等于换了同步范围,语义
+上应删除重建)。`secretAccessKey` 留空 = 不修改已保存的值。成功 `200`,响应体同上。
+
+### 17.4 `DELETE /api/v1/s3-sync/targets/{id}`
+
+删除同步目标和它的全部基线快照行,不影响本地 `files`/zone 数据或外部 S3 已同步的对象。
+成功 `204`。
+
+### 17.5 `POST /api/v1/s3-sync/targets/test-connection`
+
+新建场景测试连接,四个字段(`endpoint`/`remoteBucket`/`accessKeyId`/`secretAccessKey`,
+`region` 选填)都必填。成功 `200`(空响应体),失败按 §17.7 的错误码返回。
+
+### 17.6 `POST /api/v1/s3-sync/targets/{id}/test-connection`
+
+编辑场景测试连接。请求体同 §17.5,但 `secretAccessKey` 可省略——省略时用该 `id` 已存库
+的密钥代入,`endpoint`/`remoteBucket`/`region`/`accessKeyId` 仍然用请求体当前值(可能是
+用户刚改过、还没保存的),不是库里的旧值。成功 `200`(空响应体)。
+
+### 17.7 `GET /api/v1/s3-sync/targets/{id}/preview`
+
+只比对不执行:复用 `run`(§17.8)同一套"列本地清单/列远端清单/读基线/算 diff"逻辑,只
+统计计划中的动作,不上传/下载/删除任何对象,也不刷新基线或 `lastSyncAt`。不参与 §17.8
+的并发保护——预览是纯读操作,和同一目标正在执行的 `run` 不冲突;两次调用之间外部状态
+可能变化,数字允许有轻微误差(对齐 §11.1/§11.2 `candidates`/`run` 分离的先例)。
+
+成功 `200`:
+
+```json
+{
+  "isFirstSync": false,
+  "uploaded": 3,
+  "downloaded": 1,
+  "deletedLocal": 0,
+  "deletedRemote": 2,
+  "conflicts": [
+    { "key": "notes/plan.md", "conflictCopyKey": "notes/plan.conflict-remote-20260909103300.md" }
+  ]
+}
+```
+
+没有冲突时 `conflicts` 恒为 `[]`(不会是 `null`)。没有 `failed` 字段——预览还没有真正
+尝试传输,无从谈起失败。
+
+### 17.8 `POST /api/v1/s3-sync/targets/{id}/run`
+
+执行一次同步,**阻塞至执行完成才返回**,响应体直接带最终结果(对齐 §11.2 深 GC 执行接口
+"管理员指定数量、同步跑完、不做异步轮询"的先例,没有真实的分批进度上报机制)。调用方
+要给这个请求配一个足够长的超时或不设超时,不能按普通接口的短超时处理。同一目标同时只
+允许一次 `run` 在执行(进程内存态并发保护,`zonevaultd` 重启会清空,不持久化);不同
+目标互不阻塞,运行期间不持有 [10-zone-write](slices/10-zone-write.md) 决策 7 的全局
+写锁。
+
+成功 `200`:
+
+```json
+{
+  "isFirstSync": false,
+  "uploaded": 3,
+  "downloaded": 1,
+  "deletedLocal": 0,
+  "deletedRemote": 2,
+  "conflicts": [
+    { "key": "notes/plan.md", "conflictCopyKey": "notes/plan.conflict-remote-20260909103300.md" }
+  ],
+  "failed": [
+    { "key": "big-video.mp4", "reason": "上传超时" }
+  ]
+}
+```
+
+`isFirstSync=true`(该目标从未成功同步过)时按**零删除并集**处理:两侧各自缺的对象
+互相同步过去补齐,不删除任何一边任何内容,`deletedLocal`/`deletedRemote` 恒为 `0`;
+成功后落基线快照,从下一次 `run` 起才启用真正的双向删除镜像语义。`conflicts`/`failed`
+没有条目时恒为 `[]`,不会是 `null`(用户黑盒验收中发现并修复过的真实缺陷:早期实现
+返回 `null`,前端按数组类型直接 `.length`/`.map()`,一次没有冲突和失败项的正常同步
+——多数场景都会命中——返回后立刻抛异常,整页白屏,见 §6 记录)。冲突条目
+(`conflicts`)是两侧相对基线都发生了修改且内容不一致的真正冲突,两侧原内容都保留,
+`conflictCopyKey` 是新写入的、带来源和时间戳标记的冲突副本(真实文件,在"全部文件"
+里可见,不单独建冲突历史表);失败条目(`failed`)是本次未能同步的对象(超出大小
+限、网络错误等),不改动这些对象,下次同步会重新尝试。
+
+### 17.9 错误码
+
+以上接口(除 §17.1/17.4,分别只有列表和 204 无错误体)共用同一组 `error.code`:
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 400 | `INVALID_REQUEST` | 必填字段缺失或格式不对 |
+| 404 | `BUCKET_NOT_FOUND` | `bucketId` 不存在或不属于当前用户(§17.2) |
+| 409 | `BUCKET_ALREADY_HAS_TARGET` | 该桶已经配置过同步目标(§17.2,一个桶只能配一个同步目标) |
+| 404 | `TARGET_NOT_FOUND` | 编辑/删除/测试连接/预览/运行的目标不存在或不属于当前用户 |
+| 409 | `SYNC_ALREADY_RUNNING` | 该目标已有一次 `run` 在执行(§17.8 的并发保护) |
+| 502 | `UPSTREAM_UNREACHABLE` | 测试连接/预览/运行时无法连接外部端点 |
+| 502 | `UPSTREAM_AUTH_FAILED` | 外部认证失败(Access Key/Secret 不对) |
+| 502 | `UPSTREAM_BUCKET_NOT_FOUND` | 外部桶不存在 |
+| 500 | `INTERNAL_ERROR` | 兜底 |
