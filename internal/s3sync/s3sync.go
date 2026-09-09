@@ -25,6 +25,7 @@ import (
 	"github.com/google/uuid"
 
 	"zonevault/internal/files"
+	"zonevault/internal/messages"
 	"zonevault/internal/s3"
 	"zonevault/internal/uploadcache"
 	"zonevault/internal/zonewrite"
@@ -87,6 +88,10 @@ type Service struct {
 	UploadCache *uploadcache.Service
 	ZoneWrite   *zonewrite.Service
 	S3          *s3.Service
+	// Messages 是后台定时同步协程(scheduler.go)失败时推送消息通知用的依赖
+	// (docs/slices/37-s3-scheduled-sync.md §4.3/§5.3);为 nil 时安静跳过通知,
+	// 不影响 Run/Preview 等既有能力,兼容还没接上 Messages 的测试 fixture。
+	Messages *messages.Service
 
 	// TargetsTable 默认是 "s3_sync_targets"。
 	TargetsTable string
@@ -156,18 +161,20 @@ func isDuplicateKeyErr(err error) bool {
 // bucket 表(和 s3.BucketView.RootPath 的"实时计算"思路一致,只是这里的
 // "实时"体现在每次 List 调用时联查一次,不是每一行单独查)。
 type Target struct {
-	ID              uuid.UUID
-	OwnerID         uuid.UUID
-	BucketID        uuid.UUID
-	BucketName      string
-	Endpoint        string
-	RemoteBucket    string
-	Region          string
-	AccessKeyID     string
-	SecretAccessKey string
-	LastSyncAt      *time.Time
-	LastSyncFailed  bool
-	CreatedAt       time.Time
+	ID                      uuid.UUID
+	OwnerID                 uuid.UUID
+	BucketID                uuid.UUID
+	BucketName              string
+	Endpoint                string
+	RemoteBucket            string
+	Region                  string
+	ScheduleEnabled         bool
+	ScheduleIntervalMinutes int
+	AccessKeyID             string
+	SecretAccessKey         string
+	LastSyncAt              *time.Time
+	LastSyncFailed          bool
+	CreatedAt               time.Time
 }
 
 // IsFirstSync 判断这个目标是否从未成功执行过同步(§3.2/§1.4.2 的判定依据)。

@@ -13,7 +13,9 @@ import (
 
 type messageResponse struct {
 	ID        uuid.UUID `json:"id"`
-	Path      string    `json:"path"`
+	Kind      string    `json:"kind"`
+	Path      string    `json:"path,omitempty"`
+	Detail    string    `json:"detail,omitempty"`
 	CreatedAt string    `json:"createdAt"`
 	Read      bool      `json:"read"`
 }
@@ -39,7 +41,9 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	for i, m := range items {
 		resp.Items[i] = messageResponse{
 			ID:        m.ID,
+			Kind:      m.Kind,
 			Path:      m.Path,
+			Detail:    m.Detail,
 			CreatedAt: m.CreatedAt.UTC().Format(time.RFC3339),
 			Read:      m.Read,
 		}

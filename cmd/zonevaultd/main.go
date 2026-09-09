@@ -153,7 +153,7 @@ func serve(cfg *config.Config, out io.Writer) error {
 	// docs/slices/36-s3-bucket-sync.md:S3 桶双向同步,ZoneVault 反过来作为
 	// S3 客户端连接外部端点,复用同一套 Files/UploadCache/ZoneWrite/S3
 	// 依赖,不新增监听端口,挂在下面同一个 /api/v1/ mux 上。
-	s3SyncService := &s3sync.Service{DB: db, Files: filesService, UploadCache: uploadCache, ZoneWrite: zoneWrite, S3: s3Service}
+	s3SyncService := &s3sync.Service{DB: db, Files: filesService, UploadCache: uploadCache, ZoneWrite: zoneWrite, S3: s3Service, Messages: messagesService}
 	// docs/slices/10-zone-write.md §3.5:zonewrite.Reconcile 在 files.LoadAll
 	// 之前跑(顺序不严格要求,但和文档记录的顺序保持一致)——它只碰
 	// zone_contents/zone_content_segments/upload_tasks,不改 files 表。
@@ -168,6 +168,10 @@ func serve(cfg *config.Config, out io.Writer) error {
 	// 一起用 http.ListenAndServe 的阻塞语义自然退出(§3.5:不引入定时轮询
 	// 之外的触发机制)。
 	go zoneWrite.Run(context.Background(), time.Second)
+
+	// docs/slices/37-s3-scheduled-sync.md §1.4/§5.3:后台定时同步协程,60 秒
+	// 扫描一次 schedule_enabled=1 的目标,和上面 zoneWrite.Run 同一种启动方式。
+	go s3SyncService.RunScheduler(context.Background(), time.Minute)
 
 	// docs/slices/25-s3-endpoint-and-buckets.md §1.5/§4.2:原生 S3 协议是
 	// 独立监听端口,和 :28282 的 Web API 完全隔离。config.json 不配置 "s3"

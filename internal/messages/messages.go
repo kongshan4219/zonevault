@@ -33,10 +33,23 @@ type Service struct {
 	Now func() time.Time
 }
 
-// Message 是某条失败消息的读出形态。
+// Kind 区分消息来源(docs/slices/37-s3-scheduled-sync.md §4.3/§5.2):
+// KindWriteFailure 是切片 24 既有的上传/落地静默失败,KindSyncFailure 是
+// 本切片新增的定时同步失败。
+const (
+	KindWriteFailure = "write_failure"
+	KindSyncFailure  = "sync_failure"
+)
+
+// Message 是某条消息的读出形态。Path/Detail 互斥:Kind=write_failure 时
+// Path 有值、Detail 为空字符串;Kind=sync_failure 时相反——空字符串代表
+// 数据库里的 NULL(和本代码库其它地方"空字符串代表未设置"的既有约定一致,
+// 见 internal/s3sync 的 Region/SecretAccessKey 处理)。
 type Message struct {
 	ID        uuid.UUID
+	Kind      string
 	Path      string
+	Detail    string
 	CreatedAt time.Time
 	Read      bool
 }
@@ -79,10 +92,29 @@ func (s *Service) RecordFailure(ctx context.Context, userID uuid.UUID, path stri
 	}
 	id := idgen.New()
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"INSERT INTO `%s` (id, user_id, path, created_at) VALUES (?, ?, ?, ?)", cfg.table),
-		id[:], userID[:], path, cfg.now().UTC(),
+		"INSERT INTO `%s` (id, user_id, kind, path, detail, created_at) VALUES (?, ?, ?, ?, NULL, ?)", cfg.table),
+		id[:], userID[:], KindWriteFailure, path, cfg.now().UTC(),
 	); err != nil {
 		return fmt.Errorf("messages: record failure: %w", err)
+	}
+	return nil
+}
+
+// RecordSyncFailure 插入一条定时同步失败消息(docs/slices/
+// 37-s3-scheduled-sync.md §4.3/§5.3)。调用方(s3sync 的后台调度协程)拿到
+// 非 nil 的 error 后只应该记日志,不能让"记录消息失败"升级成新的阻断,和
+// RecordFailure 是同一个"锦上添花不是关键路径"的既有原则。
+func (s *Service) RecordSyncFailure(ctx context.Context, userID uuid.UUID, detail string) error {
+	cfg, err := s.resolve()
+	if err != nil {
+		return err
+	}
+	id := idgen.New()
+	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
+		"INSERT INTO `%s` (id, user_id, kind, path, detail, created_at) VALUES (?, ?, ?, NULL, ?, ?)", cfg.table),
+		id[:], userID[:], KindSyncFailure, detail, cfg.now().UTC(),
+	); err != nil {
+		return fmt.Errorf("messages: record sync failure: %w", err)
 	}
 	return nil
 }
@@ -95,7 +127,7 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID) (items []Message, 
 		return nil, 0, err
 	}
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT id, path, created_at, read_at FROM `%s` WHERE user_id = ? ORDER BY created_at DESC", cfg.table),
+		"SELECT id, kind, path, detail, created_at, read_at FROM `%s` WHERE user_id = ? ORDER BY created_at DESC", cfg.table),
 		userID[:],
 	)
 	if err != nil {
@@ -104,10 +136,13 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID) (items []Message, 
 	defer rows.Close()
 	for rows.Next() {
 		var m Message
+		var path, detail sql.NullString
 		var readAt sql.NullTime
-		if err := rows.Scan(&m.ID, &m.Path, &m.CreatedAt, &readAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.Kind, &path, &detail, &m.CreatedAt, &readAt); err != nil {
 			return nil, 0, fmt.Errorf("messages: list scan: %w", err)
 		}
+		m.Path = path.String
+		m.Detail = detail.String
 		m.Read = readAt.Valid
 		if !m.Read {
 			unreadCount++
