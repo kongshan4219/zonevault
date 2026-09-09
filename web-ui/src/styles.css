@@ -3539,6 +3539,57 @@ button.grid-name:hover {
 .bucket-public-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .bucket-public-code { display: block; margin: 8px 0 16px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-well); font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
 
+/* ---- S3 桶双向同步（切片 36），对应
+   designs/zonevault/pages/front/s3-sync.html。目标列表复用 .panel-card/
+   .data-table/.op-btn/.tag* 这套既有表格视觉，只新增这个页面独有的几类
+   元素：外部目标两行展示、测试连接反馈行、同步结果/预览的统计行和
+   冲突/失败列表、"同步中"弹窗的转圈体。 ---- */
+.sync-intro { margin: 0 0 16px; color: var(--text-secondary); font-size: 13px; line-height: 1.6; max-width: 720px; }
+
+.external-target { display: flex; flex-direction: column; gap: 2px; }
+.external-target .host { font-size: 12px; color: var(--text-muted); }
+
+.test-connection-row { display: flex; align-items: center; gap: 10px; margin: -4px 0 14px; flex-wrap: wrap; }
+.test-connection-row .btn { padding: 7px 12px; font-size: 12px; }
+.test-connection-result { font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+.test-connection-result.ok { color: var(--success); }
+.test-connection-result.fail { color: var(--danger); }
+
+.sync-stat-list { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }
+.sync-stat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-well);
+  font-size: 13px;
+}
+.sync-stat-row .label { color: var(--text-secondary); }
+.sync-stat-row .value { font-weight: 600; color: var(--text); }
+.sync-stat-row.is-danger .value { color: var(--danger); }
+.sync-stat-row.is-muted { opacity: 0.75; }
+
+.sync-conflict-list, .sync-fail-list {
+  margin: 0 0 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-well);
+  font-size: 12.5px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+.sync-conflict-list div, .sync-fail-list div { padding: 4px 0; }
+.sync-conflict-list .arrow { color: var(--text-muted); padding: 0 4px; }
+.sync-fail-list .reason { color: var(--danger); }
+
+.sync-progress-body { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 14px 4px 6px; text-align: center; }
+.sync-progress-body .spinner { width: 30px; height: 30px; border-width: 3px; border-color: var(--border-strong); border-top-color: var(--accent); }
+.sync-progress-body p { margin: 0; color: var(--text-secondary); font-size: 13.5px; }
+.sync-progress-body .progress-count-text { color: var(--text-muted); font-size: 12px; }
+
 /* ---- 分享的文件夹：无认证浏览页(切片 34)，对应
    designs/zonevault/pages/public/shared-folder.html。不复用 .shell/.sidebar
    那套鉴权后外壳——独立、居中的极简布局，只有品牌头 + 面包屑 + 列表。 ---- */

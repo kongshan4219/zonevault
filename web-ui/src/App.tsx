@@ -5,6 +5,7 @@ import HomeShell from "./pages/front/HomeShell";
 import TrashPage from "./pages/front/TrashPage";
 import S3CredentialsPage from "./pages/front/S3CredentialsPage";
 import S3BucketsPage from "./pages/front/S3BucketsPage";
+import S3SyncPage from "./pages/front/S3SyncPage";
 import AdminLayout from "./pages/admin/AdminLayout";
 import AdminDashboardPage from "./pages/admin/AdminDashboardPage";
 import UserManagementPage from "./pages/admin/UserManagementPage";
@@ -146,6 +147,7 @@ export default function App() {
           <Route path="/trash" element={<TrashPage />} />
           <Route path="/s3-credentials" element={<S3CredentialsPage />} />
           <Route path="/s3-buckets" element={<S3BucketsPage />} />
+          <Route path="/s3-sync" element={<S3SyncPage />} />
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<AdminDashboardPage />} />
             <Route path="users" element={<UserManagementPage />} />

@@ -57,6 +57,15 @@ function BucketIcon() {
   );
 }
 
+function SyncIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 12a9 9 0 1 1-3-6.7"></path>
+      <polyline points="21 3 21 9 15 9"></polyline>
+    </svg>
+  );
+}
+
 export default function FrontSidebar({
   uploadArea,
   onHomeClick,
@@ -154,6 +163,14 @@ export default function FrontSidebar({
           >
             <BucketIcon />
             存储桶
+          </button>
+          <button
+            type="button"
+            className={"side-nav-item" + (path === "/s3-sync" ? " is-active" : "")}
+            onClick={() => navigate("/s3-sync")}
+          >
+            <SyncIcon />
+            同步
           </button>
         </div>
       </nav>
