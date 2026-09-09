@@ -56,7 +56,7 @@ func TestS3PublicReadManagement(t *testing.T) {
 			req.AddCookie(tc.cookie)
 		}
 		rec := httptest.NewRecorder()
-		NewMux(s.Auth, s.Devices, s.Files, s.UploadCache, s.ZoneWrite, s.Messages, s.S3, s.CookieSecure).ServeHTTP(rec, req)
+		NewMux(s.Auth, s.Devices, s.Files, s.UploadCache, s.ZoneWrite, s.Messages, s.S3, s.S3Sync, s.CookieSecure).ServeHTTP(rec, req)
 		if rec.Code != tc.status {
 			t.Fatalf("%s: %d %s", tc.body, rec.Code, rec.Body.String())
 		}

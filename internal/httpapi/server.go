@@ -13,6 +13,7 @@ import (
 	"zonevault/internal/files"
 	"zonevault/internal/messages"
 	"zonevault/internal/s3"
+	"zonevault/internal/s3sync"
 	"zonevault/internal/uploadcache"
 	"zonevault/internal/zonewrite"
 )
@@ -34,13 +35,14 @@ type Server struct {
 	ZoneWrite    *zonewrite.Service
 	Messages     *messages.Service
 	S3           *s3.Service
+	S3Sync       *s3sync.Service
 }
 
 // NewMux 构建这套版本化 API 的 HTTP handler。方法+路径的路由用标准库
 // ServeMux 自带的模式匹配语法(Go 1.22+),不需要额外引入路由库。
 // cookieSecure 由配置显式控制 HTTPS 代理部署，不信任客户端的转发头。
-func NewMux(authService *auth.Service, devicesService *devices.Service, filesService *files.Service, uploadCacheService *uploadcache.Service, zoneWriteService *zonewrite.Service, messagesService *messages.Service, s3Service *s3.Service, cookieSecure bool) http.Handler {
-	s := &Server{Auth: authService, Devices: devicesService, Files: filesService, UploadCache: uploadCacheService, ZoneWrite: zoneWriteService, Messages: messagesService, S3: s3Service}
+func NewMux(authService *auth.Service, devicesService *devices.Service, filesService *files.Service, uploadCacheService *uploadcache.Service, zoneWriteService *zonewrite.Service, messagesService *messages.Service, s3Service *s3.Service, s3SyncService *s3sync.Service, cookieSecure bool) http.Handler {
+	s := &Server{Auth: authService, Devices: devicesService, Files: filesService, UploadCache: uploadCacheService, ZoneWrite: zoneWriteService, Messages: messagesService, S3: s3Service, S3Sync: s3SyncService}
 	s.CookieSecure = cookieSecure
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
@@ -123,6 +125,17 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	mux.HandleFunc("POST /api/v1/s3/buckets", s.handleCreateS3Bucket)
 	mux.HandleFunc("DELETE /api/v1/s3/buckets/{id}", s.handleDeleteS3Bucket)
 	mux.HandleFunc("PUT /api/v1/s3/buckets/{id}/public-read", s.handleSetS3BucketPublicRead)
+	// docs/slices/36-s3-bucket-sync.md §4.4:S3 桶双向同步的 Web 管理接口,
+	// requireAuthenticated,每个用户只能看到/操作自己的同步目标。
+	// "test-connection"/"{id}/test-connection"/"{id}/run" 和上面
+	// "scan"/"probe"/"{id}" 共存的道理一致:同一位置字面量段优先于通配符段。
+	mux.HandleFunc("GET /api/v1/s3-sync/targets", s.handleListS3SyncTargets)
+	mux.HandleFunc("POST /api/v1/s3-sync/targets", s.handleCreateS3SyncTarget)
+	mux.HandleFunc("POST /api/v1/s3-sync/targets/test-connection", s.handleTestS3SyncConnectionNew)
+	mux.HandleFunc("PATCH /api/v1/s3-sync/targets/{id}", s.handleUpdateS3SyncTarget)
+	mux.HandleFunc("DELETE /api/v1/s3-sync/targets/{id}", s.handleDeleteS3SyncTarget)
+	mux.HandleFunc("POST /api/v1/s3-sync/targets/{id}/test-connection", s.handleTestS3SyncConnectionExisting)
+	mux.HandleFunc("POST /api/v1/s3-sync/targets/{id}/run", s.handleRunS3Sync)
 	return mux
 }
 
