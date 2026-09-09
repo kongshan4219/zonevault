@@ -414,6 +414,60 @@ func(ctx) (map[uuid.UUID]struct{}, error)`,由 `cmd/zonevaultd/main.go` 组装�
 `zonevaultd` 启动时的 `LoadAll` 把这张表一起读进 `internal/files.Service`
 的内存镜像(§3.6),不是独立生命周期。
 
+### 3.14 `s3_sync_targets`
+
+S3 桶双向同步目标配置(切片 [36-s3-bucket-sync](slices/36-s3-bucket-sync.md) §5.1):
+一个本地已绑定桶(`buckets`,§3.12)最多配一个同步目标,对应外部一个 S3 兼容桶
+(AWS S3/MinIO/Ceph RGW 等)。由 `0036_s3_sync_targets.up.sql` 创建;`region` 是实现
+阶段发现的缺口(SigV4 签名需要,MinIO/Ceph RGW 等自建服务通常忽略这个值,真实 AWS S3
+非 `us-east-1` 的桶需按实际区域填写),已征得用户确认,由
+`0038_s3_sync_targets_add_region.up.sql` 用 `ALTER TABLE` 追加,不是随 `0036` 一起建表。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BINARY(16) NOT NULL` | 主键(UUIDv7) |
+| `owner_id` | `BINARY(16) NOT NULL` | 对应 `users.id`,应用层维护,无外键约束 |
+| `bucket_id` | `BINARY(16) NOT NULL` | 对应 `buckets.id`,应用层维护,无外键约束 |
+| `endpoint` | `VARCHAR(255) NOT NULL` | 外部 S3 端点,含协议前缀 |
+| `remote_bucket` | `VARCHAR(63) NOT NULL` | 外部桶名称 |
+| `region` | `VARCHAR(64) NOT NULL DEFAULT 'us-east-1'` | SigV4 签名区域,留空按 `us-east-1` 处理 |
+| `access_key_id` | `VARCHAR(128) NOT NULL` | 外部访问密钥 ID(外部服务格式不定,放宽到 128) |
+| `secret_access_key` | `VARCHAR(256) NOT NULL` | 外部密钥,**明文存储**——对齐 `s3_credentials`(§3.11)已确认的先例;差异在于这张表泄露会连带暴露用户的外部云账号访问权限,风险量级更高于 `s3_credentials`(泄露只能打到 ZoneVault 自己),用户在两者间仍选择明文(HTTP_API.md §17 记录的取舍),数据库自身的访问权限保护因此比以前更重要 |
+| `last_sync_at` | `DATETIME(3) NULL` | 上次执行完成时间;`NULL` = 从未执行过,同时是"点立即同步走首次同步(零删除并集)路径"的判断依据 |
+| `last_sync_failed` | `TINYINT(1) NOT NULL DEFAULT 0` | 上次执行是否存在失败项 |
+| `created_at` | `DATETIME(3) NOT NULL` | UTC |
+
+主键 `(id)`,唯一索引 `uq_s3_sync_targets_bucket_id (bucket_id)`(一个桶只能配一个同步
+目标),索引 `idx_s3_sync_targets_owner_id (owner_id)`。不参与 `zonevaultd` 启动时的
+`LoadAll` 内存树,直接查库(和 `s3_credentials`/`buckets` 同一个模式)。"同步中"不是
+持久状态:同步是阻塞单请求执行(HTTP_API.md §17.8),"正在跑"只在请求处理期间存在,用
+进程内存里的 `map[targetID]struct{}` + 互斥锁表示,`zonevaultd` 重启会清空,不需要
+持久化或启动时清理。
+
+### 3.15 `s3_sync_baseline_entries`
+
+双向镜像删除用的基线快照(切片 [36-s3-bucket-sync](slices/36-s3-bucket-sync.md)
+§1.4.1/§5.2):一行对应一个同步目标下的一个 S3 key,记录上次成功同步时两侧各自的内容
+哈希/ETag,下次同步靠它分清"这边新增的"和"那边被删的"。由
+`0037_s3_sync_baseline_entries.up.sql` 创建。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BINARY(16) NOT NULL` | 主键(UUIDv7) |
+| `target_id` | `BINARY(16) NOT NULL` | 对应 `s3_sync_targets.id`,应用层维护 |
+| `object_key` | `VARCHAR(1024) NOT NULL` | 桶内 S3 key,完整原始值 |
+| `object_key_hash` | `CHAR(64) GENERATED ALWAYS AS (SHA2(object_key, 256)) STORED` | 仅用于承载下面的唯一索引:`object_key` 最长 1024 字节,utf8mb4 编码下 `(target_id, object_key)` 组合索引会达到 4112 字节,超过 InnoDB 单个索引 3072 字节上限(实现阶段实测触发 MySQL Error 1071),改成对 `object_key` 做 SHA-256 定长摘要再建唯一索引;`object_key` 列本身仍然存取完整原始 key,纯内部去重机制,不是业务字段 |
+| `local_md5` | `CHAR(32) NULL` | 上次同步时本地内容 MD5;`NULL` = 当时本地没有这个 key。用 MD5 而不是内容 sha256 是因为真实 S3 单对象 ETag 就是内容 MD5,能直接和远端 ETag 比较判定真冲突,不用整份下载内容重算 |
+| `remote_etag` | `VARCHAR(64) NULL` | 上次同步时远端 ETag(含引号原样存,分段上传的 ETag 形如 `"xxx-N"`);`NULL` = 当时远端没有这个 key |
+| `updated_at` | `DATETIME(3) NOT NULL` | 该行最后一次刷新时间 |
+
+主键 `(id)`,唯一索引 `uq_s3_sync_baseline_target_key (target_id, object_key_hash)`,
+索引 `idx_s3_sync_baseline_target_id (target_id)`(删除同步目标时按这个索引批量清理
+基线行,`DELETE /api/v1/s3-sync/targets/{id}` 在同一个事务里一次性删掉目标行和全部
+基线行)。不新增冲突历史表:冲突副本本身是写进 `files` 树的真实文件(按
+`<name>.conflict-remote-<时间戳>.<ext>` 命名),在"全部文件"或 S3 客户端里直接可见,
+不需要专门的表去追踪历史冲突记录。
+
 ## 4. 启动时的校验
 
 `zonevaultd` 在做任何别的事之前,先把 `schema_migrations` 的记录和二进制里实际存在的 `.sql`
