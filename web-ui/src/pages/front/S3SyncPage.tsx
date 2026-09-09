@@ -7,10 +7,12 @@ import {
   createS3SyncTarget,
   deleteS3SyncTarget,
   listS3SyncTargets,
+  previewS3Sync,
   runS3Sync,
   testS3SyncConnectionExisting,
   testS3SyncConnectionNew,
   updateS3SyncTarget,
+  type S3SyncPreviewResult,
   type S3SyncRunResult,
   type S3SyncTarget,
 } from "../../api/s3sync";
@@ -18,19 +20,13 @@ import type { AuthOutletContext } from "../../App";
 import FrontSidebar from "./FrontSidebar";
 
 // 真实实现，对应 docs/slices/36-s3-bucket-sync.md 确认的设计和
-// designs/zonevault/pages/front/s3-sync.html 原型。
+// designs/zonevault/pages/front/s3-sync.html 原型（含用户已确认补上的
+// region 字段和只读预览接口，见设计文档 §6）。
 //
-// 一处已知偏离原型的地方：原型的"同步预览"弹窗（非首次同步）展示了具体的
-// 比对计数（上传/下载/删除本地/删除远端/冲突数），这些数字需要一次真正的
-// 远端 ListObjectsV2 往返才能算出来；但已确认的接口（§4.4）只有一个
-// `POST .../run`，同步阻塞执行并直接返回最终结果，没有单独的"只比对不执行"
-// 端点能在用户确认前提供这些预测数字。字面实现"预览"要么会新增一个设计
-// 文档没有的端点，要么会先偷偷跑一次真同步来"预览"（不安全，等于绕开确认）。
-// 这里退而求其次：非首次同步的确认弹窗改成和首次同步确认同一个风格的
-// 文字说明（讲清楚双向镜像删除语义），不展示预测数字；真实数字挪到同步
-// 完成后的"同步结果"弹窗展示（这部分和原型、和后端 RunResult 完全一致）。
-// 这是一处需要产品判断的接口缺口，已经在交付说明里向用户/上级标注，不是
-// 本次实现自行拍板的最终结论。
+// 非首次同步点"立即同步"时先调 GET .../preview 拿到真实的比对计数，填进
+// "同步预览"弹窗（上传/下载/删除本地/删除远端/冲突数 + 冲突列表），和
+// 原型视觉一致；首次同步的确认弹窗保持纯文字说明不变（§1.4.2 的零删除
+// 并集语义不需要预测数字）。
 
 type LoadState = "loading" | "loaded" | "error";
 type TestConnectionState = { status: "idle" | "testing" | "ok" | "fail"; message?: string };
@@ -81,11 +77,12 @@ interface FormState {
   bucketId: string;
   endpoint: string;
   remoteBucket: string;
+  region: string;
   accessKeyId: string;
   secretAccessKey: string;
 }
 
-const emptyForm: FormState = { bucketId: "", endpoint: "", remoteBucket: "", accessKeyId: "", secretAccessKey: "" };
+const emptyForm: FormState = { bucketId: "", endpoint: "", remoteBucket: "", region: "", accessKeyId: "", secretAccessKey: "" };
 
 export default function S3SyncPage() {
   const { onLoggedOut } = useOutletContext<AuthOutletContext>();
@@ -115,8 +112,10 @@ export default function S3SyncPage() {
   const [deleteTarget, setDeleteTarget] = useState<S3SyncTarget | null>(null);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
 
-  // ---- 同步：确认 / 进行中 / 结果 / 未能开始 ----
+  // ---- 同步：预览加载中 / 确认（含预览数据）/ 进行中 / 结果 / 未能开始 ----
+  const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
   const [confirmSyncTarget, setConfirmSyncTarget] = useState<S3SyncTarget | null>(null);
+  const [previewData, setPreviewData] = useState<S3SyncPreviewResult | null>(null);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [resultTarget, setResultTarget] = useState<S3SyncTarget | null>(null);
   const [resultData, setResultData] = useState<S3SyncRunResult | null>(null);
@@ -179,7 +178,7 @@ export default function S3SyncPage() {
 
   function openEditDialog(t: S3SyncTarget) {
     setEditing(t);
-    setForm({ bucketId: t.bucketId, endpoint: t.endpoint, remoteBucket: t.remoteBucket, accessKeyId: t.accessKeyId, secretAccessKey: "" });
+    setForm({ bucketId: t.bucketId, endpoint: t.endpoint, remoteBucket: t.remoteBucket, region: t.region, accessKeyId: t.accessKeyId, secretAccessKey: "" });
     clearFormErrors();
     setFormOpen(true);
     setBucketsLoadState("loaded");
@@ -194,6 +193,7 @@ export default function S3SyncPage() {
   async function handleTestConnection() {
     const endpoint = form.endpoint.trim();
     const remoteBucket = form.remoteBucket.trim();
+    const region = form.region.trim();
     const accessKeyId = form.accessKeyId.trim();
     const secretAccessKey = form.secretAccessKey.trim();
     if (!endpoint || !remoteBucket || !accessKeyId || (!secretAccessKey && !editing)) {
@@ -203,9 +203,9 @@ export default function S3SyncPage() {
     setTestState({ status: "testing" });
     try {
       if (editing) {
-        await testS3SyncConnectionExisting(editing.id, { endpoint, remoteBucket, accessKeyId, secretAccessKey });
+        await testS3SyncConnectionExisting(editing.id, { endpoint, remoteBucket, region, accessKeyId, secretAccessKey });
       } else {
-        await testS3SyncConnectionNew({ endpoint, remoteBucket, accessKeyId, secretAccessKey });
+        await testS3SyncConnectionNew({ endpoint, remoteBucket, region, accessKeyId, secretAccessKey });
       }
       setTestState({ status: "ok", message: "连接成功，已确认可以访问该桶" });
     } catch (err) {
@@ -219,6 +219,7 @@ export default function S3SyncPage() {
     const bucketId = form.bucketId;
     const endpoint = form.endpoint.trim();
     const remoteBucket = form.remoteBucket.trim();
+    const region = form.region.trim();
     const accessKeyId = form.accessKeyId.trim();
     const secretAccessKey = form.secretAccessKey.trim();
     let hasError = false;
@@ -232,11 +233,11 @@ export default function S3SyncPage() {
     setSubmitting(true);
     try {
       if (editing) {
-        await updateS3SyncTarget(editing.id, { endpoint, remoteBucket, accessKeyId, secretAccessKey });
+        await updateS3SyncTarget(editing.id, { endpoint, remoteBucket, region, accessKeyId, secretAccessKey });
         setFormOpen(false);
         setPageAlert({ kind: "success", text: `已保存同步目标 "${editing.bucketName} ↔ ${remoteBucket}"。` });
       } else {
-        const created = await createS3SyncTarget({ bucketId, endpoint, remoteBucket, accessKeyId, secretAccessKey });
+        const created = await createS3SyncTarget({ bucketId, endpoint, remoteBucket, region, accessKeyId, secretAccessKey });
         setFormOpen(false);
         setPageAlert({ kind: "success", text: `已创建同步目标 "${created.bucketName} ↔ ${remoteBucket}"，可以点击"立即同步"开始第一次同步。` });
       }
@@ -282,15 +283,35 @@ export default function S3SyncPage() {
     }
   }
 
-  function handleSyncClick(t: S3SyncTarget, trigger: HTMLElement) {
+  // 首次同步不需要预览(§1.4.2 的零删除并集语义不需要预测数字),直接打开
+  // 纯文字说明的确认弹窗;非首次同步先调只读预览接口拿真实计数,再打开
+  // "同步预览"弹窗(用户已确认补上,见设计文档 §6)。
+  async function handleSyncClick(t: S3SyncTarget, trigger: HTMLElement) {
     triggerRef.current = trigger;
-    setConfirmSyncTarget(t);
+    if (t.lastSyncAt === null) {
+      setPreviewData(null);
+      setConfirmSyncTarget(t);
+      return;
+    }
+    setPreviewLoadingId(t.id);
+    try {
+      const preview = await previewS3Sync(t.id);
+      setPreviewLoadingId(null);
+      setPreviewData(preview);
+      setConfirmSyncTarget(t);
+    } catch (err) {
+      setPreviewLoadingId(null);
+      if (err instanceof ApiError && err.code === "NOT_AUTHENTICATED") { onLoggedOut(); return; }
+      setErrorTarget(t);
+      setErrorMsg(errorMessage(err));
+    }
   }
 
   async function handleConfirmRunSync() {
     const t = confirmSyncTarget;
     if (!t) return;
     setConfirmSyncTarget(null);
+    setPreviewData(null);
     setSyncingId(t.id);
     try {
       const result = await runS3Sync(t.id);
@@ -309,7 +330,7 @@ export default function S3SyncPage() {
   function handleRetryAfterError() {
     const t = errorTarget;
     setErrorTarget(null);
-    if (t) setConfirmSyncTarget(t);
+    if (t) void handleSyncClick(t, triggerRef.current ?? document.body);
   }
 
   // 各弹窗共享的键盘约束：Escape 关闭（提交中除外），焦点圈定在弹窗内。
@@ -324,6 +345,7 @@ export default function S3SyncPage() {
         setFormOpen(false);
         setDeleteTarget(null);
         setConfirmSyncTarget(null);
+        setPreviewData(null);
         setResultTarget(null);
         setErrorTarget(null);
       }
@@ -440,6 +462,7 @@ export default function S3SyncPage() {
                   <tbody>
                     {items.map((t) => {
                       const busy = syncingId === t.id;
+                      const loadingPreview = previewLoadingId === t.id;
                       return (
                         <tr key={t.id}>
                           <td>
@@ -457,9 +480,11 @@ export default function S3SyncPage() {
                           {t.lastSyncAt === null ? <td className="muted-cell">从未同步</td> : <td className="mono">{formatDateTime(t.lastSyncAt)}</td>}
                           <td>{statusTag(t, busy)}</td>
                           <td className="align-right">
-                            <button type="button" className="op-btn accent" disabled={busy} onClick={(e) => handleSyncClick(t, e.currentTarget)}>立即同步</button>
-                            <button type="button" className="op-btn" disabled={busy} onClick={() => openEditDialog(t)}>编辑</button>
-                            <button type="button" className="op-btn danger" disabled={busy} onClick={() => setDeleteTarget(t)}>删除</button>
+                            <button type="button" className="op-btn accent" disabled={busy || loadingPreview} onClick={(e) => void handleSyncClick(t, e.currentTarget)}>
+                              {loadingPreview ? "正在生成预览…" : "立即同步"}
+                            </button>
+                            <button type="button" className="op-btn" disabled={busy || loadingPreview} onClick={() => openEditDialog(t)}>编辑</button>
+                            <button type="button" className="op-btn danger" disabled={busy || loadingPreview} onClick={() => setDeleteTarget(t)}>删除</button>
                           </td>
                         </tr>
                       );
@@ -534,6 +559,17 @@ export default function S3SyncPage() {
                 {remoteBucketError && <div className="field-error">{remoteBucketError}</div>}
               </div>
               <div className="form-field">
+                <label htmlFor="syncRegion">区域（region）</label>
+                <input
+                  id="syncRegion"
+                  type="text"
+                  placeholder="留空默认 us-east-1"
+                  value={form.region}
+                  onChange={(e) => setForm((f) => ({ ...f, region: e.target.value }))}
+                />
+                <div className="hint">自建 S3 兼容服务（MinIO、Ceph RGW 等）通常可以留空；真实 AWS S3 非 us-east-1 区域的桶需要填写实际区域</div>
+              </div>
+              <div className="form-field">
                 <label htmlFor="syncAccessKey">Access Key ID</label>
                 <input
                   id="syncAccessKey"
@@ -599,13 +635,15 @@ export default function S3SyncPage() {
         </div>
       )}
 
-      {/* 同步确认：首次同步说明零删除并集；非首次说明双向镜像删除语义（不展示预测数字，见文件顶部说明） */}
+      {/* 同步确认：首次同步说明零删除并集（纯文字，不需要预测数字）；
+          非首次同步展示只读预览接口算出来的真实比对计数（用户已确认补上，
+          见设计文档 §6），对齐已确认原型的"同步预览"视觉。 */}
       {confirmSyncTarget && (
-        <div className="dialog-mask is-open" onClick={(e) => { if (e.target === e.currentTarget) setConfirmSyncTarget(null); }}>
-          <div className="dialog-panel" ref={dialogRef}>
+        <div className="dialog-mask is-open" onClick={(e) => { if (e.target === e.currentTarget) { setConfirmSyncTarget(null); setPreviewData(null); } }}>
+          <div className={"dialog-panel" + (confirmSyncTarget.lastSyncAt !== null ? " dialog-wide" : "")} ref={dialogRef}>
             <div className="dialog-head">
-              <h2 className="dialog-title">{confirmSyncTarget.lastSyncAt === null ? "首次同步确认" : "确认同步"}</h2>
-              <button type="button" className="dialog-close" aria-label="关闭" onClick={() => setConfirmSyncTarget(null)}>×</button>
+              <h2 className="dialog-title">{confirmSyncTarget.lastSyncAt === null ? "首次同步确认" : "同步预览"}</h2>
+              <button type="button" className="dialog-close" aria-label="关闭" onClick={() => { setConfirmSyncTarget(null); setPreviewData(null); }}>×</button>
             </div>
             <div className="dialog-body">
               <p>同步目标 <span className="target-path">{targetLabel(confirmSyncTarget)}</span></p>
@@ -614,6 +652,26 @@ export default function S3SyncPage() {
                   <span className="dot"></span>
                   <div>本次是<strong>首次同步</strong>：只会把两侧各自缺少的文件互相补齐，不会删除任何一边已有的内容。补齐完成后才会建立同步基线，从下一次同步起才会真正按双向镜像语义删除。</div>
                 </div>
+              ) : previewData ? (
+                <>
+                  <div className="sync-stat-list">
+                    {renderStatRow("将上传", previewData.uploaded)}
+                    {renderStatRow("将下载", previewData.downloaded)}
+                    {renderStatRow("将删除本地", previewData.deletedLocal, { danger: previewData.deletedLocal > 0 })}
+                    {renderStatRow("将删除远端", previewData.deletedRemote, { danger: previewData.deletedRemote > 0 })}
+                  </div>
+                  {previewData.conflicts.length > 0 && (
+                    <div>
+                      <h4>将保留两份的冲突文件：</h4>
+                      <div className="sync-conflict-list">
+                        {previewData.conflicts.map((c) => (
+                          <div key={c.key}><span className="mono">{c.key}</span><span className="arrow">→</span><span className="mono">{c.conflictCopyKey}</span></div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <p className="hint">预览和实际执行是两次独立的比对，中间外部数据如果发生变化，实际结果可能和这里的预览数字有细微差异。</p>
+                </>
               ) : (
                 <div className="alert warning">
                   <span className="dot"></span>
@@ -623,7 +681,7 @@ export default function S3SyncPage() {
               <p>两侧都存在、但内容不一致的同一个文件会保留两份，另存为冲突副本，不会自动覆盖。</p>
             </div>
             <div className="dialog-foot">
-              <button type="button" className="btn btn-secondary" onClick={() => setConfirmSyncTarget(null)}>取消</button>
+              <button type="button" className="btn btn-secondary" onClick={() => { setConfirmSyncTarget(null); setPreviewData(null); }}>取消</button>
               <button type="button" className="btn btn-primary" onClick={handleConfirmRunSync}>开始同步</button>
             </div>
           </div>

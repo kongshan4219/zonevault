@@ -9,6 +9,10 @@ export interface S3SyncTarget {
   bucketName: string;
   endpoint: string;
   remoteBucket: string;
+  // SigV4 签名区域,留空按 us-east-1 处理(§3.3,用户已确认补上,见设计
+  // 文档 §6)。列表/详情接口总是回显实际生效的值(留空时就是 "us-east-1"
+  // 本身),不会回显空字符串。
+  region: string;
   accessKeyId: string;
   lastSyncAt: string | null;
   lastSyncFailed: boolean;
@@ -25,6 +29,8 @@ export interface CreateS3SyncTargetInput {
   bucketId: string;
   endpoint: string;
   remoteBucket: string;
+  // 选填,留空按 us-east-1 处理。
+  region: string;
   accessKeyId: string;
   secretAccessKey: string;
 }
@@ -42,6 +48,9 @@ export async function createS3SyncTarget(input: CreateS3SyncTargetInput): Promis
 export interface UpdateS3SyncTargetInput {
   endpoint: string;
   remoteBucket: string;
+  // 选填,留空按 us-east-1 处理——和 secretAccessKey 不是同一种"留空"
+  // 语义,不是"保留原值"。
+  region: string;
   accessKeyId: string;
   // 留空字符串 = 不修改已保存的密钥(§3.3)。
   secretAccessKey: string;
@@ -65,6 +74,9 @@ export async function deleteS3SyncTarget(id: string): Promise<void> {
 export interface TestConnectionInput {
   endpoint: string;
   remoteBucket: string;
+  // 选填,留空按 us-east-1 处理,和 endpoint/remoteBucket/accessKeyId 一样
+  // 用表单当前值,不是库里的旧值(§4.3)。
+  region: string;
   accessKeyId: string;
   // 编辑场景可以省略(空字符串代入已存库的密钥,§4.3);新建场景必填。
   secretAccessKey: string;
@@ -114,4 +126,25 @@ export async function runS3Sync(id: string): Promise<S3SyncRunResult> {
   const res = await adminFetch(`/api/v1/s3-sync/targets/${id}/run`, { method: "POST" });
   if (!res.ok) throw await toApiError(res);
   return (await res.json()) as S3SyncRunResult;
+}
+
+// S3SyncPreviewResult 是只读预览接口(§3.4/§4.4,用户已确认补上,见设计
+// 文档 §6)的响应形状:字段和 S3SyncRunResult 同一套,但没有 failed——
+// 预览只比对不执行,还没有真正尝试传输,无从谈起失败。
+export interface S3SyncPreviewResult {
+  isFirstSync: boolean;
+  uploaded: number;
+  downloaded: number;
+  deletedLocal: number;
+  deletedRemote: number;
+  conflicts: S3SyncConflict[];
+}
+
+// previewS3Sync 只比对不执行,供"同步预览"弹窗展示真实的比对计数——两次
+// 调用之间远端可能变化,数字允许有轻微误差(对齐 17-deep-gc
+// candidates/run 分离的先例,§4.4 已确认)。
+export async function previewS3Sync(id: string): Promise<S3SyncPreviewResult> {
+  const res = await adminFetch(`/api/v1/s3-sync/targets/${id}/preview`);
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as S3SyncPreviewResult;
 }
