@@ -40,6 +40,7 @@ zonevault/
       trash.html                "/" 的"回收站"内容片段（切片 23），同上
       s3-credentials.html       "/" 的"访问密钥"内容片段（切片 25——原型待确认），同上
       s3-buckets.html           "/" 的"存储桶"内容片段（切片 25——原型待确认），同上
+      s3-sync.html              "/" 的"S3 同步"内容片段（切片 36——原型待确认），同上
     admin/
       index.html               /admin、/admin/users、/admin/devices 三条路由共用的外壳
                                   （品牌/侧栏导航/返回我的文件/用户区域，对应真实实现的

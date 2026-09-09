@@ -1,0 +1,1266 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>S3 同步 · ZoneVault 原型</title>
+    <link rel="stylesheet" href="../../styles.css" />
+    <style>
+      /* 本页专属样式：只是 "/" 下"S3 同步"这一个内容视图，侧栏/用户区域这套
+         外壳在 index.html 里定义（本页只在 index.html 的 iframe 里被加载）。
+         整体结构和 s3-credentials.html 同源——一张扁平表格，参见
+         docs/slices/36-s3-bucket-sync.md。 */
+      .page-wrap { display: flex; min-height: 100vh; flex-direction: column; }
+      .shell { display: flex; flex: 1 1 auto; align-items: stretch; }
+      .main { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
+
+      .top-row {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 16px 28px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+      }
+
+      .title-area {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        color: var(--text);
+        font-size: 13.5px;
+        font-weight: 600;
+      }
+
+      .title-area svg { width: 16px; height: 16px; flex: 0 0 auto; color: var(--text-muted); }
+
+      .top-row-spacer { flex: 1 1 auto; }
+
+      .btn {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 14px;
+        border-radius: 8px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: border-color 120ms ease, background 120ms ease, color 120ms ease, opacity 120ms ease;
+      }
+
+      .btn svg { width: 15px; height: 15px; flex: 0 0 auto; }
+
+      .btn-secondary {
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text-secondary);
+      }
+
+      .btn-secondary:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+
+      .btn-primary {
+        border: 0;
+        background: var(--accent);
+        color: var(--accent-ink);
+      }
+
+      .btn-primary:hover:not(:disabled) { background: var(--accent-strong); }
+
+      .btn-danger {
+        border: 1px solid var(--danger);
+        background: transparent;
+        color: var(--danger);
+      }
+
+      .btn-danger:hover:not(:disabled) { background: var(--danger-soft); }
+
+      .btn:disabled { cursor: not-allowed; opacity: 0.5; }
+
+      #alertSlot { padding: 16px 28px 0; }
+      #alertSlot .alert { margin: 0; }
+
+      .content {
+        position: relative;
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        padding: 28px 28px 32px;
+      }
+
+      .sync-intro {
+        margin: 0 0 16px;
+        color: var(--text-secondary);
+        font-size: 13px;
+        line-height: 1.6;
+        max-width: 720px;
+      }
+
+      .panel-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 8px;
+      }
+
+      .data-table-wrap { width: 100%; overflow-x: auto; }
+
+      .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+
+      .data-table th {
+        padding: 10px 14px;
+        text-align: left;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-muted);
+        border-bottom: 1px solid var(--border);
+        white-space: nowrap;
+      }
+
+      .data-table th.align-right, .data-table td.align-right { text-align: right; }
+
+      .data-table td {
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--border);
+        color: var(--text);
+        vertical-align: middle;
+      }
+
+      .data-table tbody tr:last-child td { border-bottom: 0; }
+      .data-table tbody tr:hover { background: var(--bg-well); }
+
+      .muted-cell { color: var(--text-muted); }
+      .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+      .bucket-pair { display: flex; align-items: center; gap: 6px; }
+      .bucket-pair svg { width: 14px; height: 14px; flex: 0 0 auto; color: var(--text-muted); }
+
+      .external-target { display: flex; flex-direction: column; gap: 2px; }
+      .external-target .host { font-size: 12px; color: var(--text-muted); }
+
+      .op-btn {
+        padding: 5px 8px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 120ms ease, color 120ms ease;
+      }
+
+      .op-btn:hover:not(:disabled) { background: var(--bg-well); color: var(--text); }
+      .op-btn.accent { color: var(--accent); }
+      .op-btn.danger { color: var(--danger); }
+      .op-btn.danger:hover:not(:disabled) { background: var(--danger-soft); }
+      .op-btn:disabled { cursor: not-allowed; opacity: 0.5; }
+
+      /* ---- 状态标签：沿用 users.html/devices.html 的 .tag 变体 ---- */
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .tag-neutral { background: var(--bg-well); color: var(--text-secondary); }
+      .tag-success { background: var(--success-soft); color: var(--success); }
+      .tag-warning { background: var(--warning-soft); color: var(--warning); }
+      .tag-danger { background: var(--danger-soft); color: var(--danger); }
+      .tag-spinner {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        border: 1.5px solid currentColor;
+        border-top-color: transparent;
+        animation: spin 0.8s linear infinite;
+      }
+
+      /* ---- 空态 / 错误态：和 s3-credentials.html 同一套视觉 ---- */
+      .empty-state {
+        display: flex;
+        flex: 1 1 auto;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        padding: 48px 24px;
+        border: 2px dashed var(--border-strong);
+        border-radius: 20px;
+        text-align: center;
+      }
+
+      .empty-icon-badge {
+        display: grid;
+        place-items: center;
+        width: 92px;
+        height: 92px;
+        border-radius: 50%;
+        background: var(--accent-soft);
+      }
+
+      .empty-icon-badge svg { width: 44px; height: 44px; color: var(--accent); }
+
+      .empty-state h3 { margin: 0; font-size: 15.5px; font-weight: 600; }
+
+      .empty-state p {
+        margin: 0;
+        max-width: 380px;
+        color: var(--text-secondary);
+        font-size: 13px;
+        line-height: 1.6;
+      }
+
+      .empty-state.is-error { border-style: solid; border-color: var(--danger); background: var(--danger-soft); }
+      .empty-state.is-error .empty-icon-badge { background: var(--danger-soft); }
+      .empty-state.is-error .empty-icon-badge svg { color: var(--danger); }
+
+      .table-loading {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 52px 12px;
+        text-align: center;
+      }
+
+      .table-loading .spinner { width: 22px; height: 22px; border-width: 2.5px; border-color: var(--border-strong); border-top-color: var(--accent); }
+      .table-loading p { margin: 0; color: var(--text-muted); font-size: 13px; }
+
+      /* ---- 弹窗 ---- */
+      .dialog-mask {
+        position: fixed;
+        inset: 0;
+        z-index: 900;
+        display: none;
+        align-items: flex-start;
+        justify-content: center;
+        padding: 8vh 16px 16px;
+        background: rgba(15, 18, 24, 0.5);
+        overflow-y: auto;
+      }
+
+      .dialog-mask.is-open { display: flex; }
+
+      .dialog-panel {
+        width: 100%;
+        max-width: 480px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: var(--shadow);
+      }
+
+      .dialog-panel.is-wide { max-width: 560px; }
+
+      .dialog-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 18px 20px 0;
+      }
+
+      .dialog-title { margin: 0; font-size: 15.5px; font-weight: 600; }
+
+      .dialog-close {
+        border: 0;
+        background: transparent;
+        color: var(--text-muted);
+        font-size: 19px;
+        line-height: 1;
+        padding: 3px 7px;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+
+      .dialog-close:hover { background: var(--bg-well); color: var(--text); }
+      .dialog-close:disabled { cursor: not-allowed; opacity: 0.4; }
+
+      .dialog-body { padding: 16px 20px; }
+      .dialog-body p { margin: 0 0 14px; color: var(--text-secondary); font-size: 13.5px; line-height: 1.6; }
+      .dialog-body p:last-child { margin-bottom: 0; }
+      .dialog-body .alert { margin: 0 0 14px; }
+      .dialog-body h4 { margin: 0 0 8px; font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
+
+      .dialog-foot {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 4px 20px 20px;
+      }
+
+      .target-name { font-family: var(--font-mono); color: var(--text); }
+
+      .form-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+      .form-field:last-child { margin-bottom: 0; }
+      .form-field label { color: var(--text-secondary); font-size: 12.5px; font-weight: 600; }
+
+      .form-field input, .form-field select {
+        width: 100%;
+        padding: 10px 12px;
+        border: 1px solid var(--border-strong);
+        border-radius: 9px;
+        background: var(--bg-well);
+        color: var(--text);
+        font-size: 13.5px;
+        font-family: inherit;
+        transition: border-color 120ms ease, background 120ms ease;
+      }
+
+      .form-field input:focus, .form-field select:focus { background: var(--surface); border-color: var(--accent); outline: none; }
+      .form-field input:disabled, .form-field select:disabled { opacity: 0.6; cursor: not-allowed; }
+      .form-field input.is-invalid, .form-field select.is-invalid { border-color: var(--danger); }
+      .form-field .hint { color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+      .form-field .field-error { color: var(--danger); font-size: 12px; }
+
+      .test-connection-row { display: flex; align-items: center; gap: 10px; margin: -4px 0 14px; flex-wrap: wrap; }
+      .test-connection-row .btn { padding: 7px 12px; font-size: 12px; }
+      .test-connection-result { font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+      .test-connection-result.ok { color: var(--success); }
+      .test-connection-result.fail { color: var(--danger); }
+
+      /* ---- 同步预览 / 结果：一组统计行 ---- */
+      .sync-stat-list { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }
+      .sync-stat-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 9px 12px;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        background: var(--bg-well);
+        font-size: 13px;
+      }
+      .sync-stat-row .label { color: var(--text-secondary); }
+      .sync-stat-row .value { font-weight: 600; color: var(--text); }
+      .sync-stat-row.is-danger .value { color: var(--danger); }
+      .sync-stat-row.is-muted { opacity: 0.75; }
+
+      .sync-conflict-list, .sync-fail-list {
+        margin: 0 0 14px;
+        padding: 8px 12px;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        background: var(--bg-well);
+        font-size: 12.5px;
+        max-height: 160px;
+        overflow-y: auto;
+      }
+      .sync-conflict-list div, .sync-fail-list div { padding: 4px 0; }
+      .sync-conflict-list .mono, .sync-fail-list .mono { color: var(--text); }
+      .sync-conflict-list .arrow { color: var(--text-muted); padding: 0 4px; }
+      .sync-fail-list .reason { color: var(--danger); }
+
+      .sync-progress-body { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 14px 4px 6px; text-align: center; }
+      .sync-progress-body .spinner { width: 30px; height: 30px; border-width: 3px; border-color: var(--border-strong); border-top-color: var(--accent); }
+      .sync-progress-body p { margin: 0; color: var(--text-secondary); font-size: 13.5px; }
+      .sync-progress-body .progress-count-text { color: var(--text-muted); font-size: 12px; }
+
+      @media (max-width: 760px) {
+        .top-row { padding: 14px 18px; flex-wrap: wrap; }
+        #alertSlot { padding: 14px 18px 0; }
+        .content { padding: 20px 18px 24px; }
+        .empty-state { padding: 36px 18px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page-wrap">
+      <div class="proto-bar">
+        <span class="proto-label">原型场景 · 仅预览用</span>
+        <div class="proto-scenarios" id="scenarios"></div>
+      </div>
+
+      <div class="shell">
+        <div class="main">
+          <header class="top-row">
+            <div class="title-area">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-3-6.7"></path>
+                <polyline points="21 3 21 9 15 9"></polyline>
+              </svg>
+              <span>S3 同步</span>
+              <span class="tag tag-neutral" id="targetCountTag">共 0 个</span>
+            </div>
+
+            <div class="top-row-spacer"></div>
+
+            <button type="button" class="btn btn-primary" id="createTargetBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+              新建同步目标
+            </button>
+          </header>
+
+          <div id="alertSlot"></div>
+
+          <div class="content" id="contentArea">
+            <p class="sync-intro">
+              把已绑定的存储桶和外部 S3 兼容存储（AWS S3、MinIO 等）双向同步：新增或修改的文件互相同步，任一侧删除的文件下次同步也会在另一侧删除。
+              首次同步只互相补齐缺少的文件，不会删除任何一边的内容；两侧都被改过、内容不一致的同一个文件会保留两份，另存冲突副本。
+            </p>
+
+            <div class="panel-card" id="listPanel" style="display: none">
+              <div class="data-table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>本地桶</th>
+                      <th>外部目标</th>
+                      <th>上次同步</th>
+                      <th>状态</th>
+                      <th class="align-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="targetTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="table-loading" id="loadingState" style="display: none">
+              <span class="spinner" aria-hidden="true"></span>
+              <p>正在加载同步目标…</p>
+            </div>
+
+            <div class="empty-state" id="emptyState" style="display: none">
+              <div class="empty-icon-badge">
+                <svg id="emptyIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg>
+              </div>
+              <h3 id="emptyTitle">还没有配置同步目标</h3>
+              <p id="emptyDesc">选择一个已绑定的存储桶，填写外部 S3 端点信息，就能开始双向同步。点击右上角"新建同步目标"开始。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 新建 / 编辑同步目标 -->
+    <div class="dialog-mask" id="targetFormDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title" id="targetFormTitle">新建同步目标</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <div class="form-field">
+            <label for="targetBucketSelect">本地桶</label>
+            <select id="targetBucketSelect"></select>
+            <div class="hint" id="targetBucketHint">同步范围就是这个桶绑定的目录，一个桶只能配置一个同步目标</div>
+            <div class="field-error" id="targetBucketError" style="display: none"></div>
+          </div>
+          <div class="form-field">
+            <label for="targetEndpoint">外部 S3 端点</label>
+            <input type="text" id="targetEndpoint" placeholder="例如 https://s3.us-west-2.amazonaws.com" />
+            <div class="field-error" id="targetEndpointError" style="display: none"></div>
+          </div>
+          <div class="form-field">
+            <label for="targetRemoteBucket">外部桶名称</label>
+            <input type="text" id="targetRemoteBucket" placeholder="例如 my-offsite-backup" />
+            <div class="field-error" id="targetRemoteBucketError" style="display: none"></div>
+          </div>
+          <div class="form-field">
+            <label for="targetAccessKey">Access Key ID</label>
+            <input type="text" id="targetAccessKey" autocomplete="off" />
+            <div class="field-error" id="targetAccessKeyError" style="display: none"></div>
+          </div>
+          <div class="form-field">
+            <label for="targetSecretKey">Secret Access Key</label>
+            <input type="password" id="targetSecretKey" autocomplete="off" />
+            <div class="hint" id="targetSecretKeyHint" style="display: none">留空表示不修改已保存的密钥</div>
+            <div class="field-error" id="targetSecretKeyError" style="display: none"></div>
+          </div>
+          <div class="test-connection-row">
+            <button type="button" class="btn btn-secondary" id="testConnectionBtn">测试连接</button>
+            <span class="test-connection-result" id="testConnectionResult"></span>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-primary" id="confirmSaveTargetBtn">创建</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 删除同步目标 -->
+    <div class="dialog-mask" id="deleteTargetDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">删除同步目标</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <p>确定要删除同步目标 <span class="target-name" id="deleteTargetName">backup-nas ↔ my-offsite-backup</span> 吗？</p>
+          <p>删除后不会影响本地或外部任何已同步的文件，只是移除同步关系和已记录的同步基线。之后如果重新添加，下一次同步会被当作首次同步处理（只互相补齐，不删除任何内容）。</p>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-danger" id="confirmDeleteTargetBtn">确认删除</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 首次同步确认（零删除并集，见切片文档 §1.4.2） -->
+    <div class="dialog-mask" id="firstSyncDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">首次同步确认</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <p>同步目标 <span class="target-name" id="firstSyncTargetName">media-archive ↔ media-mirror</span> 还没有同步过。</p>
+          <div class="alert warning">
+            <span class="dot"></span>
+            <div>本次是<strong>首次同步</strong>：只会把两侧各自缺少的文件互相补齐，不会删除任何一边已有的内容。补齐完成后才会建立同步基线，从下一次同步起才会真正按双向镜像语义删除。</div>
+          </div>
+          <p>两侧都存在、但内容不一致的同一个文件会保留两份，另存为冲突副本，不会自动覆盖。</p>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-primary" id="confirmFirstSyncBtn">开始同步</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 同步预览（非首次，双向镜像语义） -->
+    <div class="dialog-mask" id="syncPreviewDialog">
+      <div class="dialog-panel is-wide">
+        <div class="dialog-head">
+          <h2 class="dialog-title">同步预览</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <p>同步目标 <span class="target-name" id="previewTargetName">backup-nas ↔ my-offsite-backup</span>，比对结果如下：</p>
+          <div class="sync-stat-list" id="previewStatList"></div>
+          <div id="previewConflictSection" style="display: none">
+            <h4 id="previewConflictHeading">以下文件两侧内容都发生变化，确认后将各自保留一份：</h4>
+            <div class="sync-conflict-list" id="previewConflictList"></div>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-primary" id="confirmPreviewSyncBtn">确认执行</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 同步中：比对/连接失败不会走到这一步 -->
+    <div class="dialog-mask" id="syncProgressDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">正在同步</h2>
+        </div>
+        <div class="dialog-body">
+          <div class="sync-progress-body">
+            <span class="spinner" aria-hidden="true"></span>
+            <p id="syncProgressText">正在同步 backup-nas ↔ my-offsite-backup…</p>
+            <span class="progress-count-text" id="syncProgressCount">正在处理第 <span class="mono">18 / 42</span> 个对象</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 同步结果：成功 / 部分失败 -->
+    <div class="dialog-mask" id="syncResultDialog">
+      <div class="dialog-panel is-wide">
+        <div class="dialog-head">
+          <h2 class="dialog-title" id="syncResultTitle">同步完成</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <p>同步目标 <span class="target-name" id="resultTargetName">backup-nas ↔ my-offsite-backup</span></p>
+          <div class="sync-stat-list" id="resultStatList"></div>
+          <div id="resultConflictSection" style="display: none">
+            <h4>已保留两份的冲突文件：</h4>
+            <div class="sync-conflict-list" id="resultConflictList"></div>
+          </div>
+          <div id="resultFailSection" style="display: none">
+            <div class="alert danger">
+              <span class="dot"></span>
+              <div id="resultFailSummary">1 个对象未能同步，未改动这些文件，下次同步会重新尝试。</div>
+            </div>
+            <div class="sync-fail-list" id="resultFailList"></div>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-primary" data-close-dialog>知道了</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 同步失败：比对/连接阶段就出错，未做任何改动 -->
+    <div class="dialog-mask" id="syncErrorDialog">
+      <div class="dialog-panel">
+        <div class="dialog-head">
+          <h2 class="dialog-title">同步未能开始</h2>
+          <button type="button" class="dialog-close" data-close-dialog aria-label="关闭">×</button>
+        </div>
+        <div class="dialog-body">
+          <p>同步目标 <span class="target-name" id="syncErrorTargetName">docs-sync ↔ docs-mirror</span></p>
+          <div class="alert danger">
+            <span class="dot"></span>
+            <div id="syncErrorMessage">无法连接到外部 S3 端点 https://s3.example.com：连接超时。</div>
+          </div>
+          <p>本次同步未做任何改动，两侧数据都未被修改。</p>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="button" class="btn btn-primary" id="retrySyncErrorBtn">重试</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="../../js/prototype-kit.js"></script>
+    <script>
+      (function () {
+        var alertSlot = document.getElementById("alertSlot");
+        var targetCountTag = document.getElementById("targetCountTag");
+        var listPanel = document.getElementById("listPanel");
+        var loadingState = document.getElementById("loadingState");
+        var emptyState = document.getElementById("emptyState");
+        var emptyIcon = document.getElementById("emptyIcon");
+        var emptyTitle = document.getElementById("emptyTitle");
+        var emptyDesc = document.getElementById("emptyDesc");
+        var targetTableBody = document.getElementById("targetTableBody");
+        var createTargetBtn = document.getElementById("createTargetBtn");
+
+        var syncIconPath = '<path d="M21 12a9 9 0 1 1-3-6.7"></path><polyline points="21 3 21 9 15 9"></polyline>';
+        var errorIconPath = '<circle cx="12" cy="12" r="9"></circle><line x1="12" y1="8" x2="12" y2="13"></line><line x1="12" y1="16" x2="12.01" y2="16"></line>';
+
+        function escapeHtml(s) {
+          return String(s).replace(/[&<>"']/g, function (c) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+          });
+        }
+
+        // ---- 演示数据：纯前端模拟，不代表真实接口返回结构；本地桶列表复用
+        // s3-buckets.html 里演示过的桶名，保持两个原型之间的叙事一致。 ----
+        var baseBuckets = [
+          { id: "b1", name: "backup-nas" },
+          { id: "b2", name: "media-archive" },
+          { id: "b3", name: "docs-sync" },
+        ];
+
+        var baseTargets = [
+          {
+            id: "t1",
+            bucketId: "b1",
+            bucketName: "backup-nas",
+            endpoint: "https://s3.us-west-2.amazonaws.com",
+            remoteBucket: "my-offsite-backup",
+            lastSyncAt: "2026-09-08 23:10",
+            status: "synced",
+          },
+          {
+            id: "t2",
+            bucketId: "b2",
+            bucketName: "media-archive",
+            endpoint: "https://minio.example.internal:9000",
+            remoteBucket: "media-mirror",
+            lastSyncAt: null,
+            status: "never",
+          },
+          {
+            id: "t3",
+            bucketId: "b3",
+            bucketName: "docs-sync",
+            endpoint: "https://s3.example.com",
+            remoteBucket: "docs-mirror",
+            lastSyncAt: "2026-09-07 08:02",
+            status: "failed",
+          },
+        ];
+
+        var targets = [];
+        var forcedLoadError = false;
+        var editingId = null;
+
+        function renderAlert(kind, html) {
+          if (!kind) { alertSlot.innerHTML = ""; return; }
+          alertSlot.innerHTML = '<div class="alert ' + kind + '"><span class="dot"></span><div>' + html + "</div></div>";
+        }
+
+        function openDialog(id) { document.getElementById(id).classList.add("is-open"); }
+        var allDialogIds = [
+          "targetFormDialog", "deleteTargetDialog", "firstSyncDialog",
+          "syncPreviewDialog", "syncProgressDialog", "syncResultDialog", "syncErrorDialog",
+        ];
+        function closeAllDialogs() {
+          allDialogIds.forEach(function (id) { document.getElementById(id).classList.remove("is-open"); });
+        }
+
+        function findTarget(id) {
+          return targets.filter(function (t) { return t.id === id; })[0];
+        }
+
+        function statusTag(t) {
+          if (t.status === "syncing") return '<span class="tag tag-warning"><span class="tag-spinner" aria-hidden="true"></span>同步中…</span>';
+          if (t.status === "synced") return '<span class="tag tag-success">已同步</span>';
+          if (t.status === "failed") return '<span class="tag tag-danger">上次失败</span>';
+          return '<span class="tag tag-neutral">从未同步</span>';
+        }
+
+        function opsCell(t) {
+          var busy = t.status === "syncing";
+          return (
+            '<button type="button" class="op-btn accent" data-action="sync" data-id="' + t.id + '"' + (busy ? " disabled" : "") + ">立即同步</button>" +
+            '<button type="button" class="op-btn" data-action="edit" data-id="' + t.id + '"' + (busy ? " disabled" : "") + ">编辑</button>" +
+            '<button type="button" class="op-btn danger" data-action="delete" data-id="' + t.id + '"' + (busy ? " disabled" : "") + ">删除</button>"
+          );
+        }
+
+        // "刚刚"是中文说明文字，不能套等宽字体（同 renderStatRow 的注释）；
+        // 真正的日期时间字符串才套 mono。
+        function lastSyncCell(t) {
+          if (!t.lastSyncAt) return '<td class="muted-cell">从未同步</td>';
+          if (t.lastSyncAt === "刚刚") return "<td>刚刚</td>";
+          return '<td class="mono">' + t.lastSyncAt + "</td>";
+        }
+
+        function renderRows() {
+          targetTableBody.innerHTML = targets
+            .map(function (t) {
+              return (
+                "<tr>" +
+                '<td><span class="bucket-pair"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1.4 11.2a2 2 0 0 1-2 1.8H8.4a2 2 0 0 1-2-1.8L5 8z"></path><path d="M8 8a4 4 0 0 1 8 0"></path></svg>' + escapeHtml(t.bucketName) + "</span></td>" +
+                '<td><span class="external-target"><span class="mono">' + escapeHtml(t.remoteBucket) + '</span><span class="host">' + escapeHtml(t.endpoint.replace(/^https?:\/\//, "")) + "</span></span></td>" +
+                lastSyncCell(t) +
+                "<td>" + statusTag(t) + "</td>" +
+                '<td class="align-right">' + opsCell(t) + "</td>" +
+                "</tr>"
+              );
+            })
+            .join("");
+        }
+
+        function showLoading() {
+          listPanel.style.display = "none";
+          loadingState.style.display = "flex";
+          emptyState.style.display = "none";
+        }
+
+        function showError() {
+          listPanel.style.display = "none";
+          loadingState.style.display = "none";
+          emptyState.style.display = "flex";
+          emptyState.classList.add("is-error");
+          emptyIcon.innerHTML = errorIconPath;
+          emptyTitle.textContent = "加载同步目标失败";
+          emptyDesc.innerHTML =
+            '请检查网络后重试。<br><button type="button" class="btn btn-secondary" id="retryLoadBtn" style="margin-top:10px">' +
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + syncIconPath + "</svg>重试</button>";
+        }
+
+        function renderAll() {
+          targetCountTag.textContent = "共 " + targets.length + " 个";
+          if (forcedLoadError) { showError(); return; }
+          emptyState.classList.remove("is-error");
+          if (targets.length === 0) {
+            listPanel.style.display = "none";
+            loadingState.style.display = "none";
+            emptyState.style.display = "flex";
+            emptyIcon.innerHTML = syncIconPath;
+            emptyTitle.textContent = "还没有配置同步目标";
+            emptyDesc.textContent = '选择一个已绑定的存储桶，填写外部 S3 端点信息，就能开始双向同步。点击右上角"新建同步目标"开始。';
+            return;
+          }
+          listPanel.style.display = "block";
+          loadingState.style.display = "none";
+          emptyState.style.display = "none";
+          renderRows();
+        }
+
+        function resetAll() {
+          closeAllDialogs();
+          forcedLoadError = false;
+          renderAlert(null);
+        }
+
+        // ---- 新建 / 编辑弹窗 ----
+        var bucketSelect = document.getElementById("targetBucketSelect");
+        var bucketHint = document.getElementById("targetBucketHint");
+        var bucketError = document.getElementById("targetBucketError");
+        var endpointInput = document.getElementById("targetEndpoint");
+        var endpointError = document.getElementById("targetEndpointError");
+        var remoteBucketInput = document.getElementById("targetRemoteBucket");
+        var remoteBucketError = document.getElementById("targetRemoteBucketError");
+        var accessKeyInput = document.getElementById("targetAccessKey");
+        var accessKeyError = document.getElementById("targetAccessKeyError");
+        var secretKeyInput = document.getElementById("targetSecretKey");
+        var secretKeyHint = document.getElementById("targetSecretKeyHint");
+        var secretKeyError = document.getElementById("targetSecretKeyError");
+        var testConnectionResult = document.getElementById("testConnectionResult");
+        var targetFormTitle = document.getElementById("targetFormTitle");
+        var confirmSaveTargetBtn = document.getElementById("confirmSaveTargetBtn");
+
+        function clearFormErrors() {
+          [bucketError, endpointError, remoteBucketError, accessKeyError, secretKeyError].forEach(function (el) {
+            el.style.display = "none";
+            el.textContent = "";
+          });
+          [bucketSelect, endpointInput, remoteBucketInput, accessKeyInput, secretKeyInput].forEach(function (el) {
+            el.classList.remove("is-invalid");
+          });
+          testConnectionResult.className = "test-connection-result";
+          testConnectionResult.textContent = "";
+        }
+
+        function populateBucketSelect(currentBucketId) {
+          var used = {};
+          targets.forEach(function (t) { if (t.id !== editingId) used[t.bucketId] = true; });
+          var available = baseBuckets.filter(function (b) { return !used[b.id] || b.id === currentBucketId; });
+          if (available.length === 0) {
+            bucketSelect.innerHTML = '<option value="">暂无可用存储桶</option>';
+            bucketSelect.disabled = true;
+            bucketHint.textContent = "所有已绑定的存储桶都已配置同步，或者还没有绑定任何存储桶。请先到左侧“存储桶”创建一个未配置同步的桶。";
+            return;
+          }
+          bucketSelect.innerHTML = available
+            .map(function (b) { return '<option value="' + b.id + '">' + escapeHtml(b.name) + "</option>"; })
+            .join("");
+          bucketSelect.disabled = !!editingId;
+          bucketHint.textContent = editingId
+            ? "已配置同步的桶不能更改，如需换一个桶请删除后重新创建"
+            : "同步范围就是这个桶绑定的目录，一个桶只能配置一个同步目标";
+          if (currentBucketId) bucketSelect.value = currentBucketId;
+        }
+
+        function openCreateDialog() {
+          editingId = null;
+          targetFormTitle.textContent = "新建同步目标";
+          confirmSaveTargetBtn.textContent = "创建";
+          clearFormErrors();
+          populateBucketSelect(null);
+          endpointInput.value = "";
+          remoteBucketInput.value = "";
+          accessKeyInput.value = "";
+          secretKeyInput.value = "";
+          secretKeyHint.style.display = "none";
+          openDialog("targetFormDialog");
+        }
+
+        function openEditDialog(t) {
+          editingId = t.id;
+          targetFormTitle.textContent = "编辑同步目标";
+          confirmSaveTargetBtn.textContent = "保存";
+          clearFormErrors();
+          populateBucketSelect(t.bucketId);
+          endpointInput.value = t.endpoint;
+          remoteBucketInput.value = t.remoteBucket;
+          accessKeyInput.value = t.accessKeyId || "AKIAZV3F8K2N7QXR4B1C";
+          secretKeyInput.value = "";
+          secretKeyInput.placeholder = "••••••••••••••••（留空则不修改）";
+          secretKeyHint.style.display = "block";
+          openDialog("targetFormDialog");
+        }
+
+        document.getElementById("testConnectionBtn").addEventListener("click", function () {
+          var endpoint = endpointInput.value.trim();
+          var remoteBucket = remoteBucketInput.value.trim();
+          var accessKey = accessKeyInput.value.trim();
+          var secretKey = secretKeyInput.value.trim();
+          if (!endpoint || !remoteBucket || !accessKey || (!secretKey && !editingId)) {
+            testConnectionResult.className = "test-connection-result fail";
+            testConnectionResult.textContent = "请先填写完整的端点、桶名称和密钥再测试连接";
+            return;
+          }
+          testConnectionResult.className = "test-connection-result";
+          testConnectionResult.textContent = "正在测试连接…";
+          window.setTimeout(function () {
+            testConnectionResult.className = "test-connection-result ok";
+            testConnectionResult.textContent = "连接成功，已确认可以访问该桶";
+          }, 600);
+        });
+
+        document.getElementById("confirmSaveTargetBtn").addEventListener("click", function () {
+          clearFormErrors();
+          var bucketId = bucketSelect.value;
+          var endpoint = endpointInput.value.trim();
+          var remoteBucket = remoteBucketInput.value.trim();
+          var accessKey = accessKeyInput.value.trim();
+          var secretKey = secretKeyInput.value.trim();
+          var hasError = false;
+          if (!bucketId) { bucketError.textContent = "请选择要同步的本地存储桶"; bucketError.style.display = "block"; bucketSelect.classList.add("is-invalid"); hasError = true; }
+          if (!endpoint || !/^https?:\/\/.+/.test(endpoint)) { endpointError.textContent = "请填写合法的 http/https 地址"; endpointError.style.display = "block"; endpointInput.classList.add("is-invalid"); hasError = true; }
+          if (!remoteBucket) { remoteBucketError.textContent = "请填写外部桶名称"; remoteBucketError.style.display = "block"; remoteBucketInput.classList.add("is-invalid"); hasError = true; }
+          if (!accessKey) { accessKeyError.textContent = "请填写 Access Key ID"; accessKeyError.style.display = "block"; accessKeyInput.classList.add("is-invalid"); hasError = true; }
+          if (!secretKey && !editingId) { secretKeyError.textContent = "请填写 Secret Access Key"; secretKeyError.style.display = "block"; secretKeyInput.classList.add("is-invalid"); hasError = true; }
+          if (hasError) return;
+
+          var bucket = baseBuckets.filter(function (b) { return b.id === bucketId; })[0];
+          if (editingId) {
+            var existing = findTarget(editingId);
+            existing.endpoint = endpoint;
+            existing.remoteBucket = remoteBucket;
+            existing.accessKeyId = accessKey;
+            closeAllDialogs();
+            renderAll();
+            renderAlert("success", "已保存同步目标 “" + escapeHtml(existing.bucketName) + " ↔ " + escapeHtml(remoteBucket) + "”。");
+          } else {
+            targets.push({
+              id: "new-" + Date.now(),
+              bucketId: bucketId,
+              bucketName: bucket ? bucket.name : bucketId,
+              endpoint: endpoint,
+              remoteBucket: remoteBucket,
+              accessKeyId: accessKey,
+              lastSyncAt: null,
+              status: "never",
+            });
+            closeAllDialogs();
+            renderAll();
+            renderAlert("success", "已创建同步目标 “" + escapeHtml(bucket ? bucket.name : bucketId) + " ↔ " + escapeHtml(remoteBucket) + "”，可以点击“立即同步”开始第一次同步。");
+          }
+        });
+
+        // ---- 删除 ----
+        var deleteTargetId = null;
+        function openDeleteDialog(t) {
+          deleteTargetId = t.id;
+          document.getElementById("deleteTargetName").textContent = t.bucketName + " ↔ " + t.remoteBucket;
+          openDialog("deleteTargetDialog");
+        }
+        document.getElementById("confirmDeleteTargetBtn").addEventListener("click", function () {
+          var t = findTarget(deleteTargetId);
+          targets = targets.filter(function (x) { return x.id !== deleteTargetId; });
+          closeAllDialogs();
+          renderAll();
+          if (t) renderAlert("success", "已删除同步目标 “" + escapeHtml(t.bucketName) + " ↔ " + escapeHtml(t.remoteBucket) + "”，两侧已同步的文件不受影响。");
+        });
+
+        // ---- 同步：首次确认 / 预览 / 进度 / 结果 / 错误，三个演示 target 各走一条代表性路径 ----
+        // value 是纯数字时只把数字包进等宽字体，单位"个"留在正文字体里；
+        // opts.plain 用于"0 个（首次同步不删除任何内容）"这类整句说明文字，
+        // 不做等宽处理——等宽字体（Scope Mono）没有中文字形，混排会被
+        // 回退成不相关的符号（实测把"个"渲染成了向上箭头）。
+        function renderStatRow(label, value, opts) {
+          opts = opts || {};
+          var valueHtml = opts.plain ? escapeHtml(value) : '<span class="mono">' + value + "</span> 个";
+          return '<div class="sync-stat-row' + (opts.danger ? " is-danger" : "") + (opts.muted ? " is-muted" : "") + '"><span class="label">' + label + '</span><span class="value">' + valueHtml + "</span></div>";
+        }
+
+        function openFirstSyncDialog(t) {
+          document.getElementById("firstSyncTargetName").textContent = t.bucketName + " ↔ " + t.remoteBucket;
+          document.getElementById("confirmFirstSyncBtn").setAttribute("data-id", t.id);
+          openDialog("firstSyncDialog");
+        }
+
+        document.getElementById("confirmFirstSyncBtn").addEventListener("click", function () {
+          var t = findTarget(this.getAttribute("data-id"));
+          closeAllDialogs();
+          if (!t) return;
+          runProgress(t, {
+            isFirst: true,
+            uploaded: 12,
+            downloaded: 5,
+            conflicts: [],
+            failed: [{ key: "raw/2026-08-drone-footage.mov", reason: "超出单次上传大小限制，本次已跳过" }],
+          });
+        });
+
+        function openSyncPreviewDialog(t) {
+          document.getElementById("previewTargetName").textContent = t.bucketName + " ↔ " + t.remoteBucket;
+          var conflicts = [{ key: "invoices/2026-09.xlsx", remoteCopy: "invoices/2026-09.conflict-remote-20260909143000.xlsx" }];
+          var stats =
+            renderStatRow("上传到远端（新增/修改）", 3) +
+            renderStatRow("从远端下载（新增/修改）", 1) +
+            renderStatRow("删除本地（远端已删除）", 2, { danger: true }) +
+            renderStatRow("删除远端（本地已删除）", 1, { danger: true }) +
+            renderStatRow("冲突（两侧都改过）", conflicts.length, conflicts.length ? {} : { muted: true });
+          document.getElementById("previewStatList").innerHTML = stats;
+          var conflictSection = document.getElementById("previewConflictSection");
+          if (conflicts.length) {
+            conflictSection.style.display = "block";
+            document.getElementById("previewConflictList").innerHTML = conflicts
+              .map(function (c) { return '<div><span class="mono">' + escapeHtml(c.key) + '</span><span class="arrow">→</span><span class="mono">' + escapeHtml(c.remoteCopy) + "</span></div>"; })
+              .join("");
+          } else {
+            conflictSection.style.display = "none";
+          }
+          document.getElementById("confirmPreviewSyncBtn").setAttribute("data-id", t.id);
+          openDialog("syncPreviewDialog");
+        }
+
+        document.getElementById("confirmPreviewSyncBtn").addEventListener("click", function () {
+          var t = findTarget(this.getAttribute("data-id"));
+          closeAllDialogs();
+          if (!t) return;
+          runProgress(t, {
+            isFirst: false,
+            uploaded: 3,
+            downloaded: 1,
+            deletedLocal: 2,
+            deletedRemote: 1,
+            conflicts: [{ key: "invoices/2026-09.xlsx", remoteCopy: "invoices/2026-09.conflict-remote-20260909143000.xlsx" }],
+            failed: [],
+          });
+        });
+
+        function openSyncErrorDialog(t, message) {
+          document.getElementById("syncErrorTargetName").textContent = t.bucketName + " ↔ " + t.remoteBucket;
+          document.getElementById("syncErrorMessage").textContent = message;
+          document.getElementById("retrySyncErrorBtn").setAttribute("data-id", t.id);
+          openDialog("syncErrorDialog");
+        }
+
+        document.getElementById("retrySyncErrorBtn").addEventListener("click", function () {
+          var t = findTarget(this.getAttribute("data-id"));
+          closeAllDialogs();
+          if (t) startSync(t);
+        });
+
+        function runProgress(t, result) {
+          t.status = "syncing";
+          renderAll();
+          document.getElementById("syncProgressText").textContent = "正在同步 " + t.bucketName + " ↔ " + t.remoteBucket + "…";
+          document.getElementById("syncProgressCount").innerHTML = "正在处理第 <span class=\"mono\">18 / 42</span> 个对象";
+          openDialog("syncProgressDialog");
+          window.setTimeout(function () {
+            closeAllDialogs();
+            openSyncResultDialog(t, result);
+          }, 900);
+        }
+
+        function openSyncResultDialog(t, result) {
+          var hasFail = result.failed && result.failed.length > 0;
+          t.status = hasFail ? "failed" : "synced";
+          t.lastSyncAt = "刚刚";
+          renderAll();
+
+          document.getElementById("syncResultTitle").textContent = hasFail ? "同步部分失败" : "同步完成";
+          document.getElementById("resultTargetName").textContent = t.bucketName + " ↔ " + t.remoteBucket;
+
+          var stats = renderStatRow("已上传", result.uploaded) + renderStatRow("已下载", result.downloaded);
+          if (result.isFirst) {
+            stats += renderStatRow("已删除", "0 个（首次同步不删除任何内容）", { muted: true, plain: true });
+          } else {
+            stats += renderStatRow("已删除本地", result.deletedLocal || 0) + renderStatRow("已删除远端", result.deletedRemote || 0);
+          }
+          document.getElementById("resultStatList").innerHTML = stats;
+
+          var conflictSection = document.getElementById("resultConflictSection");
+          if (result.conflicts && result.conflicts.length) {
+            conflictSection.style.display = "block";
+            document.getElementById("resultConflictList").innerHTML = result.conflicts
+              .map(function (c) { return '<div><span class="mono">' + escapeHtml(c.key) + '</span><span class="arrow">→</span><span class="mono">' + escapeHtml(c.remoteCopy) + "</span></div>"; })
+              .join("");
+          } else {
+            conflictSection.style.display = "none";
+          }
+
+          var failSection = document.getElementById("resultFailSection");
+          if (hasFail) {
+            failSection.style.display = "block";
+            document.getElementById("resultFailSummary").textContent = result.failed.length + " 个对象未能同步，未改动这些文件，下次同步会重新尝试。";
+            document.getElementById("resultFailList").innerHTML = result.failed
+              .map(function (f) { return '<div><span class="mono">' + escapeHtml(f.key) + '</span><span class="reason"> · ' + escapeHtml(f.reason) + "</span></div>"; })
+              .join("");
+          } else {
+            failSection.style.display = "none";
+          }
+
+          openDialog("syncResultDialog");
+        }
+
+        function startSync(t) {
+          if (t.status === "never") {
+            openFirstSyncDialog(t);
+            return;
+          }
+          if (t.id === "t3") {
+            // 演示：曾经失败过的目标再次点“立即同步”，比对阶段就连接失败——
+            // 未做任何改动，状态维持 failed，见切片文档 §1.5 的错误态设计。
+            openSyncErrorDialog(t, "无法连接到外部 S3 端点 " + t.endpoint + "：连接超时。");
+            return;
+          }
+          openSyncPreviewDialog(t);
+        }
+
+        // ---- 事件委托：立即同步 / 编辑 / 删除按钮是动态渲染的 ----
+        document.addEventListener("click", function (e) {
+          var actionBtn = e.target.closest && e.target.closest("[data-action]");
+          if (actionBtn) {
+            var t = findTarget(actionBtn.getAttribute("data-id"));
+            if (!t) return;
+            var action = actionBtn.getAttribute("data-action");
+            if (action === "sync") startSync(t);
+            else if (action === "edit") openEditDialog(t);
+            else if (action === "delete") openDeleteDialog(t);
+            return;
+          }
+          if (e.target.id === "retryLoadBtn") {
+            showLoading();
+            window.setTimeout(function () { forcedLoadError = false; renderAll(); }, 700);
+            return;
+          }
+          if (e.target.classList && e.target.classList.contains("dialog-mask")) closeAllDialogs();
+        });
+
+        document.addEventListener("keydown", function (e) {
+          if (e.key === "Escape") closeAllDialogs();
+        });
+
+        Array.prototype.forEach.call(document.querySelectorAll("[data-close-dialog]"), function (btn) {
+          btn.addEventListener("click", closeAllDialogs);
+        });
+
+        createTargetBtn.addEventListener("click", openCreateDialog);
+
+        // ---- 原型场景切换条 ----
+        var scenarios = [
+          {
+            key: "list",
+            label: "正常态·目标列表",
+            apply: function () { resetAll(); targets = baseTargets.slice(); renderAll(); },
+          },
+          {
+            key: "empty",
+            label: "空态·还没有目标",
+            apply: function () { resetAll(); targets = []; renderAll(); },
+          },
+          {
+            key: "loading",
+            label: "加载中",
+            apply: function () { resetAll(); showLoading(); },
+          },
+          {
+            key: "error",
+            label: "错误·加载失败",
+            apply: function () { resetAll(); targets = []; forcedLoadError = true; renderAll(); },
+          },
+          {
+            key: "dialog-create",
+            label: "弹窗·新建目标",
+            apply: function () { resetAll(); targets = baseTargets.slice(); renderAll(); openCreateDialog(); },
+          },
+          {
+            key: "dialog-create-no-bucket",
+            label: "弹窗·新建目标·无可用桶",
+            apply: function () {
+              resetAll();
+              targets = [
+                { id: "t1", bucketId: "b1", bucketName: "backup-nas", endpoint: "https://s3.us-west-2.amazonaws.com", remoteBucket: "my-offsite-backup", lastSyncAt: "2026-09-08 23:10", status: "synced" },
+                { id: "t2", bucketId: "b2", bucketName: "media-archive", endpoint: "https://minio.example.internal:9000", remoteBucket: "media-mirror", lastSyncAt: null, status: "never" },
+                { id: "t3", bucketId: "b3", bucketName: "docs-sync", endpoint: "https://s3.example.com", remoteBucket: "docs-mirror", lastSyncAt: "2026-09-07 08:02", status: "failed" },
+              ];
+              renderAll();
+              openCreateDialog();
+            },
+          },
+          {
+            key: "dialog-create-test-fail",
+            label: "弹窗·测试连接失败",
+            apply: function () {
+              resetAll();
+              targets = baseTargets.slice();
+              renderAll();
+              openCreateDialog();
+              endpointInput.value = "https://s3.example.com";
+              remoteBucketInput.value = "wrong-bucket";
+              accessKeyInput.value = "AKIAWRONGKEY0000000";
+              secretKeyInput.value = "wrongsecret";
+              testConnectionResult.className = "test-connection-result fail";
+              testConnectionResult.textContent = "认证失败：Access Key 或 Secret 不正确";
+            },
+          },
+          {
+            key: "dialog-edit",
+            label: "弹窗·编辑目标",
+            apply: function () { resetAll(); targets = baseTargets.slice(); renderAll(); openEditDialog(findTarget("t1")); },
+          },
+          {
+            key: "dialog-delete",
+            label: "弹窗·删除确认",
+            apply: function () { resetAll(); targets = baseTargets.slice(); renderAll(); openDeleteDialog(findTarget("t1")); },
+          },
+          {
+            key: "dialog-first-sync",
+            label: "弹窗·首次同步确认",
+            apply: function () { resetAll(); targets = baseTargets.slice(); renderAll(); openFirstSyncDialog(findTarget("t2")); },
+          },
+          {
+            key: "dialog-preview",
+            label: "弹窗·同步预览(含冲突)",
+            apply: function () { resetAll(); targets = baseTargets.slice(); renderAll(); openSyncPreviewDialog(findTarget("t1")); },
+          },
+          {
+            key: "dialog-progress",
+            label: "同步中",
+            apply: function () {
+              resetAll();
+              targets = baseTargets.slice();
+              renderAll();
+              var t = findTarget("t1");
+              t.status = "syncing";
+              renderAll();
+              document.getElementById("syncProgressText").textContent = "正在同步 " + t.bucketName + " ↔ " + t.remoteBucket + "…";
+              document.getElementById("syncProgressCount").innerHTML = "正在处理第 <span class=\"mono\">18 / 42</span> 个对象";
+              openDialog("syncProgressDialog");
+            },
+          },
+          {
+            key: "dialog-result-success",
+            label: "弹窗·同步结果(成功+冲突)",
+            apply: function () {
+              resetAll();
+              targets = baseTargets.slice();
+              renderAll();
+              openSyncResultDialog(findTarget("t1"), {
+                isFirst: false,
+                uploaded: 3,
+                downloaded: 1,
+                deletedLocal: 2,
+                deletedRemote: 1,
+                conflicts: [{ key: "invoices/2026-09.xlsx", remoteCopy: "invoices/2026-09.conflict-remote-20260909143000.xlsx" }],
+                failed: [],
+              });
+            },
+          },
+          {
+            key: "dialog-result-partial",
+            label: "弹窗·同步结果(部分失败)",
+            apply: function () {
+              resetAll();
+              targets = baseTargets.slice();
+              renderAll();
+              openSyncResultDialog(findTarget("t2"), {
+                isFirst: true,
+                uploaded: 12,
+                downloaded: 5,
+                conflicts: [],
+                failed: [{ key: "raw/2026-08-drone-footage.mov", reason: "超出单次上传大小限制，本次已跳过" }],
+              });
+            },
+          },
+          {
+            key: "dialog-sync-error",
+            label: "弹窗·同步未能开始(连接失败)",
+            apply: function () {
+              resetAll();
+              targets = baseTargets.slice();
+              renderAll();
+              var t = findTarget("t3");
+              openSyncErrorDialog(t, "无法连接到外部 S3 端点 " + t.endpoint + "：连接超时。");
+            },
+          },
+        ];
+
+        var params = new URLSearchParams(location.search);
+        initScenarioBar(document.getElementById("scenarios"), scenarios, params.get("scenario"));
+      })();
+    </script>
+  </body>
+</html>
