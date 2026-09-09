@@ -19,6 +19,7 @@ type s3SyncTargetResponse struct {
 	BucketName     string    `json:"bucketName"`
 	Endpoint       string    `json:"endpoint"`
 	RemoteBucket   string    `json:"remoteBucket"`
+	Region         string    `json:"region"`
 	AccessKeyID    string    `json:"accessKeyId"`
 	LastSyncAt     *string   `json:"lastSyncAt"`
 	LastSyncFailed bool      `json:"lastSyncFailed"`
@@ -30,7 +31,7 @@ type s3SyncTargetResponse struct {
 func toS3SyncTargetResponse(t s3sync.Target) s3SyncTargetResponse {
 	resp := s3SyncTargetResponse{
 		ID: t.ID, BucketID: t.BucketID, BucketName: t.BucketName, Endpoint: t.Endpoint,
-		RemoteBucket: t.RemoteBucket, AccessKeyID: t.AccessKeyID, LastSyncFailed: t.LastSyncFailed,
+		RemoteBucket: t.RemoteBucket, Region: t.Region, AccessKeyID: t.AccessKeyID, LastSyncFailed: t.LastSyncFailed,
 		CreatedAt: t.CreatedAt.UTC().Format(time.RFC3339),
 	}
 	if t.LastSyncAt != nil {
@@ -67,6 +68,7 @@ type createS3SyncTargetRequest struct {
 	BucketID        uuid.UUID `json:"bucketId"`
 	Endpoint        string    `json:"endpoint"`
 	RemoteBucket    string    `json:"remoteBucket"`
+	Region          string    `json:"region"`
 	AccessKeyID     string    `json:"accessKeyId"`
 	SecretAccessKey string    `json:"secretAccessKey"`
 }
@@ -85,7 +87,7 @@ func (s *Server) handleCreateS3SyncTarget(w http.ResponseWriter, r *http.Request
 		return
 	}
 	t, serr := s.S3Sync.Create(r.Context(), userID, s3sync.CreateTargetInput{
-		BucketID: req.BucketID, Endpoint: req.Endpoint, RemoteBucket: req.RemoteBucket,
+		BucketID: req.BucketID, Endpoint: req.Endpoint, RemoteBucket: req.RemoteBucket, Region: req.Region,
 		AccessKeyID: req.AccessKeyID, SecretAccessKey: req.SecretAccessKey,
 	})
 	if serr != nil {
@@ -119,6 +121,7 @@ func (s *Server) bucketNameForResponse(r *http.Request, ownerID, bucketID uuid.U
 type updateS3SyncTargetRequest struct {
 	Endpoint        string `json:"endpoint"`
 	RemoteBucket    string `json:"remoteBucket"`
+	Region          string `json:"region"`
 	AccessKeyID     string `json:"accessKeyId"`
 	SecretAccessKey string `json:"secretAccessKey"`
 }
@@ -141,7 +144,8 @@ func (s *Server) handleUpdateS3SyncTarget(w http.ResponseWriter, r *http.Request
 		return
 	}
 	t, serr := s.S3Sync.Update(r.Context(), userID, id, s3sync.UpdateTargetInput{
-		Endpoint: req.Endpoint, RemoteBucket: req.RemoteBucket, AccessKeyID: req.AccessKeyID, SecretAccessKey: req.SecretAccessKey,
+		Endpoint: req.Endpoint, RemoteBucket: req.RemoteBucket, Region: req.Region,
+		AccessKeyID: req.AccessKeyID, SecretAccessKey: req.SecretAccessKey,
 	})
 	if serr != nil {
 		status, message := mapS3SyncError(serr)
@@ -174,6 +178,7 @@ func (s *Server) handleDeleteS3SyncTarget(w http.ResponseWriter, r *http.Request
 type testS3SyncConnectionRequest struct {
 	Endpoint        string `json:"endpoint"`
 	RemoteBucket    string `json:"remoteBucket"`
+	Region          string `json:"region"`
 	AccessKeyID     string `json:"accessKeyId"`
 	SecretAccessKey string `json:"secretAccessKey"`
 }
@@ -191,7 +196,7 @@ func (s *Server) handleTestS3SyncConnectionNew(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, s3sync.CodeInvalidRequest, "请求格式不正确", time.Time{})
 		return
 	}
-	if serr := s.S3Sync.TestConnectionNew(r.Context(), req.Endpoint, req.RemoteBucket, req.AccessKeyID, req.SecretAccessKey); serr != nil {
+	if serr := s.S3Sync.TestConnectionNew(r.Context(), req.Endpoint, req.RemoteBucket, req.AccessKeyID, req.SecretAccessKey, req.Region); serr != nil {
 		status, message := mapS3SyncError(serr)
 		writeError(w, status, serr.Code, message, time.Time{})
 		return
@@ -217,12 +222,32 @@ func (s *Server) handleTestS3SyncConnectionExisting(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusBadRequest, s3sync.CodeInvalidRequest, "请求格式不正确", time.Time{})
 		return
 	}
-	if serr := s.S3Sync.TestConnectionExisting(r.Context(), userID, id, req.Endpoint, req.RemoteBucket, req.AccessKeyID, req.SecretAccessKey); serr != nil {
+	if serr := s.S3Sync.TestConnectionExisting(r.Context(), userID, id, req.Endpoint, req.RemoteBucket, req.AccessKeyID, req.SecretAccessKey, req.Region); serr != nil {
 		status, message := mapS3SyncError(serr)
 		writeError(w, status, serr.Code, message, time.Time{})
 		return
 	}
 	writeOK(w)
+}
+
+// handlePreviewS3Sync 实现 GET /api/v1/s3-sync/targets/{id}/preview:只比对
+// 不执行,复用 Run 现有的错误码分类(§4.4,用户已确认补上,见设计文档 §6)。
+func (s *Server) handlePreviewS3Sync(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.requireAuthenticated(w, r)
+	if !ok {
+		return
+	}
+	id, ok := parseS3SyncPathID(w, r)
+	if !ok {
+		return
+	}
+	result, serr := s.S3Sync.Preview(r.Context(), userID, id)
+	if serr != nil {
+		status, message := mapS3SyncError(serr)
+		writeError(w, status, serr.Code, message, time.Time{})
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // handleRunS3Sync 实现 POST /api/v1/s3-sync/targets/{id}/run:同步阻塞至

@@ -135,6 +135,7 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	mux.HandleFunc("PATCH /api/v1/s3-sync/targets/{id}", s.handleUpdateS3SyncTarget)
 	mux.HandleFunc("DELETE /api/v1/s3-sync/targets/{id}", s.handleDeleteS3SyncTarget)
 	mux.HandleFunc("POST /api/v1/s3-sync/targets/{id}/test-connection", s.handleTestS3SyncConnectionExisting)
+	mux.HandleFunc("GET /api/v1/s3-sync/targets/{id}/preview", s.handlePreviewS3Sync)
 	mux.HandleFunc("POST /api/v1/s3-sync/targets/{id}/run", s.handleRunS3Sync)
 	return mux
 }

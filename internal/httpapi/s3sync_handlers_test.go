@@ -1,12 +1,15 @@
-// 本文件测试 docs/slices/36-s3-bucket-sync.md §4.4 的 7 个 Web 管理接口。
-// Run() 的比对/传输算法本身已经在 internal/s3sync 包用真实(合成)设备 +
-// 复用 internal/s3api 的"假外部 S3"服务器端到端验证过,这里只覆盖 HTTP 层
+// 本文件测试 docs/slices/36-s3-bucket-sync.md §4.4 的 8 个 Web 管理接口
+// (含用户已确认补上的只读预览接口,见设计文档 §6)。Run()/Preview() 的
+// 比对/传输算法本身已经在 internal/s3sync 包用真实(合成)设备 + 复用
+// internal/s3api 的"假外部 S3"服务器端到端验证过,这里只覆盖 HTTP 层
 // 自己的职责:鉴权、路由、JSON 请求/响应形状、错误码到状态码的映射——不
-// 重新搭一遍那一整套设备/zonewrite fixture。SYNC_ALREADY_RUNNING 的并发
-// 保护本身(进程内 map+互斥锁)已经在 internal/s3sync 的
-// TestRunRejectsConcurrentRunsOnSameTarget 验证过,这里不重复:那把锁是
-// s3sync.Service 的私有字段,httpapi 是不同的包,拿不到访问权限来人为造出
-// "已经在跑"的状态,没必要为了这一个状态专门在 s3sync 包导出测试专用方法。
+// 重新搭一遍那一整套设备/zonewrite fixture,所以本文件里的 Run/Preview
+// 用例只覆盖"目标不存在"这类不需要真实传输就能触发的路径。
+// SYNC_ALREADY_RUNNING 的并发保护本身(进程内 map+互斥锁)已经在
+// internal/s3sync 的 TestRunRejectsConcurrentRunsOnSameTarget 验证过,
+// 这里不重复:那把锁是 s3sync.Service 的私有字段,httpapi 是不同的包,
+// 拿不到访问权限来人为造出"已经在跑"的状态,没必要为了这一个状态专门在
+// s3sync 包导出测试专用方法。
 package httpapi
 
 import (
@@ -32,6 +35,7 @@ func newS3SyncTestServer(t *testing.T, db *sql.DB, prefix string, now time.Time)
 	t.Helper()
 	s := newS3TestServer(t, db, prefix, now)
 	applyS3SyncMigration(t, db, "s3_sync_targets", "s3_sync_targets", prefix)
+	applyS3SyncMigration(t, db, "s3_sync_targets_add_region", "s3_sync_targets", prefix)
 	applyS3SyncMigration(t, db, "s3_sync_baseline_entries", "s3_sync_baseline_entries", prefix)
 	s.S3Sync = &s3sync.Service{
 		DB: db, Files: s.Files, S3: s.S3,
@@ -110,6 +114,9 @@ func TestHandleCreateAndListS3SyncTargets(t *testing.T) {
 	if created.BucketName != "backup-nas" || created.LastSyncAt != nil || created.LastSyncFailed {
 		t.Fatalf("created = %+v, want bucketName=backup-nas and never-synced defaults", created)
 	}
+	if created.Region != "us-east-1" {
+		t.Fatalf("created.Region = %q, want default us-east-1 when omitted from the request (§3.3, 用户已确认补上, 见设计文档 §6)", created.Region)
+	}
 	if strings.Contains(createRec.Body.String(), "secret1234") {
 		t.Fatalf("create response leaked secretAccessKey: %s", createRec.Body.String())
 	}
@@ -131,6 +138,31 @@ func TestHandleCreateAndListS3SyncTargets(t *testing.T) {
 	}
 	if env := decodeError(t, dupRec); env.Error.Code != s3sync.CodeBucketAlreadyHasTarget {
 		t.Errorf("code = %s, want %s", env.Error.Code, s3sync.CodeBucketAlreadyHasTarget)
+	}
+}
+
+// TestHandleCreateS3SyncTargetWithExplicitRegion 覆盖 §3.3 用户已确认补上的
+// region 字段:请求体显式传值时原样存储/回显,不落到默认值。
+func TestHandleCreateS3SyncTargetWithExplicitRegion(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newS3SyncTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	userID := idOf(t, db, prefix, "member")
+	bucket := mustCreateBucketForSync(t, s, userID, "backup-nas")
+
+	body := `{"bucketId":"` + bucket.ID.String() + `","endpoint":"https://s3.example.com","remoteBucket":"remote-bucket","region":"ap-northeast-1","accessKeyId":"AKID","secretAccessKey":"secret1234"}`
+	createRec := doAdminRequest(t, s, s.handleCreateS3SyncTarget, "POST", "/api/v1/s3-sync/targets", cookie, body, "")
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, body = %s", createRec.Code, createRec.Body.String())
+	}
+	var created s3SyncTargetResponse
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if created.Region != "ap-northeast-1" {
+		t.Fatalf("created.Region = %q, want ap-northeast-1", created.Region)
 	}
 }
 
@@ -230,6 +262,26 @@ func TestHandleRunS3SyncUnknownTargetReturnsNotFound(t *testing.T) {
 	}
 }
 
+// TestHandlePreviewS3SyncUnknownTargetReturnsNotFound 和
+// TestHandleRunS3SyncUnknownTargetReturnsNotFound 是同一个思路:预览接口
+// 是用户已确认补上的新增端点(§4.4/§6),这里只覆盖不需要真实远端传输就能
+// 触发的"目标不存在"路径,真实比对逻辑已经在 internal/s3sync 包验证过。
+func TestHandlePreviewS3SyncUnknownTargetReturnsNotFound(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newS3SyncTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	missingID := uuid.New().String()
+	rec := doAdminRequest(t, s, s.handlePreviewS3Sync, "GET", "/api/v1/s3-sync/targets/"+missingID+"/preview", cookie, "", missingID)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != s3sync.CodeTargetNotFound {
+		t.Errorf("code = %s, want %s", env.Error.Code, s3sync.CodeTargetNotFound)
+	}
+}
+
 // TestS3SyncRoutesAreRegisteredOnTheRealMux 和 TestS3RoutesAreRegisteredOnTheRealMux
 // 是同一个思路:确认字面量路径("test-connection"/"run")和 "{id}" 通配符
 // 在真实 mux 上按预期优先级分发。
@@ -262,5 +314,13 @@ func TestS3SyncRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	mux.ServeHTTP(runRec, runReq)
 	if runRec.Code != http.StatusNotFound {
 		t.Fatalf("run status = %d, want 404, body = %s", runRec.Code, runRec.Body.String())
+	}
+
+	previewReq := httptest.NewRequest("GET", "/api/v1/s3-sync/targets/"+missingID+"/preview", nil)
+	previewReq.AddCookie(cookie)
+	previewRec := httptest.NewRecorder()
+	mux.ServeHTTP(previewRec, previewReq)
+	if previewRec.Code != http.StatusNotFound {
+		t.Fatalf("preview status = %d, want 404, body = %s", previewRec.Code, previewRec.Body.String())
 	}
 }
