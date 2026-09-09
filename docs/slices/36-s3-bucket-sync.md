@@ -1,6 +1,6 @@
 # 切片 36：S3 桶双向同步
 
-状态：原型已确认，待字段/接口/数据设计。
+状态：字段/接口/数据设计已交付，待用户确认。
 
 分支：`feature/slice-36-s3-bucket-sync`。
 
@@ -134,15 +134,154 @@ S3 服务端，但只能被动接受连接，自己没有能力主动把数据�
 
 ## 3. 字段与状态
 
-待定。
+### 3.1 同步目标
+
+一行同步目标对应原型"目标列表"的一行，字段：
+
+| 字段 | 说明 |
+| :--- | :--- |
+| `id` | 目标 ID |
+| `bucketId`/`bucketName` | 关联的本地已绑定桶（[25-s3-endpoint-and-buckets](25-s3-endpoint-and-buckets.md) 的 `buckets` 表），列表展示直接带 `bucketName`，不用前端再查一次 |
+| `endpoint` | 外部 S3 端点（含协议前缀） |
+| `remoteBucket` | 外部桶名称 |
+| `accessKeyId` | 外部 Access Key ID，编辑时回显；`secretAccessKey` 不回显（同 `s3_credentials` 的一次性展示克制，只是这里是"不回显"而不是"只显示一次"，因为要支持后续编辑复核） |
+| `lastSyncAt` | 上次执行完成时间，`null` 表示从未执行过 |
+| `lastSyncFailed` | 上次执行是否存在失败项（布尔） |
+
+### 3.2 状态推导（不新增"状态"列）
+
+原型的"从未同步/已同步/上次失败"三个展示态，直接由 `lastSyncAt`/`lastSyncFailed` 推导，不单独存一列：
+
+- `lastSyncAt IS NULL` → 从未同步（同时是"点立即同步走首次同步路径"的判断依据，§1.4.2）
+- `lastSyncAt` 非空且 `lastSyncFailed = FALSE` → 已同步
+- `lastSyncAt` 非空且 `lastSyncFailed = TRUE` → 上次失败
+
+"同步中"不是持久状态：执行模型是同步阻塞单请求（见 §4.1 决策 1），"正在跑"只在请求处理期间存在，用进程内存里的 `map[targetID]struct{}` + 互斥锁表示（同一 target 同时只允许一次 `run`，不同 target 互不阻塞，运行期间不持有 [10-zone-write](10-zone-write.md) 决策 7 的全局写锁——本地落盘复用既有 `uploadcache.StageFile`/入队路径，真正占用该锁的是已经在跑的后台 worker，不是本次 HTTP 请求）。`zonevaultd` 重启会清空这个内存标记，不需要持久化或启动时清理。
+
+### 3.3 新建/编辑表单字段与校验
+
+| 字段 | 规则 |
+| :--- | :--- |
+| `bucketId` | 必填；必须是当前用户名下、尚未被其它同步目标占用的桶；**编辑时不可更改**（改桶等于换了同步范围，语义上应该删除重建） |
+| `endpoint` | 必填，`http://` 或 `https://` 开头 |
+| `remoteBucket` | 必填，1–63 字符；只做长度粗校验，不套用 AWS 桶命名正则——这是"别人的" S3 实现（MinIO 等），命名规则未必和 AWS 一致，交给外部服务在真正请求时判断 |
+| `accessKeyId` | 必填 |
+| `secretAccessKey` | 新建必填；**编辑时留空 = 不修改**已保存的值 |
+
+### 3.4 运行结果字段（对应"同步预览"和"同步结果"弹窗）
+
+| 字段 | 说明 |
+| :--- | :--- |
+| `isFirstSync` | 是否按零删除并集处理（§1.4.2） |
+| `uploaded`/`downloaded` | 本次上传到远端/从远端下载的对象数 |
+| `deletedLocal`/`deletedRemote` | 本次删除本地/远端的对象数；`isFirstSync=true` 时恒为 0 |
+| `conflicts` | `[{key, conflictCopyKey}]`，两侧都改过且内容不一致的 key 和生成的冲突副本 key |
+| `failed` | `[{key, reason}]`，本次未能同步的对象和原因（如超出大小上限、网络错误），未改动这些对象，下次同步会重新尝试 |
 
 ## 4. 接口
 
-待定。
+### 4.1 决策 1：同步执行模型（本轮已确认）
+
+`POST .../run` 同步阻塞至执行完成，响应体直接带最终结果，对齐
+[17-deep-gc](17-deep-gc.md) 深度回收执行接口（[HTTP_API.md §11.2](../HTTP_API.md)）
+"管理员指定数量、同步跑完、不做异步轮询"的先例，不新增任务表/后台协程。代价：没有
+真实的分批进度上报机制，"同步中"弹窗只能是不确定进度的转圈 + 静态提示（已回写原型，
+见 §2 和对应的原型提交记录）。
+
+### 4.2 决策 2：外部密钥存储方式（本轮已确认）
+
+明文存库，对齐 `s3_credentials`（[25-s3-endpoint-and-buckets](25-s3-endpoint-and-buckets.md)
+§1.4/§5.1）已确认的先例。差异记录在案：`s3_credentials` 泄露只能打到 ZoneVault 自己，
+这张新表泄露会连带暴露用户的外部云账号访问权限，风险量级更高；在没有外部 KMS 的前提下，
+应用层对称加密只是把"泄露入口"从数据库转移到"解密密钥的存放位置"（多半还是
+`config.json` 或环境变量，通常和数据库一起暴露），并不消除风险，反而新增密钥管理和
+编辑时"无法回显明文供核对"的可用性代价——本轮用户在两者间选择明文。回写到
+`docs/DEPLOYMENT.md` 时需要补一条：这张表让数据库的访问权限保护比以前更重要。
+
+### 4.3 编辑时"测试连接"如何处理已保存但不回显的密钥（设计过程中发现，非产品判断）
+
+原型的"测试连接"按钮在设计接口时发现一个真实缺口：编辑已有目标且不修改密钥时，
+表单的 `secretAccessKey` 留空，如果测试连接要求这个字段必填，用户没法在不重新输入
+密钥的情况下测试当前配置。解法：编辑场景的测试连接允许省略 `secretAccessKey`，
+省略时后端用该 `id` 已存库的密钥代入；`endpoint`/`remoteBucket`/`accessKeyId` 仍然
+用表单当前值（可能是用户刚改过、还没保存的），不是库里的旧值。新建场景没有 `id`，
+四个字段必须都传。
+
+### 4.4 接口列表
+
+延续 [25-s3-endpoint-and-buckets.md](25-s3-endpoint-and-buckets.md) 的先例，密钥/桶
+绑定这类同一功能的多个端点放在一起设计。全部要求已登录会话；目标按 `owner_id` 过滤到
+当前用户，和 `buckets`/`s3_credentials` 现有的可见性模式一致，不做跨用户共享。
+
+| 方法 + 路径 | 说明 |
+| :--- | :--- |
+| `GET /api/v1/s3-sync/targets` | 列出当前用户的全部同步目标（含 §3.1 字段） |
+| `POST /api/v1/s3-sync/targets` | 新建，校验规则见 §3.3 |
+| `PATCH /api/v1/s3-sync/targets/{id}` | 编辑（`bucketId` 不可改；`secretAccessKey` 留空=不修改） |
+| `DELETE /api/v1/s3-sync/targets/{id}` | 删除同步关系和全部基线快照行，不影响 `files`/zone 数据 |
+| `POST /api/v1/s3-sync/targets/test-connection` | 新建场景测试连接，四个字段都必填 |
+| `POST /api/v1/s3-sync/targets/{id}/test-connection` | 编辑场景测试连接，`secretAccessKey` 可省略（见 §4.3） |
+| `POST /api/v1/s3-sync/targets/{id}/run` | 执行一次同步，同步阻塞至完成（§4.1），响应见 §3.4 |
+
+错误码（沿用 §1 通用错误信封）：
+
+| `error.code` | 触发条件 |
+| :--- | :--- |
+| `INVALID_REQUEST` | 必填字段缺失或格式不对 |
+| `BUCKET_NOT_FOUND` | `bucketId` 不存在或不属于当前用户 |
+| `BUCKET_ALREADY_HAS_TARGET` | 该桶已经配置过同步目标 |
+| `TARGET_NOT_FOUND` | 编辑/删除/测试连接/运行的目标不存在或不属于当前用户 |
+| `SYNC_ALREADY_RUNNING` | 同一目标已有一次 `run` 在执行（409，§3.2 的并发保护） |
+| `UPSTREAM_UNREACHABLE` | 测试连接/运行时无法连接外部端点 |
+| `UPSTREAM_AUTH_FAILED` | 外部认证失败（Access Key/Secret 不对） |
+| `UPSTREAM_BUCKET_NOT_FOUND` | 外部桶不存在 |
+| `INTERNAL_ERROR` | 兜底 |
 
 ## 5. 数据
 
-待定。
+### 5.1 `s3_sync_targets`
+
+同步目标配置。新建 `0036_s3_sync_targets.up.sql`。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BINARY(16) NOT NULL` | 主键（UUIDv7） |
+| `owner_id` | `BINARY(16) NOT NULL` | 对应 `users.id`，应用层维护，无外键约束 |
+| `bucket_id` | `BINARY(16) NOT NULL` | 对应 `buckets.id`，应用层维护，无外键约束 |
+| `endpoint` | `VARCHAR(255) NOT NULL` | 外部 S3 端点，含协议前缀 |
+| `remote_bucket` | `VARCHAR(63) NOT NULL` | 外部桶名称 |
+| `access_key_id` | `VARCHAR(128) NOT NULL` | 外部访问密钥 ID（外部服务格式不定，放宽到 128） |
+| `secret_access_key` | `VARCHAR(256) NOT NULL` | 外部密钥，明文存储（§4.2 已确认） |
+| `last_sync_at` | `DATETIME(3) NULL` | 上次执行完成时间；`NULL` = 从未执行过（§3.2） |
+| `last_sync_failed` | `TINYINT(1) NOT NULL DEFAULT 0` | 上次执行是否存在失败项 |
+| `created_at` | `DATETIME(3) NOT NULL` | UTC |
+
+主键 `(id)`，唯一索引 `uq_s3_sync_targets_bucket_id (bucket_id)`（一个桶只能配一个同步
+目标），索引 `idx_s3_sync_targets_owner_id (owner_id)`。不参与 `zonevaultd` 启动时的
+`LoadAll` 内存树，直接查库（和 `s3_credentials`/`buckets` 同一个模式）。
+
+### 5.2 `s3_sync_baseline_entries`
+
+双向镜像删除的基线快照（§1.4.1），一行对应一个目标下的一个 S3 key。新建
+`0037_s3_sync_baseline_entries.up.sql`（和上一张表分两个迁移文件，因为语义上是
+两张独立的表，不是同一张表的列增量）。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BINARY(16) NOT NULL` | 主键（UUIDv7） |
+| `target_id` | `BINARY(16) NOT NULL` | 对应 `s3_sync_targets.id`，应用层维护 |
+| `object_key` | `VARCHAR(1024) NOT NULL` | 桶内 S3 key |
+| `local_sha256` | `CHAR(64) NULL` | 上次同步时本地内容哈希；`NULL` = 当时本地没有这个 key |
+| `remote_etag` | `VARCHAR(64) NULL` | 上次同步时远端 ETag；`NULL` = 当时远端没有这个 key |
+| `updated_at` | `DATETIME(3) NOT NULL` | 该行最后一次刷新时间 |
+
+主键 `(id)`，唯一索引 `uq_s3_sync_baseline_target_key (target_id, object_key)`，索引
+`idx_s3_sync_baseline_target_id (target_id)`（删除目标时按这个索引批量清理基线行，
+应用层在同一个事务里做，`DELETE /targets/{id}` 一次性删掉目标行和全部基线行）。
+
+不新增冲突历史表：冲突副本本身是写进 `files` 树的真实文件（按
+`<name>.conflict-remote-<时间戳>.<ext>` 命名），在"全部文件"或 S3 客户端里直接可见，
+不需要专门的表去追踪历史冲突记录。
 
 ## 6. 实现与验收
 
