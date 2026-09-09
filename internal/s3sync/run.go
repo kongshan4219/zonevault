@@ -1,0 +1,527 @@
+// run.go 实现 docs/slices/36-s3-bucket-sync.md §4.1 决策 1 确认的同步执行
+// 模型:POST .../run 同步阻塞至完成,响应体直接带最终结果。核心是 §1.4 的
+// 双向镜像删除算法:拿"本地当前状态""远端当前状态""上次同步的基线快照"
+// 三者按 key 逐一比较,推出这次要做的动作。
+//
+// 关键性质(设计推导,不是显式写在文档里的特例分支):基线为空(从未同步过)
+// 时,每个 key 的 wasLocal/wasRemote 恒为 false,下面 decideForKey 里唯一
+// 可能触发删除的两个分支(remote 删除导致本地镜像删除、local 删除导致
+// 远端镜像删除)都要求 wasRemote/wasLocal 为 true 才会走到,天然不可能触发
+// ——首次同步的"零删除并集"(§1.4.2)是这个统一算法在空基线下的自然结果,
+// 不需要单独的 isFirstSync 分支;isFirstSync 字段只在结果里报告用
+// (§3.4),不参与决策。
+package s3sync
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
+	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/google/uuid"
+
+	"zonevault/internal/files"
+	"zonevault/internal/idgen"
+	"zonevault/internal/uploadcache"
+	"zonevault/internal/zonewrite"
+)
+
+// tryAcquire/release 实现 §3.2 的进程内并发保护:同一个 targetID 同时只
+// 允许一次 Run。
+func (s *Service) tryAcquire(targetID uuid.UUID) bool {
+	s.running.Lock()
+	defer s.running.Unlock()
+	if s.runningTargets == nil {
+		s.runningTargets = make(map[uuid.UUID]struct{})
+	}
+	if _, busy := s.runningTargets[targetID]; busy {
+		return false
+	}
+	s.runningTargets[targetID] = struct{}{}
+	return true
+}
+
+func (s *Service) releaseRunning(targetID uuid.UUID) {
+	s.running.Lock()
+	defer s.running.Unlock()
+	delete(s.runningTargets, targetID)
+}
+
+// remoteObject 是远端一侧列出来的对象,ETag 原样保留引号(和 baseline 表
+// remote_etag 列的存储约定一致,直接比较不用每次都剥引号)。
+type remoteObject struct {
+	etag string
+	size int64
+}
+
+// baselineRow 是 s3_sync_baseline_entries 一行的内存形态,nil 表示对应一侧
+// 当时没有这个 key(§5.2)。
+type baselineRow struct {
+	localMD5   *string
+	remoteETag *string
+}
+
+func (s *Service) loadBaseline(ctx context.Context, cfg *resolved, targetID uuid.UUID) (map[string]baselineRow, *Error) {
+	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
+		"SELECT object_key, local_md5, remote_etag FROM `%s` WHERE target_id = ?", cfg.baselineTable), targetID[:])
+	if err != nil {
+		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("load baseline: %w", err)}
+	}
+	defer rows.Close()
+
+	out := make(map[string]baselineRow)
+	for rows.Next() {
+		var key string
+		var localMD5, remoteETag sql.NullString
+		if err := rows.Scan(&key, &localMD5, &remoteETag); err != nil {
+			return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("scan baseline row: %w", err)}
+		}
+		var row baselineRow
+		if localMD5.Valid {
+			v := localMD5.String
+			row.localMD5 = &v
+		}
+		if remoteETag.Valid {
+			v := remoteETag.String
+			row.remoteETag = &v
+		}
+		out[key] = row
+	}
+	if err := rows.Err(); err != nil {
+		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("iterate baseline rows: %w", err)}
+	}
+	return out, nil
+}
+
+// listRemoteObjects 用 ListObjectsV2 分页拉出远端桶的全部对象。这一步失败
+// (认证/连接/桶不存在)必须直接向上层返回、不落任何改动——对应原型"比对/
+// 连接阶段失败……直接进入'同步未能开始'弹窗，不产生任何改动"(§2)。
+func (s *Service) listRemoteObjects(ctx context.Context, client *awss3.Client, bucket string) (map[string]remoteObject, *Error) {
+	out := make(map[string]remoteObject)
+	paginator := awss3.NewListObjectsV2Paginator(client, &awss3.ListObjectsV2Input{Bucket: aws.String(bucket)})
+	for paginator.HasMorePages() {
+		page, err := paginator.NextPage(ctx)
+		if err != nil {
+			return nil, classifyUpstreamErr(err)
+		}
+		for _, obj := range page.Contents {
+			if obj.Key == nil {
+				continue
+			}
+			out[*obj.Key] = remoteObject{etag: aws.ToString(obj.ETag), size: aws.ToInt64(obj.Size)}
+		}
+	}
+	return out, nil
+}
+
+// etagMatchesMD5 判断远端 ETag 是否等于本地内容的 MD5——真实 S3 只有非
+// 分段上传的对象,ETag 才恰好是内容的 MD5 十六进制值;分段上传的 ETag 形如
+// "xxxxxxxx-N",带一个连字符,不是任何单一算法的哈希,无法和本地 MD5 直接
+// 比较,保守按"不相等"处理(会被判定为内容不同,顶多多生成一次冲突副本或
+// 多传一次,不会因为误判"相同"而漏检真正的差异)。
+func etagMatchesMD5(etag, md5Hex string) bool {
+	if md5Hex == "" {
+		return false
+	}
+	clean := strings.Trim(etag, `"`)
+	if strings.Contains(clean, "-") {
+		return false
+	}
+	return strings.EqualFold(clean, md5Hex)
+}
+
+// execState 收集一次 Run 过程中逐 key 处理的结果,循环结束后统一落库。
+type execState struct {
+	result          RunResult
+	baselineUpserts map[string]baselineRow
+	baselineDeletes []string
+}
+
+func (e *execState) setBaseline(key string, localMD5, remoteETag *string) {
+	e.baselineUpserts[key] = baselineRow{localMD5: localMD5, remoteETag: remoteETag}
+}
+
+func (e *execState) fail(key, reason string) {
+	e.result.Failed = append(e.result.Failed, FailedEntry{Key: key, Reason: reason})
+}
+
+func strPtr(v string) *string { return &v }
+
+// Run 实现 POST .../targets/{id}/run:同步阻塞至完成,响应见 §3.4。
+func (s *Service) Run(ctx context.Context, ownerID, id uuid.UUID) (RunResult, *Error) {
+	if !s.tryAcquire(id) {
+		return RunResult{}, &Error{Code: CodeSyncAlreadyRunning}
+	}
+	defer s.releaseRunning(id)
+
+	cfg, err := s.resolve()
+	if err != nil {
+		return RunResult{}, &Error{Code: CodeInternal, Err: err}
+	}
+	target, ferr := s.getOwnedTarget(ctx, cfg, ownerID, id)
+	if ferr != nil {
+		return RunResult{}, ferr
+	}
+
+	bucketRootID, ferr := s.resolveBucketRoot(ctx, ownerID, target.BucketID)
+	if ferr != nil {
+		return RunResult{}, ferr
+	}
+	bucketRootPath, ffErr := s.Files.FullPath(ctx, ownerID, bucketRootID)
+	if ffErr != nil {
+		return RunResult{}, &Error{Code: CodeInternal, Err: ffErr}
+	}
+
+	localObjects, ferr := s.walkLocalObjects(ctx, ownerID, bucketRootID)
+	if ferr != nil {
+		return RunResult{}, ferr
+	}
+
+	client := buildClient(target.Endpoint, target.AccessKeyID, target.SecretAccessKey)
+	remoteObjects, ferr := s.listRemoteObjects(ctx, client, target.RemoteBucket)
+	if ferr != nil {
+		return RunResult{}, ferr
+	}
+
+	baseline, ferr := s.loadBaseline(ctx, cfg, id)
+	if ferr != nil {
+		return RunResult{}, ferr
+	}
+
+	localByKey := make(map[string]localObject, len(localObjects))
+	for _, o := range localObjects {
+		localByKey[o.key] = o
+	}
+
+	allKeys := make(map[string]struct{}, len(localByKey)+len(remoteObjects)+len(baseline))
+	for k := range localByKey {
+		allKeys[k] = struct{}{}
+	}
+	for k := range remoteObjects {
+		allKeys[k] = struct{}{}
+	}
+	for k := range baseline {
+		allKeys[k] = struct{}{}
+	}
+	sortedKeys := make([]string, 0, len(allKeys))
+	for k := range allKeys {
+		sortedKeys = append(sortedKeys, k)
+	}
+	sort.Strings(sortedKeys)
+
+	uploader := manager.NewUploader(client)
+	now := cfg.now().UTC()
+
+	state := &execState{
+		result:          RunResult{IsFirstSync: target.IsFirstSync()},
+		baselineUpserts: make(map[string]baselineRow),
+	}
+
+	for _, key := range sortedKeys {
+		local, hasLocal := localByKey[key]
+		remote, hasRemote := remoteObjects[key]
+		base, hadBaseline := baseline[key]
+		s.decideAndExecuteKey(ctx, decideCtx{
+			ownerID: ownerID, bucketRootID: bucketRootID, bucketRootPath: bucketRootPath,
+			remoteBucket: target.RemoteBucket, client: client, uploader: uploader, cfg: cfg, now: now,
+		}, state, key, hasLocal, local, hasRemote, remote, hadBaseline, base)
+	}
+
+	if err := s.commitRun(ctx, cfg, id, state, now); err != nil {
+		return RunResult{}, &Error{Code: CodeInternal, Err: err}
+	}
+
+	sort.Slice(state.result.Failed, func(i, j int) bool { return state.result.Failed[i].Key < state.result.Failed[j].Key })
+	sort.Slice(state.result.Conflicts, func(i, j int) bool { return state.result.Conflicts[i].Key < state.result.Conflicts[j].Key })
+	return state.result, nil
+}
+
+// resolveBucketRoot 找 bucketID 当前的根目录 file id,校验它属于 ownerID。
+// internal/s3 没有暴露 GetBucketByID,复用 ListBuckets 过滤(和
+// bucketOwnedByUser 同一个理由)。如果桶已经被解绑(用户在 S3 桶管理页面
+// 删除了绑定,但没有同时删除这条同步目标——docs/slices/
+// 36-s3-bucket-sync.md 没有覆盖这个跨切片联动场景,是一个真实的产品设计
+// 缺口,已经在交付报告里向用户标注),这里返回 CodeBucketNotFound,不
+// 尝试级联清理。
+func (s *Service) resolveBucketRoot(ctx context.Context, ownerID, bucketID uuid.UUID) (uuid.UUID, *Error) {
+	if s.S3 == nil {
+		return uuid.UUID{}, &Error{Code: CodeInternal, Err: errors.New("s3sync: S3 service not configured")}
+	}
+	buckets, serr := s.S3.ListBuckets(ctx, ownerID)
+	if serr != nil {
+		return uuid.UUID{}, &Error{Code: CodeInternal, Err: serr}
+	}
+	for _, b := range buckets {
+		if b.ID == bucketID {
+			return b.RootFileID, nil
+		}
+	}
+	return uuid.UUID{}, &Error{Code: CodeBucketNotFound}
+}
+
+// commitRun 在一个事务里把这次 Run 的基线变化和目标行的 last_sync_at/
+// last_sync_failed 一起落库。
+func (s *Service) commitRun(ctx context.Context, cfg *resolved, targetID uuid.UUID, state *execState, now time.Time) error {
+	tx, err := cfg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	for _, key := range state.baselineDeletes {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+			"DELETE FROM `%s` WHERE target_id = ? AND object_key = ?", cfg.baselineTable), targetID[:], key); err != nil {
+			return fmt.Errorf("delete baseline row: %w", err)
+		}
+	}
+	for key, row := range state.baselineUpserts {
+		var localVal, remoteVal any
+		if row.localMD5 != nil {
+			localVal = *row.localMD5
+		}
+		if row.remoteETag != nil {
+			remoteVal = *row.remoteETag
+		}
+		newID := idgen.New()
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+			"INSERT INTO `%s` (id, target_id, object_key, local_md5, remote_etag, updated_at) VALUES (?, ?, ?, ?, ?, ?)"+
+				" ON DUPLICATE KEY UPDATE local_md5 = VALUES(local_md5), remote_etag = VALUES(remote_etag), updated_at = VALUES(updated_at)",
+			cfg.baselineTable), newID[:], targetID[:], key, localVal, remoteVal, now); err != nil {
+			return fmt.Errorf("upsert baseline row: %w", err)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+		"UPDATE `%s` SET last_sync_at = ?, last_sync_failed = ? WHERE id = ?", cfg.targetsTable),
+		now, len(state.result.Failed) > 0, targetID[:]); err != nil {
+		return fmt.Errorf("update target: %w", err)
+	}
+	return tx.Commit()
+}
+
+// decideCtx 收拢 decideAndExecuteKey 需要的、每个 key 都一样的只读依赖,
+// 避免函数签名爆炸。
+type decideCtx struct {
+	ownerID        uuid.UUID
+	bucketRootID   uuid.UUID
+	bucketRootPath string
+	remoteBucket   string
+	client         *awss3.Client
+	uploader       *manager.Uploader
+	cfg            *resolved
+	now            time.Time
+}
+
+// decideAndExecuteKey 是 §1.4 双向镜像删除算法的核心:对一个 key,结合
+// 本地/远端当前状态和基线,推出并立即执行这次同步要做的动作。
+func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *execState, key string,
+	hasLocal bool, local localObject, hasRemote bool, remote remoteObject, hadBaseline bool, base baselineRow) {
+
+	wasLocal := hadBaseline && base.localMD5 != nil
+	wasRemote := hadBaseline && base.remoteETag != nil
+
+	switch {
+	case hasLocal && hasRemote:
+		if etagMatchesMD5(remote.etag, local.md5) {
+			// 两侧内容一致,刷新基线即可,不需要任何传输。
+			state.setBaseline(key, strPtr(local.md5), strPtr(remote.etag))
+			return
+		}
+		localChanged := !wasLocal || base.localMD5 == nil || *base.localMD5 != local.md5
+		remoteChanged := !wasRemote || base.remoteETag == nil || *base.remoteETag != remote.etag
+		switch {
+		case localChanged && remoteChanged:
+			// 真冲突(§1.4.3):两侧都保留,把远端版本另存为本地的冲突
+			// 副本,原 key 两侧都不动。首次同步(hadBaseline=false)时,
+			// 两侧独立出现同名但内容不同的 key 落进这个分支——没有历史
+			// 可比较,只能按"两边都改过"处理,同样是真冲突,不是新增。
+			copyKey := conflictCopyKey(key, dc.now)
+			if _, ferr := s.downloadToLocal(ctx, dc, key, copyKey, false); ferr != nil {
+				state.fail(key, "生成冲突副本失败: "+ferr.Error())
+				return
+			}
+			state.result.Conflicts = append(state.result.Conflicts, ConflictEntry{Key: key, ConflictCopyKey: copyKey})
+			state.setBaseline(key, strPtr(local.md5), strPtr(remote.etag))
+		case localChanged:
+			// 只有本地变了,本地覆盖远端。
+			etag, ferr := s.uploadToRemote(ctx, dc, key, local.contentID)
+			if ferr != nil {
+				state.fail(key, "上传到远端失败: "+ferr.Error())
+				return
+			}
+			state.result.Uploaded++
+			state.setBaseline(key, strPtr(local.md5), strPtr(etag))
+		case remoteChanged:
+			// 只有远端变了,远端覆盖本地。
+			md5Hex, ferr := s.downloadToLocal(ctx, dc, key, key, true)
+			if ferr != nil {
+				state.fail(key, "从远端下载失败: "+ferr.Error())
+				return
+			}
+			state.result.Downloaded++
+			state.setBaseline(key, strPtr(md5Hex), strPtr(remote.etag))
+		default:
+			// 两侧相对基线都没变,但内容仍然不同——上一次同步遗留、用户
+			// 还没手动处理的冲突,不重复上报,原样刷新基线。
+			state.setBaseline(key, strPtr(local.md5), strPtr(remote.etag))
+		}
+
+	case hasLocal && !hasRemote:
+		if wasRemote {
+			// 远端在上次同步后删除了这个 key,镜像删除本地(§1.4 完全
+			// 镜像)。本地相对基线是否也发生了改动不再单独判断——两侧
+			// 一边已经不存在,没有"第二份内容"可以对比生成冲突副本,
+			// 按"存在的一方跟随对方的删除"处理,这是设计文档没有覆盖到
+			// 的一种边界情况的简化,已经在交付报告里说明。
+			if ferr := s.deleteLocalObject(ctx, dc.ownerID, local.nodeID); ferr != nil {
+				state.fail(key, "删除本地文件失败: "+ferr.Error())
+				return
+			}
+			state.result.DeletedLocal++
+			state.baselineDeletes = append(state.baselineDeletes, key)
+			return
+		}
+		// 远端从未见过这个 key(含首次同步):本地独有,推到远端。
+		etag, ferr := s.uploadToRemote(ctx, dc, key, local.contentID)
+		if ferr != nil {
+			state.fail(key, "上传到远端失败: "+ferr.Error())
+			return
+		}
+		state.result.Uploaded++
+		state.setBaseline(key, strPtr(local.md5), strPtr(etag))
+
+	case !hasLocal && hasRemote:
+		if wasLocal {
+			// 本地在上次同步后删除了这个 key,镜像删除远端。
+			if ferr := deleteRemoteObject(ctx, dc.client, dc.remoteBucket, key); ferr != nil {
+				state.fail(key, "删除远端对象失败: "+ferr.Error())
+				return
+			}
+			state.result.DeletedRemote++
+			state.baselineDeletes = append(state.baselineDeletes, key)
+			return
+		}
+		// 本地从未见过这个 key(含首次同步):远端独有,拉到本地。
+		md5Hex, ferr := s.downloadToLocal(ctx, dc, key, key, false)
+		if ferr != nil {
+			state.fail(key, "从远端下载失败: "+ferr.Error())
+			return
+		}
+		state.result.Downloaded++
+		state.setBaseline(key, strPtr(md5Hex), strPtr(remote.etag))
+
+	default:
+		// 两侧都没有,只是基线里的陈旧记录(两侧各自独立删除过),清掉即可。
+		state.baselineDeletes = append(state.baselineDeletes, key)
+	}
+}
+
+// uploadToRemote 把本地内容(contentID)上传到远端 key,返回上传成功后
+// 远端返回的权威 ETag(不假设它等于本地 MD5——manager.Uploader 可能悄悄
+// 选择了分段上传)。
+func (s *Service) uploadToRemote(ctx context.Context, dc decideCtx, key string, contentID uuid.UUID) (string, *Error) {
+	loc, found, ok, err := s.ZoneWrite.ResolveContent(ctx, contentID)
+	if err != nil || !found {
+		return "", &Error{Code: CodeInternal, Err: fmt.Errorf("resolve content %s: %w", contentID, err)}
+	}
+	if !ok {
+		return "", &Error{Code: CodeInternal, Err: errors.New("本地内容所在设备当前不可用")}
+	}
+	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
+	defer segReader.Close()
+
+	out, uerr := dc.uploader.Upload(ctx, &awss3.PutObjectInput{
+		Bucket: aws.String(dc.remoteBucket),
+		Key:    aws.String(key),
+		Body:   segReader,
+	})
+	if uerr != nil {
+		return "", classifyUpstreamErr(uerr)
+	}
+	return aws.ToString(out.ETag), nil
+}
+
+// downloadToLocal 从远端拉取 key 的内容,走和 S3 PutObject(切片 26)相同的
+// "暂存+入队"落盘路径——本次 HTTP 请求(其实是这次 Run)不直接写 zone,真正
+// 落地由已经在跑的 zonewrite 后台 worker 完成(§3.2)。返回值 md5Hex 来自
+// StageFile 的即时计算结果,不等 worker 落地完成后再反查——即将入队的这份
+// 内容的 md5 现在就已经确定,不需要等待。localKey 是本地落盘用的 key,可以
+// 和远端 key 不同(冲突副本场景)。
+func (s *Service) downloadToLocal(ctx context.Context, dc decideCtx, remoteKey, localKey string, overwrite bool) (string, *Error) {
+	segments, ok := splitSyncKey(localKey)
+	if !ok {
+		return "", &Error{Code: CodeInternal, Err: fmt.Errorf("invalid key %q", localKey)}
+	}
+
+	out, err := dc.client.GetObject(ctx, &awss3.GetObjectInput{Bucket: aws.String(dc.remoteBucket), Key: aws.String(remoteKey)})
+	if err != nil {
+		return "", classifyUpstreamErr(err)
+	}
+	defer out.Body.Close()
+	if out.ContentLength == nil {
+		return "", &Error{Code: CodeInternal, Err: errors.New("远端未返回内容长度")}
+	}
+	declaredSize := uint64(*out.ContentLength)
+	if declaredSize > dc.cfg.maxObjectSize {
+		return "", &Error{Code: CodeInternal, Err: fmt.Errorf("对象大小 %d 超出上限 %d", declaredSize, dc.cfg.maxObjectSize)}
+	}
+
+	if _, ferr := s.Files.EnsureFolderPath(ctx, dc.ownerID, &dc.bucketRootID, segments[:len(segments)-1]); ferr != nil {
+		return "", &Error{Code: CodeInternal, Err: ferr}
+	}
+
+	release, ok := s.UploadCache.Reserve(declaredSize)
+	if !ok {
+		return "", &Error{Code: CodeInternal, Err: errors.New("上传缓存空间不足")}
+	}
+	var actualSize uint64
+	defer func() { release(actualSize) }()
+
+	tmpPath, sha256Hex, md5Hex, size, err := s.UploadCache.StageFile(out.Body, dc.cfg.maxObjectSize)
+	if err != nil {
+		if errors.Is(err, uploadcache.ErrSizeExceeded) {
+			return "", &Error{Code: CodeInternal, Err: fmt.Errorf("对象实际大小超出声明值")}
+		}
+		return "", &Error{Code: CodeInternal, Err: err}
+	}
+	alreadyExisted, err := s.UploadCache.CommitStaged(tmpPath, sha256Hex, dc.ownerID)
+	if err != nil {
+		return "", &Error{Code: CodeInternal, Err: err}
+	}
+	if !alreadyExisted {
+		actualSize = size
+	}
+
+	targetPath := strings.TrimSuffix(dc.bucketRootPath, "/") + "/" + localKey
+	if err := s.UploadCache.InsertTask(ctx, uploadcache.Task{
+		UserID: dc.ownerID, SHA256: sha256Hex, Path: targetPath, SizeBytes: size, Overwrite: overwrite,
+	}); err != nil {
+		return "", &Error{Code: CodeInternal, Err: err}
+	}
+	return md5Hex, nil
+}
+
+// deleteRemoteObject 删除远端一个 key。真实 S3 的 DeleteObject 本身就是
+// 幂等的(key 不存在也返回成功),不需要额外处理"已经不存在"这种情况。
+func deleteRemoteObject(ctx context.Context, client *awss3.Client, bucket, key string) *Error {
+	if _, err := client.DeleteObject(ctx, &awss3.DeleteObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)}); err != nil {
+		return classifyUpstreamErr(err)
+	}
+	return nil
+}
+
+// deleteLocalObject 删除本地一个文件节点,复用现有回收站(和
+// internal/s3api 的 handleDeleteObject 是同一个思路)。节点已经不存在时
+// 按幂等处理,不算失败。
+func (s *Service) deleteLocalObject(ctx context.Context, ownerID, nodeID uuid.UUID) *Error {
+	if ferr := s.Files.Delete(ctx, ownerID, nodeID); ferr != nil && ferr.Code != files.CodeNotFound {
+		return &Error{Code: CodeInternal, Err: ferr}
+	}
+	return nil
+}
