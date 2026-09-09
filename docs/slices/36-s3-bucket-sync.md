@@ -294,10 +294,10 @@ S3 服务端，但只能被动接受连接，自己没有能力主动把数据�
 ## 6. 实现与验收
 
 实现已完成（分支 `feature/slice-36-s3-bucket-sync`），后端 `internal/s3sync`
-+ 7 个 `/api/v1/s3-sync/targets*` 接口 + 前端 `S3SyncPage`，均已通过自动化
-测试（真实 zvtest_ 前缀 MySQL 表 + 合成 HM-SMR 设备 + 复用
-`internal/s3api` 当"假外部 S3"服务器）。**尚未经用户黑盒验收**，本节记录
-实现阶段发现的、和上面确认设计的出入：
++ 8 个 `/api/v1/s3-sync/targets*` 接口（含只读预览，见下方缺口 2）+ 前端
+`S3SyncPage`，均已通过自动化测试（真实 zvtest_ 前缀 MySQL 表 + 合成
+HM-SMR 设备 + 复用 `internal/s3api` 当"假外部 S3"服务器）。**尚未经用户
+黑盒验收**，本节记录实现阶段发现的、和上面确认设计的出入：
 
 - §5.2 `local_sha256 CHAR(64)` 改成 `local_md5 CHAR(32)`：真实 S3 单对象
   ETag 就是内容 MD5，改用 MD5 能直接和远端 ETag 比较判定真冲突，不用整份
@@ -313,13 +313,24 @@ S3 服务端，但只能被动接受连接，自己没有能力主动把数据�
   `secretAccessKey`、编辑场景测试连接的 `secretAccessKey`），没有用
   `*string`/`null` 区分"传了空串"和"没传"——和这几个接口其它地方的既有
   惯例一致，纯技术实现选择。
-- 实现阶段发现的两个真实缺口，均已征得用户确认，方向记录如下（具体实现
-  见对应的 §3/§4/§5 更新）：
-  1. **region**：补一个选填的 `region` 字段，默认 `us-east-1`，SigV4 签名
-     和 SDK client 都用这个值（§3.3/§5.1）。
-  2. **同步预览的真实数字**：新增只读的 `GET .../preview` 端点，复用 `run`
-     的比对逻辑但不执行，前端"同步预览"弹窗恢复显示真实的比对计数，和
-     原型确认的效果一致（§3.4/§4.4）。
+- 实现阶段发现的两个真实缺口，均已征得用户确认并完成实现（具体设计见
+  对应的 §3/§4/§5 更新）：
+  1. **region**：补了一个选填的 `region` 字段，默认 `us-east-1`（§3.3/
+     §5.1）。`s3_sync_targets` 表已经建完，按 AGENTS.md 的 schema 演进
+     方式用新迁移 `0038_s3_sync_targets_add_region.up.sql` 直接
+     `ALTER TABLE ... ADD COLUMN`，不是随初始建表一起加；`Target`/CRUD
+     （Create/Update）/两个 TestConnection/`Run`（含 `Preview` 共用的
+     `buildClient`）全部接上这个字段，留空一律按 `us-east-1` 落库/参与
+     签名。前端新建/编辑表单新增对应输入框，原型
+     `designs/zonevault/pages/front/s3-sync.html` 同步补上，已推送到线上
+     镜像。
+  2. **同步预览的真实数字**：新增 `GET /api/v1/s3-sync/targets/{id}/preview`
+     只读端点，把 `Run` 原来"列本地清单+列远端清单+读基线+算 diff"这部分
+     只读逻辑抽成 `gatherSyncContext`/`decideKey`，`Run`/`Preview` 共用同
+     一套比对判断，`Preview` 只统计不执行、不落库。前端非首次同步点"立即
+     同步"时先调这个接口拿真实计数，填进"同步预览"弹窗（上传/下载/删除
+     本地/删除远端/冲突数 + 冲突列表），和原型确认的视觉一致；首次同步的
+     确认弹窗保持纯文字说明不变。
 - 已知的行为简化（§1.4.3 真冲突判定的边界情况）：某个 key 在基线之后一侧
   被删除、另一侧同时被独立修改时，按"存在的一方跟随对方的删除"处理（不
   生成冲突副本）——因为被删的一方已经没有内容可比较，无法判断这是否也
