@@ -567,7 +567,7 @@
           <div class="sync-progress-body">
             <span class="spinner" aria-hidden="true"></span>
             <p id="syncProgressText">正在同步 backup-nas ↔ my-offsite-backup…</p>
-            <span class="progress-count-text" id="syncProgressCount">正在处理第 <span class="mono">18 / 42</span> 个对象</span>
+            <span class="progress-count-text">请勿关闭或刷新本页面，同步完成后会自动提示结果</span>
           </div>
         </div>
       </div>
@@ -1026,7 +1026,6 @@
           t.status = "syncing";
           renderAll();
           document.getElementById("syncProgressText").textContent = "正在同步 " + t.bucketName + " ↔ " + t.remoteBucket + "…";
-          document.getElementById("syncProgressCount").innerHTML = "正在处理第 <span class=\"mono\">18 / 42</span> 个对象";
           openDialog("syncProgressDialog");
           window.setTimeout(function () {
             closeAllDialogs();
@@ -1207,8 +1206,7 @@
               t.status = "syncing";
               renderAll();
               document.getElementById("syncProgressText").textContent = "正在同步 " + t.bucketName + " ↔ " + t.remoteBucket + "…";
-              document.getElementById("syncProgressCount").innerHTML = "正在处理第 <span class=\"mono\">18 / 42</span> 个对象";
-              openDialog("syncProgressDialog");
+                  openDialog("syncProgressDialog");
             },
           },
           {
