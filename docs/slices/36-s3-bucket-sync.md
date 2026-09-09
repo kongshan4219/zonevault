@@ -166,6 +166,7 @@ S3 服务端，但只能被动接受连接，自己没有能力主动把数据�
 | `bucketId` | 必填；必须是当前用户名下、尚未被其它同步目标占用的桶；**编辑时不可更改**（改桶等于换了同步范围，语义上应该删除重建） |
 | `endpoint` | 必填，`http://` 或 `https://` 开头 |
 | `remoteBucket` | 必填，1–63 字符；只做长度粗校验，不套用 AWS 桶命名正则——这是"别人的" S3 实现（MinIO 等），命名规则未必和 AWS 一致，交给外部服务在真正请求时判断 |
+| `region` | 选填，留空按 `us-east-1` 处理（实现阶段发现的缺口，本轮已确认补上，见 §6）；SigV4 签名和 SDK client 都用这个值。MinIO/Ceph RGW 等自建服务通常忽略这个值，真实 AWS S3 非 `us-east-1` 的桶需要按桶实际所在区域填写 |
 | `accessKeyId` | 必填 |
 | `secretAccessKey` | 新建必填；**编辑时留空 = 不修改**已保存的值 |
 
@@ -178,6 +179,10 @@ S3 服务端，但只能被动接受连接，自己没有能力主动把数据�
 | `deletedLocal`/`deletedRemote` | 本次删除本地/远端的对象数；`isFirstSync=true` 时恒为 0 |
 | `conflicts` | `[{key, conflictCopyKey}]`，两侧都改过且内容不一致的 key 和生成的冲突副本 key |
 | `failed` | `[{key, reason}]`，本次未能同步的对象和原因（如超出大小上限、网络错误），未改动这些对象，下次同步会重新尝试 |
+
+上面这组字段里，`isFirstSync`/`uploaded`/`downloaded`/`deletedLocal`/`deletedRemote`/
+`conflicts` 同时也是新增的只读预览接口（§4.4 `GET .../preview`，本轮已确认补上，见 §6）
+的响应字段——预览只比对不执行，没有 `failed`（还没真正尝试传输，无从谈起失败）。
 
 ## 4. 接口
 
@@ -222,6 +227,7 @@ S3 服务端，但只能被动接受连接，自己没有能力主动把数据�
 | `DELETE /api/v1/s3-sync/targets/{id}` | 删除同步关系和全部基线快照行，不影响 `files`/zone 数据 |
 | `POST /api/v1/s3-sync/targets/test-connection` | 新建场景测试连接，四个字段都必填 |
 | `POST /api/v1/s3-sync/targets/{id}/test-connection` | 编辑场景测试连接，`secretAccessKey` 可省略（见 §4.3） |
+| `GET /api/v1/s3-sync/targets/{id}/preview` | 只比对不执行，本轮已确认补上（见 §6）：复用 `run` 的比对逻辑，返回 §3.4 结果结构（不含 `failed`）；对齐 [17-deep-gc](17-deep-gc.md) `candidates`/`run` 分离的先例，两次调用之间远端可能变化，数字允许有轻微误差 |
 | `POST /api/v1/s3-sync/targets/{id}/run` | 执行一次同步，同步阻塞至完成（§4.1），响应见 §3.4 |
 
 错误码（沿用 §1 通用错误信封）：
@@ -251,6 +257,7 @@ S3 服务端，但只能被动接受连接，自己没有能力主动把数据�
 | `bucket_id` | `BINARY(16) NOT NULL` | 对应 `buckets.id`，应用层维护，无外键约束 |
 | `endpoint` | `VARCHAR(255) NOT NULL` | 外部 S3 端点，含协议前缀 |
 | `remote_bucket` | `VARCHAR(63) NOT NULL` | 外部桶名称 |
+| `region` | `VARCHAR(64) NOT NULL DEFAULT 'us-east-1'` | SigV4 签名区域（实现阶段发现的缺口，本轮已确认补上，见 §6），由 `0038_s3_sync_targets_add_region.up.sql` 用 `ALTER TABLE` 追加，不是随 `0036` 一起建表——这张表已经实现完成，按 AGENTS.md 的 schema 演进方式直接 `ALTER` 加字段 |
 | `access_key_id` | `VARCHAR(128) NOT NULL` | 外部访问密钥 ID（外部服务格式不定，放宽到 128） |
 | `secret_access_key` | `VARCHAR(256) NOT NULL` | 外部密钥，明文存储（§4.2 已确认） |
 | `last_sync_at` | `DATETIME(3) NULL` | 上次执行完成时间；`NULL` = 从未执行过（§3.2） |
@@ -306,19 +313,13 @@ S3 服务端，但只能被动接受连接，自己没有能力主动把数据�
   `secretAccessKey`、编辑场景测试连接的 `secretAccessKey`），没有用
   `*string`/`null` 区分"传了空串"和"没传"——和这几个接口其它地方的既有
   惯例一致，纯技术实现选择。
-- 未在设计文档覆盖到、实现阶段发现的两个真实缺口，**需要产品判断，不是
-  本次实现自行拍板的结论**：
-  1. SigV4 签名固定用 `us-east-1` 作为默认区域（§3.3 确认的表单字段没有
-     `region`）。这对 MinIO/Ceph RGW 等自建 S3 兼容服务通常没问题，但真实
-     AWS S3 非 us-east-1 区域的桶可能因区域不匹配连不上。是否要补一个
-     `region` 字段，留给用户决定。
-  2. §2 原型的"同步预览"弹窗（非首次同步）展示了具体的比对计数（上传/
-     下载/删除/冲突数），但已确认的接口（§4.4）只有一个同步执行的
-     `POST .../run`，没有单独的"只比对不执行"端点能在用户确认前算出这些
-     数字。前端实现把这一步换成了和首次同步确认同一个风格的文字说明（讲
-     清楚双向镜像删除语义），不展示预测数字；真实数字挪到同步完成后的
-     "同步结果"弹窗展示。是否要新增一个 dry-run 预览端点，还是接受确认
-     弹窗不显示预测数字，留给用户/产品决定。
+- 实现阶段发现的两个真实缺口，均已征得用户确认，方向记录如下（具体实现
+  见对应的 §3/§4/§5 更新）：
+  1. **region**：补一个选填的 `region` 字段，默认 `us-east-1`，SigV4 签名
+     和 SDK client 都用这个值（§3.3/§5.1）。
+  2. **同步预览的真实数字**：新增只读的 `GET .../preview` 端点，复用 `run`
+     的比对逻辑但不执行，前端"同步预览"弹窗恢复显示真实的比对计数，和
+     原型确认的效果一致（§3.4/§4.4）。
 - 已知的行为简化（§1.4.3 真冲突判定的边界情况）：某个 key 在基线之后一侧
   被删除、另一侧同时被独立修改时，按"存在的一方跟随对方的删除"处理（不
   生成冲突副本）——因为被删的一方已经没有内容可比较，无法判断这是否也
