@@ -272,6 +272,16 @@ func (s *Service) Run(ctx context.Context, ownerID, id uuid.UUID) (RunResult, *E
 
 	sort.Slice(state.result.Failed, func(i, j int) bool { return state.result.Failed[i].Key < state.result.Failed[j].Key })
 	sort.Slice(state.result.Conflicts, func(i, j int) bool { return state.result.Conflicts[i].Key < state.result.Conflicts[j].Key })
+	// Conflicts/Failed 为空时保持零值 nil slice 会被 encoding/json 序列化成
+	// null 而不是 []——前端按数组类型直接 .length/.map,遇到 null 会抛异常
+	// 导致整页白屏(用户黑盒验收时实测复现)。这里统一兜底成空切片,保证
+	// 响应里这两个字段永远是数组。
+	if state.result.Failed == nil {
+		state.result.Failed = []FailedEntry{}
+	}
+	if state.result.Conflicts == nil {
+		state.result.Conflicts = []ConflictEntry{}
+	}
 	return state.result, nil
 }
 
@@ -326,6 +336,10 @@ func (s *Service) Preview(ctx context.Context, ownerID, id uuid.UUID) (PreviewRe
 		}
 	}
 	sort.Slice(result.Conflicts, func(i, j int) bool { return result.Conflicts[i].Key < result.Conflicts[j].Key })
+	// 同上:避免零值 nil slice 序列化成 null 让前端 .length/.map 崩溃。
+	if result.Conflicts == nil {
+		result.Conflicts = []ConflictEntry{}
+	}
 	return result, nil
 }
 
