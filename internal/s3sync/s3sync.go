@@ -162,6 +162,7 @@ type Target struct {
 	BucketName      string
 	Endpoint        string
 	RemoteBucket    string
+	Region          string
 	AccessKeyID     string
 	SecretAccessKey string
 	LastSyncAt      *time.Time

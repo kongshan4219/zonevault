@@ -21,18 +21,19 @@ import (
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
-// defaultRegion 是 SigV4 签名要求携带的区域,而 §3.3 确认的表单字段里没有
-// 单独的 region 字段(只有 endpoint/remoteBucket/accessKeyId/
-// secretAccessKey)。对本切片明确支持的 MinIO/Ceph RGW 等自建 S3 兼容服务,
-// 区域字符串通常不参与真正的路由校验,任意固定值都能连通;真实 AWS S3 的
-// 非 us-east-1 区域桶对 SigV4 区域要求更严格,用固定值可能连不上——这是
-// 设计文档没有覆盖到的一个真实互操作性缺口,不是本包能在实现阶段单方面
-// 解决的产品决策(加一个 region 字段属于改动已确认的接口字段),已经在
-// 交付报告里向用户标注,这里只按能覆盖的主要场景(自建 S3 兼容服务)取
-// 一个可用的默认值。
+// defaultRegion 是 §3.3 确认的 region 字段留空时的默认值:对本切片明确
+// 支持的 MinIO/Ceph RGW 等自建 S3 兼容服务,区域字符串通常不参与真正的
+// 路由校验,任意固定值都能连通,us-east-1 是最通用的选择;真实 AWS S3 的
+// 桶如果不在 us-east-1,调用方需要显式填写 region(docs/slices/
+// 36-s3-bucket-sync.md §6 已向用户确认这个缺口并补上该字段)。
 const defaultRegion = "us-east-1"
 
-// buildClient 用调用方给定的端点和凭证装配一个 S3 客户端。UsePathStyle
+// resolveRegion 把"留空按 us-east-1 处理"这条 §3.3 规则收拢到一个地方,
+// Create/Update 落库前、buildClient 装配客户端时都用它,保证存库的值和
+// 实际参与签名的值一致。
+func resolveRegion(region string) string { return defaultOr(region, defaultRegion) }
+
+// buildClient 用调用方给定的端点、区域和凭证装配一个 S3 客户端。UsePathStyle
 // 固定为 true——自建 S3 兼容服务通常没有给每个桶配置泛域名 DNS,走
 // path-style(https://endpoint/bucket/key)比 virtual-hosted-style
 // (https://bucket.endpoint/key)兼容性更好,和 internal/s3api 反过来给
@@ -41,9 +42,9 @@ const defaultRegion = "us-east-1"
 // 和"单个 key 的一次性传输失败就转入按 key 记录的失败列表,不是隐藏
 // 数十秒的默认重试"(Run 内部逐 key 上传/下载),不需要 SDK 默认的 3 次
 // 标准重试策略。
-func buildClient(endpoint, accessKeyID, secretAccessKey string) *awss3.Client {
+func buildClient(endpoint, accessKeyID, secretAccessKey, region string) *awss3.Client {
 	return awss3.New(awss3.Options{
-		Region:           defaultRegion,
+		Region:           resolveRegion(region),
 		Credentials:      credentials.NewStaticCredentialsProvider(accessKeyID, secretAccessKey, ""),
 		BaseEndpoint:     aws.String(endpoint),
 		UsePathStyle:     true,

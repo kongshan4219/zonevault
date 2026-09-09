@@ -19,7 +19,7 @@ import (
 
 func mustPutObject(t *testing.T, endpoint, accessKeyID, secretAccessKey, bucket, key string, content []byte) string {
 	t.Helper()
-	client := buildClient(endpoint, accessKeyID, secretAccessKey)
+	client := buildClient(endpoint, accessKeyID, secretAccessKey, "")
 	out, err := manager.NewUploader(client).Upload(context.Background(), &awss3.PutObjectInput{
 		Bucket: aws.String(bucket), Key: aws.String(key), Body: bytes.NewReader(content),
 	})
@@ -33,7 +33,7 @@ func mustPutObject(t *testing.T, endpoint, accessKeyID, secretAccessKey, bucket,
 // 让测试失败。
 func mustGetObject(t *testing.T, endpoint, accessKeyID, secretAccessKey, bucket, key string) ([]byte, bool) {
 	t.Helper()
-	client := buildClient(endpoint, accessKeyID, secretAccessKey)
+	client := buildClient(endpoint, accessKeyID, secretAccessKey, "")
 	out, err := client.GetObject(context.Background(), &awss3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
 	if err != nil {
 		var apiErr smithy.APIError

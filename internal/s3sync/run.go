@@ -153,45 +153,55 @@ func (e *execState) fail(key, reason string) {
 
 func strPtr(v string) *string { return &v }
 
-// Run 实现 POST .../targets/{id}/run:同步阻塞至完成,响应见 §3.4。
-func (s *Service) Run(ctx context.Context, ownerID, id uuid.UUID) (RunResult, *Error) {
-	if !s.tryAcquire(id) {
-		return RunResult{}, &Error{Code: CodeSyncAlreadyRunning}
-	}
-	defer s.releaseRunning(id)
+// syncContext 收拢"列本地清单 + 列远端清单 + 读基线 + 排序 key 并集"这部分
+// 只读准备工作——Run 和 Preview(§4.4 只读预览接口)都是先做完这一步,
+// 再分别决定"执行"还是"只统计不执行"。这一步本身不做任何写入,分开成
+// gatherSyncContext 是本轮按用户确认补上 Preview 时做的重构,行为对 Run
+// 没有影响。
+type syncContext struct {
+	target         Target
+	bucketRootID   uuid.UUID
+	bucketRootPath string
+	client         *awss3.Client
+	localByKey     map[string]localObject
+	remoteObjects  map[string]remoteObject
+	baseline       map[string]baselineRow
+	sortedKeys     []string
+}
 
-	cfg, err := s.resolve()
-	if err != nil {
-		return RunResult{}, &Error{Code: CodeInternal, Err: err}
-	}
+// gatherSyncContext 是 Run/Preview 共用的只读准备阶段:拿到目标配置、
+// 本地清单、远端清单、基线快照,并算出三者的 key 并集(按字典序排序,
+// 保证同一次调用内部处理顺序确定)。这一步失败(认证/连接/桶不存在等)
+// 必须直接向上层返回、不产生任何改动。
+func (s *Service) gatherSyncContext(ctx context.Context, cfg *resolved, ownerID, id uuid.UUID) (*syncContext, *Error) {
 	target, ferr := s.getOwnedTarget(ctx, cfg, ownerID, id)
 	if ferr != nil {
-		return RunResult{}, ferr
+		return nil, ferr
 	}
 
 	bucketRootID, ferr := s.resolveBucketRoot(ctx, ownerID, target.BucketID)
 	if ferr != nil {
-		return RunResult{}, ferr
+		return nil, ferr
 	}
 	bucketRootPath, ffErr := s.Files.FullPath(ctx, ownerID, bucketRootID)
 	if ffErr != nil {
-		return RunResult{}, &Error{Code: CodeInternal, Err: ffErr}
+		return nil, &Error{Code: CodeInternal, Err: ffErr}
 	}
 
 	localObjects, ferr := s.walkLocalObjects(ctx, ownerID, bucketRootID)
 	if ferr != nil {
-		return RunResult{}, ferr
+		return nil, ferr
 	}
 
-	client := buildClient(target.Endpoint, target.AccessKeyID, target.SecretAccessKey)
+	client := buildClient(target.Endpoint, target.AccessKeyID, target.SecretAccessKey, target.Region)
 	remoteObjects, ferr := s.listRemoteObjects(ctx, client, target.RemoteBucket)
 	if ferr != nil {
-		return RunResult{}, ferr
+		return nil, ferr
 	}
 
 	baseline, ferr := s.loadBaseline(ctx, cfg, id)
 	if ferr != nil {
-		return RunResult{}, ferr
+		return nil, ferr
 	}
 
 	localByKey := make(map[string]localObject, len(localObjects))
@@ -215,21 +225,44 @@ func (s *Service) Run(ctx context.Context, ownerID, id uuid.UUID) (RunResult, *E
 	}
 	sort.Strings(sortedKeys)
 
-	uploader := manager.NewUploader(client)
+	return &syncContext{
+		target: target, bucketRootID: bucketRootID, bucketRootPath: bucketRootPath, client: client,
+		localByKey: localByKey, remoteObjects: remoteObjects, baseline: baseline, sortedKeys: sortedKeys,
+	}, nil
+}
+
+// Run 实现 POST .../targets/{id}/run:同步阻塞至完成,响应见 §3.4。
+func (s *Service) Run(ctx context.Context, ownerID, id uuid.UUID) (RunResult, *Error) {
+	if !s.tryAcquire(id) {
+		return RunResult{}, &Error{Code: CodeSyncAlreadyRunning}
+	}
+	defer s.releaseRunning(id)
+
+	cfg, err := s.resolve()
+	if err != nil {
+		return RunResult{}, &Error{Code: CodeInternal, Err: err}
+	}
+
+	sc, ferr := s.gatherSyncContext(ctx, cfg, ownerID, id)
+	if ferr != nil {
+		return RunResult{}, ferr
+	}
+
+	uploader := manager.NewUploader(sc.client)
 	now := cfg.now().UTC()
 
 	state := &execState{
-		result:          RunResult{IsFirstSync: target.IsFirstSync()},
+		result:          RunResult{IsFirstSync: sc.target.IsFirstSync()},
 		baselineUpserts: make(map[string]baselineRow),
 	}
 
-	for _, key := range sortedKeys {
-		local, hasLocal := localByKey[key]
-		remote, hasRemote := remoteObjects[key]
-		base, hadBaseline := baseline[key]
+	for _, key := range sc.sortedKeys {
+		local, hasLocal := sc.localByKey[key]
+		remote, hasRemote := sc.remoteObjects[key]
+		base, hadBaseline := sc.baseline[key]
 		s.decideAndExecuteKey(ctx, decideCtx{
-			ownerID: ownerID, bucketRootID: bucketRootID, bucketRootPath: bucketRootPath,
-			remoteBucket: target.RemoteBucket, client: client, uploader: uploader, cfg: cfg, now: now,
+			ownerID: ownerID, bucketRootID: sc.bucketRootID, bucketRootPath: sc.bucketRootPath,
+			remoteBucket: sc.target.RemoteBucket, client: sc.client, uploader: uploader, cfg: cfg, now: now,
 		}, state, key, hasLocal, local, hasRemote, remote, hadBaseline, base)
 	}
 
@@ -240,6 +273,60 @@ func (s *Service) Run(ctx context.Context, ownerID, id uuid.UUID) (RunResult, *E
 	sort.Slice(state.result.Failed, func(i, j int) bool { return state.result.Failed[i].Key < state.result.Failed[j].Key })
 	sort.Slice(state.result.Conflicts, func(i, j int) bool { return state.result.Conflicts[i].Key < state.result.Conflicts[j].Key })
 	return state.result, nil
+}
+
+// PreviewResult 是 GET .../targets/{id}/preview 的响应体(§3.4/§4.4):字段
+// 和 RunResult 同一套,但没有 Failed——预览只比对不执行,还没有真正尝试
+// 传输,无从谈起失败。
+type PreviewResult struct {
+	IsFirstSync   bool            `json:"isFirstSync"`
+	Uploaded      int             `json:"uploaded"`
+	Downloaded    int             `json:"downloaded"`
+	DeletedLocal  int             `json:"deletedLocal"`
+	DeletedRemote int             `json:"deletedRemote"`
+	Conflicts     []ConflictEntry `json:"conflicts"`
+}
+
+// Preview 实现 GET .../targets/{id}/preview:复用 gatherSyncContext 拿到
+// 和 Run 完全一样的本地/远端/基线快照,对每个 key 只调用 decideKey 算出
+// 计划中的动作、累加计数,不执行任何上传/下载/删除,也不落库(不刷新
+// 基线、不更新 last_sync_at)。不参与 §3.2 的并发锁——预览是纯读操作,
+// 和同一目标正在执行的 Run 不冲突;两次调用之间远端可能变化,数字允许有
+// 轻微误差(对齐 17-deep-gc candidates/run 分离的先例,§4.4 已确认)。
+func (s *Service) Preview(ctx context.Context, ownerID, id uuid.UUID) (PreviewResult, *Error) {
+	cfg, err := s.resolve()
+	if err != nil {
+		return PreviewResult{}, &Error{Code: CodeInternal, Err: err}
+	}
+
+	sc, ferr := s.gatherSyncContext(ctx, cfg, ownerID, id)
+	if ferr != nil {
+		return PreviewResult{}, ferr
+	}
+
+	now := cfg.now().UTC()
+	result := PreviewResult{IsFirstSync: sc.target.IsFirstSync()}
+
+	for _, key := range sc.sortedKeys {
+		local, hasLocal := sc.localByKey[key]
+		remote, hasRemote := sc.remoteObjects[key]
+		base, hadBaseline := sc.baseline[key]
+		action := decideKey(hasLocal, local, hasRemote, remote, hadBaseline, base)
+		switch action.kind {
+		case planUpload:
+			result.Uploaded++
+		case planDownload:
+			result.Downloaded++
+		case planConflict:
+			result.Conflicts = append(result.Conflicts, ConflictEntry{Key: key, ConflictCopyKey: conflictCopyKey(key, now)})
+		case planDeleteLocal:
+			result.DeletedLocal++
+		case planDeleteRemote:
+			result.DeletedRemote++
+		}
+	}
+	sort.Slice(result.Conflicts, func(i, j int) bool { return result.Conflicts[i].Key < result.Conflicts[j].Key })
+	return result, nil
 }
 
 // resolveBucketRoot 找 bucketID 当前的根目录 file id,校验它属于 ownerID。
@@ -318,11 +405,31 @@ type decideCtx struct {
 	now            time.Time
 }
 
-// decideAndExecuteKey 是 §1.4 双向镜像删除算法的核心:对一个 key,结合
-// 本地/远端当前状态和基线,推出并立即执行这次同步要做的动作。
-func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *execState, key string,
-	hasLocal bool, local localObject, hasRemote bool, remote remoteObject, hadBaseline bool, base baselineRow) {
+// planKind 是 decideKey 对一个 key 算出来的"计划动作"分类,Run(执行)和
+// Preview(只统计)共用同一套分类,保证两者的判断逻辑不会跑偏。
+type planKind int
 
+const (
+	planRefreshBaseline   planKind = iota // 内容一致,或两侧相对基线都没变但仍不同(遗留冲突)——不传输,只刷新基线
+	planUpload                            // 本地覆盖远端(含本地独有新增)
+	planDownload                          // 远端覆盖本地(含远端独有新增),Overwrite 区分是否覆盖已有本地文件
+	planConflict                          // 真冲突(§1.4.3):下载远端到冲突副本 key,两侧原内容都不动
+	planDeleteLocal                       // 远端删除,镜像删除本地
+	planDeleteRemote                      // 本地删除,镜像删除远端
+	planDeleteBaselineOnly                // 两侧都没有,只是基线里的陈旧记录
+)
+
+// planAction 是 decideKey 的返回值,不含任何 I/O,可以被 Run 的执行分支和
+// Preview 的统计分支共用。
+type planAction struct {
+	kind      planKind
+	overwrite bool // 仅 planDownload 有意义
+}
+
+// decideKey 是 §1.4 双向镜像删除算法的核心决策——纯函数,不做任何 I/O:
+// 结合一个 key 的本地/远端当前状态和基线,推出这次同步应该做的动作。
+// Run 据此执行真正的上传/下载/删除,Preview 据此只统计不执行。
+func decideKey(hasLocal bool, local localObject, hasRemote bool, remote remoteObject, hadBaseline bool, base baselineRow) planAction {
 	wasLocal := hadBaseline && base.localMD5 != nil
 	wasRemote := hadBaseline && base.remoteETag != nil
 
@@ -330,8 +437,7 @@ func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *
 	case hasLocal && hasRemote:
 		if etagMatchesMD5(remote.etag, local.md5) {
 			// 两侧内容一致,刷新基线即可,不需要任何传输。
-			state.setBaseline(key, strPtr(local.md5), strPtr(remote.etag))
-			return
+			return planAction{kind: planRefreshBaseline}
 		}
 		localChanged := !wasLocal || base.localMD5 == nil || *base.localMD5 != local.md5
 		remoteChanged := !wasRemote || base.remoteETag == nil || *base.remoteETag != remote.etag
@@ -341,35 +447,17 @@ func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *
 			// 副本,原 key 两侧都不动。首次同步(hadBaseline=false)时,
 			// 两侧独立出现同名但内容不同的 key 落进这个分支——没有历史
 			// 可比较,只能按"两边都改过"处理,同样是真冲突,不是新增。
-			copyKey := conflictCopyKey(key, dc.now)
-			if _, ferr := s.downloadToLocal(ctx, dc, key, copyKey, false); ferr != nil {
-				state.fail(key, "生成冲突副本失败: "+ferr.Error())
-				return
-			}
-			state.result.Conflicts = append(state.result.Conflicts, ConflictEntry{Key: key, ConflictCopyKey: copyKey})
-			state.setBaseline(key, strPtr(local.md5), strPtr(remote.etag))
+			return planAction{kind: planConflict}
 		case localChanged:
 			// 只有本地变了,本地覆盖远端。
-			etag, ferr := s.uploadToRemote(ctx, dc, key, local.contentID)
-			if ferr != nil {
-				state.fail(key, "上传到远端失败: "+ferr.Error())
-				return
-			}
-			state.result.Uploaded++
-			state.setBaseline(key, strPtr(local.md5), strPtr(etag))
+			return planAction{kind: planUpload}
 		case remoteChanged:
 			// 只有远端变了,远端覆盖本地。
-			md5Hex, ferr := s.downloadToLocal(ctx, dc, key, key, true)
-			if ferr != nil {
-				state.fail(key, "从远端下载失败: "+ferr.Error())
-				return
-			}
-			state.result.Downloaded++
-			state.setBaseline(key, strPtr(md5Hex), strPtr(remote.etag))
+			return planAction{kind: planDownload, overwrite: true}
 		default:
 			// 两侧相对基线都没变,但内容仍然不同——上一次同步遗留、用户
 			// 还没手动处理的冲突,不重复上报,原样刷新基线。
-			state.setBaseline(key, strPtr(local.md5), strPtr(remote.etag))
+			return planAction{kind: planRefreshBaseline}
 		}
 
 	case hasLocal && !hasRemote:
@@ -379,15 +467,45 @@ func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *
 			// 一边已经不存在,没有"第二份内容"可以对比生成冲突副本,
 			// 按"存在的一方跟随对方的删除"处理,这是设计文档没有覆盖到
 			// 的一种边界情况的简化,已经在交付报告里说明。
-			if ferr := s.deleteLocalObject(ctx, dc.ownerID, local.nodeID); ferr != nil {
-				state.fail(key, "删除本地文件失败: "+ferr.Error())
-				return
-			}
-			state.result.DeletedLocal++
-			state.baselineDeletes = append(state.baselineDeletes, key)
-			return
+			return planAction{kind: planDeleteLocal}
 		}
 		// 远端从未见过这个 key(含首次同步):本地独有,推到远端。
+		return planAction{kind: planUpload}
+
+	case !hasLocal && hasRemote:
+		if wasLocal {
+			// 本地在上次同步后删除了这个 key,镜像删除远端。
+			return planAction{kind: planDeleteRemote}
+		}
+		// 本地从未见过这个 key(含首次同步):远端独有,拉到本地。
+		return planAction{kind: planDownload, overwrite: false}
+
+	default:
+		// 两侧都没有,只是基线里的陈旧记录(两侧各自独立删除过),清掉即可。
+		return planAction{kind: planDeleteBaselineOnly}
+	}
+}
+
+// decideAndExecuteKey 调用 decideKey 拿到计划动作,再实际执行对应的上传/
+// 下载/删除,并把结果累加进 state(计数、基线变更、失败列表)。
+func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *execState, key string,
+	hasLocal bool, local localObject, hasRemote bool, remote remoteObject, hadBaseline bool, base baselineRow) {
+
+	action := decideKey(hasLocal, local, hasRemote, remote, hadBaseline, base)
+	switch action.kind {
+	case planRefreshBaseline:
+		state.setBaseline(key, strPtr(local.md5), strPtr(remote.etag))
+
+	case planConflict:
+		copyKey := conflictCopyKey(key, dc.now)
+		if _, ferr := s.downloadToLocal(ctx, dc, key, copyKey, false); ferr != nil {
+			state.fail(key, "生成冲突副本失败: "+ferr.Error())
+			return
+		}
+		state.result.Conflicts = append(state.result.Conflicts, ConflictEntry{Key: key, ConflictCopyKey: copyKey})
+		state.setBaseline(key, strPtr(local.md5), strPtr(remote.etag))
+
+	case planUpload:
 		etag, ferr := s.uploadToRemote(ctx, dc, key, local.contentID)
 		if ferr != nil {
 			state.fail(key, "上传到远端失败: "+ferr.Error())
@@ -396,19 +514,8 @@ func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *
 		state.result.Uploaded++
 		state.setBaseline(key, strPtr(local.md5), strPtr(etag))
 
-	case !hasLocal && hasRemote:
-		if wasLocal {
-			// 本地在上次同步后删除了这个 key,镜像删除远端。
-			if ferr := deleteRemoteObject(ctx, dc.client, dc.remoteBucket, key); ferr != nil {
-				state.fail(key, "删除远端对象失败: "+ferr.Error())
-				return
-			}
-			state.result.DeletedRemote++
-			state.baselineDeletes = append(state.baselineDeletes, key)
-			return
-		}
-		// 本地从未见过这个 key(含首次同步):远端独有,拉到本地。
-		md5Hex, ferr := s.downloadToLocal(ctx, dc, key, key, false)
+	case planDownload:
+		md5Hex, ferr := s.downloadToLocal(ctx, dc, key, key, action.overwrite)
 		if ferr != nil {
 			state.fail(key, "从远端下载失败: "+ferr.Error())
 			return
@@ -416,8 +523,23 @@ func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *
 		state.result.Downloaded++
 		state.setBaseline(key, strPtr(md5Hex), strPtr(remote.etag))
 
-	default:
-		// 两侧都没有,只是基线里的陈旧记录(两侧各自独立删除过),清掉即可。
+	case planDeleteLocal:
+		if ferr := s.deleteLocalObject(ctx, dc.ownerID, local.nodeID); ferr != nil {
+			state.fail(key, "删除本地文件失败: "+ferr.Error())
+			return
+		}
+		state.result.DeletedLocal++
+		state.baselineDeletes = append(state.baselineDeletes, key)
+
+	case planDeleteRemote:
+		if ferr := deleteRemoteObject(ctx, dc.client, dc.remoteBucket, key); ferr != nil {
+			state.fail(key, "删除远端对象失败: "+ferr.Error())
+			return
+		}
+		state.result.DeletedRemote++
+		state.baselineDeletes = append(state.baselineDeletes, key)
+
+	case planDeleteBaselineOnly:
 		state.baselineDeletes = append(state.baselineDeletes, key)
 	}
 }

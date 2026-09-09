@@ -43,11 +43,12 @@ func validateAccessKeyID(v string) *Error {
 }
 
 // CreateTargetInput 对应 POST .../targets 的请求体,四个凭证/端点字段新建
-// 时全部必填(§3.3)。
+// 时全部必填(§3.3);Region 选填,留空按 us-east-1 处理。
 type CreateTargetInput struct {
 	BucketID        uuid.UUID
 	Endpoint        string
 	RemoteBucket    string
+	Region          string
 	AccessKeyID     string
 	SecretAccessKey string
 }
@@ -57,10 +58,14 @@ type CreateTargetInput struct {
 // 编辑场景(§4.3 测试连接省略 secret)统一用同一个"空字符串代表未提供"的
 // 约定,不用 *string 区分"传了空串"和"没传",简化调用方(§4.3 已经说明
 // 这是纯技术实现取舍,不改变任何已确认的产品行为)。bucketId 不在这里——
-// 编辑时不可更改(§3.3),改桶等于换了同步范围,语义上应该删除重建。
+// 编辑时不可更改(§3.3),改桶等于换了同步范围,语义上应该删除重建。Region
+// 和 secretAccessKey 不是同一种"留空"语义:留空按 us-east-1 处理(不是
+// "保留原值"),和 endpoint/remoteBucket/accessKeyId 一样每次都按传入值
+// 覆盖。
 type UpdateTargetInput struct {
 	Endpoint        string
 	RemoteBucket    string
+	Region          string
 	AccessKeyID     string
 	SecretAccessKey string
 }
@@ -69,7 +74,7 @@ type UpdateTargetInput struct {
 func scanTargetRow(row interface{ Scan(...any) error }) (Target, error) {
 	var t Target
 	var lastSyncAt sql.NullTime
-	if err := row.Scan(&t.ID, &t.OwnerID, &t.BucketID, &t.Endpoint, &t.RemoteBucket,
+	if err := row.Scan(&t.ID, &t.OwnerID, &t.BucketID, &t.Endpoint, &t.RemoteBucket, &t.Region,
 		&t.AccessKeyID, &t.SecretAccessKey, &lastSyncAt, &t.LastSyncFailed, &t.CreatedAt); err != nil {
 		return Target{}, err
 	}
@@ -80,7 +85,7 @@ func scanTargetRow(row interface{ Scan(...any) error }) (Target, error) {
 	return t, nil
 }
 
-const targetColumns = "id, owner_id, bucket_id, endpoint, remote_bucket, access_key_id, secret_access_key, last_sync_at, last_sync_failed, created_at"
+const targetColumns = "id, owner_id, bucket_id, endpoint, remote_bucket, region, access_key_id, secret_access_key, last_sync_at, last_sync_failed, created_at"
 
 // List 实现 GET .../targets:列出当前用户的全部同步目标,BucketName 通过
 // internal/s3.ListBuckets 联查一次性拼好(§3.1),不用前端再查一次。
@@ -187,10 +192,11 @@ func (s *Service) Create(ctx context.Context, ownerID uuid.UUID, in CreateTarget
 
 	now := cfg.now().UTC()
 	id := idgen.New()
+	region := resolveRegion(in.Region)
 	_, execErr := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"INSERT INTO `%s` (id, owner_id, bucket_id, endpoint, remote_bucket, access_key_id, secret_access_key, last_sync_at, last_sync_failed, created_at)"+
-			" VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)", cfg.targetsTable),
-		id[:], ownerID[:], in.BucketID[:], in.Endpoint, in.RemoteBucket, in.AccessKeyID, in.SecretAccessKey, now)
+		"INSERT INTO `%s` (id, owner_id, bucket_id, endpoint, remote_bucket, region, access_key_id, secret_access_key, last_sync_at, last_sync_failed, created_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)", cfg.targetsTable),
+		id[:], ownerID[:], in.BucketID[:], in.Endpoint, in.RemoteBucket, region, in.AccessKeyID, in.SecretAccessKey, now)
 	if execErr != nil {
 		if isDuplicateKeyErr(execErr) {
 			return Target{}, &Error{Code: CodeBucketAlreadyHasTarget}
@@ -198,7 +204,7 @@ func (s *Service) Create(ctx context.Context, ownerID uuid.UUID, in CreateTarget
 		return Target{}, &Error{Code: CodeInternal, Err: fmt.Errorf("create target: %w", execErr)}
 	}
 	return Target{
-		ID: id, OwnerID: ownerID, BucketID: in.BucketID, Endpoint: in.Endpoint, RemoteBucket: in.RemoteBucket,
+		ID: id, OwnerID: ownerID, BucketID: in.BucketID, Endpoint: in.Endpoint, RemoteBucket: in.RemoteBucket, Region: region,
 		AccessKeyID: in.AccessKeyID, SecretAccessKey: in.SecretAccessKey, CreatedAt: now,
 	}, nil
 }
@@ -230,15 +236,17 @@ func (s *Service) Update(ctx context.Context, ownerID, id uuid.UUID, in UpdateTa
 	if strings.TrimSpace(in.SecretAccessKey) != "" {
 		secret = in.SecretAccessKey
 	}
+	region := resolveRegion(in.Region)
 
 	if _, execErr := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"UPDATE `%s` SET endpoint = ?, remote_bucket = ?, access_key_id = ?, secret_access_key = ? WHERE id = ?", cfg.targetsTable),
-		in.Endpoint, in.RemoteBucket, in.AccessKeyID, secret, id[:]); execErr != nil {
+		"UPDATE `%s` SET endpoint = ?, remote_bucket = ?, region = ?, access_key_id = ?, secret_access_key = ? WHERE id = ?", cfg.targetsTable),
+		in.Endpoint, in.RemoteBucket, region, in.AccessKeyID, secret, id[:]); execErr != nil {
 		return Target{}, &Error{Code: CodeInternal, Err: fmt.Errorf("update target: %w", execErr)}
 	}
 
 	existing.Endpoint = in.Endpoint
 	existing.RemoteBucket = in.RemoteBucket
+	existing.Region = region
 	existing.AccessKeyID = in.AccessKeyID
 	existing.SecretAccessKey = secret
 	return existing, nil

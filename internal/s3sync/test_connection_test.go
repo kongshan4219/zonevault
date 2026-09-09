@@ -35,7 +35,7 @@ func TestTestConnectionNewValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ferr := svc.TestConnectionNew(context.Background(), tc.endpoint, tc.remoteBucket, tc.accessKeyID, tc.secretAccessKey)
+			ferr := svc.TestConnectionNew(context.Background(), tc.endpoint, tc.remoteBucket, tc.accessKeyID, tc.secretAccessKey, "")
 			if ferr == nil || ferr.Code != CodeInvalidRequest {
 				t.Fatalf("TestConnectionNew(%s) error = %v, want %s", tc.name, ferr, CodeInvalidRequest)
 			}
@@ -47,17 +47,17 @@ func TestTestConnectionNewClassifiesUpstreamErrors(t *testing.T) {
 	svc, _, _ := newCRUDTestEnv(t)
 
 	okSrv := fakeHeadBucketServer(t, http.StatusOK)
-	if ferr := svc.TestConnectionNew(context.Background(), okSrv.URL, "b", "AKID", "secret"); ferr != nil {
+	if ferr := svc.TestConnectionNew(context.Background(), okSrv.URL, "b", "AKID", "secret", ""); ferr != nil {
 		t.Fatalf("TestConnectionNew(ok) error = %v, want nil", ferr)
 	}
 
 	notFoundSrv := fakeHeadBucketServer(t, http.StatusNotFound)
-	if ferr := svc.TestConnectionNew(context.Background(), notFoundSrv.URL, "b", "AKID", "secret"); ferr == nil || ferr.Code != CodeUpstreamBucketNotFound {
+	if ferr := svc.TestConnectionNew(context.Background(), notFoundSrv.URL, "b", "AKID", "secret", ""); ferr == nil || ferr.Code != CodeUpstreamBucketNotFound {
 		t.Fatalf("TestConnectionNew(404) error = %v, want %s", ferr, CodeUpstreamBucketNotFound)
 	}
 
 	forbiddenSrv := fakeHeadBucketServer(t, http.StatusForbidden)
-	if ferr := svc.TestConnectionNew(context.Background(), forbiddenSrv.URL, "b", "AKID", "secret"); ferr == nil || ferr.Code != CodeUpstreamAuthFailed {
+	if ferr := svc.TestConnectionNew(context.Background(), forbiddenSrv.URL, "b", "AKID", "secret", ""); ferr == nil || ferr.Code != CodeUpstreamAuthFailed {
 		t.Fatalf("TestConnectionNew(403) error = %v, want %s", ferr, CodeUpstreamAuthFailed)
 	}
 
@@ -68,7 +68,7 @@ func TestTestConnectionNewClassifiesUpstreamErrors(t *testing.T) {
 	}
 	deadAddr := listener.Addr().String()
 	listener.Close()
-	if ferr := svc.TestConnectionNew(context.Background(), "http://"+deadAddr, "b", "AKID", "secret"); ferr == nil || ferr.Code != CodeUpstreamUnreachable {
+	if ferr := svc.TestConnectionNew(context.Background(), "http://"+deadAddr, "b", "AKID", "secret", ""); ferr == nil || ferr.Code != CodeUpstreamUnreachable {
 		t.Fatalf("TestConnectionNew(unreachable) error = %v, want %s", ferr, CodeUpstreamUnreachable)
 	}
 }
@@ -83,11 +83,11 @@ func TestTestConnectionExistingFallsBackToStoredSecret(t *testing.T) {
 	okSrv := fakeHeadBucketServer(t, http.StatusOK)
 	// secretAccessKey 留空,应该用已存库的 "secret1234" 代入,不需要调用方
 	// 重新传一遍。
-	if ferr := svc.TestConnectionExisting(context.Background(), ownerID, created.ID, okSrv.URL, "b", "AKIDNEW", ""); ferr != nil {
+	if ferr := svc.TestConnectionExisting(context.Background(), ownerID, created.ID, okSrv.URL, "b", "AKIDNEW", "", ""); ferr != nil {
 		t.Fatalf("TestConnectionExisting(blank secret) error = %v, want nil", ferr)
 	}
 
-	if ferr := svc.TestConnectionExisting(context.Background(), ownerID, uuid.New(), okSrv.URL, "b", "AKIDNEW", ""); ferr == nil || ferr.Code != CodeTargetNotFound {
+	if ferr := svc.TestConnectionExisting(context.Background(), ownerID, uuid.New(), okSrv.URL, "b", "AKIDNEW", "", ""); ferr == nil || ferr.Code != CodeTargetNotFound {
 		t.Fatalf("TestConnectionExisting(missing target) error = %v, want %s", ferr, CodeTargetNotFound)
 	}
 }

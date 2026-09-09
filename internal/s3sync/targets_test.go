@@ -14,6 +14,7 @@ func newCRUDTestEnv(t *testing.T) (svc *Service, ownerID, bucketID uuid.UUID) {
 	t.Helper()
 	local := newStack(t, testEpoch)
 	applyMigration(t, testDB(t), "s3_sync_targets", "s3_sync_targets", local.prefix)
+	applyMigration(t, testDB(t), "s3_sync_targets_add_region", "s3_sync_targets", local.prefix)
 	applyMigration(t, testDB(t), "s3_sync_baseline_entries", "s3_sync_baseline_entries", local.prefix)
 	svc = &Service{
 		DB: testDB(t), Files: local.files, UploadCache: local.uploadCache, ZoneWrite: local.zoneWrite, S3: local.s3,
@@ -137,6 +138,71 @@ func TestUpdateTargetKeepsSecretWhenBlank(t *testing.T) {
 	if updated2.SecretAccessKey != "rotated" {
 		t.Fatalf("SecretAccessKey = %q, want rotated", updated2.SecretAccessKey)
 	}
+}
+
+// TestCreateAndUpdateTargetRegion 覆盖 §3.3 用户已确认补上的 region 字段:
+// 留空按 us-east-1 处理,显式传值原样存储(和 secretAccessKey 的"留空=
+// 不修改"不是同一种语义,region 每次都按传入值覆盖,见 UpdateTargetInput
+// 的文档注释)。
+func TestCreateAndUpdateTargetRegion(t *testing.T) {
+	svc, ownerID, bucketID := newCRUDTestEnv(t)
+
+	in := validCreateInput(bucketID)
+	created, ferr := svc.Create(context.Background(), ownerID, in)
+	if ferr != nil {
+		t.Fatalf("Create: %v", ferr)
+	}
+	if created.Region != "us-east-1" {
+		t.Fatalf("created.Region = %q, want default us-east-1 when left blank", created.Region)
+	}
+
+	updated, ferr := svc.Update(context.Background(), ownerID, created.ID, UpdateTargetInput{
+		Endpoint: in.Endpoint, RemoteBucket: in.RemoteBucket, Region: "ap-northeast-1", AccessKeyID: in.AccessKeyID, SecretAccessKey: "",
+	})
+	if ferr != nil {
+		t.Fatalf("Update: %v", ferr)
+	}
+	if updated.Region != "ap-northeast-1" {
+		t.Fatalf("updated.Region = %q, want ap-northeast-1", updated.Region)
+	}
+
+	// 再传空字符串,应该恢复成默认值(和 secretAccessKey 不同,不是"保留
+	// 上一次的值")。
+	updated2, ferr := svc.Update(context.Background(), ownerID, created.ID, UpdateTargetInput{
+		Endpoint: in.Endpoint, RemoteBucket: in.RemoteBucket, Region: "", AccessKeyID: in.AccessKeyID, SecretAccessKey: "",
+	})
+	if ferr != nil {
+		t.Fatalf("Update(blank region): %v", ferr)
+	}
+	if updated2.Region != "us-east-1" {
+		t.Fatalf("updated2.Region = %q, want us-east-1 after blanking out", updated2.Region)
+	}
+
+	other, ferr := svc.Create(context.Background(), ownerID, CreateTargetInput{
+		BucketID: bucketID2ForRegionTest(t, svc, ownerID), Endpoint: "https://s3.example.com", RemoteBucket: "remote-bucket-2",
+		Region: "eu-central-1", AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "secret1234",
+	})
+	if ferr != nil {
+		t.Fatalf("Create(explicit region): %v", ferr)
+	}
+	if other.Region != "eu-central-1" {
+		t.Fatalf("other.Region = %q, want eu-central-1", other.Region)
+	}
+}
+
+// bucketID2ForRegionTest 建第二个桶,供 TestCreateAndUpdateTargetRegion 验证
+// "显式传入的 region 原样存储"这条路径不用复用第一个已经占用的桶。
+func bucketID2ForRegionTest(t *testing.T, svc *Service, ownerID uuid.UUID) uuid.UUID {
+	t.Helper()
+	folder, ferr := svc.Files.CreateFolder(context.Background(), ownerID, nil, "备份2")
+	if ferr != nil {
+		t.Fatalf("CreateFolder: %v", ferr)
+	}
+	b, serr := svc.S3.CreateBucket(context.Background(), ownerID, "backup-nas-2", folder.ID)
+	if serr != nil {
+		t.Fatalf("CreateBucket: %v", serr)
+	}
+	return b.ID
 }
 
 func TestUpdateTargetNotOwnedReturnsNotFound(t *testing.T) {

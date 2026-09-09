@@ -121,6 +121,7 @@ func newSyncTestEnv(t *testing.T, now time.Time) *syncTestEnv {
 
 	local := newStack(t, now)
 	applyMigration(t, testDB(t), "s3_sync_targets", "s3_sync_targets", local.prefix)
+	applyMigration(t, testDB(t), "s3_sync_targets_add_region", "s3_sync_targets", local.prefix)
 	applyMigration(t, testDB(t), "s3_sync_baseline_entries", "s3_sync_baseline_entries", local.prefix)
 	svc := &Service{
 		DB: testDB(t), Files: local.files, UploadCache: local.uploadCache, ZoneWrite: local.zoneWrite, S3: local.s3,
