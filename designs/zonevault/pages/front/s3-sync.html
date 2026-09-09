@@ -473,6 +473,11 @@
             <div class="field-error" id="targetRemoteBucketError" style="display: none"></div>
           </div>
           <div class="form-field">
+            <label for="targetRegion">区域（region）</label>
+            <input type="text" id="targetRegion" placeholder="留空默认 us-east-1" />
+            <div class="hint">自建 S3 兼容服务（MinIO、Ceph RGW 等）通常可以留空；真实 AWS S3 非 us-east-1 区域的桶需要填写实际区域</div>
+          </div>
+          <div class="form-field">
             <label for="targetAccessKey">Access Key ID</label>
             <input type="text" id="targetAccessKey" autocomplete="off" />
             <div class="field-error" id="targetAccessKeyError" style="display: none"></div>
@@ -661,6 +666,7 @@
             bucketName: "backup-nas",
             endpoint: "https://s3.us-west-2.amazonaws.com",
             remoteBucket: "my-offsite-backup",
+            region: "us-west-2",
             lastSyncAt: "2026-09-08 23:10",
             status: "synced",
           },
@@ -670,6 +676,7 @@
             bucketName: "media-archive",
             endpoint: "https://minio.example.internal:9000",
             remoteBucket: "media-mirror",
+            region: "us-east-1",
             lastSyncAt: null,
             status: "never",
           },
@@ -679,6 +686,7 @@
             bucketName: "docs-sync",
             endpoint: "https://s3.example.com",
             remoteBucket: "docs-mirror",
+            region: "us-east-1",
             lastSyncAt: "2026-09-07 08:02",
             status: "failed",
           },
@@ -797,6 +805,7 @@
         var endpointError = document.getElementById("targetEndpointError");
         var remoteBucketInput = document.getElementById("targetRemoteBucket");
         var remoteBucketError = document.getElementById("targetRemoteBucketError");
+        var regionInput = document.getElementById("targetRegion");
         var accessKeyInput = document.getElementById("targetAccessKey");
         var accessKeyError = document.getElementById("targetAccessKeyError");
         var secretKeyInput = document.getElementById("targetSecretKey");
@@ -846,6 +855,7 @@
           populateBucketSelect(null);
           endpointInput.value = "";
           remoteBucketInput.value = "";
+          regionInput.value = "";
           accessKeyInput.value = "";
           secretKeyInput.value = "";
           secretKeyHint.style.display = "none";
@@ -860,6 +870,7 @@
           populateBucketSelect(t.bucketId);
           endpointInput.value = t.endpoint;
           remoteBucketInput.value = t.remoteBucket;
+          regionInput.value = t.region || "";
           accessKeyInput.value = t.accessKeyId || "AKIAZV3F8K2N7QXR4B1C";
           secretKeyInput.value = "";
           secretKeyInput.placeholder = "••••••••••••••••（留空则不修改）";
@@ -890,6 +901,7 @@
           var bucketId = bucketSelect.value;
           var endpoint = endpointInput.value.trim();
           var remoteBucket = remoteBucketInput.value.trim();
+          var region = regionInput.value.trim();
           var accessKey = accessKeyInput.value.trim();
           var secretKey = secretKeyInput.value.trim();
           var hasError = false;
@@ -905,6 +917,7 @@
             var existing = findTarget(editingId);
             existing.endpoint = endpoint;
             existing.remoteBucket = remoteBucket;
+            existing.region = region || "us-east-1";
             existing.accessKeyId = accessKey;
             closeAllDialogs();
             renderAll();
@@ -916,6 +929,7 @@
               bucketName: bucket ? bucket.name : bucketId,
               endpoint: endpoint,
               remoteBucket: remoteBucket,
+              region: region || "us-east-1",
               accessKeyId: accessKey,
               lastSyncAt: null,
               status: "never",
