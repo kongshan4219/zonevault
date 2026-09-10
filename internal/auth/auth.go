@@ -329,8 +329,10 @@ type SessionResult struct {
 
 // CheckSession 实现 docs/slices/03-session-restore.md §5 的
 // GET /api/v1/auth/session:校验 token 对应的 sessions 行是否存在且未过期。
-// 这是纯只读校验——不刷新 expires_at、不检查 users.state,理由见该文档 §3
-// 决策 4。
+// 这是纯只读校验——不刷新 expires_at,也不删除/修改任何行。切片 38
+// (docs/slices/38-disabled-account-session-revocation.md)在这里补上了
+// users.state 检查:账号被禁用后,下一次携带旧会话 Cookie 的请求会被这里
+// 直接拦下,不需要等 12 小时自然过期,也不需要主动删除 sessions 行。
 func (s *Service) CheckSession(ctx context.Context, token string) (*SessionResult, *LoginError) {
 	if token == "" {
 		return nil, &LoginError{Code: CodeNotAuthenticated}
@@ -344,15 +346,16 @@ func (s *Service) CheckSession(ctx context.Context, token string) (*SessionResul
 	var (
 		userID     uuid.UUID
 		username   string
+		state      string
 		isAdmin    bool
 		mustChange bool
 		expiresAt  time.Time
 	)
 	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT u.id, u.username, u.is_admin, u.must_change_password, s.expires_at"+
+		"SELECT u.id, u.username, u.state, u.is_admin, u.must_change_password, s.expires_at"+
 			" FROM `%s` s JOIN `%s` u ON u.id = s.user_id WHERE s.token_hash = ?",
 		cfg.sessionsTable, cfg.usersTable), hashToken(token))
-	if err := row.Scan(&userID, &username, &isAdmin, &mustChange, &expiresAt); err != nil {
+	if err := row.Scan(&userID, &username, &state, &isAdmin, &mustChange, &expiresAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, &LoginError{Code: CodeNotAuthenticated}
 		}
@@ -360,6 +363,9 @@ func (s *Service) CheckSession(ctx context.Context, token string) (*SessionResul
 	}
 	if !expiresAt.After(cfg.now()) {
 		return nil, &LoginError{Code: CodeNotAuthenticated}
+	}
+	if state != StateActive {
+		return nil, &LoginError{Code: CodeAccountDisabled}
 	}
 	return &SessionResult{
 		UserID:             userID,
