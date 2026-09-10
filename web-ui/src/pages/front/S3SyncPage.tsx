@@ -88,11 +88,22 @@ function scheduleCell(t: S3SyncTarget) {
       </>
     );
   }
-  const next = new Date(new Date(t.lastSyncAt).getTime() + t.scheduleIntervalMinutes * 60_000).toISOString();
+  const nextMs = new Date(t.lastSyncAt).getTime() + t.scheduleIntervalMinutes * 60_000;
+  // 预计时间可能已经过去(比如后台已经按周期自动同步过,但这个列表还没
+  // 刷新拿到最新的 lastSyncAt)——这种情况不能照样显示一个过去的时间点,
+  // 那会被误读成"该同步的时候没有同步"，实际只是这页数据还没刷新。
+  if (nextMs <= Date.now()) {
+    return (
+      <>
+        <div>{interval}</div>
+        <div className="hint">已到期，等待下次自动检查</div>
+      </>
+    );
+  }
   return (
     <>
       <div>{interval}</div>
-      <div className="hint mono">下次约 {formatDateTime(next)}</div>
+      <div className="hint mono">下次约 {formatDateTime(new Date(nextMs).toISOString())}</div>
     </>
   );
 }
