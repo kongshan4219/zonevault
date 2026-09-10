@@ -42,15 +42,36 @@ func validateAccessKeyID(v string) *Error {
 	return nil
 }
 
+// validateScheduleInterval 对应 §3.1 的校验规则:scheduleEnabled=true 时
+// scheduleIntervalMinutes 必须落在 30~10080(30 分钟~7 天)之间;
+// scheduleEnabled=false 时这个值不参与任何判断,不做范围校验。
+func validateScheduleInterval(enabled bool, minutes int) *Error {
+	if enabled && (minutes < 30 || minutes > 10080) {
+		return invalidRequest("scheduleIntervalMinutes 必须在 30~10080 分钟之间")
+	}
+	return nil
+}
+
+// resolveScheduleInterval 和 resolveRegion(client.go)同一个"留空取默认值"
+// 思路:0 表示调用方没有传,落库时用默认的 120 分钟(2 小时)。
+func resolveScheduleInterval(minutes int) int {
+	if minutes == 0 {
+		return 120
+	}
+	return minutes
+}
+
 // CreateTargetInput 对应 POST .../targets 的请求体,四个凭证/端点字段新建
 // 时全部必填(§3.3);Region 选填,留空按 us-east-1 处理。
 type CreateTargetInput struct {
-	BucketID        uuid.UUID
-	Endpoint        string
-	RemoteBucket    string
-	Region          string
-	AccessKeyID     string
-	SecretAccessKey string
+	BucketID                uuid.UUID
+	Endpoint                string
+	RemoteBucket            string
+	Region                  string
+	ScheduleEnabled         bool
+	ScheduleIntervalMinutes int
+	AccessKeyID             string
+	SecretAccessKey         string
 }
 
 // UpdateTargetInput 对应 PATCH .../targets/{id}。SecretAccessKey 留空字符串
@@ -63,11 +84,13 @@ type CreateTargetInput struct {
 // "保留原值"),和 endpoint/remoteBucket/accessKeyId 一样每次都按传入值
 // 覆盖。
 type UpdateTargetInput struct {
-	Endpoint        string
-	RemoteBucket    string
-	Region          string
-	AccessKeyID     string
-	SecretAccessKey string
+	Endpoint                string
+	RemoteBucket            string
+	Region                  string
+	ScheduleEnabled         bool
+	ScheduleIntervalMinutes int
+	AccessKeyID             string
+	SecretAccessKey         string
 }
 
 // scanTargetRow 是 List/getOwnedTarget 共用的行扫描逻辑。
@@ -75,6 +98,7 @@ func scanTargetRow(row interface{ Scan(...any) error }) (Target, error) {
 	var t Target
 	var lastSyncAt sql.NullTime
 	if err := row.Scan(&t.ID, &t.OwnerID, &t.BucketID, &t.Endpoint, &t.RemoteBucket, &t.Region,
+		&t.ScheduleEnabled, &t.ScheduleIntervalMinutes,
 		&t.AccessKeyID, &t.SecretAccessKey, &lastSyncAt, &t.LastSyncFailed, &t.CreatedAt); err != nil {
 		return Target{}, err
 	}
@@ -85,7 +109,7 @@ func scanTargetRow(row interface{ Scan(...any) error }) (Target, error) {
 	return t, nil
 }
 
-const targetColumns = "id, owner_id, bucket_id, endpoint, remote_bucket, region, access_key_id, secret_access_key, last_sync_at, last_sync_failed, created_at"
+const targetColumns = "id, owner_id, bucket_id, endpoint, remote_bucket, region, schedule_enabled, schedule_interval_minutes, access_key_id, secret_access_key, last_sync_at, last_sync_failed, created_at"
 
 // List 实现 GET .../targets:列出当前用户的全部同步目标,BucketName 通过
 // internal/s3.ListBuckets 联查一次性拼好(§3.1),不用前端再查一次。
@@ -181,6 +205,9 @@ func (s *Service) Create(ctx context.Context, ownerID uuid.UUID, in CreateTarget
 	if strings.TrimSpace(in.SecretAccessKey) == "" {
 		return Target{}, invalidRequest("secretAccessKey 不能为空")
 	}
+	if ferr := validateScheduleInterval(in.ScheduleEnabled, in.ScheduleIntervalMinutes); ferr != nil {
+		return Target{}, ferr
+	}
 	if ferr := s.bucketOwnedByUser(ctx, ownerID, in.BucketID); ferr != nil {
 		return Target{}, ferr
 	}
@@ -193,10 +220,11 @@ func (s *Service) Create(ctx context.Context, ownerID uuid.UUID, in CreateTarget
 	now := cfg.now().UTC()
 	id := idgen.New()
 	region := resolveRegion(in.Region)
+	intervalMinutes := resolveScheduleInterval(in.ScheduleIntervalMinutes)
 	_, execErr := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"INSERT INTO `%s` (id, owner_id, bucket_id, endpoint, remote_bucket, region, access_key_id, secret_access_key, last_sync_at, last_sync_failed, created_at)"+
-			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)", cfg.targetsTable),
-		id[:], ownerID[:], in.BucketID[:], in.Endpoint, in.RemoteBucket, region, in.AccessKeyID, in.SecretAccessKey, now)
+		"INSERT INTO `%s` (id, owner_id, bucket_id, endpoint, remote_bucket, region, schedule_enabled, schedule_interval_minutes, access_key_id, secret_access_key, last_sync_at, last_sync_failed, created_at)"+
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)", cfg.targetsTable),
+		id[:], ownerID[:], in.BucketID[:], in.Endpoint, in.RemoteBucket, region, in.ScheduleEnabled, intervalMinutes, in.AccessKeyID, in.SecretAccessKey, now)
 	if execErr != nil {
 		if isDuplicateKeyErr(execErr) {
 			return Target{}, &Error{Code: CodeBucketAlreadyHasTarget}
@@ -205,6 +233,7 @@ func (s *Service) Create(ctx context.Context, ownerID uuid.UUID, in CreateTarget
 	}
 	return Target{
 		ID: id, OwnerID: ownerID, BucketID: in.BucketID, Endpoint: in.Endpoint, RemoteBucket: in.RemoteBucket, Region: region,
+		ScheduleEnabled: in.ScheduleEnabled, ScheduleIntervalMinutes: intervalMinutes,
 		AccessKeyID: in.AccessKeyID, SecretAccessKey: in.SecretAccessKey, CreatedAt: now,
 	}, nil
 }
@@ -219,6 +248,9 @@ func (s *Service) Update(ctx context.Context, ownerID, id uuid.UUID, in UpdateTa
 		return Target{}, ferr
 	}
 	if ferr := validateAccessKeyID(in.AccessKeyID); ferr != nil {
+		return Target{}, ferr
+	}
+	if ferr := validateScheduleInterval(in.ScheduleEnabled, in.ScheduleIntervalMinutes); ferr != nil {
 		return Target{}, ferr
 	}
 
@@ -237,16 +269,19 @@ func (s *Service) Update(ctx context.Context, ownerID, id uuid.UUID, in UpdateTa
 		secret = in.SecretAccessKey
 	}
 	region := resolveRegion(in.Region)
+	intervalMinutes := resolveScheduleInterval(in.ScheduleIntervalMinutes)
 
 	if _, execErr := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"UPDATE `%s` SET endpoint = ?, remote_bucket = ?, region = ?, access_key_id = ?, secret_access_key = ? WHERE id = ?", cfg.targetsTable),
-		in.Endpoint, in.RemoteBucket, region, in.AccessKeyID, secret, id[:]); execErr != nil {
+		"UPDATE `%s` SET endpoint = ?, remote_bucket = ?, region = ?, schedule_enabled = ?, schedule_interval_minutes = ?, access_key_id = ?, secret_access_key = ? WHERE id = ?", cfg.targetsTable),
+		in.Endpoint, in.RemoteBucket, region, in.ScheduleEnabled, intervalMinutes, in.AccessKeyID, secret, id[:]); execErr != nil {
 		return Target{}, &Error{Code: CodeInternal, Err: fmt.Errorf("update target: %w", execErr)}
 	}
 
 	existing.Endpoint = in.Endpoint
 	existing.RemoteBucket = in.RemoteBucket
 	existing.Region = region
+	existing.ScheduleEnabled = in.ScheduleEnabled
+	existing.ScheduleIntervalMinutes = intervalMinutes
 	existing.AccessKeyID = in.AccessKeyID
 	existing.SecretAccessKey = secret
 	return existing, nil

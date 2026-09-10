@@ -3676,3 +3676,14 @@ button.grid-name:hover {
 .shared-loading .spinner { width: 20px; height: 20px; border-width: 2.5px; border-color: var(--border-strong); border-top-color: var(--accent); }
 
 .shared-footnote { margin: 18px 4px 0; color: var(--text-muted); font-size: 12px; text-align: center; }
+
+/* docs/slices/37-s3-scheduled-sync.md:S3 同步页"定时同步"开关,和
+   .bucket-public-toggle 同一套视觉,页面各自独立实现一份(既有惯例)。 */
+.sync-schedule-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sync-schedule-toggle { display: inline-flex; align-items: center; gap: 8px; padding: 6px 0; border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; white-space: nowrap; font-size: 12.5px; font-family: inherit; }
+.sync-schedule-track { width: 30px; height: 18px; padding: 3px; border-radius: 12px; background: var(--border-strong); transition: background 120ms; }
+.sync-schedule-track::after { content: ""; display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); transition: transform 120ms; }
+.sync-schedule-toggle[aria-checked="true"] { color: var(--success); }
+.sync-schedule-toggle[aria-checked="true"] .sync-schedule-track { background: var(--success); }
+.sync-schedule-toggle[aria-checked="true"] .sync-schedule-track::after { transform: translateX(12px); }
+.sync-schedule-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }

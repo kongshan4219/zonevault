@@ -5,7 +5,11 @@ import { adminFetch, toApiError } from "./client";
 
 export interface FailureMessage {
   id: string;
-  path: string;
+  // docs/slices/37-s3-scheduled-sync.md §4.3:区分写入失败(既有)和定时
+  // 同步失败(本切片新增)两种消息来源,path/detail 按 kind 互斥出现。
+  kind: "write_failure" | "sync_failure";
+  path?: string;
+  detail?: string;
   createdAt: string;
   read: boolean;
 }

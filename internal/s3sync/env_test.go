@@ -25,6 +25,7 @@ import (
 
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
+	"zonevault/internal/messages"
 	"zonevault/internal/s3"
 	"zonevault/internal/s3api"
 	"zonevault/internal/uploadcache"
@@ -101,9 +102,10 @@ func newStack(t *testing.T, now time.Time) stack {
 type syncTestEnv struct {
 	now time.Time
 
-	local   stack
-	svc     *Service
-	ownerID uuid.UUID
+	local    stack
+	svc      *Service
+	ownerID  uuid.UUID
+	messages *messages.Service
 
 	remote       stack
 	remoteServer *httptest.Server
@@ -122,9 +124,15 @@ func newSyncTestEnv(t *testing.T, now time.Time) *syncTestEnv {
 	local := newStack(t, now)
 	applyMigration(t, testDB(t), "s3_sync_targets", "s3_sync_targets", local.prefix)
 	applyMigration(t, testDB(t), "s3_sync_targets_add_region", "s3_sync_targets", local.prefix)
+	applyMigration(t, testDB(t), "s3_sync_targets_add_schedule", "s3_sync_targets", local.prefix)
 	applyMigration(t, testDB(t), "s3_sync_baseline_entries", "s3_sync_baseline_entries", local.prefix)
+	applyMigration(t, testDB(t), "failure_messages", "failure_messages", local.prefix)
+	applyMigration(t, testDB(t), "failure_messages_ids_to_uuid", "failure_messages", local.prefix)
+	applyMigration(t, testDB(t), "failure_messages_add_kind", "failure_messages", local.prefix)
+	messagesSvc := &messages.Service{DB: testDB(t), Table: local.prefix + "failure_messages", Now: func() time.Time { return now }}
 	svc := &Service{
 		DB: testDB(t), Files: local.files, UploadCache: local.uploadCache, ZoneWrite: local.zoneWrite, S3: local.s3,
+		Messages:     messagesSvc,
 		TargetsTable: local.prefix + "s3_sync_targets", BaselineTable: local.prefix + "s3_sync_baseline_entries",
 		Now: func() time.Time { return now },
 	}
@@ -147,7 +155,7 @@ func newSyncTestEnv(t *testing.T, now time.Time) *syncTestEnv {
 	}
 
 	return &syncTestEnv{
-		now: now, local: local, svc: svc, ownerID: ownerID,
+		now: now, local: local, svc: svc, ownerID: ownerID, messages: messagesSvc,
 		remote: remote, remoteServer: remoteServer, remoteBucket: "remote-bucket",
 		accessKeyID: cred.AccessKeyID, secretKey: secret,
 	}

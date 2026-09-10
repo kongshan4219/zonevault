@@ -14,16 +14,18 @@ import (
 )
 
 type s3SyncTargetResponse struct {
-	ID             uuid.UUID `json:"id"`
-	BucketID       uuid.UUID `json:"bucketId"`
-	BucketName     string    `json:"bucketName"`
-	Endpoint       string    `json:"endpoint"`
-	RemoteBucket   string    `json:"remoteBucket"`
-	Region         string    `json:"region"`
-	AccessKeyID    string    `json:"accessKeyId"`
-	LastSyncAt     *string   `json:"lastSyncAt"`
-	LastSyncFailed bool      `json:"lastSyncFailed"`
-	CreatedAt      string    `json:"createdAt"`
+	ID                      uuid.UUID `json:"id"`
+	BucketID                uuid.UUID `json:"bucketId"`
+	BucketName              string    `json:"bucketName"`
+	Endpoint                string    `json:"endpoint"`
+	RemoteBucket            string    `json:"remoteBucket"`
+	Region                  string    `json:"region"`
+	ScheduleEnabled         bool      `json:"scheduleEnabled"`
+	ScheduleIntervalMinutes int       `json:"scheduleIntervalMinutes"`
+	AccessKeyID             string    `json:"accessKeyId"`
+	LastSyncAt              *string   `json:"lastSyncAt"`
+	LastSyncFailed          bool      `json:"lastSyncFailed"`
+	CreatedAt               string    `json:"createdAt"`
 }
 
 // secretAccessKey 是 §3.1 已确认的"不回显"字段,任何响应形状里都不出现,
@@ -31,7 +33,9 @@ type s3SyncTargetResponse struct {
 func toS3SyncTargetResponse(t s3sync.Target) s3SyncTargetResponse {
 	resp := s3SyncTargetResponse{
 		ID: t.ID, BucketID: t.BucketID, BucketName: t.BucketName, Endpoint: t.Endpoint,
-		RemoteBucket: t.RemoteBucket, Region: t.Region, AccessKeyID: t.AccessKeyID, LastSyncFailed: t.LastSyncFailed,
+		RemoteBucket: t.RemoteBucket, Region: t.Region,
+		ScheduleEnabled: t.ScheduleEnabled, ScheduleIntervalMinutes: t.ScheduleIntervalMinutes,
+		AccessKeyID: t.AccessKeyID, LastSyncFailed: t.LastSyncFailed,
 		CreatedAt: t.CreatedAt.UTC().Format(time.RFC3339),
 	}
 	if t.LastSyncAt != nil {
@@ -65,12 +69,14 @@ func (s *Server) handleListS3SyncTargets(w http.ResponseWriter, r *http.Request)
 }
 
 type createS3SyncTargetRequest struct {
-	BucketID        uuid.UUID `json:"bucketId"`
-	Endpoint        string    `json:"endpoint"`
-	RemoteBucket    string    `json:"remoteBucket"`
-	Region          string    `json:"region"`
-	AccessKeyID     string    `json:"accessKeyId"`
-	SecretAccessKey string    `json:"secretAccessKey"`
+	BucketID                uuid.UUID `json:"bucketId"`
+	Endpoint                string    `json:"endpoint"`
+	RemoteBucket            string    `json:"remoteBucket"`
+	Region                  string    `json:"region"`
+	ScheduleEnabled         bool      `json:"scheduleEnabled"`
+	ScheduleIntervalMinutes int       `json:"scheduleIntervalMinutes"`
+	AccessKeyID             string    `json:"accessKeyId"`
+	SecretAccessKey         string    `json:"secretAccessKey"`
 }
 
 // handleCreateS3SyncTarget 实现 POST /api/v1/s3-sync/targets,校验规则见
@@ -88,6 +94,7 @@ func (s *Server) handleCreateS3SyncTarget(w http.ResponseWriter, r *http.Request
 	}
 	t, serr := s.S3Sync.Create(r.Context(), userID, s3sync.CreateTargetInput{
 		BucketID: req.BucketID, Endpoint: req.Endpoint, RemoteBucket: req.RemoteBucket, Region: req.Region,
+		ScheduleEnabled: req.ScheduleEnabled, ScheduleIntervalMinutes: req.ScheduleIntervalMinutes,
 		AccessKeyID: req.AccessKeyID, SecretAccessKey: req.SecretAccessKey,
 	})
 	if serr != nil {
@@ -119,11 +126,13 @@ func (s *Server) bucketNameForResponse(r *http.Request, ownerID, bucketID uuid.U
 }
 
 type updateS3SyncTargetRequest struct {
-	Endpoint        string `json:"endpoint"`
-	RemoteBucket    string `json:"remoteBucket"`
-	Region          string `json:"region"`
-	AccessKeyID     string `json:"accessKeyId"`
-	SecretAccessKey string `json:"secretAccessKey"`
+	Endpoint                string `json:"endpoint"`
+	RemoteBucket            string `json:"remoteBucket"`
+	Region                  string `json:"region"`
+	ScheduleEnabled         bool   `json:"scheduleEnabled"`
+	ScheduleIntervalMinutes int    `json:"scheduleIntervalMinutes"`
+	AccessKeyID             string `json:"accessKeyId"`
+	SecretAccessKey         string `json:"secretAccessKey"`
 }
 
 // handleUpdateS3SyncTarget 实现 PATCH /api/v1/s3-sync/targets/{id}:bucketId
@@ -145,6 +154,7 @@ func (s *Server) handleUpdateS3SyncTarget(w http.ResponseWriter, r *http.Request
 	}
 	t, serr := s.S3Sync.Update(r.Context(), userID, id, s3sync.UpdateTargetInput{
 		Endpoint: req.Endpoint, RemoteBucket: req.RemoteBucket, Region: req.Region,
+		ScheduleEnabled: req.ScheduleEnabled, ScheduleIntervalMinutes: req.ScheduleIntervalMinutes,
 		AccessKeyID: req.AccessKeyID, SecretAccessKey: req.SecretAccessKey,
 	})
 	if serr != nil {

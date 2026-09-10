@@ -36,6 +36,7 @@ func newS3SyncTestServer(t *testing.T, db *sql.DB, prefix string, now time.Time)
 	s := newS3TestServer(t, db, prefix, now)
 	applyS3SyncMigration(t, db, "s3_sync_targets", "s3_sync_targets", prefix)
 	applyS3SyncMigration(t, db, "s3_sync_targets_add_region", "s3_sync_targets", prefix)
+	applyS3SyncMigration(t, db, "s3_sync_targets_add_schedule", "s3_sync_targets", prefix)
 	applyS3SyncMigration(t, db, "s3_sync_baseline_entries", "s3_sync_baseline_entries", prefix)
 	s.S3Sync = &s3sync.Service{
 		DB: db, Files: s.Files, S3: s.S3,
@@ -163,6 +164,53 @@ func TestHandleCreateS3SyncTargetWithExplicitRegion(t *testing.T) {
 	}
 	if created.Region != "ap-northeast-1" {
 		t.Fatalf("created.Region = %q, want ap-northeast-1", created.Region)
+	}
+}
+
+// TestHandleCreateAndUpdateS3SyncTargetSchedule 覆盖 docs/slices/
+// 37-s3-scheduled-sync.md §4.2:scheduleEnabled/scheduleIntervalMinutes
+// 通过创建/编辑接口正确落库/回显,越界值报 400 INVALID_REQUEST。
+func TestHandleCreateAndUpdateS3SyncTargetSchedule(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newS3SyncTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	userID := idOf(t, db, prefix, "member")
+	bucket := mustCreateBucketForSync(t, s, userID, "backup-nas")
+
+	body := `{"bucketId":"` + bucket.ID.String() + `","endpoint":"https://s3.example.com","remoteBucket":"remote-bucket","scheduleEnabled":true,"scheduleIntervalMinutes":360,"accessKeyId":"AKID","secretAccessKey":"secret1234"}`
+	createRec := doAdminRequest(t, s, s.handleCreateS3SyncTarget, "POST", "/api/v1/s3-sync/targets", cookie, body, "")
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, body = %s", createRec.Code, createRec.Body.String())
+	}
+	var created s3SyncTargetResponse
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !created.ScheduleEnabled || created.ScheduleIntervalMinutes != 360 {
+		t.Fatalf("created = %+v, want scheduleEnabled=true scheduleIntervalMinutes=360", created)
+	}
+
+	// 越界值(29 < 30 下限)应该报 400,不落库。
+	badBody := `{"bucketId":"` + bucket.ID.String() + `","endpoint":"https://s3.example.com","remoteBucket":"other-bucket","scheduleEnabled":true,"scheduleIntervalMinutes":29,"accessKeyId":"AKID","secretAccessKey":"secret1234"}`
+	badRec := doAdminRequest(t, s, s.handleCreateS3SyncTarget, "POST", "/api/v1/s3-sync/targets", cookie, badBody, "")
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("create with out-of-range interval status = %d, want 400, body = %s", badRec.Code, badRec.Body.String())
+	}
+	if env := decodeError(t, badRec); env.Error.Code != s3sync.CodeInvalidRequest {
+		t.Errorf("code = %s, want %s", env.Error.Code, s3sync.CodeInvalidRequest)
+	}
+
+	updateBody := `{"endpoint":"https://s3.example.com","remoteBucket":"remote-bucket","scheduleEnabled":false,"scheduleIntervalMinutes":0,"accessKeyId":"AKID","secretAccessKey":""}`
+	updateRec := doAdminRequest(t, s, s.handleUpdateS3SyncTarget, "PATCH", "/api/v1/s3-sync/targets/"+created.ID.String(), cookie, updateBody, created.ID.String())
+	if updateRec.Code != http.StatusOK {
+		t.Fatalf("update status = %d, body = %s", updateRec.Code, updateRec.Body.String())
+	}
+	var updated s3SyncTargetResponse
+	json.Unmarshal(updateRec.Body.Bytes(), &updated)
+	if updated.ScheduleEnabled || updated.ScheduleIntervalMinutes != 120 {
+		t.Fatalf("updated = %+v, want scheduleEnabled=false and interval defaulted back to 120 (0 落库时按默认值处理)", updated)
 	}
 }
 

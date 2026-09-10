@@ -331,6 +331,21 @@
       .test-connection-result.ok { color: var(--success); }
       .test-connection-result.fail { color: var(--danger); }
 
+      /* ---- 定时同步开关：和切片 31 桶级公开读的 .public-toggle 同一套视觉,
+         page 各自独立实现一份(既有惯例,不跨 HTML 文件共享组件)。---- */
+      .form-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .form-toggle { display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; white-space: nowrap; padding: 6px 0; font-size: 12.5px; font-family: inherit; }
+      .form-toggle-track { width: 30px; height: 18px; border-radius: 12px; background: var(--border-strong); padding: 3px; transition: background 120ms; }
+      .form-toggle-track::after { content: ""; display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); transition: transform 120ms; }
+      .form-toggle[aria-checked="true"] { color: var(--success); }
+      .form-toggle[aria-checked="true"] .form-toggle-track { background: var(--success); }
+      .form-toggle[aria-checked="true"] .form-toggle-track::after { transform: translateX(12px); }
+
+      /* ---- 列表页"定时同步"列 ---- */
+      .schedule-cell .schedule-on { color: var(--text); }
+      .schedule-cell .schedule-next { display: block; color: var(--text-muted); font-size: 11.5px; margin-top: 2px; }
+      .schedule-cell .schedule-off { color: var(--text-muted); }
+
       /* ---- 同步预览 / 结果：一组统计行 ---- */
       .sync-stat-list { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }
       .sync-stat-row {
@@ -423,6 +438,7 @@
                       <th>外部目标</th>
                       <th>上次同步</th>
                       <th>状态</th>
+                      <th>定时同步</th>
                       <th class="align-right">操作</th>
                     </tr>
                   </thead>
@@ -491,6 +507,32 @@
           <div class="test-connection-row">
             <button type="button" class="btn btn-secondary" id="testConnectionBtn">测试连接</button>
             <span class="test-connection-result" id="testConnectionResult"></span>
+          </div>
+          <div class="form-field">
+            <div class="form-toggle-row">
+              <div>
+                <label style="margin-bottom: 2px">定时同步</label>
+                <div class="hint">按固定间隔自动执行，不需要每次手动点“立即同步”</div>
+              </div>
+              <button type="button" class="form-toggle" id="scheduleToggle" role="switch" aria-checked="false" aria-label="定时同步">
+                <span class="form-toggle-track" aria-hidden="true"></span>
+                <span id="scheduleToggleText">已关闭</span>
+              </button>
+            </div>
+          </div>
+          <div class="form-field" id="scheduleIntervalField" style="display: none">
+            <label for="scheduleInterval">同步间隔</label>
+            <select id="scheduleInterval">
+              <option value="30">每 30 分钟</option>
+              <option value="60">每 1 小时</option>
+              <option value="120" selected>每 2 小时</option>
+              <option value="360">每 6 小时</option>
+              <option value="720">每 12 小时</option>
+              <option value="1440">每 1 天</option>
+              <option value="4320">每 3 天</option>
+              <option value="10080">每 7 天</option>
+            </select>
+            <div class="hint">开启后，到点会自动执行同步，<strong>不会再弹出同步预览或首次同步确认</strong>——包括镜像删除在内的变更都会自动生效。执行失败会通过消息通知提醒。</div>
           </div>
         </div>
         <div class="dialog-foot">
@@ -669,6 +711,9 @@
             region: "us-west-2",
             lastSyncAt: "2026-09-08 23:10",
             status: "synced",
+            scheduleEnabled: true,
+            scheduleIntervalMinutes: 120,
+            scheduleNextAt: "2026-09-09 01:10",
           },
           {
             id: "t2",
@@ -679,6 +724,9 @@
             region: "us-east-1",
             lastSyncAt: null,
             status: "never",
+            scheduleEnabled: false,
+            scheduleIntervalMinutes: 120,
+            scheduleNextAt: null,
           },
           {
             id: "t3",
@@ -689,6 +737,9 @@
             region: "us-east-1",
             lastSyncAt: "2026-09-07 08:02",
             status: "failed",
+            scheduleEnabled: false,
+            scheduleIntervalMinutes: 120,
+            scheduleNextAt: null,
           },
         ];
 
@@ -721,6 +772,18 @@
           return '<span class="tag tag-neutral">从未同步</span>';
         }
 
+        var intervalLabels = {
+          30: "每 30 分钟", 60: "每 1 小时", 120: "每 2 小时", 360: "每 6 小时",
+          720: "每 12 小时", 1440: "每 1 天", 4320: "每 3 天", 10080: "每 7 天",
+        };
+
+        function scheduleCell(t) {
+          if (!t.scheduleEnabled) return '<td class="schedule-cell"><span class="schedule-off">未开启</span></td>';
+          var interval = intervalLabels[t.scheduleIntervalMinutes] || "每 " + t.scheduleIntervalMinutes + " 分钟";
+          var next = t.scheduleNextAt ? '<span class="schedule-next mono">下次约 ' + t.scheduleNextAt + "</span>" : "";
+          return '<td class="schedule-cell"><span class="schedule-on">' + interval + "</span>" + next + "</td>";
+        }
+
         function opsCell(t) {
           var busy = t.status === "syncing";
           return (
@@ -747,6 +810,7 @@
                 '<td><span class="external-target"><span class="mono">' + escapeHtml(t.remoteBucket) + '</span><span class="host">' + escapeHtml(t.endpoint.replace(/^https?:\/\//, "")) + "</span></span></td>" +
                 lastSyncCell(t) +
                 "<td>" + statusTag(t) + "</td>" +
+                scheduleCell(t) +
                 '<td class="align-right">' + opsCell(t) + "</td>" +
                 "</tr>"
               );
@@ -814,6 +878,19 @@
         var testConnectionResult = document.getElementById("testConnectionResult");
         var targetFormTitle = document.getElementById("targetFormTitle");
         var confirmSaveTargetBtn = document.getElementById("confirmSaveTargetBtn");
+        var scheduleToggle = document.getElementById("scheduleToggle");
+        var scheduleToggleText = document.getElementById("scheduleToggleText");
+        var scheduleIntervalField = document.getElementById("scheduleIntervalField");
+        var scheduleIntervalSelect = document.getElementById("scheduleInterval");
+
+        function setScheduleToggle(on) {
+          scheduleToggle.setAttribute("aria-checked", on ? "true" : "false");
+          scheduleToggleText.textContent = on ? "已开启" : "已关闭";
+          scheduleIntervalField.style.display = on ? "block" : "none";
+        }
+        scheduleToggle.addEventListener("click", function () {
+          setScheduleToggle(scheduleToggle.getAttribute("aria-checked") !== "true");
+        });
 
         function clearFormErrors() {
           [bucketError, endpointError, remoteBucketError, accessKeyError, secretKeyError].forEach(function (el) {
@@ -859,6 +936,8 @@
           accessKeyInput.value = "";
           secretKeyInput.value = "";
           secretKeyHint.style.display = "none";
+          setScheduleToggle(false);
+          scheduleIntervalSelect.value = "120";
           openDialog("targetFormDialog");
         }
 
@@ -875,6 +954,8 @@
           secretKeyInput.value = "";
           secretKeyInput.placeholder = "••••••••••••••••（留空则不修改）";
           secretKeyHint.style.display = "block";
+          setScheduleToggle(!!t.scheduleEnabled);
+          scheduleIntervalSelect.value = String(t.scheduleIntervalMinutes || 120);
           openDialog("targetFormDialog");
         }
 
@@ -913,12 +994,20 @@
           if (hasError) return;
 
           var bucket = baseBuckets.filter(function (b) { return b.id === bucketId; })[0];
+          var scheduleEnabled = scheduleToggle.getAttribute("aria-checked") === "true";
+          var scheduleIntervalMinutes = Number(scheduleIntervalSelect.value);
+          // 原型演示用:开启定时同步时给一个占位的"下次预计执行时间"文案,真实
+          // 实现里这个时间由后台扫描协程按 lastSyncAt + interval 算出(§1.4)。
+          var scheduleNextAt = scheduleEnabled ? "开启后按周期自动计算" : null;
           if (editingId) {
             var existing = findTarget(editingId);
             existing.endpoint = endpoint;
             existing.remoteBucket = remoteBucket;
             existing.region = region || "us-east-1";
             existing.accessKeyId = accessKey;
+            existing.scheduleEnabled = scheduleEnabled;
+            existing.scheduleIntervalMinutes = scheduleIntervalMinutes;
+            existing.scheduleNextAt = scheduleEnabled ? (existing.scheduleNextAt && existing.scheduleEnabled ? existing.scheduleNextAt : scheduleNextAt) : null;
             closeAllDialogs();
             renderAll();
             renderAlert("success", "已保存同步目标 “" + escapeHtml(existing.bucketName) + " ↔ " + escapeHtml(remoteBucket) + "”。");
@@ -933,6 +1022,9 @@
               accessKeyId: accessKey,
               lastSyncAt: null,
               status: "never",
+              scheduleEnabled: scheduleEnabled,
+              scheduleIntervalMinutes: scheduleIntervalMinutes,
+              scheduleNextAt: scheduleNextAt,
             });
             closeAllDialogs();
             renderAll();
@@ -1192,6 +1284,22 @@
           {
             key: "dialog-edit",
             label: "弹窗·编辑目标",
+            apply: function () { resetAll(); targets = baseTargets.slice(); renderAll(); openEditDialog(findTarget("t1")); },
+          },
+          {
+            key: "dialog-create-schedule",
+            label: "弹窗·新建目标·开启定时同步",
+            apply: function () {
+              resetAll();
+              targets = baseTargets.slice();
+              renderAll();
+              openCreateDialog();
+              setScheduleToggle(true);
+            },
+          },
+          {
+            key: "dialog-edit-schedule",
+            label: "弹窗·编辑已开启定时同步的目标",
             apply: function () { resetAll(); targets = baseTargets.slice(); renderAll(); openEditDialog(findTarget("t1")); },
           },
           {

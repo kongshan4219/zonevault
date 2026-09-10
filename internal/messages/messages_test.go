@@ -118,15 +118,16 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
 var backfillPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n`)
 
 // createFailureMessagesTable 用嵌入的 0016(建表)+0030(id/user_id 换成
-// UUID)两个迁移建一张专属前缀的 failure_messages 表,保证这个包的 fixture
-// 表形状和正式表一致。
+// UUID)+0040(新增 kind/detail,path 改可空,docs/slices/
+// 37-s3-scheduled-sync.md §5.2)三个迁移建一张专属前缀的 failure_messages
+// 表,保证这个包的 fixture 表形状和正式表一致。
 func createFailureMessagesTable(t *testing.T, db *sql.DB, prefix string) {
 	t.Helper()
 	source, err := migrate.EmbeddedSource()
 	if err != nil {
 		t.Fatalf("load embedded migrations: %v", err)
 	}
-	for _, name := range []string{"failure_messages", "failure_messages_ids_to_uuid"} {
+	for _, name := range []string{"failure_messages", "failure_messages_ids_to_uuid", "failure_messages_add_kind"} {
 		m, found := findMigration(source, name)
 		if !found {
 			t.Fatalf("embedded migration %q not found", name)
@@ -266,5 +267,52 @@ func TestClearRemovesOnlyOwnMessages(t *testing.T) {
 	}
 	if len(items2) != 1 || unread2 != 1 {
 		t.Fatalf("user 2 after user 1's Clear: items=%d unread=%d, want 1/1 (Clear must not touch other users)", len(items2), unread2)
+	}
+}
+
+// docs/slices/37-s3-scheduled-sync.md §4.3/§5.2:RecordSyncFailure 是
+// RecordFailure 之外的第二种消息来源,Kind/Detail/Path 三者要正确互斥。
+func TestRecordSyncFailureThenList(t *testing.T) {
+	s := newFixture(t)
+	ctx := testCtx(t)
+	user1 := idgen.New()
+
+	if err := s.RecordFailure(ctx, user1, "/a.txt"); err != nil {
+		t.Fatalf("RecordFailure: %v", err)
+	}
+	if err := s.RecordSyncFailure(ctx, user1, "backup-nas ↔ my-offsite-backup"); err != nil {
+		t.Fatalf("RecordSyncFailure: %v", err)
+	}
+
+	items, unread, err := s.List(ctx, user1)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("len(items) = %d, want 2", len(items))
+	}
+	if unread != 2 {
+		t.Fatalf("unread = %d, want 2", unread)
+	}
+
+	// List 按 created_at 倒序,后插入的 sync_failure 排在前面。
+	syncMsg, writeMsg := items[0], items[1]
+	if syncMsg.Kind != KindSyncFailure {
+		t.Fatalf("syncMsg.Kind = %q, want %q", syncMsg.Kind, KindSyncFailure)
+	}
+	if syncMsg.Detail != "backup-nas ↔ my-offsite-backup" {
+		t.Fatalf("syncMsg.Detail = %q, want the bucket pair", syncMsg.Detail)
+	}
+	if syncMsg.Path != "" {
+		t.Fatalf("syncMsg.Path = %q, want empty (kind=sync_failure has no path)", syncMsg.Path)
+	}
+	if writeMsg.Kind != KindWriteFailure {
+		t.Fatalf("writeMsg.Kind = %q, want %q", writeMsg.Kind, KindWriteFailure)
+	}
+	if writeMsg.Path != "/a.txt" {
+		t.Fatalf("writeMsg.Path = %q, want /a.txt", writeMsg.Path)
+	}
+	if writeMsg.Detail != "" {
+		t.Fatalf("writeMsg.Detail = %q, want empty (kind=write_failure has no detail)", writeMsg.Detail)
 	}
 }

@@ -1020,27 +1020,34 @@ PASSWORD_RESET_REQUIRED`("该账号需要先修改密码后才能继续"),不再
 判断。`/api/v1/files/*`(§7)和 `/api/v1/admin/*`(§5、§6、§8–§11)的全部现有路径受此影响;
 本接口、§4 登出、§3 会话校验不经过这两组辅助函数,不受影响。
 
-## 13. 写入失败消息通知接口(`/api/v1/messages/*`)
+## 13. 失败消息通知接口(`/api/v1/messages/*`)
 
-切片 [24-write-failure-notifications](slices/24-write-failure-notifications.md)。
-`zonevaultd` 在 `internal/zonewrite` 静默丢弃写入/落地失败(DEPLOYMENT.md §2.0)时插入
-一条消息,给触发失败的用户一个前台可见入口——之前只有服务器日志能看到。
+切片 [24-write-failure-notifications](slices/24-write-failure-notifications.md)/
+[37-s3-scheduled-sync](slices/37-s3-scheduled-sync.md)。`zonevaultd` 在
+`internal/zonewrite` 静默丢弃写入/落地失败(DEPLOYMENT.md §2.0)、或后台定时同步
+(§17.10)失败时各插入一条消息,给触发失败的用户一个前台可见入口——之前只有服务器
+日志能看到。
 
 鉴权是 `requireAuthenticated`,和 §7 同一档:只要求会话有效,不要求 `is_admin`。每个用户
 只能看到/操作自己的消息,不接受调用方指定别的用户;§7 开头列出的 `401 NOT_AUTHENTICATED`
-同样适用,以下各节不再重复列出。响应体不含原始系统错误文本——只有路径和时间,前端固定拼
-"文件 `<path>` 上传失败，请重新上传"这句友好文案(第 1 节决策)。
+同样适用,以下各节不再重复列出。响应体不含原始系统错误文本——`kind="write_failure"`
+只有路径和时间,前端固定拼"文件 `<path>` 上传失败，请重新上传"这句友好文案(第 1 节
+决策);`kind="sync_failure"`(切片 37 新增)只有目标描述和时间,前端固定拼"同步目标
+`<detail>` 自动同步失败，请前往"同步"页面查看详情"。两种 `kind` 的 `path`/`detail`
+字段互斥出现(`omitempty`)。
 
 ### 13.1 `GET /api/v1/messages`
 
-列出当前用户的失败消息,按时间倒序,不分页(预期消息量很小)。
+列出当前用户的全部消息(两种 `kind` 混在同一个列表里),按时间倒序,不分页(预期消息量
+很小)。
 
 ```json
 {
   "items": [
-    { "id": "01926e43-37d5-76e1-b4c8-c5d6e7f8091a", "path": "/项目归档/2024Q3 季度报表.xlsx", "createdAt": "2026-09-04T02:32:00Z", "read": false }
+    { "id": "01926e43-37d5-76e1-b4c8-c5d6e7f8091a", "kind": "write_failure", "path": "/项目归档/2024Q3 季度报表.xlsx", "createdAt": "2026-09-04T02:32:00Z", "read": false },
+    { "id": "01926e43-48e6-77f2-c5d9-d6e7f8091a2b", "kind": "sync_failure", "detail": "backup-nas ↔ my-offsite-backup", "createdAt": "2026-09-10T08:11:00Z", "read": false }
   ],
-  "unreadCount": 1
+  "unreadCount": 2
 }
 ```
 
@@ -1360,10 +1367,10 @@ filename*=UTF-8''<真实文件名>`(**不是** `attachment`——图床场景要
 
 ## 17. S3 桶双向同步接口(`/api/v1/s3-sync/targets*`)
 
-切片 [36-s3-bucket-sync](slices/36-s3-bucket-sync.md)。让 `zonevaultd` 主动把已绑定的
-本地 S3 桶和一个外部 S3 兼容端点(AWS S3/MinIO/Ceph RGW 等)双向镜像同步,不依赖
-`rclone`/`aws-cli`/`mc` 等外部程序,客户端角色用 `aws-sdk-go-v2`(ZoneVault 自己的第
-15 节原生 S3 服务端角色不受影响,继续手写 SigV4)。
+切片 [36-s3-bucket-sync](slices/36-s3-bucket-sync.md)/[37-s3-scheduled-sync](slices/37-s3-scheduled-sync.md)。
+让 `zonevaultd` 主动把已绑定的本地 S3 桶和一个外部 S3 兼容端点(AWS S3/MinIO/Ceph RGW
+等)双向镜像同步,不依赖 `rclone`/`aws-cli`/`mc` 等外部程序,客户端角色用
+`aws-sdk-go-v2`(ZoneVault 自己的第 15 节原生 S3 服务端角色不受影响,继续手写 SigV4)。
 
 鉴权是 `requireAuthenticated`,和 §14 同一档:只要求会话有效,不要求 `is_admin`。每个
 用户只能看到/操作自己的同步目标,不接受调用方指定别的用户;§7 开头列出的 `401
@@ -1379,6 +1386,8 @@ NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
   "endpoint": "https://s3.us-west-2.amazonaws.com",
   "remoteBucket": "my-remote-bucket",
   "region": "us-west-2",
+  "scheduleEnabled": false,
+  "scheduleIntervalMinutes": 120,
   "accessKeyId": "AKIAABCDEFGHIJKLMNOP",
   "lastSyncAt": "2026-09-09T10:33:00Z",
   "lastSyncFailed": false,
@@ -1390,6 +1399,8 @@ NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
 约定)。`lastSyncAt` 为 `null` 表示从未执行过同步——同时是判断"点立即同步走首次同步
 路径(零删除并集)还是走带预览的常规路径"的依据,不单独存一列"状态"。`region` 留空
 按 `us-east-1` 处理,列表/详情接口总是回显实际生效的值,不回显空字符串。
+`scheduleEnabled`/`scheduleIntervalMinutes`(切片 37)是定时同步开关和间隔分钟数,
+默认 `false`/`120`,具体行为见 §17.10。
 
 ### 17.1 `GET /api/v1/s3-sync/targets`
 
@@ -1405,13 +1416,17 @@ NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
   "endpoint": "https://s3.us-west-2.amazonaws.com",
   "remoteBucket": "my-remote-bucket",
   "region": "us-west-2",
+  "scheduleEnabled": true,
+  "scheduleIntervalMinutes": 120,
   "accessKeyId": "AKIAABCDEFGHIJKLMNOP",
   "secretAccessKey": "…"
 }
 ```
 
-`region` 选填,留空按 `us-east-1` 处理。成功 `201`,响应体同上(带回显的 `bucketName`,
-不含 `secretAccessKey`)。
+`region` 选填,留空按 `us-east-1` 处理。`scheduleEnabled`/`scheduleIntervalMinutes`
+选填,缺省 `false`/`120`;`scheduleEnabled=true` 时 `scheduleIntervalMinutes` 必须落在
+30~10080(30 分钟~7 天)之间,`scheduleEnabled=false` 时不做范围校验(见 §17.10)。成功
+`201`,响应体同上(带回显的 `bucketName`,不含 `secretAccessKey`)。
 
 ### 17.3 `PATCH /api/v1/s3-sync/targets/{id}`
 
@@ -1512,3 +1527,20 @@ NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
 | 502 | `UPSTREAM_AUTH_FAILED` | 外部认证失败(Access Key/Secret 不对) |
 | 502 | `UPSTREAM_BUCKET_NOT_FOUND` | 外部桶不存在 |
 | 500 | `INTERNAL_ERROR` | 兜底 |
+
+### 17.10 定时同步(后台行为,非 HTTP 接口)
+
+切片 37。`scheduleEnabled=true` 的目标由 `zonevaultd` 内部的后台协程按
+`scheduleIntervalMinutes` 自动触发,不经过任何 HTTP 接口——调用的是和 §17.8 完全相同
+的 `Run` 函数,共用同一把并发锁(撞上已经在跑的直接跳过这一轮,不排队、不重试)。到期
+判断:`lastSyncAt IS NULL`(从未同步过)立刻到期;否则 `now - lastSyncAt >=
+scheduleIntervalMinutes` 分钟,不管上一次是手动触发还是定时触发,也不管上一次是否有
+失败项,统一按 `lastSyncAt` 重新计时。后台扫描周期固定 60 秒,不可配置,不是任何单个
+目标自己的间隔。
+
+定时同步失败(`Run` 报错或返回结果里 `failed` 非空)时,通过 §13 消息通知接口推送一条
+`kind="sync_failure"` 的消息,`detail` 是"本地桶名 ↔ 外部桶名";成功(即使有冲突)不
+产生任何通知。前端展示"下次预计执行时间"是按 `lastSyncAt + scheduleIntervalMinutes`
+现算的,允许有最多 60 秒(扫描周期)量级的误差,页面不会自动刷新去感知后台已经完成的
+定时同步,预计时间早于当前时刻时前端会显示"已到期,等待下次自动检查"而不是一个过去的
+时间点(用户黑盒验收中发现并修复的真实缺陷)。

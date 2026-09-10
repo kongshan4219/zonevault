@@ -15,6 +15,7 @@ func newCRUDTestEnv(t *testing.T) (svc *Service, ownerID, bucketID uuid.UUID) {
 	local := newStack(t, testEpoch)
 	applyMigration(t, testDB(t), "s3_sync_targets", "s3_sync_targets", local.prefix)
 	applyMigration(t, testDB(t), "s3_sync_targets_add_region", "s3_sync_targets", local.prefix)
+	applyMigration(t, testDB(t), "s3_sync_targets_add_schedule", "s3_sync_targets", local.prefix)
 	applyMigration(t, testDB(t), "s3_sync_baseline_entries", "s3_sync_baseline_entries", local.prefix)
 	svc = &Service{
 		DB: testDB(t), Files: local.files, UploadCache: local.uploadCache, ZoneWrite: local.zoneWrite, S3: local.s3,
@@ -246,5 +247,97 @@ func TestDeleteTargetRemovesBaselineRows(t *testing.T) {
 
 	if ferr := svc.Delete(context.Background(), ownerID, created.ID); ferr == nil || ferr.Code != CodeTargetNotFound {
 		t.Fatalf("second Delete error = %v, want %s", ferr, CodeTargetNotFound)
+	}
+}
+
+// TestCreateTargetScheduleIntervalValidation 覆盖 §3.1 的边界:
+// scheduleEnabled=true 时 30~10080(含端点)合法,29/10081 非法;
+// scheduleEnabled=false 时无论传什么都不校验范围。
+func TestCreateTargetScheduleIntervalValidation(t *testing.T) {
+	svc, ownerID, _ := newCRUDTestEnv(t)
+
+	cases := []struct {
+		name    string
+		enabled bool
+		minutes int
+		wantErr bool
+	}{
+		{"enabled, 29 minutes: too short", true, 29, true},
+		{"enabled, 30 minutes: boundary ok", true, 30, false},
+		{"enabled, 10080 minutes: boundary ok", true, 10080, false},
+		{"enabled, 10081 minutes: too long", true, 10081, true},
+		{"disabled, out-of-range value ignored", false, 99999, false},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := CreateTargetInput{
+				BucketID: scheduleTestBucket(t, svc, ownerID, i), Endpoint: "https://s3.example.com", RemoteBucket: "remote-bucket",
+				ScheduleEnabled: tc.enabled, ScheduleIntervalMinutes: tc.minutes,
+				AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "secret1234",
+			}
+			_, ferr := svc.Create(context.Background(), ownerID, in)
+			if tc.wantErr {
+				if ferr == nil || ferr.Code != CodeInvalidRequest {
+					t.Fatalf("Create error = %v, want %s", ferr, CodeInvalidRequest)
+				}
+				return
+			}
+			if ferr != nil {
+				t.Fatalf("Create: %v", ferr)
+			}
+		})
+	}
+}
+
+// scheduleTestBucket 建一个独立的桶,避免 TestCreateTargetScheduleIntervalValidation
+// 的多个子测试互相占用同一个桶(一个桶只能配一个同步目标)。
+func scheduleTestBucket(t *testing.T, svc *Service, ownerID uuid.UUID, i int) uuid.UUID {
+	t.Helper()
+	name := "schedule-test-bucket-" + uuid.NewString()[:8]
+	folder, ferr := svc.Files.CreateFolder(context.Background(), ownerID, nil, name)
+	if ferr != nil {
+		t.Fatalf("CreateFolder(%d): %v", i, ferr)
+	}
+	b, serr := svc.S3.CreateBucket(context.Background(), ownerID, name, folder.ID)
+	if serr != nil {
+		t.Fatalf("CreateBucket(%d): %v", i, serr)
+	}
+	return b.ID
+}
+
+// TestCreateAndUpdateTargetSchedule 覆盖 §3.1/§3.2 的正常路径:默认关闭、
+// scheduleIntervalMinutes 缺省(0)时落库成默认的 120 分钟,Update 能翻转
+// 开关和间隔,round-trip 经过 List/scanTargetRow 也不丢字段。
+func TestCreateAndUpdateTargetSchedule(t *testing.T) {
+	svc, ownerID, bucketID := newCRUDTestEnv(t)
+
+	created, ferr := svc.Create(context.Background(), ownerID, validCreateInput(bucketID))
+	if ferr != nil {
+		t.Fatalf("Create: %v", ferr)
+	}
+	if created.ScheduleEnabled {
+		t.Fatalf("created.ScheduleEnabled = true, want false (默认关闭)")
+	}
+	if created.ScheduleIntervalMinutes != 120 {
+		t.Fatalf("created.ScheduleIntervalMinutes = %d, want 120 (缺省默认值)", created.ScheduleIntervalMinutes)
+	}
+
+	updated, ferr := svc.Update(context.Background(), ownerID, created.ID, UpdateTargetInput{
+		Endpoint: created.Endpoint, RemoteBucket: created.RemoteBucket, AccessKeyID: created.AccessKeyID, SecretAccessKey: "",
+		ScheduleEnabled: true, ScheduleIntervalMinutes: 360,
+	})
+	if ferr != nil {
+		t.Fatalf("Update: %v", ferr)
+	}
+	if !updated.ScheduleEnabled || updated.ScheduleIntervalMinutes != 360 {
+		t.Fatalf("updated = %+v, want scheduleEnabled=true intervalMinutes=360", updated)
+	}
+
+	items, ferr := svc.List(context.Background(), ownerID)
+	if ferr != nil {
+		t.Fatalf("List: %v", ferr)
+	}
+	if len(items) != 1 || !items[0].ScheduleEnabled || items[0].ScheduleIntervalMinutes != 360 {
+		t.Fatalf("List items = %+v, want the updated schedule fields to round-trip", items)
 	}
 }
