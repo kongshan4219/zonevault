@@ -1,6 +1,6 @@
 # 切片 38：停用账号阻断已有会话
 
-状态：实现中。
+状态：验收通过，已合并 `main`（`e782f8a`）。
 分支：`feature/slice-38-disabled-account-session-revocation`。
 
 ## 0. 背景
