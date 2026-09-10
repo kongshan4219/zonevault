@@ -239,6 +239,34 @@ var testEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // newTestService 建好专属的 s3_credentials/buckets/files 三张表,返回一个
 // 可直接使用、已经接上真实 files.Service 的 Service。
+// applyMultipartMigration 应用 0041_s3_multipart_uploads——单个迁移文件里
+// 建了两张表,不能复用只替换一个表名的 applyMigration,和 createFilesTable
+// 同一个"一次替换多个表名"的处理方式。
+func applyMultipartMigration(t *testing.T, db *sql.DB, prefix string) {
+	t.Helper()
+	source, err := migrate.EmbeddedSource()
+	if err != nil {
+		t.Fatalf("load embedded migrations: %v", err)
+	}
+	ctx := testCtx(t)
+	var m migrate.Migration
+	var found bool
+	for _, cand := range source {
+		if cand.Name == "s3_multipart_uploads" {
+			m, found = cand, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("embedded migration %q not found", "s3_multipart_uploads")
+	}
+	ddl := strings.ReplaceAll(m.SQL, "`s3_multipart_uploads`", "`"+prefix+"s3_multipart_uploads`")
+	ddl = strings.ReplaceAll(ddl, "`s3_multipart_parts`", "`"+prefix+"s3_multipart_parts`")
+	if _, err := db.ExecContext(ctx, ddl); err != nil {
+		t.Fatalf("apply s3_multipart_uploads migration against %s: %v", prefix, err)
+	}
+}
+
 func newTestService(t *testing.T, now time.Time) *Service {
 	t.Helper()
 	db := testDB(t)
@@ -250,6 +278,7 @@ func newTestService(t *testing.T, now time.Time) *Service {
 	applyMigration(t, db, "buckets_ids_to_uuid", "buckets", prefix)
 	applyMigration(t, db, "buckets_add_public_read", "buckets", prefix)
 	createFilesTable(t, db, prefix)
+	applyMultipartMigration(t, db, prefix)
 	t.Cleanup(func() { dropPrefixed(t, db, prefix) })
 
 	filesService := &files.Service{
@@ -261,11 +290,13 @@ func newTestService(t *testing.T, now time.Time) *Service {
 	}
 
 	return &Service{
-		DB:               db,
-		Files:            filesService,
-		CredentialsTable: prefix + "s3_credentials",
-		BucketsTable:     prefix + "buckets",
-		Now:              func() time.Time { return now },
+		DB:                    db,
+		Files:                 filesService,
+		CredentialsTable:      prefix + "s3_credentials",
+		BucketsTable:          prefix + "buckets",
+		MultipartUploadsTable: prefix + "s3_multipart_uploads",
+		MultipartPartsTable:   prefix + "s3_multipart_parts",
+		Now:                   func() time.Time { return now },
 	}
 }
 

@@ -177,6 +177,7 @@ func newObjectTestEnvWithMaxBytes(t *testing.T, now time.Time, maxObjectBytes ui
 	handlerApplyMigration(t, db, "buckets_ids_to_uuid", "buckets", prefix)
 	handlerApplyMigration(t, db, "buckets_add_public_read", "buckets", prefix)
 	handlerCreateFilesTable(t, db, prefix)
+	handlerApplyMultipartMigration(t, db, prefix)
 	handlerApplyMigration(t, db, "trashed_files", "trashed_files", prefix)
 	handlerApplyMigration(t, db, "trashed_files_ids_to_uuid", "trashed_files", prefix)
 	handlerApplyMigration(t, db, "upload_tasks", "upload_tasks", prefix)
@@ -203,7 +204,9 @@ func newObjectTestEnvWithMaxBytes(t *testing.T, now time.Time, maxObjectBytes ui
 	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", SharesTable: prefix + "file_shares", Now: nowFn}
 	s3Svc := &s3.Service{
 		DB: db, Files: filesSvc,
-		CredentialsTable: prefix + "s3_credentials", BucketsTable: prefix + "buckets", Now: nowFn,
+		CredentialsTable: prefix + "s3_credentials", BucketsTable: prefix + "buckets",
+		MultipartUploadsTable: prefix + "s3_multipart_uploads", MultipartPartsTable: prefix + "s3_multipart_parts",
+		Now: nowFn,
 	}
 	uploadCache := &uploadcache.Service{
 		Dir: t.TempDir(), MaxBytes: 1 << 30, DB: db, TasksTable: prefix + "upload_tasks", Now: nowFn,

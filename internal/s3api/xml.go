@@ -41,11 +41,11 @@ func s3StatusForCode(code string) int {
 	switch code {
 	case CodeSignatureDoesNotMatch, "AccessDenied", "InvalidAccessKeyId":
 		return http.StatusForbidden
-	case "NoSuchBucket", "NoSuchKey":
+	case "NoSuchBucket", "NoSuchKey", "NoSuchUpload":
 		return http.StatusNotFound
 	case "BucketAlreadyExists", "BucketAlreadyOwnedByYou", "BucketNotEmpty":
 		return http.StatusConflict
-	case "InvalidBucketName", "InvalidArgument", "EntityTooLarge":
+	case "InvalidBucketName", "InvalidArgument", "EntityTooLarge", "InvalidPart", "InvalidPartOrder":
 		return http.StatusBadRequest
 	case "NotImplemented":
 		return http.StatusNotImplemented
@@ -131,4 +131,34 @@ type locationConstraint struct {
 type versioningConfiguration struct {
 	XMLName xml.Name `xml:"VersioningConfiguration"`
 	Xmlns   string   `xml:"xmlns,attr"`
+}
+
+// 分段上传(docs/slices/39-s3-multipart-upload.md §4)用到的请求/响应体。
+
+type initiateMultipartUploadResult struct {
+	XMLName  xml.Name `xml:"InitiateMultipartUploadResult"`
+	Xmlns    string   `xml:"xmlns,attr"`
+	Bucket   string   `xml:"Bucket"`
+	Key      string   `xml:"Key"`
+	UploadID string   `xml:"UploadId"`
+}
+
+// completeMultipartUploadPart 是 CompleteMultipartUpload 请求体里一个
+// <Part> 元素。ETag 带客户端自己加的双引号,校验前要先去掉。
+type completeMultipartUploadPart struct {
+	PartNumber int    `xml:"PartNumber"`
+	ETag       string `xml:"ETag"`
+}
+
+type completeMultipartUploadRequest struct {
+	XMLName xml.Name                      `xml:"CompleteMultipartUpload"`
+	Parts   []completeMultipartUploadPart `xml:"Part"`
+}
+
+type completeMultipartUploadResult struct {
+	XMLName xml.Name `xml:"CompleteMultipartUploadResult"`
+	Xmlns   string   `xml:"xmlns,attr"`
+	Bucket  string   `xml:"Bucket"`
+	Key     string   `xml:"Key"`
+	ETag    string   `xml:"ETag"`
 }

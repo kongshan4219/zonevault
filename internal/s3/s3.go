@@ -63,6 +63,8 @@ var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 const defaultCredentialsTable = "s3_credentials"
 const defaultBucketsTable = "buckets"
+const defaultMultipartUploadsTable = "s3_multipart_uploads"
+const defaultMultipartPartsTable = "s3_multipart_parts"
 
 // mysqlErrDuplicateEntry 和 internal/files/internal/devices 同一个数值:
 // MySQL 唯一键冲突。
@@ -78,16 +80,24 @@ type Service struct {
 	CredentialsTable string
 	// BucketsTable 默认是 "buckets"。
 	BucketsTable string
+	// MultipartUploadsTable 默认是 "s3_multipart_uploads"(切片
+	// 39-s3-multipart-upload.md §5.1)。
+	MultipartUploadsTable string
+	// MultipartPartsTable 默认是 "s3_multipart_parts"(切片
+	// 39-s3-multipart-upload.md §5.2)。
+	MultipartPartsTable string
 
 	// Now 默认是 time.Now。
 	Now func() time.Time
 }
 
 type resolved struct {
-	db               *sql.DB
-	credentialsTable string
-	bucketsTable     string
-	now              func() time.Time
+	db                    *sql.DB
+	credentialsTable      string
+	bucketsTable          string
+	multipartUploadsTable string
+	multipartPartsTable   string
+	now                   func() time.Time
 }
 
 func defaultOr(v, def string) string {
@@ -111,11 +121,23 @@ func (s *Service) resolve() (*resolved, error) {
 	if !identifierPattern.MatchString(bucketsTable) {
 		return nil, fmt.Errorf("s3: invalid buckets table name %q", bucketsTable)
 	}
+	multipartUploadsTable := defaultOr(s.MultipartUploadsTable, defaultMultipartUploadsTable)
+	if !identifierPattern.MatchString(multipartUploadsTable) {
+		return nil, fmt.Errorf("s3: invalid multipart uploads table name %q", multipartUploadsTable)
+	}
+	multipartPartsTable := defaultOr(s.MultipartPartsTable, defaultMultipartPartsTable)
+	if !identifierPattern.MatchString(multipartPartsTable) {
+		return nil, fmt.Errorf("s3: invalid multipart parts table name %q", multipartPartsTable)
+	}
 	now := s.Now
 	if now == nil {
 		now = time.Now
 	}
-	return &resolved{db: s.DB, credentialsTable: credentialsTable, bucketsTable: bucketsTable, now: now}, nil
+	return &resolved{
+		db: s.DB, credentialsTable: credentialsTable, bucketsTable: bucketsTable,
+		multipartUploadsTable: multipartUploadsTable, multipartPartsTable: multipartPartsTable,
+		now: now,
+	}, nil
 }
 
 func isDuplicateKeyErr(err error) bool {

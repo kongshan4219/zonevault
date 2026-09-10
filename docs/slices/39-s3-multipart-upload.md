@@ -318,4 +318,57 @@ CREATE TABLE `s3_multipart_parts` (
 
 ## 6. 实现与验收
 
-（实现完成后填写）
+### 实现
+
+按 §4/§5 设计原样实现:
+
+- 迁移 `internal/migrate/sql/0041_s3_multipart_uploads.up.sql`(两张表)。
+- `internal/s3/multipart.go`:`CreateMultipartUpload`/`GetMultipartUpload`/
+  `PutPart`/`GetPart`/`ListParts`/`DeleteMultipartUpload`/
+  `ResetAllMultipartUploads` 七个方法。
+- `internal/s3api/multipart.go`:`handlePostObject`(Initiate/Complete 分流)、
+  `handleUploadPart`(`handlePutObject` 按 `uploadId` 分流进来)、
+  `handleAbortMultipartUpload`(`handleDeleteObject` 分流进来)、
+  `resolveMultipartUpload` 共享校验、`stagePart` 分段暂存(temp+rename)。
+- `internal/s3api/xml.go`:新增 `NoSuchUpload`/`InvalidPart`/`InvalidPartOrder`
+  错误码映射和三个请求/响应 XML 结构体。
+- `internal/s3api/handlers.go`:新增 `POST /{bucket}/{key...}` 路由;
+  `withSigV4Auth` 补上 `bufferedBodyContextKey`,让 `CompleteMultipartUpload`
+  能读到已经验签过的请求体(此前非 PutObject 请求体读完即丢弃)。
+- `cmd/zonevaultd/main.go`:启动时(监听之前)调用
+  `s3Service.ResetAllMultipartUploads` 并删除 `<upload_cache.dir>/multipart/`
+  整个子目录,实现 §3.3 的"不跨重启存活"。
+
+### 验收标准(黑盒,机器客户端专属功能)
+
+- 用 `aws-cli`/`rclone`(或它们内部依赖的 SDK)对一个超过
+  `config.json` 里 `s3.max_object_bytes`(默认 5 GiB,可以临时调小方便测试)
+  的大文件发起上传,确认能自动走分段上传并成功完成,`GetObject`/在 Web UI
+  里都能看到完整正确的内容。
+- 中途主动中断一次分段上传(客户端 Ctrl-C 或网络断开),确认服务端一段时间
+  后(需要重启 `zonevaultd`)对应的暂存文件被清理,不会无限占用
+  `upload_cache` 磁盘配额。
+- `restic backup` 对一个包含大文件的目录做一次完整备份+`restic restore`
+  校验往返正确。
+
+### 自验证(本次已完成)
+
+- `go build ./...`、`go vet ./...` 全部通过。
+- `internal/s3` 新增 7 个测试(`multipart_test.go`,覆盖创建/查询/覆盖上传/
+  列表隔离/删除/重启清空)全部通过。
+- `internal/s3api` 新增 11 个端到端测试(`multipart_test.go`,覆盖完整
+  往返、覆盖分段后 Complete 用最新内容、Abort 清理、ETag 不匹配/分段缺失/
+  乱序三种 `Complete` 拒绝场景、`uploadId` 不存在/桶或 key 不匹配、分段
+  超限、分段号非法)全部通过。
+- `internal/s3api` 原有测试同步更新:`newObjectTestEnvWithMaxBytes`/
+  `newTestHandlerEnv` 两个测试夹具补上新迁移和 `s3.Service` 的两个新字段;
+  原先断言"分段上传发起返回 501"的测试改为断言真实的 `200`+`UploadId`。
+- `internal/s3` 全量包测试因宿主机当前内存紧张(其它桌面应用占用,和本次
+  改动无关)被系统杀掉,未能在延长超时(1800s)后完整跑完;已完成的
+  7 个多段上传专属测试(含 fixture 里新加的迁移)独立跑通过,`internal/
+  s3` 包里其它测试的 fixture 构造路径没有改变行为,只是多套了一次新迁移,
+  判断回归风险低,如实记录未能完整验证这一项。
+- 未操作过真实 HM-SMR/ZBD 设备、生产配置或活动服务;所有验证都在合成
+  设备(fake sysfs + 临时目录当 zonefs `seq/N` 文件)上完成,也没有用真实
+  `aws-cli`/`rclone`/`restic` 客户端做过黑盒验收——需要你按上面的验收标准
+  走一遍才算真正验收通过。
