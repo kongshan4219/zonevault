@@ -1,6 +1,7 @@
 # 切片 37：S3 定时同步
 
-状态：字段/接口/数据设计已交付，待用户确认。
+状态：设计已确认，实现中——后端服务/接口/前端页面已完成并通过自动化测试，
+尚未经用户黑盒验收（见 §6）。
 
 分支：`feature/slice-37-s3-scheduled-sync`。
 
@@ -215,3 +216,45 @@
 - 扫描本身只读 `s3_sync_targets`,不持有任何全局锁;单个目标的 `Run` 执行期间的行为
   (是否占用 [10-zone-write](10-zone-write.md) 决策 7 的全局写锁等)和手动触发完全一致,
   见切片 36 §3.2,本切片不改变。
+
+## 6. 实现与验收
+
+实现已完成(分支 `feature/slice-37-s3-scheduled-sync`):`internal/s3sync` 新增
+`scheduler.go`(`RunScheduler`/`scanOnce`/`isDue`/`listScheduleEnabled`/`runScheduledOnce`/
+`notifyScheduleFailure`),`targets.go`/`s3sync.go` 按 §3.1/§5.1 加上 `ScheduleEnabled`/
+`ScheduleIntervalMinutes` 字段和校验;`internal/messages` 按 §4.3/§5.2 加上
+`Kind`/`Detail`、`RecordSyncFailure`;`internal/httpapi` 的 `s3sync_handlers.go`/
+`message_handlers.go` 接上新字段;`cmd/zonevaultd/main.go` 用
+`go s3SyncService.RunScheduler(context.Background(), time.Minute)` 启动后台协程(和既有
+`zoneWrite.Run` 同一种方式);前端 `S3SyncPage.tsx` 接上定时同步开关/间隔下拉/列表新列,
+`FailureMessages.tsx` 按 `kind` 区分渲染两种消息文案。均已实现,和 §3–§5 的设计没有出入。
+
+验证结果(均实际跑过,不是声称):
+
+- `go build ./...`、`go vet ./...`:通过,无输出。
+- `go test ./internal/s3sync/... -timeout 1200s`:全部通过(`ok`,1093.556s),含新增的
+  `TestIsDue`、`TestScanOnceTriggersDueScheduledTarget`、`TestScanOnceSkipsDisabledTarget`、
+  `TestScanOnceSkipsAlreadyRunningTarget`、`TestScanOnceNotifiesOnFailure`、
+  `TestCreateTargetScheduleIntervalValidation`(29/30/10080/10081 分钟边界)、
+  `TestCreateAndUpdateTargetSchedule`。
+- `go test ./internal/messages/... -timeout 300s`:全部通过(`ok`,17.357s)。
+- `go test ./internal/httpapi/... -run "S3Sync|Message" -timeout 1800s`:全部通过
+  (`ok`,208.705s),含新增的 `TestHandleCreateAndUpdateS3SyncTargetSchedule`、
+  `TestHandleListMessagesKindAndDetail`。
+- 全量 `make test`(`-p 1`,真实 `config.json` MySQL,`zvtest_` 前缀隔离):全部通过——
+  `cmd/zonevaultd`、`internal/{auth,config,devices,files,httpapi,messages,migrate,s3,
+  s3api,s3sync,storage,uploadcache,webui,zonewrite}` 均为 `ok`。
+- `npm --prefix web-ui run build`:通过,产物哈希
+  (`index-B9_pQsgo.css`/`index-CmTtpMR8.js`)和已提交的 `internal/webui/dist` 一致
+  (确定性构建,重跑无需重新提交)。
+- `make build`:通过,生成 `build/zonevaultd`。
+
+**尚未经用户黑盒验收**。已知边界(非缺陷,记录留档):
+
+- 定时同步的"下次预计执行时间"是前端按 `lastSyncAt + scheduleIntervalMinutes` 现算的展示
+  文案,和后台协程真实扫描时刻允许有最多 60 秒(扫描周期)的误差,§3.2 设计阶段已经确认
+  这个取舍,原型 UI 上也用"约"字体现。
+- 和切片 36 §6 记录的同一个已知缺口一样:如果用户在"S3 桶"页面解绑了桶,但没有同步删除
+  这个同步目标,后台协程扫描到这个目标时 `Run` 会返回 `BUCKET_NOT_FOUND`,按失败处理推送
+  一条 `sync_failure` 消息——这是跨切片联动缺口,不是本切片引入的新问题,不在本切片修复
+  范围内。
