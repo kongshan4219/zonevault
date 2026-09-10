@@ -1,6 +1,6 @@
 # 切片 25：S3 端点与桶绑定
 
-状态：设计中（可行性待确认）。
+状态：验收通过，已合并 `main`（`c7f30ec`）。
 
 分支：`feature/slice-25-s3-endpoint-and-buckets`。
 
