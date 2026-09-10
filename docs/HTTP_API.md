@@ -42,7 +42,7 @@
 | :--- | :--- |
 | `zv_session` | `HttpOnly; SameSite=Lax; Path=/; Max-Age=43200`（12 小时，不支持刷新；`Secure` 见下文） |
 
-Cookie 传输策略（切片 30，待用户验收）：`config.json` 的 `cookie_secure` 缺省或
+Cookie 传输策略（切片 30）：`config.json` 的 `cookie_secure` 缺省或
 `false` 时支持普通 HTTP；显式 `true` 或 Go 收到直接 TLS 请求时附加 `Secure`。
 登录和退出清除 Cookie 使用相同策略，不根据 `X-Forwarded-Proto` 判断。
 Nginx HTTPS 部署须设为 `true`；HTTP 开发须设为 `false`。
