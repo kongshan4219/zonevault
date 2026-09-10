@@ -592,6 +592,27 @@ func TestCheckSessionReportsIsAdminFalseForNonAdmin(t *testing.T) {
 	}
 }
 
+func TestCheckSessionRejectsDisabledAccountWithoutDeletingTheRow(t *testing.T) {
+	db, prefix := newFixture(t)
+	id := insertUser(t, db, prefix, seedUser{Username: "admin", Password: "correct horse"})
+	insertSession(t, db, prefix, id, "valid-token", epoch.Add(time.Hour), epoch)
+	svc := newService(db, prefix, epoch)
+
+	// 会话建立之后账号才被禁用——docs/slices/38-disabled-account-session-
+	// revocation.md 要覆盖的正是这种场景:旧会话不应该继续有效。
+	if _, err := db.Exec(fmt.Sprintf("UPDATE `%s` SET state = ? WHERE id = ?", prefix+"users"), StateDisabled, id[:]); err != nil {
+		t.Fatalf("disable user: %v", err)
+	}
+
+	_, sessErr := svc.CheckSession(testCtx(t), "valid-token")
+	if sessErr == nil || sessErr.Code != CodeAccountDisabled {
+		t.Fatalf("CheckSession(disabled) = %v, want %s", sessErr, CodeAccountDisabled)
+	}
+	if n := sessionCount(t, db, prefix, hashToken("valid-token")); n != 1 {
+		t.Errorf("session rows = %d, want 1 (disabling must not delete the row, next request re-checks state)", n)
+	}
+}
+
 func TestLogoutDeletesSession(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "correct horse"})

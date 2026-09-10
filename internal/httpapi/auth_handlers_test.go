@@ -466,6 +466,53 @@ func TestHandleSessionWithExpiredCookie(t *testing.T) {
 	}
 }
 
+func TestHandleSessionAfterAccountDisabledIsForbidden(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse")
+	s := newTestServer(db, prefix, epoch)
+
+	loginRec := doLogin(t, s, `{"username":"admin","password":"correct horse"}`)
+	cookie := loginRec.Result().Cookies()[0]
+
+	// 会话建立之后才禁用——docs/slices/38-disabled-account-session-
+	// revocation.md:旧会话不应该继续有效,不需要等 12 小时自然过期。
+	if _, err := db.Exec(fmt.Sprintf("UPDATE `%s` SET state = ? WHERE username = ?", prefix+"users"), auth.StateDisabled, "admin"); err != nil {
+		t.Fatalf("disable user: %v", err)
+	}
+
+	rec := doSession(t, s, cookie)
+	if rec.Code != 403 {
+		t.Fatalf("status = %d, body = %s, want 403", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeAccountDisabled {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeAccountDisabled)
+	}
+}
+
+// 证明 CheckSession 的修复是单点改动:requireAuthenticated 保护的任意接口
+// (这里用 handleListFiles 代表,和 handleSession 无关)同样在账号被禁用后
+// 立刻拒绝,不需要逐个 handler 改动。
+func TestRequireAuthenticatedRejectsDisabledAccount(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse")
+	s := newTestServer(db, prefix, epoch)
+
+	loginRec := doLogin(t, s, `{"username":"admin","password":"correct horse"}`)
+	cookie := loginRec.Result().Cookies()[0]
+
+	if _, err := db.Exec(fmt.Sprintf("UPDATE `%s` SET state = ? WHERE username = ?", prefix+"users"), auth.StateDisabled, "admin"); err != nil {
+		t.Fatalf("disable user: %v", err)
+	}
+
+	rec := doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files", cookie, "", "")
+	if rec.Code != 403 {
+		t.Fatalf("status = %d, body = %s, want 403", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != auth.CodeAccountDisabled {
+		t.Errorf("code = %s, want %s", env.Error.Code, auth.CodeAccountDisabled)
+	}
+}
+
 func TestHandleSessionAfterLogoutIsUnauthenticated(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "admin", "correct horse")

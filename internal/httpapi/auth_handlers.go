@@ -118,6 +118,8 @@ func mapSessionError(e *auth.LoginError) (status int, message string) {
 	switch e.Code {
 	case auth.CodeNotAuthenticated:
 		return http.StatusUnauthorized, "未登录或登录状态已失效"
+	case auth.CodeAccountDisabled:
+		return http.StatusForbidden, "该账号已被停用，请联系管理员重新开通"
 	default:
 		return http.StatusInternalServerError, "服务器内部错误，请稍后重试"
 	}
