@@ -228,7 +228,7 @@ worker 消费完(观察 `upload_tasks` 行数或 `dir` 占用趋于稳定)再操
 
 ## 局域网 HTTP 开发与 HTTPS 代理部署
 
-对应 [切片 30](slices/30-lan-http-support.md)，代码已实现，待用户验收。
+对应 [切片 30](slices/30-lan-http-support.md)，已验收通过。
 
 - `cookie_secure` 是 JSON 布尔值，缺省为 `false`。个人开发阶段 HTTP 使用 `false`；
   密码、会话和上传内容明文传输，已由用户明确接受。
