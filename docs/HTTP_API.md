@@ -71,8 +71,12 @@ Nginx HTTPS 部署须设为 `true`；HTTP 开发须设为 `false`。
 [19-web-change-password](slices/19-web-change-password.md)。无请求体、无查询参数,身份完全
 来自 `zv_session` Cookie。
 
-用于前端刷新页面后无感恢复登录态:纯只读校验,不刷新/延长会话过期时间,不检查
-`users.state`(见 [03-session-restore.md §5](slices/03-session-restore.md)"不做的事")。
+用于前端刷新页面后无感恢复登录态:纯只读校验,不刷新/延长会话过期时间。切片 38
+([38-disabled-account-session-revocation](slices/38-disabled-account-session-revocation.md))
+起会检查 `users.state`,账号处于 `DISABLED` 时返回 `403 ACCOUNT_DISABLED`——这个检查在
+`auth.Service.CheckSession` 内部完成,是全站唯一的会话校验入口,§5/§6/§7(以及经由 §7 同一档
+的 §13/§14/§17)和 §12 的 `requireAnySession` 全部经过这里,一处修改即覆盖,不是本接口
+独有的行为。
 切片 19 起额外读取 `users.must_change_password` 并原样下发(仍然是只读,不做拦截判断——
 拦截发生在 §5/§7 的受保护接口,见 §12)。
 
@@ -86,6 +90,7 @@ Nginx HTTPS 部署须设为 `true`；HTTP 开发须设为 `false`。
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 401 | `NOT_AUTHENTICATED` | 未带 `zv_session` Cookie,或 Cookie 对应的会话不存在/已过期 |
+| 403 | `ACCOUNT_DISABLED` | Cookie 对应会话有效,但账号 `state=DISABLED`(切片 38) |
 | 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
 
 ## 4. `POST /api/v1/auth/logout`
@@ -112,6 +117,7 @@ Nginx HTTPS 部署须设为 `true`；HTTP 开发须设为 `false`。
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 401 | `NOT_AUTHENTICATED` | 未带 `zv_session` Cookie,或会话不存在/已过期(判断逻辑同 §3) |
+| 403 | `ACCOUNT_DISABLED` | 会话有效但账号 `state=DISABLED`(判断逻辑同 §3,切片 38) |
 | 403 | `FORBIDDEN` | 会话有效但 `users.is_admin = FALSE` |
 
 ### 5.1 `GET /api/v1/admin/users`
@@ -235,6 +241,7 @@ Nginx HTTPS 部署须设为 `true`；HTTP 开发须设为 `false`。
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 401 | `NOT_AUTHENTICATED` | 未带 `zv_session` Cookie,或会话不存在/已过期(判断逻辑同 §3) |
+| 403 | `ACCOUNT_DISABLED` | 会话有效但账号 `state=DISABLED`(判断逻辑同 §3,切片 38) |
 | 403 | `FORBIDDEN` | 会话有效但 `users.is_admin = FALSE` |
 
 ### 6.1 `GET /api/v1/admin/devices/scan`
@@ -404,11 +411,12 @@ ZoneVault 不重复实现这层探测)。
 鉴权是 `requireAuthenticated`:只要求 `zv_session` 会话有效,不要求 `is_admin`——是
 ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 的"请求体大小上限 4096 字节"
 不适用于 §7.3 的上传接口(它是 `multipart/form-data`,不是 JSON)。每个接口都可能返回
-下面这条鉴权失败,以下各节不再重复列出:
+下面这两条鉴权失败,以下各节不再重复列出:
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 401 | `NOT_AUTHENTICATED` | 未带 `zv_session` Cookie,或会话不存在/已过期 |
+| 403 | `ACCOUNT_DISABLED` | 会话有效但账号 `state=DISABLED`(判断逻辑同 §3,切片 38) |
 
 节点(文件或文件夹)用服务端生成的 UUID 字符串 `id` 定位,`parentId` 为 `null` 表示直属根目录;
 根目录本身不作为一个节点存在或返回。
@@ -766,8 +774,8 @@ GC——底层内容引用消失之后由既有的浅/深 GC 流程(§9/§11)按
 ## 8. 后台看板接口(`/api/v1/admin/overview`)
 
 切片 [11-admin-dashboard](slices/11-admin-dashboard.md)。前缀延续 §5 的 `/api/v1/admin/`
-分组,鉴权同组内其它接口(`requireAdmin`:401 `NOT_AUTHENTICATED`/403 `FORBIDDEN`),无查询
-参数。
+分组,鉴权同组内其它接口(`requireAdmin`:401 `NOT_AUTHENTICATED`/403
+`ACCOUNT_DISABLED`/403 `FORBIDDEN`),无查询参数。
 
 ### 8.1 `GET /api/v1/admin/overview`
 
@@ -806,7 +814,8 @@ GC——底层内容引用消失之后由既有的浅/深 GC 流程(§9/§11)按
 ## 9. 浅 GC 接口(`/api/v1/admin/gc/run`)
 
 切片 [13-shallow-gc](slices/13-shallow-gc.md)。前缀延续 §5 的 `/api/v1/admin/` 分组,
-鉴权是 `requireSuperAdmin`(401 `NOT_AUTHENTICATED`/403 `FORBIDDEN`)——切片
+鉴权是 `requireSuperAdmin`(401 `NOT_AUTHENTICATED`/403 `ACCOUNT_DISABLED`/403
+`FORBIDDEN`)——切片
 [17-deep-gc](slices/17-deep-gc.md) §1 决策 6 把浅 GC 和深 GC 统一收紧到唯一超级管理员
 才能执行:两者都是真实设备写入/擦除类操作,不再按"浅 GC 只处理已确认没有存活引用的内容,
 风险更低"区分鉴权档位(切片 13 验收时的原始结论,本次修订)。
@@ -836,8 +845,8 @@ zone 本轮不被回收。无请求体,同步执行完直接返回这次的回�
 ## 10. Zone 用量接口(`/api/v1/admin/zones/usage`)
 
 切片 [14-zone-usage](slices/14-zone-usage.md)。前缀延续 §5 的 `/api/v1/admin/` 分组,
-鉴权 `requireAdmin`(401 `NOT_AUTHENTICATED`/403 `FORBIDDEN`)——纯只读展示接口,风险
-低于浅 GC,不要求超级管理员。
+鉴权 `requireAdmin`(401 `NOT_AUTHENTICATED`/403 `ACCOUNT_DISABLED`/403 `FORBIDDEN`)
+——纯只读展示接口,风险低于浅 GC,不要求超级管理员。
 
 ### 10.1 `GET /api/v1/admin/zones/usage`
 
@@ -894,7 +903,8 @@ GC 用的全局锁。无请求体,无查询参数。
 
 切片 [17-deep-gc](slices/17-deep-gc.md)。前缀延续 §5 的 `/api/v1/admin/` 分组,和 §9
 浅 GC 同一个 `/gc/` 命名空间下新增两个接口。**两者都要求 `requireSuperAdmin`**(401
-`NOT_AUTHENTICATED`/403 `FORBIDDEN`,消息统一为"只有超级管理员能执行此操作")。
+`NOT_AUTHENTICATED`/403 `ACCOUNT_DISABLED`/403 `FORBIDDEN`,后者消息统一为"只有超级
+管理员能执行此操作")。
 
 深 GC 弥补浅 GC"zone 里只要还剩一份存活内容就永远回收不了"的局限:管理员先按存活率
 阈值查询有多少个已写满(`full`)的 zone 低于这个阈值(候选),再指定本次执行数量,同步
@@ -988,7 +998,10 @@ GC 用的全局锁。无请求体,无查询参数。
 直接 403,见 §2 的历史说明),同时提供自助改密入口。
 
 鉴权只要求会话有效(不要求 `is_admin`,也**不**做下面提到的强制改密拦截)——账号本身处于
-"待改密"状态时必须还能调通这一个接口,否则永远解不开。
+"待改密"状态时必须还能调通这一个接口,否则永远解不开。这里说的"不做强制改密拦截"只是
+不在 `requireAnySession` 之外额外加一层判断;`requireAnySession` 本身仍然调用和 §3/§5/
+§7 同一个 `CheckSession`,账号 `state=DISABLED` 时同样会在会话校验这一步就被拒绝
+(切片 38),不存在"账号已停用还能靠改密接口继续用"的例外。
 
 请求:
 
@@ -1008,6 +1021,7 @@ GC 用的全局锁。无请求体,无查询参数。
 | 400 | `INVALID_REQUEST` | `currentPassword` 为空,或 `newPassword` 短于 8 位(和 §5.2 创建用户同一条密码策略) |
 | 400 | `OLD_PASSWORD_INCORRECT` | `currentPassword` 与当前密码不匹配 |
 | 401 | `NOT_AUTHENTICATED` | 未登录/会话失效 |
+| 403 | `ACCOUNT_DISABLED` | 会话有效但账号 `state=DISABLED`(判断逻辑同 §3,切片 38) |
 | 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 |
 
 不做失败次数锁定:发起请求的前提是已经持有有效会话,锁定只会误伤账号本人,拦不住已经拿到
@@ -1029,8 +1043,8 @@ PASSWORD_RESET_REQUIRED`("该账号需要先修改密码后才能继续"),不再
 日志能看到。
 
 鉴权是 `requireAuthenticated`,和 §7 同一档:只要求会话有效,不要求 `is_admin`。每个用户
-只能看到/操作自己的消息,不接受调用方指定别的用户;§7 开头列出的 `401 NOT_AUTHENTICATED`
-同样适用,以下各节不再重复列出。响应体不含原始系统错误文本——`kind="write_failure"`
+只能看到/操作自己的消息,不接受调用方指定别的用户;§7 开头列出的 `401 NOT_AUTHENTICATED`/
+`403 ACCOUNT_DISABLED` 同样适用,以下各节不再重复列出。响应体不含原始系统错误文本——`kind="write_failure"`
 只有路径和时间,前端固定拼"文件 `<path>` 上传失败，请重新上传"这句友好文案(第 1 节
 决策);`kind="sync_failure"`(切片 37 新增)只有目标描述和时间,前端固定拼"同步目标
 `<detail>` 自动同步失败，请前往"同步"页面查看详情"。两种 `kind` 的 `path`/`detail`
@@ -1069,7 +1083,7 @@ PASSWORD_RESET_REQUIRED`("该账号需要先修改密码后才能继续"),不再
 
 鉴权是 `requireAuthenticated`,和 §7/§13 同一档:只要求会话有效,不要求 `is_admin`。每个
 用户只能看到/操作自己的密钥和桶,不接受调用方指定别的用户;§7 开头列出的 `401
-NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
+NOT_AUTHENTICATED`/`403 ACCOUNT_DISABLED` 同样适用,以下各节不再重复列出。
 
 ### 14.1 `GET /api/v1/s3/credentials`
 
@@ -1374,7 +1388,7 @@ filename*=UTF-8''<真实文件名>`(**不是** `attachment`——图床场景要
 
 鉴权是 `requireAuthenticated`,和 §14 同一档:只要求会话有效,不要求 `is_admin`。每个
 用户只能看到/操作自己的同步目标,不接受调用方指定别的用户;§7 开头列出的 `401
-NOT_AUTHENTICATED` 同样适用,以下各节不再重复列出。
+NOT_AUTHENTICATED`/`403 ACCOUNT_DISABLED` 同样适用,以下各节不再重复列出。
 
 同步目标响应形状(列表/创建/编辑共用):
 
