@@ -105,5 +105,217 @@
 
 ### 1.6 结论
 
-等你确认下面三个决策后进入接口/数据设计(§3-§5);本切片是纯协议动作,没有 UI 变化,
-跳过独立的 `/design` 原型阶段(和切片 26/28 §2 同样情况)。
+**可行性确认结论(2026-09-10,用户通过 AskUserQuestion 确认):**
+
+| # | 决策点 | 确认结果 |
+| :-- | :--- | :--- |
+| 1 | 完成时拼接方式 | 按推荐方案 A:**本地重新拼接**,复用既有 `upload_tasks`/`zonewrite` 异步管线,不改动存储层 |
+| 2 | 完成后 ETag | 按推荐方案 A:**保持"ETag=真实内容 MD5"**,不做 S3 复合 ETag 格式 |
+| 3 | 实现范围 | 按推荐方案 A:**只做四个核心操作**(Initiate/UploadPart/Complete/Abort),`ListMultipartUploads`/`ListParts` 继续走 `501 NotImplemented` |
+
+## 2. 原型
+
+无 UI 变化——本切片全部改动在原生 S3 协议端点(机器客户端)和后台暂存/拼接逻辑内部,
+和切片 26/28 §2 同样情况,跳过独立的 `/design` 阶段。
+
+## 3. 字段与状态
+
+本节是给实现阶段直接用的内部设计,以下方法/字段均为新增,**均以"确认后再写代码"为
+前提,尚未实现**。
+
+### 3.1 分段暂存位置
+
+不复用现有按 `sha256+userID` 内容寻址的 `upload_cache.dir` 根目录文件命名(理由见
+§1.5)。改用专属子目录:
+
+```
+<upload_cache.dir>/multipart/<uploadId>/<partNumber>
+```
+
+写入时先落 `<partNumber>.tmp`,边写边算 `size`+`md5`(标准库 `crypto/md5`,不需要
+`sha256`——分段不参与内容去重),成功后原地 `rename` 成 `<partNumber>`(定稿文件名),
+失败清理 `.tmp`。磁盘配额复用 `uploadCache.Reserve`/`Release`,和普通 `PutObject`
+共享同一个 `max_bytes` 预算,不新增配额系统。
+
+重新上传同一个 `partNumber`(S3 允许在 `Complete`/`Abort` 之前覆盖某个分段)时:
+先用新分段的声明大小 `Reserve`,写入成功后再 `Release` 旧分段的大小并删除旧文件——
+避免瞬间同时占用新旧两份配额导致本可以成功的覆盖被 `CACHE_BUSY` 挡住。
+
+### 3.2 会话状态:两张新表(设计倒推,详见 §5)
+
+- `s3_multipart_uploads`:一行代表一次进行中的分段上传会话,`id` 就是 S3 协议里的
+  `UploadId`。
+- `s3_multipart_parts`:一行代表一个已上传的分段,`(upload_id, part_number)` 是
+  联合主键(覆盖上传即 `REPLACE`)。
+
+### 3.3 重启行为
+
+`zonevaultd` 启动时(和现有 `uploadCache.Reconcile` 同一个时机,`cmd/zonevaultd/
+main.go` 里 `s3Service` 构造完成之后):清空 `s3_multipart_parts`/`s3_multipart_uploads`
+两张表的全部行,并整个删除 `<upload_cache.dir>/multipart/` 目录——分段上传会话不
+跨重启存活(§1.5 已确认),客户端下次对一个"已经不存在"的 `uploadId` 操作会收到标准
+`404 NoSuchUpload`。
+
+## 4. 接口
+
+延续 [HTTP_API.md §15](../HTTP_API.md) 描述的原生 S3 协议端点,不遵守 `/api/v1/` 的
+通用约定,鉴权继续是 SigV4。新增/改变的路由(`internal/s3api/handlers.go` 的
+`mux.HandleFunc`):
+
+| 方法 + 路径 | 说明 |
+| :--- | :--- |
+| `POST /{bucket}/{key}?uploads` | `InitiateMultipartUpload`——新建一次会话,返回 `UploadId` |
+| `PUT /{bucket}/{key}?partNumber=N&uploadId=X` | `UploadPart`——`handlePutObject` 内部按有没有这两个查询参数分流,不是新路由(和 `handleGetBucket` 按 query 分流同一个模式) |
+| `POST /{bucket}/{key}?uploadId=X` | `CompleteMultipartUpload`——请求体是 XML 分段列表 |
+| `DELETE /{bucket}/{key}?uploadId=X` | `AbortMultipartUpload`——`handleDeleteObject` 内部按有没有 `uploadId` 分流 |
+
+`POST /{bucket}/{key...}` 是全新方法,需要新增一条 `mux.HandleFunc("POST /{bucket}/
+{key...}", h.handlePostObject)`,内部按 `q.Has("uploads")` 还是 `q.Has("uploadId")`
+分流到 Initiate 还是 Complete。
+
+**鉴权中间件补一个缺口**:`withSigV4Auth` 现在对非 `PutObject` 请求调用
+`pending.ReadBuffered(r)` 校验完请求体后**丢弃了读到的字节**(下游没人需要用到
+请求体,见现有 `handleCreateBucket` 等都不读 body)。`CompleteMultipartUpload` 是
+第一个"非 PUT 但需要读请求体"的端点,补一个 `bufferedBodyContextKey`,把
+`ReadBuffered` 的返回值存进 context,供 `handlePostObject` 里的 Complete 分支取用。
+`isPutObjectRequest` 不需要改——`UploadPart` 虽然带查询参数,但方法仍是 `PUT`
+且路径仍是 `/{bucket}/{key}`,已经天然落在流式校验分支。
+
+### 4.1 `InitiateMultipartUpload`
+
+校验:桶存在且属于当前用户(同 `PutObject`)、key 语法合法(`splitObjectKey`)。
+不做隐式建目录、不检查同名对象冲突——这些留到 `Complete` 时才做(和真实 S3 一致,
+`Initiate` 只是分配一个会话)。
+
+成功 `200`:
+
+```xml
+<InitiateMultipartUploadResult>
+  <Bucket>mybucket</Bucket>
+  <Key>big-file.bin</Key>
+  <UploadId>01926e42-...</UploadId>
+</InitiateMultipartUploadResult>
+```
+
+### 4.2 `UploadPart`
+
+校验:`uploadId` 能解析成 UUID 且对应一行 `s3_multipart_uploads`,该行的
+`user_id`/`bucket_id`/`key` 和当前请求的签名用户/桶/key 一致,否则 `404
+NoSuchUpload`(不区分"根本不存在"和"存在但不是你的/不匹配这个桶和 key",避免探测);
+`partNumber` 是 1-10000 的整数,否则 `400 InvalidArgument`;声明大小超过
+`s3.max_object_bytes` 同 `PutObject` 一样 `400 EntityTooLarge`。
+
+成功 `200`,响应头 `ETag: "<该分段内容的 md5 十六进制>"`,无响应体(和真实 S3 一致)。
+
+### 4.3 `CompleteMultipartUpload`
+
+请求体:
+
+```xml
+<CompleteMultipartUpload>
+  <Part><PartNumber>1</PartNumber><ETag>"5eb63bbbe01eeed093cb22bb8f5acdc3"</ETag></Part>
+  <Part><PartNumber>2</PartNumber><ETag>"7ac66c0f148de9519b8bd264312c4d64"</ETag></Part>
+</CompleteMultipartUpload>
+```
+
+校验顺序:
+
+1. `uploadId` 有效性同 §4.2。
+2. 分段号严格递增且不重复,否则 `400 InvalidPartOrder`。
+3. 每个列出的分段在 `s3_multipart_parts` 里能查到,且 `ETag`(去掉外层引号后)和
+   存的 `md5` 完全一致,否则 `400 InvalidPart`。**不校验分段最小大小**(§1.5 已确认
+   不做这条)。
+4. 目标路径中间目录不存在时隐式创建(复用 `files.EnsureFolderPath`,和 `PutObject`
+   §4.2 一致);和已存在的同名文件/文件夹冲突同样 `400 InvalidArgument`。
+
+校验全部通过后:按分段号顺序打开每个分段的暂存文件(§3.1 的固定路径,不用查表拿
+路径),`io.MultiReader` 拼成一个逻辑流,复用和 `PutObject` 完全相同的
+`uploadcache.StageFile`(边读边算 sha256/md5)→`CommitStaged`→`InsertTask`
+(`Overwrite: true`)三步——这一步之后,行为和一次普通 `PutObject` 落缓存完全
+一致,包括"落缓存即返回成功、后台 worker 异步写入 zone"的读己之写窗口(切片
+26 §1.4a)。成功后删除本次会话的全部分段暂存文件和两张表的行(不留痕迹)。
+
+成功 `200`:
+
+```xml
+<CompleteMultipartUploadResult>
+  <Bucket>mybucket</Bucket>
+  <Key>big-file.bin</Key>
+  <ETag>"<拼接后内容的真实 md5>"</ETag>
+</CompleteMultipartUploadResult>
+```
+
+### 4.4 `AbortMultipartUpload`
+
+校验:`uploadId` 有效性同 §4.2。成功:删除该会话的全部分段暂存文件、释放对应
+配额、删除两张表里这次会话的行,返回 `204`(和真实 S3 一致,无响应体)。`uploadId`
+不存在时同样返回 `404 NoSuchUpload`(不像 `DeleteObject` 那样静默幂等——真实
+S3 对已经不存在的分段上传会话就是报错,不是幂等语义)。
+
+### 4.5 错误码补充
+
+`internal/s3api/xml.go` 的 `s3StatusForCode` 新增映射:
+
+| `error.Code` | HTTP 状态 | 触发条件 |
+| :--- | :--- | :--- |
+| `NoSuchUpload` | 404 | `uploadId` 不存在,或存在但和当前签名用户/桶/key 不匹配 |
+| `InvalidPart` | 400 | `Complete` 请求里某个分段查不到,或 `ETag` 不匹配 |
+| `InvalidPartOrder` | 400 | `Complete` 请求里的分段号不是严格递增 |
+
+## 5. 数据
+
+新增两张表,迁移 `0041_s3_multipart_uploads.up.sql`。
+
+### 5.1 `s3_multipart_uploads`
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BINARY(16) NOT NULL` | 主键(UUIDv7),即 S3 协议里的 `UploadId` |
+| `user_id` | `BINARY(16) NOT NULL` | 发起这次会话的用户,对应 `users.id`,应用层维护 |
+| `bucket_id` | `BINARY(16) NOT NULL` | 对应 `buckets.id`,应用层维护 |
+| `object_key` | `VARCHAR(1024) NOT NULL` | 目标 key,规则同 `PutObject`(§1.5 落差清单) |
+| `created_at` | `DATETIME(3) NOT NULL` | UTC |
+
+主键 `(id)`。不加 `user_id`/`bucket_id` 索引——查询入口永远是客户端给出的
+`uploadId`(主键查询),没有"列出某个用户/某个桶下所有进行中会话"这个需求
+(§1.4 决策 3 已确认不做 `ListMultipartUploads`)。
+
+### 5.2 `s3_multipart_parts`
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `upload_id` | `BINARY(16) NOT NULL` | 对应 `s3_multipart_uploads.id`,应用层维护 |
+| `part_number` | `INT UNSIGNED NOT NULL` | 1-10000,应用层校验范围 |
+| `md5` | `CHAR(32) NOT NULL` | 该分段内容的 MD5 十六进制,小写 |
+| `size_bytes` | `BIGINT UNSIGNED NOT NULL` | 该分段的字节数 |
+| `created_at` | `DATETIME(3) NOT NULL` | UTC,覆盖上传时更新为最新一次的时间 |
+
+主键 `(upload_id, part_number)`——覆盖上传同一个分段号直接 `REPLACE`,不产生历史行。
+不设外键约束(和仓库里其它跨表引用一致,应用层维护)。
+
+### 5.3 迁移文件
+
+```sql
+-- 0041_s3_multipart_uploads.up.sql
+CREATE TABLE `s3_multipart_uploads` (
+  `id` BINARY(16) NOT NULL COMMENT '主键(UUIDv7),即 S3 协议 UploadId',
+  `user_id` BINARY(16) NOT NULL COMMENT '发起会话的用户,对应 users.id,应用层维护',
+  `bucket_id` BINARY(16) NOT NULL COMMENT '对应 buckets.id,应用层维护',
+  `object_key` VARCHAR(1024) NOT NULL COMMENT '目标 key,规则同 PutObject',
+  `created_at` DATETIME(3) NOT NULL COMMENT 'UTC',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE `s3_multipart_parts` (
+  `upload_id` BINARY(16) NOT NULL COMMENT '对应 s3_multipart_uploads.id,应用层维护',
+  `part_number` INT UNSIGNED NOT NULL COMMENT '1-10000,应用层校验范围',
+  `md5` CHAR(32) NOT NULL COMMENT '该分段内容的 MD5 十六进制,小写',
+  `size_bytes` BIGINT UNSIGNED NOT NULL COMMENT '该分段的字节数',
+  `created_at` DATETIME(3) NOT NULL COMMENT 'UTC,覆盖上传时更新为最新一次的时间',
+  PRIMARY KEY (`upload_id`, `part_number`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+```
+
+## 6. 实现与验收
+
+（实现完成后填写）
