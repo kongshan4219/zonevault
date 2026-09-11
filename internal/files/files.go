@@ -397,6 +397,73 @@ func (s *Service) childrenOf(ownerID uuid.UUID, parentID *uuid.UUID) []Node {
 	return items
 }
 
+// filterAndSortChildren 只服务于 ListChildren(docs/slices/
+// 42-file-list-search-sort-filter.md §5):在 childrenOf 已经按"文件夹在前+
+// 名称升序"排好序的结果上,先按 Search/Type 过滤,再按 SortBy/SortDir 重新
+// 排序。不改 childrenOf 本身——它还被 nameTaken/isDescendant/
+// collectSubtree/移动目录选择器等多处复用,那些调用点只需要"全部子项、
+// 现状默认排序",不需要过滤/排序参数。
+func filterAndSortChildren(items []Node, params ListChildrenParams) []Node {
+	search := strings.ToLower(strings.TrimSpace(params.Search))
+	filtered := make([]Node, 0, len(items))
+	for _, n := range items {
+		if params.Type == "folder" && n.Type != TypeFolder {
+			continue
+		}
+		if params.Type == "file" && n.Type != TypeFile {
+			continue
+		}
+		if search != "" && !strings.Contains(strings.ToLower(n.Name), search) {
+			continue
+		}
+		filtered = append(filtered, n)
+	}
+
+	dir := 1
+	if params.SortDir == "desc" {
+		dir = -1
+	}
+	sort.SliceStable(filtered, func(i, j int) bool {
+		a, b := filtered[i], filtered[j]
+		// 文件夹恒排最前,且文件夹彼此之间恒按名称排序——大小/修改时间对
+		// 文件夹没有意义,跟着排序设置一起变化反而让人困惑(docs/slices/
+		// 42-file-list-search-sort-filter.md §1 决策 3)。
+		if a.Type != b.Type {
+			return a.Type == TypeFolder
+		}
+		if a.Type == TypeFolder {
+			return a.Name < b.Name
+		}
+		var primary int
+		switch params.SortBy {
+		case "size":
+			switch {
+			case a.SizeBytes < b.SizeBytes:
+				primary = -1
+			case a.SizeBytes > b.SizeBytes:
+				primary = 1
+			}
+		case "modified":
+			switch {
+			case a.ModifiedAt.Before(b.ModifiedAt):
+				primary = -1
+			case a.ModifiedAt.After(b.ModifiedAt):
+				primary = 1
+			}
+		default:
+			primary = strings.Compare(a.Name, b.Name)
+		}
+		if dir < 0 {
+			primary = -primary
+		}
+		if primary != 0 {
+			return primary < 0
+		}
+		return a.Name < b.Name // 并列时按名称升序兜底,不受 SortDir 影响
+	})
+	return filtered
+}
+
 // nameTaken 判断 ownerID 名下 parentID 目录下是否已经存在叫 name 的节点
 // (excludeID 排除掉自己,给 Move 的"改名但父目录不变"这种 no-op 场景用)。
 func (s *Service) nameTaken(ownerID uuid.UUID, parentID *uuid.UUID, name string, excludeID uuid.UUID) bool {
@@ -690,6 +757,13 @@ const maxChildrenPageSize = 200
 type ListChildrenParams struct {
 	Page     int // <= 0 按 1 处理
 	PageSize int // <= 0 表示不分页;> maxChildrenPageSize 截断
+	// Search/Type/SortBy/SortDir 是切片 42(docs/slices/42-file-list-search-sort-filter.md
+	// §4)新增的搜索/类型筛选/排序参数,全部可选、省略时行为和这几个字段引入前完全
+	// 一致(不过滤、按 childrenOf 既有的"文件夹在前+名称升序"排序)。
+	Search  string // 大小写不敏感子串匹配 Name;空=不过滤
+	Type    string // "folder" | "file";其它值(含空)=不筛选
+	SortBy  string // "name"(默认) | "size" | "modified";不认识的值按 "name" 处理
+	SortDir string // "asc"(默认) | "desc";不认识的值按 "asc" 处理
 }
 
 // ListChildren 实现 §4.1 GET /api/v1/files。parentID 为 nil 时列出根目录,
@@ -708,7 +782,7 @@ func (s *Service) ListChildren(_ context.Context, ownerID uuid.UUID, parentID *u
 		folder = &n
 	}
 
-	all := s.childrenOf(ownerID, parentID)
+	all := filterAndSortChildren(s.childrenOf(ownerID, parentID), params)
 	total = len(all)
 	if params.PageSize <= 0 {
 		return folder, all, total, nil

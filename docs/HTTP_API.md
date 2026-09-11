@@ -424,7 +424,8 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 ### 7.1 `GET /api/v1/files`
 
 查询参数 `parentId`(可选,省略表示列出根目录)、`page`(可选,默认 1)、`pageSize`
-(可选,[20-file-list-pagination](slices/20-file-list-pagination.md)):
+(可选,[20-file-list-pagination](slices/20-file-list-pagination.md))、`search`/
+`type`/`sortBy`/`sortDir`(均可选,[42-file-list-search-sort-filter](slices/42-file-list-search-sort-filter.md)):
 
 ```json
 {
@@ -458,6 +459,17 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 理解成"省略时套用默认页大小")。只有显式传了 `pageSize` 才会分页:`pageSize > 200` 静默
 截断到 200,`page <= 0` 按 1 处理,超出末页返回空 `items`(`total` 仍是目录总数),都不报
 错。排序沿用文件夹在前、其余按 `name` 升序的既有规则,分页只是在这份已排序结果上切片。
+
+`search`/`type`/`sortBy`/`sortDir`(切片 42)只作用于当前目录的直接子项,不递归子
+文件夹;全部省略时行为和这四个参数引入前完全一致。`search` 对 `name` 做大小写不
+敏感的子串匹配,空或省略＝不过滤。`type` 为 `folder`/`file` 时只返回对应类型,其它
+值(含省略)＝不筛选;和 `search` 是"与"关系。`sortBy` 为 `name`(默认)/`size`/
+`modified`,`sortDir` 为 `asc`(默认)/`desc`,不认识的值都按默认值处理,不报错——
+和 `page`/`pageSize` 同一套"省略/非法值走默认,不单独报 400"的容错风格。文件夹恒
+排最前,且文件夹彼此之间恒按 `name` 升序排列,不受 `sortBy`/`sortDir` 影响(大小/
+修改时间对文件夹没有意义)。过滤/分页组合使用时,`total` 是**过滤后**的条目数,
+分页基于过滤+排序后的结果集,不是目录原始条目数;过滤把结果滤空时正常返回
+`items: []`、`total: 0`,不报错。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
