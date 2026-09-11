@@ -552,6 +552,67 @@ func TestListFilesPaginationQueryParams(t *testing.T) {
 	}
 }
 
+// TestListFilesSearchTypeSortQueryParams 覆盖 docs/slices/
+// 42-file-list-search-sort-filter.md §4:search/type/sortBy/sortDir 四个
+// 新增查询参数,以及它们和既有分页参数的组合。
+func TestListFilesSearchTypeSortQueryParams(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+	ownerID := idOf(t, db, prefix, "member")
+
+	mustCreate := func(name string, size int64) {
+		t.Helper()
+		if _, ferr := s.Files.CreateFile(context.Background(), ownerID, nil, name, size, uuid.New()); ferr != nil {
+			t.Fatalf("CreateFile(%q): %v", name, ferr)
+		}
+	}
+	mustCreate("log-a.txt", 300)
+	mustCreate("log-b.txt", 100)
+	mustCreate("other.txt", 999)
+	if rec := doAdminRequest(t, s, s.handleCreateFolder, "POST", "/api/v1/files/folders", cookie, `{"name":"log-folder"}`, ""); rec.Code != 201 {
+		t.Fatalf("create folder: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// search 按名称子串匹配,大小写不敏感,且和 type 组合是"与"关系。
+	searched := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files?search=LOG&type=file", cookie, "", ""))
+	if searched.Total != 2 {
+		t.Fatalf("search=LOG&type=file 结果 = %+v, want total 2(log-a.txt/log-b.txt,不含 log-folder/other.txt)", searched)
+	}
+
+	// sortBy=size&sortDir=desc:过滤后按大小从大到小。
+	sorted := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files?search=log&type=file&sortBy=size&sortDir=desc", cookie, "", ""))
+	if len(sorted.Items) != 2 || sorted.Items[0].Name != "log-a.txt" || sorted.Items[1].Name != "log-b.txt" {
+		t.Fatalf("sorted = %+v, want [log-a.txt log-b.txt](按大小从大到小)", sorted)
+	}
+
+	// 不认识的 type 值当作不筛选处理,不报 400。
+	unknownType := doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files?type=不认识的类型", cookie, "", "")
+	if unknownType.Code != 200 {
+		t.Fatalf("type=非法值: status = %d, body = %s, want 200(不报错、当不筛选处理)", unknownType.Code, unknownType.Body.String())
+	}
+	if list := decodeListFiles(t, unknownType); list.Total != 4 {
+		t.Fatalf("type=非法值 list = %+v, want total 4(不筛选)", list)
+	}
+
+	// 没有命中:200 + 空 items + total 0,不是错误。
+	noMatch := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files?search=不存在的关键字xyz", cookie, "", ""))
+	if noMatch.Total != 0 || len(noMatch.Items) != 0 {
+		t.Fatalf("noMatch = %+v, want 空结果", noMatch)
+	}
+
+	// 和分页组合:分页基于过滤+排序后的结果集。
+	page1 := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files?search=log&type=file&sortBy=size&sortDir=desc&pageSize=1&page=1", cookie, "", ""))
+	if page1.Total != 2 || len(page1.Items) != 1 || page1.Items[0].Name != "log-a.txt" {
+		t.Fatalf("page1 = %+v, want [log-a.txt]/2", page1)
+	}
+	page2 := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files?search=log&type=file&sortBy=size&sortDir=desc&pageSize=1&page=2", cookie, "", ""))
+	if page2.Total != 2 || len(page2.Items) != 1 || page2.Items[0].Name != "log-b.txt" {
+		t.Fatalf("page2 = %+v, want [log-b.txt]/2", page2)
+	}
+}
+
 func TestCreateFolderRejectsDuplicateName(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")

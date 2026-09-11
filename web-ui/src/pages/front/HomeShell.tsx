@@ -19,6 +19,9 @@ import {
   setFileShare,
   unsetFileShare,
   type FileNode,
+  type FileSortBy,
+  type FileSortDir,
+  type FileTypeFilter,
   type FolderRef,
   type PreviewKind,
 } from "../../api/files";
@@ -89,6 +92,14 @@ function pagerWindow(current: number, total: number): (number | "…")[] {
 }
 
 const FOLDER_ICON_PATH = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z";
+// docs/slices/42-file-list-search-sort-filter.md:放大镜图标,搜索框和"无匹配
+// 结果"空态共用。
+const SEARCH_ICON_PATHS = (
+  <>
+    <circle cx="10.5" cy="10.5" r="6.5"></circle>
+    <line x1="20" y1="20" x2="15.3" y2="15.3"></line>
+  </>
+);
 
 function FolderIcon() {
   return (
@@ -414,6 +425,16 @@ export default function HomeShell() {
   const [total, setTotal] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
 
+  // docs/slices/42-file-list-search-sort-filter.md §3:searchQuery/typeFilter
+  // 切目录重置(和分页位置一样是"这次浏览"的临时状态);sortBy/sortDir 跨目录
+  // 保留(和 paged/pageSize 一样是会话偏好)。
+  const [searchQuery, setSearchQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState<FileTypeFilter>("all");
+  const [sortBy, setSortBy] = useState<FileSortBy>("name");
+  const [sortDir, setSortDir] = useState<FileSortDir>("asc");
+  const searchDebounceRef = useRef<number | null>(null);
+  const hasActiveFilter = searchQuery.trim() !== "" || typeFilter !== "all";
+
   const [dragActive, setDragActive] = useState(false);
   const dragCounter = useRef(0);
 
@@ -482,11 +503,19 @@ export default function HomeShell() {
   // 从选中集合里摘掉那一项,不能整体清空,而两类调用都会走到这个函数,所以清空
   // 逻辑放在各自的调用处(下面的 currentFolderId 副作用、handleTogglePaged、
   // handlePageSizeChange),不放在这里。
-  function load(folderId: string | null, opts?: { pageSize?: number }) {
+  function load(
+    folderId: string | null,
+    opts?: { pageSize?: number; search?: string; typeFilter?: FileTypeFilter; sortBy?: FileSortBy; sortDir?: FileSortDir },
+  ) {
     const size = opts?.pageSize ?? pageSize;
     setLoadState("loading");
     setPage(1);
-    listFiles(folderId, 1, size)
+    listFiles(folderId, 1, size, {
+      search: opts?.search ?? searchQuery,
+      typeFilter: opts?.typeFilter ?? typeFilter,
+      sortBy: opts?.sortBy ?? sortBy,
+      sortDir: opts?.sortDir ?? sortDir,
+    })
       .then((res) => {
         setItems(res.items);
         setTotal(res.total);
@@ -502,7 +531,7 @@ export default function HomeShell() {
     if (items.length >= total) return;
     const nextPage = page + 1;
     setLoadingMore(true);
-    listFiles(currentFolderId, nextPage, pageSize)
+    listFiles(currentFolderId, nextPage, pageSize, { search: searchQuery, typeFilter, sortBy, sortDir })
       .then((res) => {
         setItems((prev) => [...prev, ...res.items]);
         setTotal(res.total);
@@ -517,7 +546,7 @@ export default function HomeShell() {
     const clamped = Math.max(1, Math.min(target, totalPages));
     setLoadState("loading");
     setSelectedIds(new Set());
-    listFiles(currentFolderId, clamped, pageSize)
+    listFiles(currentFolderId, clamped, pageSize, { search: searchQuery, typeFilter, sortBy, sortDir })
       .then((res) => {
         setItems(res.items);
         setTotal(res.total);
@@ -540,6 +569,50 @@ export default function HomeShell() {
     load(currentFolderId, { pageSize: next });
   }
 
+  // 搜索框按输入去抖动(300ms)再发请求,避免逐字敲击时打出一串请求;
+  // 类型筛选/排序是离散的一次选择,和 handlePageSizeChange 一样不需要去抖。
+  function handleSearchInput(e: React.ChangeEvent<HTMLInputElement>) {
+    const next = e.target.value;
+    setSearchQuery(next);
+    if (searchDebounceRef.current !== null) window.clearTimeout(searchDebounceRef.current);
+    searchDebounceRef.current = window.setTimeout(() => {
+      setSelectedIds(new Set());
+      load(currentFolderId, { search: next });
+    }, 300);
+  }
+
+  function handleClearSearch() {
+    if (searchDebounceRef.current !== null) window.clearTimeout(searchDebounceRef.current);
+    setSearchQuery("");
+    setSelectedIds(new Set());
+    load(currentFolderId, { search: "" });
+  }
+
+  // "没有找到匹配的内容"空态的"清除搜索和筛选"按钮：同时清空 searchQuery/
+  // typeFilter,不动 sortBy/sortDir(排序不是导致零结果的原因)。
+  function handleClearSearchAndFilter() {
+    if (searchDebounceRef.current !== null) window.clearTimeout(searchDebounceRef.current);
+    setSearchQuery("");
+    setTypeFilter("all");
+    setSelectedIds(new Set());
+    load(currentFolderId, { search: "", typeFilter: "all" });
+  }
+
+  function handleTypeFilterChange(e: React.ChangeEvent<HTMLSelectElement>) {
+    const next = e.target.value as FileTypeFilter;
+    setTypeFilter(next);
+    setSelectedIds(new Set());
+    load(currentFolderId, { typeFilter: next });
+  }
+
+  function handleSortChange(e: React.ChangeEvent<HTMLSelectElement>) {
+    const [by, dir] = e.target.value.split("-") as [FileSortBy, FileSortDir];
+    setSortBy(by);
+    setSortDir(dir);
+    setSelectedIds(new Set());
+    load(currentFolderId, { sortBy: by, sortDir: dir });
+  }
+
   // loadMoreRef 让滚动监听器只需要注册一次(依赖数组为空),同时始终调用
   // 到最新一次渲染里闭包的 loadMore——避免因为分页状态变化频繁重新绑定
   // window 的 scroll 监听器。
@@ -548,7 +621,14 @@ export default function HomeShell() {
 
   useEffect(() => {
     setSelectedIds(new Set());
-    load(currentFolderId);
+    // 切目录重置搜索关键字/类型筛选(§3);排序偏好跨目录保留,不在这里重置。
+    if (searchDebounceRef.current !== null) {
+      window.clearTimeout(searchDebounceRef.current);
+      searchDebounceRef.current = null;
+    }
+    setSearchQuery("");
+    setTypeFilter("all");
+    load(currentFolderId, { search: "", typeFilter: "all" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentFolderId]);
 
@@ -1106,6 +1186,46 @@ export default function HomeShell() {
           </div>
         </header>
 
+        {/* 搜索/排序/筛选（切片 42）：只作用于当前目录的直接子项，不递归子
+            文件夹。loading 态也保持挂载——重新加载是搜索/排序/筛选本身触发
+            的，中途卸载会导致搜索框失焦；只在真正空文件夹（无筛选条件下
+            0 条）和加载失败两种情况隐藏。 */}
+        {loadState !== "error" && !(loadState === "loaded" && items.length === 0 && !hasActiveFilter) && (
+          <div className="filter-row">
+            <div className="search-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {SEARCH_ICON_PATHS}
+              </svg>
+              <input
+                type="text"
+                placeholder="搜索当前文件夹"
+                aria-label="搜索当前文件夹"
+                autoComplete="off"
+                value={searchQuery}
+                onChange={handleSearchInput}
+              />
+              {searchQuery && (
+                <button type="button" className="search-clear" aria-label="清除搜索" onClick={handleClearSearch}>
+                  ×
+                </button>
+              )}
+            </div>
+            <select className="mini-select" aria-label="按类型筛选" value={typeFilter} onChange={handleTypeFilterChange}>
+              <option value="all">全部类型</option>
+              <option value="folder">仅文件夹</option>
+              <option value="file">仅文件</option>
+            </select>
+            <select className="mini-select" aria-label="排序方式" value={`${sortBy}-${sortDir}`} onChange={handleSortChange}>
+              <option value="name-asc">名称 A→Z</option>
+              <option value="name-desc">名称 Z→A</option>
+              <option value="size-desc">大小：从大到小</option>
+              <option value="size-asc">大小：从小到大</option>
+              <option value="modified-desc">修改时间：最新优先</option>
+              <option value="modified-asc">修改时间：最早优先</option>
+            </select>
+          </div>
+        )}
+
         {(pageAlert || logoutError) && (
           <div id="alertSlot">
             <div className={"alert " + (logoutError ? "danger" : pageAlert!.kind)}>
@@ -1141,7 +1261,7 @@ export default function HomeShell() {
             </div>
           )}
 
-          {loadState === "loaded" && items.length === 0 && (
+          {loadState === "loaded" && items.length === 0 && !hasActiveFilter && (
             <div className="drop-zone">
               <div className="drop-icon-badge">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1150,6 +1270,23 @@ export default function HomeShell() {
               </div>
               <h3>这个文件夹还没有文件</h3>
               <p>将文件拖拽到此处，或点击左侧“上传”按钮开始添加。</p>
+            </div>
+          )}
+
+          {/* 搜索/类型筛选把当前目录滤成 0 条——和"这个文件夹本身是空的"区分
+              开（docs/slices/42-file-list-search-sort-filter.md §2）。 */}
+          {loadState === "loaded" && items.length === 0 && hasActiveFilter && (
+            <div className="drop-zone">
+              <div className="drop-icon-badge">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  {SEARCH_ICON_PATHS}
+                </svg>
+              </div>
+              <h3>没有找到匹配的内容</h3>
+              <p>试试更换关键字，或清除类型筛选。</p>
+              <button type="button" className="btn btn-secondary" onClick={handleClearSearchAndFilter}>
+                清除搜索和筛选
+              </button>
             </div>
           )}
 

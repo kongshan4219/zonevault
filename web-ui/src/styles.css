@@ -1159,7 +1159,7 @@ form {
   white-space: nowrap;
 }
 
-.page-size-select {
+.page-size-select, .mini-select {
   height: 32px;
   padding: 0 8px;
   border: 1px solid var(--border-strong);
@@ -1171,9 +1171,86 @@ form {
   transition: border-color 120ms ease;
 }
 
-.page-size-select:focus {
+.page-size-select:focus, .mini-select:focus {
   border-color: var(--accent);
   outline: none;
+}
+
+/* ---- 搜索/排序/筛选工具栏：紧贴顶部栏下方的独立一行，不随多选态
+   （selectionBar 替换面包屑）联动，两者是相互独立的关注点
+   （docs/slices/42-file-list-search-sort-filter.md） ---- */
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 28px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-wrap: wrap;
+}
+
+.search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 220px;
+  min-width: 160px;
+  max-width: 360px;
+}
+
+.search-box svg {
+  position: absolute;
+  left: 10px;
+  width: 15px;
+  height: 15px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.search-box input {
+  width: 100%;
+  height: 32px;
+  padding: 0 30px 0 32px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-well);
+  color: var(--text);
+  font-size: 12.5px;
+  font-family: inherit;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.search-box input:focus {
+  background: var(--surface);
+  border-color: var(--accent);
+  outline: none;
+}
+
+.search-clear {
+  position: absolute;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.search-clear:hover {
+  background: var(--bg-well);
+  color: var(--text);
+}
+
+@media (max-width: 760px) {
+  .filter-row { padding: 10px 18px; }
+
+  .search-box { flex-basis: 100%; max-width: none; }
 }
 
 /* ---- 分页 / 无限滚动状态行：只在条目数超过一页时出现

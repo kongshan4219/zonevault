@@ -39,14 +39,36 @@ export interface ListFilesResult {
   total: number;
 }
 
+export type FileTypeFilter = "all" | "folder" | "file";
+export type FileSortBy = "name" | "size" | "modified";
+export type FileSortDir = "asc" | "desc";
+
+// docs/slices/42-file-list-search-sort-filter.md §4:全部可选,省略时行为和
+// 这几个参数引入前完全一致。typeFilter 为 "all"(默认)时不带 type 查询参数。
+export interface ListFilesFilterOptions {
+  search?: string;
+  typeFilter?: FileTypeFilter;
+  sortBy?: FileSortBy;
+  sortDir?: FileSortDir;
+}
+
 // docs/slices/20-file-list-pagination.md §4:page/pageSize 都不传时行为和
 // 分页功能上线前完全一致(返回全部条目)——uploadLanded 就是靠这一点才能
-// 继续用零参数调用探测上传是否落地,不用因为分页而改动。
-export async function listFiles(parentId: string | null, page?: number, pageSize?: number): Promise<ListFilesResult> {
+// 继续用零参数调用探测上传是否落地,不用因为分页而改动。opts 同理全部可选。
+export async function listFiles(
+  parentId: string | null,
+  page?: number,
+  pageSize?: number,
+  opts?: ListFilesFilterOptions,
+): Promise<ListFilesResult> {
   const params = new URLSearchParams();
   if (parentId !== null) params.set("parentId", String(parentId));
   if (page !== undefined) params.set("page", String(page));
   if (pageSize !== undefined) params.set("pageSize", String(pageSize));
+  if (opts?.search) params.set("search", opts.search);
+  if (opts?.typeFilter && opts.typeFilter !== "all") params.set("type", opts.typeFilter);
+  if (opts?.sortBy) params.set("sortBy", opts.sortBy);
+  if (opts?.sortDir) params.set("sortDir", opts.sortDir);
   const qs = params.toString();
   const path = qs ? `/api/v1/files?${qs}` : "/api/v1/files";
   const res = await adminFetch(path);

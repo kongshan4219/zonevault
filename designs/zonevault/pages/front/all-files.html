@@ -221,7 +221,7 @@
         white-space: nowrap;
       }
 
-      .page-size-select {
+      .page-size-select, .mini-select {
         height: 32px;
         padding: 0 8px;
         border: 1px solid var(--border-strong);
@@ -233,7 +233,74 @@
         transition: border-color 120ms ease;
       }
 
-      .page-size-select:focus { border-color: var(--accent); outline: none; }
+      .page-size-select:focus, .mini-select:focus { border-color: var(--accent); outline: none; }
+
+      /* ---- 搜索/排序/筛选工具栏：紧贴顶部栏下方的独立一行，不随多选态
+         （selectionBar 替换面包屑）联动，两者是相互独立的关注点 ---- */
+      .filter-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 28px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+        flex-wrap: wrap;
+      }
+
+      .search-box {
+        position: relative;
+        display: flex;
+        align-items: center;
+        flex: 1 1 220px;
+        min-width: 160px;
+        max-width: 360px;
+      }
+
+      .search-box svg {
+        position: absolute;
+        left: 10px;
+        width: 15px;
+        height: 15px;
+        color: var(--text-muted);
+        pointer-events: none;
+      }
+
+      .search-box input {
+        width: 100%;
+        height: 32px;
+        padding: 0 30px 0 32px;
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        background: var(--bg-well);
+        color: var(--text);
+        font-size: 12.5px;
+        font-family: inherit;
+        transition: border-color 120ms ease, background 120ms ease;
+      }
+
+      .search-box input:focus {
+        background: var(--surface);
+        border-color: var(--accent);
+        outline: none;
+      }
+
+      .search-clear {
+        position: absolute;
+        right: 5px;
+        display: grid;
+        place-items: center;
+        width: 20px;
+        height: 20px;
+        border: 0;
+        border-radius: 50%;
+        background: transparent;
+        color: var(--text-muted);
+        font-size: 14px;
+        line-height: 1;
+        cursor: pointer;
+      }
+
+      .search-clear:hover { background: var(--bg-well); color: var(--text); }
 
       #alertSlot { padding: 16px 28px 0; }
       #alertSlot .alert { margin: 0; }
@@ -985,6 +1052,10 @@
       @media (max-width: 760px) {
         .top-row { padding: 14px 18px; flex-wrap: wrap; }
 
+        .filter-row { padding: 10px 18px; }
+
+        .search-box { flex-basis: 100%; max-width: none; }
+
         #alertSlot { padding: 14px 18px 0; }
 
         .content { padding: 20px 18px 24px; }
@@ -1097,6 +1168,34 @@
             </select>
           </div>
         </header>
+
+        <!-- 搜索/排序/筛选：只作用于当前目录的直接子项，不递归子文件夹
+             （docs/slices/42-file-list-search-sort-filter.md §1.3）。切目录时
+             搜索关键字和类型筛选会重置（和分页位置一样是"这次浏览"的临时状态），
+             排序方式跨目录保留（和"分页/每页条数"一样是持续偏好）。 -->
+        <div class="filter-row" id="filterRow">
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="6.5"></circle>
+              <line x1="20" y1="20" x2="15.3" y2="15.3"></line>
+            </svg>
+            <input type="text" id="searchInput" placeholder="搜索当前文件夹" aria-label="搜索当前文件夹" autocomplete="off" />
+            <button type="button" class="search-clear" id="searchClearBtn" aria-label="清除搜索" style="display: none">×</button>
+          </div>
+          <select class="mini-select" id="typeFilterSelect" aria-label="按类型筛选">
+            <option value="all">全部类型</option>
+            <option value="folder">仅文件夹</option>
+            <option value="file">仅文件</option>
+          </select>
+          <select class="mini-select" id="sortSelect" aria-label="排序方式">
+            <option value="name-asc">名称 A→Z</option>
+            <option value="name-desc">名称 Z→A</option>
+            <option value="size-desc">大小：从大到小</option>
+            <option value="size-asc">大小：从小到大</option>
+            <option value="modified-desc">修改时间：最新优先</option>
+            <option value="modified-asc">修改时间：最早优先</option>
+          </select>
+        </div>
 
         <div id="alertSlot"></div>
 
@@ -1514,6 +1613,12 @@
         // 这样切页/切列表-网格视图重新渲染 DOM 后选中状态不丢 ----
         var selectedIds = new Set();
 
+        // ---- 搜索/排序/筛选（切片 42）：只影响当前目录直接子项的可见集合，
+        // 分页/无限滚动在这份过滤+排序后的结果上继续切片，不是另一套并行逻辑 ----
+        var searchQuery = ""; // 切目录时重置，和分页位置一样是"这次浏览"的临时状态
+        var typeFilter = "all"; // "all" | "folder" | "file"，同样切目录重置
+        var sortValue = "name-asc"; // 跨目录保留，和"分页开关/每页条数"一样是持续偏好
+
         var breadcrumbEl = document.getElementById("breadcrumb");
         var listPanel = document.getElementById("listPanel");
         var gridPanel = document.getElementById("gridPanel");
@@ -1541,6 +1646,11 @@
         var viewGridBtn = document.getElementById("viewGridBtn");
         var pagingSwitchInput = document.getElementById("pagingSwitchInput");
         var pageSizeSelect = document.getElementById("pageSizeSelect");
+        var filterRow = document.getElementById("filterRow");
+        var searchInput = document.getElementById("searchInput");
+        var searchClearBtn = document.getElementById("searchClearBtn");
+        var typeFilterSelect = document.getElementById("typeFilterSelect");
+        var sortSelect = document.getElementById("sortSelect");
         var listFooter = document.getElementById("listFooter");
         var infiniteStatusEl = document.getElementById("infiniteStatus");
         var pagerEl = document.getElementById("pager");
@@ -1559,6 +1669,7 @@
           '<line x1="12" y1="7.5" x2="12" y2="13.5"></line>' +
           '<circle cx="12" cy="16.7" r="0.4" fill="currentColor"></circle>';
         var folderIconPath = '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>';
+        var searchIconPath = '<circle cx="10.5" cy="10.5" r="6.5"></circle><line x1="20" y1="20" x2="15.3" y2="15.3"></line>';
         var fileIconPath = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><polyline points="14 3 14 8 19 8"></polyline>';
         var chevronRightPath = '<polyline points="9 6 15 12 9 18"></polyline>';
         // ---- 预览弹窗占位内容用到的图标（切片 35），风格延续上面几个图标 ----
@@ -1653,6 +1764,10 @@
           // （docs/slices/22-batch-file-operations.md §2）。切换列表/网格视图、
           // 翻页/切每页条数都不在这里清空，选中状态在同一目录内跨这些操作保留。
           selectedIds.clear();
+          // 搜索关键字/类型筛选是"这次浏览"的临时状态，切目录重置；排序方式
+          // 是持续偏好，不在这里重置（和上面分页/多选的取舍理由分别对应）。
+          searchQuery = "";
+          typeFilter = "all";
           renderDir();
         }
 
@@ -1689,6 +1804,67 @@
             '请检查网络后重试。<br><button type="button" class="btn btn-secondary" id="retryLoadBtn" style="margin-top:10px">' +
             svg('<path d="M21 12a9 9 0 1 1-3-6.7"></path><polyline points="21 3 21 9 15 9"></polyline>') +
             "重试</button>";
+        }
+
+        // 搜索/类型筛选没有命中任何条目——不同于"这个文件夹本身是空的"
+        // （showEmptyDir），复用同一套 drop-zone 视觉结构，只换图标/文案/操作。
+        function showNoMatch() {
+          listPanel.style.display = "none";
+          gridPanel.style.display = "none";
+          dropZone.style.display = "";
+          dropZone.classList.remove("is-error");
+          dropIcon.innerHTML = searchIconPath;
+          dropTitle.textContent = "没有找到匹配的内容";
+          dropDesc.innerHTML =
+            '试试更换关键字，或清除类型筛选。<br><button type="button" class="btn btn-secondary" id="clearFilterBtn" style="margin-top:10px">清除搜索和筛选</button>';
+        }
+
+        // 把大小的展示字符串（如 "2.4 MB"）换算回字节数用于排序比较——演示数据
+        // 本身只存了格式化后的字符串，真实实现按接口返回的 sizeBytes 原始数值排序。
+        function sizeToBytes(str) {
+          var m = /^([\d.]+)\s*(B|KB|MB|GB)$/i.exec(str || "");
+          if (!m) return 0;
+          var mult = { B: 1, KB: 1024, MB: 1024 * 1024, GB: 1024 * 1024 * 1024 }[m[2].toUpperCase()];
+          return parseFloat(m[1]) * mult;
+        }
+
+        // 文件夹恒排在文件前面，且文件夹彼此之间恒按名称排序——大小/修改时间
+        // 对文件夹没有意义，跟着排序设置一起变化反而让人困惑（对照 Windows
+        // 资源管理器/macOS Finder 的既有心智模型，不引入新的排序规则）。
+        function compareEntries(a, b) {
+          if (a.type !== b.type) return a.type === "folder" ? -1 : 1;
+          if (a.type === "folder") return a.name.localeCompare(b.name, "zh-CN");
+          var field = sortValue.split("-")[0];
+          var dir = sortValue.split("-")[1] === "desc" ? -1 : 1;
+          if (field === "size") return (sizeToBytes(a.size) - sizeToBytes(b.size)) * dir;
+          if (field === "modified") return (a.modified < b.modified ? -1 : a.modified > b.modified ? 1 : 0) * dir;
+          return a.name.localeCompare(b.name, "zh-CN") * dir;
+        }
+
+        // 只在当前目录的直接子项里过滤+排序，不递归子文件夹（这轮切片范围，
+        // docs/slices/42-file-list-search-sort-filter.md §1.3）。
+        function applyFilterAndSort(kids) {
+          var q = searchQuery.trim().toLowerCase();
+          return kids
+            .filter(function (n) {
+              if (typeFilter === "folder" && n.type !== "folder") return false;
+              if (typeFilter === "file" && n.type !== "file") return false;
+              if (q && n.name.toLowerCase().indexOf(q) === -1) return false;
+              return true;
+            })
+            .sort(compareEntries);
+        }
+
+        // 当前目录里过滤+排序后的可见集合，分页/无限滚动/多选相关逻辑都基于
+        // 这份结果而不是原始 childrenOf，保持行为一致（新建/上传的重名检测除外，
+        // 那两处要对照全部真实子项，不能只看筛选后的子集）。
+        function currentVisibleKids() { return applyFilterAndSort(childrenOf(currentDirId)); }
+
+        function syncFilterControlUI() {
+          searchInput.value = searchQuery;
+          searchClearBtn.style.display = searchQuery ? "" : "none";
+          typeFilterSelect.value = typeFilter;
+          sortSelect.value = sortValue;
         }
 
         function renderTable(kids) {
@@ -1765,28 +1941,36 @@
         function renderDir() {
           renderBreadcrumb();
           syncPagingControlUI();
-          if (forcedLoadError) { hideListControls(); showLoadError(); syncSelectionUI([]); return; }
+          syncFilterControlUI();
+          if (forcedLoadError) { hideListControls(); filterRow.style.display = "none"; showLoadError(); syncSelectionUI([]); return; }
           var kids = childrenOf(currentDirId);
-          if (kids.length === 0) { hideListControls(); showEmptyDir(); syncSelectionUI([]); return; }
+          if (kids.length === 0) { hideListControls(); filterRow.style.display = "none"; showEmptyDir(); syncSelectionUI([]); return; }
 
-          var visible = visibleSlice(kids);
+          // 目录本身有内容才显示搜索/排序/筛选行；搜索/筛选把这份内容全部滤空
+          // 是另一种态（showNoMatch），不是"这个文件夹是空的"。
+          filterRow.style.display = "";
+          var filtered = applyFilterAndSort(kids);
+          if (filtered.length === 0) { hideListControls(); showNoMatch(); syncSelectionUI([]); return; }
+
+          var visible = visibleSlice(filtered);
           if (viewMode === "list") { renderTable(visible); showPanel("list"); }
           else { renderGrid(visible); showPanel("grid"); }
           syncSelectionUI(visible);
 
           // 顶部栏的分页开关/每页条数下拉常驻显示；底部状态行（无限滚动进度条 /
           // 页码条）只在条目数超过一页时才出现，不超过一页时和切片 08 的原有
-          // 行为一致（docs/slices/20-file-list-pagination.md §2）。
-          if (kids.length <= PAGE_SIZE) { listFooter.classList.remove("is-visible"); return; }
+          // 行为一致（docs/slices/20-file-list-pagination.md §2）。分页基数用
+          // 过滤后的 filtered.length，不是目录原始条目数。
+          if (filtered.length <= PAGE_SIZE) { listFooter.classList.remove("is-visible"); return; }
           listFooter.classList.add("is-visible");
           if (browseMode === "pages") {
             infiniteStatusEl.style.display = "none";
             pagerEl.style.display = "";
-            renderPager(kids.length);
+            renderPager(filtered.length);
           } else {
             pagerEl.style.display = "none";
             infiniteStatusEl.style.display = "";
-            renderInfiniteStatus(kids);
+            renderInfiniteStatus(filtered);
           }
         }
 
@@ -1871,13 +2055,13 @@
 
         function triggerLoadMore() {
           if (isLoadingMore) return;
-          var kids = childrenOf(currentDirId);
+          var kids = currentVisibleKids();
           if (loadedCount >= kids.length) return;
           isLoadingMore = true;
           renderInfiniteStatus(kids);
           // 模拟一次真实网络往返的延迟，原型里没有真实分页接口可打。
           window.setTimeout(function () {
-            var latestKids = childrenOf(currentDirId);
+            var latestKids = currentVisibleKids();
             loadedCount = Math.min(loadedCount + PAGE_SIZE, latestKids.length);
             isLoadingMore = false;
             renderDir();
@@ -1886,7 +2070,7 @@
 
         window.addEventListener("scroll", function () {
           if (browseMode !== "infinite" || isLoadingMore) return;
-          var kids = childrenOf(currentDirId);
+          var kids = currentVisibleKids();
           if (kids.length <= PAGE_SIZE || loadedCount >= kids.length) return;
           var nearBottom = window.innerHeight + window.scrollY >= document.body.offsetHeight - 160;
           if (nearBottom) triggerLoadMore();
@@ -2791,6 +2975,34 @@
           renderDir();
         });
 
+        // ---- 搜索/排序/筛选（切片 42）：任意一项改变都相当于换了一批可见条目，
+        // 和上面分页开关/每页条数同一个"回第一页+清空多选"取舍 ----
+        searchInput.addEventListener("input", function () {
+          searchQuery = searchInput.value;
+          resetPagingState();
+          selectedIds.clear();
+          renderDir();
+        });
+        searchClearBtn.addEventListener("click", function () {
+          searchQuery = "";
+          resetPagingState();
+          selectedIds.clear();
+          renderDir();
+          searchInput.focus();
+        });
+        typeFilterSelect.addEventListener("change", function () {
+          typeFilter = typeFilterSelect.value;
+          resetPagingState();
+          selectedIds.clear();
+          renderDir();
+        });
+        sortSelect.addEventListener("change", function () {
+          sortValue = sortSelect.value;
+          resetPagingState();
+          selectedIds.clear();
+          renderDir();
+        });
+
         // ---- 多选批量操作顶部栏（切片 22）----
         selectionCloseBtn.addEventListener("click", function () {
           selectedIds.clear();
@@ -2798,7 +3010,7 @@
         });
 
         selectionSelectAllBtn.addEventListener("click", function () {
-          var visible = visibleSlice(childrenOf(currentDirId));
+          var visible = visibleSlice(currentVisibleKids());
           var allSelected = visible.length > 0 && visible.every(function (n) { return selectedIds.has(n.id); });
           visible.forEach(function (n) {
             if (allSelected) selectedIds.delete(n.id); else selectedIds.add(n.id);
@@ -2823,7 +3035,7 @@
             return;
           }
           if (e.target === selectAllCheckboxEl) {
-            var visible = visibleSlice(childrenOf(currentDirId));
+            var visible = visibleSlice(currentVisibleKids());
             visible.forEach(function (n) {
               if (selectAllCheckboxEl.checked) selectedIds.add(n.id); else selectedIds.delete(n.id);
             });
@@ -2871,6 +3083,9 @@
           var retryLoad = e.target.closest && e.target.closest("#retryLoadBtn");
           if (retryLoad) { forcedLoadError = false; renderDir(); return; }
 
+          var clearFilter = e.target.closest && e.target.closest("#clearFilterBtn");
+          if (clearFilter) { searchQuery = ""; typeFilter = "all"; resetPagingState(); selectedIds.clear(); renderDir(); return; }
+
           var loadMoreBtn = e.target.closest && e.target.closest("#loadMoreBtn");
           if (loadMoreBtn) { triggerLoadMore(); return; }
 
@@ -2905,6 +3120,9 @@
           PAGE_SIZE = 50;
           resetPagingState();
           selectedIds.clear();
+          searchQuery = "";
+          typeFilter = "all";
+          sortValue = "name-asc";
           resetUploadPanel();
           uploadPanel.classList.remove("is-open");
           renderAlert(null, "");
@@ -2935,6 +3153,38 @@
               viewGridBtn.classList.add("is-active"); viewGridBtn.setAttribute("aria-pressed", "true");
               viewListBtn.classList.remove("is-active"); viewListBtn.setAttribute("aria-pressed", "false");
               navigateTo("root");
+            },
+          },
+          {
+            key: "search-match",
+            label: "搜索·有结果(文件+文件夹)",
+            apply: function () { resetAll(); navigateTo("root"); searchQuery = "日志"; renderDir(); },
+          },
+          {
+            key: "search-no-match",
+            label: "搜索·无结果",
+            apply: function () { resetAll(); navigateTo("root"); searchQuery = "不存在的文件名xyz"; renderDir(); },
+          },
+          {
+            key: "filter-folder-only",
+            label: "类型筛选·仅文件夹",
+            apply: function () { resetAll(); navigateTo("root"); typeFilter = "folder"; renderDir(); },
+          },
+          {
+            key: "sort-size-desc",
+            label: "排序·大小从大到小",
+            apply: function () { resetAll(); navigateTo("root"); sortValue = "size-desc"; renderDir(); },
+          },
+          {
+            key: "search-sort-archive",
+            label: "搜索+排序+分页组合(大量文件)",
+            apply: function () {
+              resetAll();
+              browseMode = "pages";
+              navigateTo("archive");
+              searchQuery = "2026-04-1";
+              sortValue = "modified-desc";
+              renderDir();
             },
           },
           {

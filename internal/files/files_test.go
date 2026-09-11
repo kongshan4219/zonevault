@@ -1025,6 +1025,199 @@ func TestListChildrenPaginationSortsFoldersFirst(t *testing.T) {
 	}
 }
 
+// ---- docs/slices/42-file-list-search-sort-filter.md §5:搜索/类型筛选/排序 ----
+
+func TestListChildrenSearchFiltersBySubstringCaseInsensitive(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFile(t, s, testOwnerID, nil, "部署手册.pdf", 1)
+	mustFile(t, s, testOwnerID, nil, "README.txt", 1)
+	mustFolder(t, s, testOwnerID, nil, "归档日志")
+
+	_, items, total, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{Search: "日志"})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if total != 1 || len(items) != 1 || items[0].Name != "归档日志" {
+		t.Fatalf("items = %+v, total = %d, want 只匹配 归档日志", items, total)
+	}
+
+	// 大小写不敏感。
+	_, items, total, ferr = s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{Search: "readme"})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if total != 1 || len(items) != 1 || items[0].Name != "README.txt" {
+		t.Fatalf("items = %+v, total = %d, want 只匹配 README.txt(大小写不敏感)", items, total)
+	}
+
+	// 没有命中:items 是空切片、total=0,不报错。
+	_, items, total, ferr = s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{Search: "不存在的关键字"})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if total != 0 || len(items) != 0 {
+		t.Fatalf("items = %+v, total = %d, want 空结果", items, total)
+	}
+}
+
+func TestListChildrenTypeFilter(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFile(t, s, testOwnerID, nil, "文件.txt", 1)
+	mustFolder(t, s, testOwnerID, nil, "文件夹")
+
+	_, items, total, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{Type: "folder"})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if total != 1 || len(items) != 1 || items[0].Type != TypeFolder {
+		t.Fatalf("type=folder items = %+v, total = %d, want 只有文件夹", items, total)
+	}
+
+	_, items, total, ferr = s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{Type: "file"})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if total != 1 || len(items) != 1 || items[0].Type != TypeFile {
+		t.Fatalf("type=file items = %+v, total = %d, want 只有文件", items, total)
+	}
+
+	// 不认识的值(含空字符串)=不筛选,行为等同缺省。
+	_, items, total, ferr = s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{Type: "folders"})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if total != 2 || len(items) != 2 {
+		t.Fatalf("type=非法值 items = %+v, total = %d, want 不筛选(全部 2 条)", items, total)
+	}
+}
+
+// TestListChildrenSortByNameDesc 补一个 sortBy=name(显式,不是省略走默认)+
+// sortDir=desc 的文件间比较——其它 sort 测试要么用默认 sortBy(走同一段
+// default 分支但没显式传 "name"),要么只测了 size/modified 的 desc,
+// name+desc 这一具体组合之前没有独立断言过。
+func TestListChildrenSortByNameDesc(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFile(t, s, testOwnerID, nil, "a.txt", 1)
+	mustFile(t, s, testOwnerID, nil, "b.txt", 1)
+	mustFile(t, s, testOwnerID, nil, "c.txt", 1)
+
+	_, items, _, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{SortBy: "name", SortDir: "desc"})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if want := []string{"c.txt", "b.txt", "a.txt"}; !namesEqual(items, want) {
+		t.Fatalf("items = %+v, want %v(sortBy=name&sortDir=desc)", items, want)
+	}
+}
+
+func TestListChildrenSortBySizeAndModified(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFile(t, s, testOwnerID, nil, "big.bin", 300)
+	s.Now = func() time.Time { return testEpoch.Add(time.Hour) }
+	mustFile(t, s, testOwnerID, nil, "small.bin", 100)
+	s.Now = func() time.Time { return testEpoch.Add(2 * time.Hour) }
+	mustFile(t, s, testOwnerID, nil, "mid.bin", 200)
+
+	_, bySizeAsc, _, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{SortBy: "size", SortDir: "asc"})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if wantAsc := []string{"small.bin", "mid.bin", "big.bin"}; !namesEqual(bySizeAsc, wantAsc) {
+		t.Fatalf("sortBy=size&sortDir=asc = %+v, want %v", bySizeAsc, wantAsc)
+	}
+
+	_, bySizeDesc, _, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{SortBy: "size", SortDir: "desc"})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if wantDesc := []string{"big.bin", "mid.bin", "small.bin"}; !namesEqual(bySizeDesc, wantDesc) {
+		t.Fatalf("sortBy=size&sortDir=desc = %+v, want %v", bySizeDesc, wantDesc)
+	}
+
+	_, byModifiedDesc, _, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{SortBy: "modified", SortDir: "desc"})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if want := []string{"mid.bin", "small.bin", "big.bin"}; !namesEqual(byModifiedDesc, want) {
+		t.Fatalf("sortBy=modified&sortDir=desc = %+v, want %v", byModifiedDesc, want)
+	}
+}
+
+// TestListChildrenSortFoldersAlwaysFirstAndSortedByNameRegardlessOfSortBy 覆盖
+// §1 决策 3:文件夹恒排最前,且文件夹彼此之间恒按名称排序,不受 sortBy/sortDir
+// 影响——大小/修改时间对文件夹没有意义。
+func TestListChildrenSortFoldersAlwaysFirstAndSortedByNameRegardlessOfSortBy(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFile(t, s, testOwnerID, nil, "a.bin", 500)
+	mustFolder(t, s, testOwnerID, nil, "z-文件夹")
+	mustFolder(t, s, testOwnerID, nil, "a-文件夹")
+
+	_, items, _, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{SortBy: "size", SortDir: "desc"})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if want := []string{"a-文件夹", "z-文件夹", "a.bin"}; !namesEqual(items, want) {
+		t.Fatalf("items = %+v, want %v(文件夹恒排最前且按名称排序)", items, want)
+	}
+}
+
+func TestListChildrenSortByUnknownValueFallsBackToName(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFile(t, s, testOwnerID, nil, "b.txt", 1)
+	mustFile(t, s, testOwnerID, nil, "a.txt", 1)
+
+	_, items, _, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{SortBy: "不认识的字段", SortDir: "也不认识"})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if want := []string{"a.txt", "b.txt"}; !namesEqual(items, want) {
+		t.Fatalf("items = %+v, want 按名称升序(不认识的 sortBy/sortDir 落回默认值)", items)
+	}
+}
+
+// TestListChildrenSearchTypeSortPaginateTogether 覆盖搜索/类型筛选/排序和
+// 既有分页组合使用:分页基于过滤+排序后的结果集,不是目录原始条目数。
+func TestListChildrenSearchTypeSortPaginateTogether(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFile(t, s, testOwnerID, nil, "log-a.txt", 300)
+	mustFile(t, s, testOwnerID, nil, "log-b.txt", 100)
+	mustFile(t, s, testOwnerID, nil, "log-c.txt", 200)
+	mustFolder(t, s, testOwnerID, nil, "log-folder") // type=file 时应被排除
+	mustFile(t, s, testOwnerID, nil, "other.txt", 999) // 搜索词不匹配,应被排除
+
+	_, page1, total, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{
+		Search: "log", Type: "file", SortBy: "size", SortDir: "asc", Page: 1, PageSize: 2,
+	})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if want := []string{"log-b.txt", "log-c.txt"}; total != 3 || !namesEqual(page1, want) {
+		t.Fatalf("page1 = %+v, total = %d, want %v/3(过滤后按大小升序分页)", page1, total, want)
+	}
+
+	_, page2, total, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{
+		Search: "log", Type: "file", SortBy: "size", SortDir: "asc", Page: 2, PageSize: 2,
+	})
+	if ferr != nil {
+		t.Fatalf("ListChildren: %v", ferr)
+	}
+	if want := []string{"log-a.txt"}; total != 3 || !namesEqual(page2, want) {
+		t.Fatalf("page2 = %+v, total = %d, want %v/3", page2, total, want)
+	}
+}
+
+func namesEqual(items []Node, want []string) bool {
+	if len(items) != len(want) {
+		return false
+	}
+	for i, w := range want {
+		if items[i].Name != w {
+			return false
+		}
+	}
+	return true
+}
+
 // ---- docs/slices/23-recycle-bin.md §4/§5 第二版设计:trashed_files 独立表、
 // 回收站列表、还原、彻底删除 ----
 
