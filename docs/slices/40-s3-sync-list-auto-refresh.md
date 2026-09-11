@@ -1,6 +1,6 @@
 # 切片 40：S3 同步列表页自动刷新
 
-状态：验收通过，待合并 `main`。
+状态：验收通过，已合并 `main`（`268ffd2`）。
 分支：`feature/slice-40-s3-sync-list-auto-refresh`。
 
 ## 1. 可行性
