@@ -1,7 +1,8 @@
 # 切片 43：全局跨目录搜索
 
-状态：实现完成待验收。
-分支：`feature/slice-43-global-file-search`
+状态：验收通过，已合并 `main`（`ebd5212`）。
+分支：`feature/slice-43-global-file-search`（已删除；提交 `792aa90` 设计确认、
+`ebd5212` 实现）
 
 ## 1. 可行性
 
