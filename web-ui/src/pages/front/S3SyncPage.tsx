@@ -198,6 +198,52 @@ export default function S3SyncPage() {
     load();
   }, []);
 
+  // 切片 40：定时同步在后台独立运行，这个页面本身不会知道；静默轮询刷新
+  // 已完成状态（不包含"正在同步中"这种实时态，见切片文档 §1.3 决策 1）。
+  // 只在首次加载成功后才开始轮询,失败时保留已展示的列表和 loadState 不变
+  // (不能因为一次轮询失败就把整个面板打成错误态)。
+  useEffect(() => {
+    if (loadState !== "loaded") return;
+    let timerId: number | undefined;
+
+    function refresh() {
+      listS3SyncTargets()
+        .then((res) => setItems(res))
+        .catch((err) => {
+          if (err instanceof ApiError && err.code === "NOT_AUTHENTICATED") onLoggedOut();
+        });
+    }
+
+    function startPolling() {
+      stopPolling();
+      timerId = window.setInterval(refresh, 30_000);
+    }
+
+    function stopPolling() {
+      if (timerId !== undefined) {
+        window.clearInterval(timerId);
+        timerId = undefined;
+      }
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        refresh();
+        startPolling();
+      } else {
+        stopPolling();
+      }
+    }
+
+    if (document.visibilityState === "visible") startPolling();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      stopPolling();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadState]);
+
   async function handleLogout() {
     setLoggingOut(true);
     setLogoutError(null);
