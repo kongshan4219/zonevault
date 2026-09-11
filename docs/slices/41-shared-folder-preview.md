@@ -1,6 +1,6 @@
 # 切片 41：分享目录浏览页加入预览
 
-状态：实现中。
+状态：验收通过，待合并 `main`。
 分支：`feature/slice-41-shared-folder-preview`。
 
 ## 1. 可行性
