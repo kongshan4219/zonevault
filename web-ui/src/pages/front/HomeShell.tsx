@@ -16,6 +16,7 @@ import {
   previewContentUrl,
   previewKindOf,
   PREVIEW_MAX_TEXT_BYTES,
+  searchFiles,
   setFileShare,
   unsetFileShare,
   type FileNode,
@@ -23,6 +24,7 @@ import {
   type FileSortDir,
   type FileTypeFilter,
   type FolderRef,
+  type GlobalSearchResult,
   type PreviewKind,
 } from "../../api/files";
 import { listS3Buckets } from "../../api/s3";
@@ -435,6 +437,18 @@ export default function HomeShell() {
   const searchDebounceRef = useRef<number | null>(null);
   const hasActiveFilter = searchQuery.trim() !== "" || typeFilter !== "all";
 
+  // docs/slices/43-global-file-search.md §3:顶部栏全局搜索,和上面的
+  // searchQuery/typeFilter/sortBy/sortDir(目录内搜索,切片 42)是完全独立的
+  // 一组状态,不随切目录重置——顶部栏搜索框本身就是触发切目录的入口之一。
+  const [globalSearchQuery, setGlobalSearchQuery] = useState("");
+  const [globalSearchPanelOpen, setGlobalSearchPanelOpen] = useState(false);
+  const [globalSearchResults, setGlobalSearchResults] = useState<GlobalSearchResult[]>([]);
+  const [globalSearchTotal, setGlobalSearchTotal] = useState(0);
+  const [globalSearchLoading, setGlobalSearchLoading] = useState(false);
+  const [globalSearchError, setGlobalSearchError] = useState<string | null>(null);
+  const globalSearchDebounceRef = useRef<number | null>(null);
+  const globalSearchRef = useRef<HTMLDivElement | null>(null);
+
   const [dragActive, setDragActive] = useState(false);
   const dragCounter = useRef(0);
 
@@ -612,6 +626,111 @@ export default function HomeShell() {
     setSelectedIds(new Set());
     load(currentFolderId, { sortBy: by, sortDir: dir });
   }
+
+  // ---- docs/slices/43-global-file-search.md §3:顶部栏全局搜索 ----
+  // 不做本地结果缓存:面板关闭再重新聚焦时,若输入框非空则重新发起一次请求
+  // (runGlobalSearch),而不是复用上一次的 globalSearchResults——避免"跳转后
+  // 页面数据已变"和缓存内容不一致,请求本身也很轻(§5)。
+
+  // globalSearchRequestIdRef 丢弃"迟到"的响应:防抖间隔内连续敲字符会连续
+  // 发出多个请求,网络返回顺序不保证和发出顺序一致,只有仍是"最新一次发出的
+  // 请求"的响应才允许写状态,和 previewTargetIdRef(切片 35)是同一类异步
+  // 竞态守卫。
+  const globalSearchRequestIdRef = useRef(0);
+
+  function runGlobalSearch(query: string) {
+    const requestId = ++globalSearchRequestIdRef.current;
+    setGlobalSearchLoading(true);
+    setGlobalSearchError(null);
+    searchFiles(query)
+      .then((res) => {
+        if (globalSearchRequestIdRef.current !== requestId) return;
+        setGlobalSearchResults(res.items);
+        setGlobalSearchTotal(res.total);
+      })
+      .catch(() => {
+        if (globalSearchRequestIdRef.current !== requestId) return;
+        setGlobalSearchError("搜索失败，请重试。");
+      })
+      .finally(() => {
+        if (globalSearchRequestIdRef.current !== requestId) return;
+        setGlobalSearchLoading(false);
+      });
+  }
+
+  function handleGlobalSearchInput(e: React.ChangeEvent<HTMLInputElement>) {
+    const next = e.target.value;
+    setGlobalSearchQuery(next);
+    if (globalSearchDebounceRef.current !== null) window.clearTimeout(globalSearchDebounceRef.current);
+    if (next.trim() === "") {
+      setGlobalSearchPanelOpen(false);
+      setGlobalSearchResults([]);
+      setGlobalSearchTotal(0);
+      setGlobalSearchError(null);
+      setGlobalSearchLoading(false);
+      return;
+    }
+    // 立即标记"搜索中"并展开面板,而不是等 300ms 防抖计时器触发——否则防抖
+    // 等待期间面板要么空白要么展示上一个关键字的旧结果,和当前输入不一致。
+    setGlobalSearchPanelOpen(true);
+    setGlobalSearchLoading(true);
+    setGlobalSearchError(null);
+    globalSearchDebounceRef.current = window.setTimeout(() => runGlobalSearch(next), 300);
+  }
+
+  function handleGlobalSearchClear() {
+    if (globalSearchDebounceRef.current !== null) window.clearTimeout(globalSearchDebounceRef.current);
+    setGlobalSearchQuery("");
+    setGlobalSearchPanelOpen(false);
+    setGlobalSearchResults([]);
+    setGlobalSearchTotal(0);
+    setGlobalSearchError(null);
+  }
+
+  // 聚焦输入框且内容非空 → 重新展开面板(重新发起搜索,不复用旧结果)。
+  function handleGlobalSearchFocus() {
+    if (globalSearchQuery.trim() === "") return;
+    setGlobalSearchPanelOpen(true);
+    runGlobalSearch(globalSearchQuery);
+  }
+
+  // Escape 收起面板但保留输入框内容,优先于其它弹层的 Escape 处理(这个输入框
+  // 本身没有嵌套在任何 dialog 里,不需要额外 stopPropagation)。
+  function handleGlobalSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Escape" && globalSearchPanelOpen) {
+      setGlobalSearchPanelOpen(false);
+    }
+  }
+
+  // 点一条结果:文件夹→导航进入该文件夹;文件→导航到其所在的父目录
+  // (parentId 为 null 时到根目录)。两种情况都只重建"当前目录"这一级面包屑
+  // (根目录本身由 goToRoot 分开渲染),不复原完整祖先链——第 43 个切片没有
+  // 拿到祖先 id 链的接口,§4 的 path 只是给面板展示用的名字串;跳转落点始终
+  // 正确,只是深层嵌套时中间层级的面包屑不可点击回退,可以接受。
+  function openGlobalSearchResult(r: GlobalSearchResult) {
+    if (r.type === "folder") {
+      setBreadcrumb([{ id: r.id, name: r.name, parentId: r.parentId }]);
+    } else if (r.parentId === null) {
+      setBreadcrumb([]);
+    } else {
+      const segments = r.path.split("/").filter(Boolean);
+      const parentName = segments[segments.length - 1] ?? r.name;
+      setBreadcrumb([{ id: r.parentId, name: parentName, parentId: null }]);
+    }
+    handleGlobalSearchClear();
+  }
+
+  // 点面板外部:面板收起,输入框内容保留(和 Escape 一致)。
+  useEffect(() => {
+    if (!globalSearchPanelOpen) return;
+    function onDocumentMouseDown(e: MouseEvent) {
+      if (globalSearchRef.current && !globalSearchRef.current.contains(e.target as Node)) {
+        setGlobalSearchPanelOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onDocumentMouseDown);
+    return () => document.removeEventListener("mousedown", onDocumentMouseDown);
+  }, [globalSearchPanelOpen]);
 
   // loadMoreRef 让滚动监听器只需要注册一次(依赖数组为空),同时始终调用
   // 到最新一次渲染里闭包的 loadMore——避免因为分页状态变化频繁重新绑定
@@ -1119,6 +1238,64 @@ export default function HomeShell() {
           )}
 
           <div className="top-row-spacer"></div>
+
+          {/* 全局搜索（切片 43）：常驻可见，居右，和多选态共存（不随
+              breadcrumb/selectionBar 的显隐切换），搜的是这个用户名下全部
+              文件/文件夹，不限于当前目录——和上面 filter-row 里"目录内搜索"
+              是两个独立入口。 */}
+          <div className="global-search" ref={globalSearchRef}>
+            <div className="search-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {SEARCH_ICON_PATHS}
+              </svg>
+              <input
+                type="text"
+                placeholder="搜索全部文件"
+                aria-label="搜索全部文件"
+                autoComplete="off"
+                value={globalSearchQuery}
+                onChange={handleGlobalSearchInput}
+                onFocus={handleGlobalSearchFocus}
+                onKeyDown={handleGlobalSearchKeyDown}
+              />
+              {globalSearchQuery && (
+                <button type="button" className="search-clear" aria-label="清除搜索" onClick={handleGlobalSearchClear}>
+                  ×
+                </button>
+              )}
+            </div>
+            <div className={"global-search-panel" + (globalSearchPanelOpen ? " is-open" : "")}>
+              {globalSearchError ? (
+                <div className="global-search-error">{globalSearchError}</div>
+              ) : globalSearchLoading ? (
+                <div className="global-search-empty">搜索中…</div>
+              ) : globalSearchResults.length === 0 ? (
+                <div className="global-search-empty">没有找到匹配的内容</div>
+              ) : (
+                <>
+                  {globalSearchResults.map((r) => (
+                    <button
+                      type="button"
+                      key={r.id}
+                      className={"global-search-result" + (r.type === "folder" ? " is-folder" : "")}
+                      onClick={() => openGlobalSearchResult(r)}
+                    >
+                      {r.type === "folder" ? <FolderIcon /> : <FileIcon />}
+                      <span className="global-search-result-text">
+                        <span className="global-search-result-name">{r.name}</span>
+                        <span className="global-search-result-path">{r.path}</span>
+                      </span>
+                    </button>
+                  ))}
+                  {globalSearchTotal > globalSearchResults.length && (
+                    <div className="global-search-more">
+                      还有 {globalSearchTotal - globalSearchResults.length} 项匹配，输入更精确的关键字缩小范围
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
 
           {selectedIds.size === 0 && (
             <button className="btn btn-secondary" type="button" onClick={openNewFolderDialog}>

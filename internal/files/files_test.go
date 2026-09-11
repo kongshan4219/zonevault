@@ -1206,6 +1206,132 @@ func TestListChildrenSearchTypeSortPaginateTogether(t *testing.T) {
 	}
 }
 
+// ---- docs/slices/43-global-file-search.md §4:SearchNodes(全局跨目录搜索)----
+
+func TestSearchNodesMatchesAcrossDirectoriesCaseInsensitive(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	proj := mustFolder(t, s, testOwnerID, nil, "项目文档")
+	mustFile(t, s, testOwnerID, &proj.ID, "架构图.png", 10)
+	mustFile(t, s, testOwnerID, nil, "站点图标.svg", 1)
+	mustFile(t, s, testOwnerID, nil, "README.txt", 1) // 不匹配
+
+	items, total := s.SearchNodes(context.Background(), testOwnerID, "图")
+	if total != 2 {
+		t.Fatalf("total = %d, want 2(架构图.png + 站点图标.svg)", total)
+	}
+	if len(items) != 2 {
+		t.Fatalf("items = %+v, want 2 条", items)
+	}
+	got := map[string]string{}
+	for _, it := range items {
+		got[it.Node.Name] = it.Path
+	}
+	if got["架构图.png"] != "/项目文档" {
+		t.Errorf("架构图.png 的 Path = %q, want /项目文档", got["架构图.png"])
+	}
+	if got["站点图标.svg"] != "/" {
+		t.Errorf("站点图标.svg 的 Path = %q, want /(根目录)", got["站点图标.svg"])
+	}
+
+	// 大小写不敏感。
+	items, total = s.SearchNodes(context.Background(), testOwnerID, "README")
+	if total != 1 || len(items) != 1 || items[0].Node.Name != "README.txt" {
+		t.Fatalf("items = %+v, total = %d, want 只匹配 README.txt", items, total)
+	}
+	items, total = s.SearchNodes(context.Background(), testOwnerID, "readme")
+	if total != 1 || len(items) != 1 || items[0].Node.Name != "README.txt" {
+		t.Fatalf("items = %+v, total = %d, want 大小写不敏感也命中 README.txt", items, total)
+	}
+}
+
+func TestSearchNodesEmptyOrWhitespaceQueryReturnsEmptyNotAllNodes(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFile(t, s, testOwnerID, nil, "笔记.txt", 1)
+
+	items, total := s.SearchNodes(context.Background(), testOwnerID, "")
+	if items != nil || total != 0 {
+		t.Fatalf("items = %+v, total = %d, want 空查询返回空结果,不是全部节点", items, total)
+	}
+	items, total = s.SearchNodes(context.Background(), testOwnerID, "   ")
+	if items != nil || total != 0 {
+		t.Fatalf("items = %+v, total = %d, want 纯空白查询同样返回空结果", items, total)
+	}
+}
+
+func TestSearchNodesNoMatchReturnsEmptyNotError(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFile(t, s, testOwnerID, nil, "笔记.txt", 1)
+
+	items, total := s.SearchNodes(context.Background(), testOwnerID, "不存在的关键字")
+	if items != nil && len(items) != 0 {
+		t.Fatalf("items = %+v, want 空结果", items)
+	}
+	if total != 0 {
+		t.Fatalf("total = %d, want 0", total)
+	}
+}
+
+func TestSearchNodesScopedToOwnerDoesNotLeakAcrossUsers(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFile(t, s, testOwnerID, nil, "共享关键字.txt", 1)
+	mustFile(t, s, testOwnerID2, nil, "共享关键字备份.txt", 1)
+
+	items, total := s.SearchNodes(context.Background(), testOwnerID, "共享关键字")
+	if total != 1 || len(items) != 1 || items[0].Node.Name != "共享关键字.txt" {
+		t.Fatalf("items = %+v, total = %d, want 只命中 testOwnerID 自己的文件,不含 testOwnerID2 的", items, total)
+	}
+}
+
+func TestSearchNodesExcludesTrashedNodes(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	f := mustFile(t, s, testOwnerID, nil, "待删除.txt", 1)
+	if err := s.Delete(context.Background(), testOwnerID, f.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+
+	items, total := s.SearchNodes(context.Background(), testOwnerID, "待删除")
+	if total != 0 || len(items) != 0 {
+		t.Fatalf("items = %+v, total = %d, want 回收站里的节点不出现在全局搜索结果里", items, total)
+	}
+}
+
+func TestSearchNodesSortsFoldersFirstThenByNameAmongMixedResults(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFile(t, s, testOwnerID, nil, "日志-b.txt", 1)
+	mustFolder(t, s, testOwnerID, nil, "日志-归档")
+	mustFile(t, s, testOwnerID, nil, "日志-a.txt", 1)
+
+	items, _ := s.SearchNodes(context.Background(), testOwnerID, "日志")
+	var names []string
+	for _, it := range items {
+		names = append(names, it.Node.Name)
+	}
+	want := []string{"日志-归档", "日志-a.txt", "日志-b.txt"}
+	if len(names) != len(want) {
+		t.Fatalf("names = %v, want %v", names, want)
+	}
+	for i := range want {
+		if names[i] != want[i] {
+			t.Fatalf("names = %v, want %v(文件夹恒排最前,其余按名称升序)", names, want)
+		}
+	}
+}
+
+func TestSearchNodesTruncatesToLimitButReportsFullTotal(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	for i := 0; i < GlobalSearchLimit+3; i++ {
+		mustFile(t, s, testOwnerID, nil, fmt.Sprintf("匹配项-%02d.txt", i), 1)
+	}
+
+	items, total := s.SearchNodes(context.Background(), testOwnerID, "匹配项")
+	if total != GlobalSearchLimit+3 {
+		t.Fatalf("total = %d, want %d(未截断的真实命中数)", total, GlobalSearchLimit+3)
+	}
+	if len(items) != GlobalSearchLimit {
+		t.Fatalf("len(items) = %d, want %d(截断到 GlobalSearchLimit)", len(items), GlobalSearchLimit)
+	}
+}
+
 func namesEqual(items []Node, want []string) bool {
 	if len(items) != len(want) {
 		return false

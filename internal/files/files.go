@@ -464,6 +464,60 @@ func filterAndSortChildren(items []Node, params ListChildrenParams) []Node {
 	return filtered
 }
 
+// GlobalSearchLimit 是 GET /api/v1/files/search 单次最多返回的条数
+// (docs/slices/43-global-file-search.md §4),和原型 GLOBAL_SEARCH_LIMIT 取值一致。
+const GlobalSearchLimit = 8
+
+// SearchResult 是 SearchNodes 的一条命中项:节点本身 + 它所在目录的虚拟路径。
+type SearchResult struct {
+	Node Node
+	Path string // 复用 parentPathOf,根目录下是 "/"
+}
+
+// SearchNodes 在 ownerID 名下全部存活节点(不含回收站——s.nodes 本来就不含
+// 已删除项)里按 name 做大小写不敏感子串匹配,不限于某个父目录
+// (docs/slices/43-global-file-search.md §4)。排序规则和 filterAndSortChildren
+// 一致:文件夹恒排最前,各自按名称升序。query 为空(含仅空白)时直接返回空结果,
+// 不当错误处理——调用方(handleSearchFiles)本来就不会在空关键字时发这个请求,
+// 但这里不假设调用方一定守规矩。total 是未截断的真实命中数,items 截断到
+// GlobalSearchLimit 条。
+func (s *Service) SearchNodes(_ context.Context, ownerID uuid.UUID, query string) (items []SearchResult, total int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return nil, 0
+	}
+
+	var matched []Node
+	for _, n := range s.nodes {
+		if n.OwnerID != ownerID {
+			continue
+		}
+		if strings.Contains(strings.ToLower(n.Name), q) {
+			matched = append(matched, n)
+		}
+	}
+	sort.Slice(matched, func(i, j int) bool {
+		if matched[i].Type != matched[j].Type {
+			return matched[i].Type == TypeFolder
+		}
+		return matched[i].Name < matched[j].Name
+	})
+
+	total = len(matched)
+	if len(matched) > GlobalSearchLimit {
+		matched = matched[:GlobalSearchLimit]
+	}
+	items = make([]SearchResult, len(matched))
+	for i, n := range matched {
+		items[i] = SearchResult{Node: n, Path: s.parentPathOf(n)}
+	}
+	return items, total
+}
+
 // nameTaken 判断 ownerID 名下 parentID 目录下是否已经存在叫 name 的节点
 // (excludeID 排除掉自己,给 Move 的"改名但父目录不变"这种 no-op 场景用)。
 func (s *Service) nameTaken(ownerID uuid.UUID, parentID *uuid.UUID, name string, excludeID uuid.UUID) bool {

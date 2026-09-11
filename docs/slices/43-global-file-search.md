@@ -1,7 +1,7 @@
 # 切片 43：全局跨目录搜索
 
-状态：设计中——原型已确认，字段/接口/数据待确认。
-分支：未创建。
+状态：实现完成待验收。
+分支：`feature/slice-43-global-file-search`
 
 ## 1. 可行性
 
@@ -164,4 +164,61 @@ GlobalSearchResult[]; total: number }>`。
 
 ## 6. 实现与验收
 
-（待实现）
+**实现**：`internal/files.SearchNodes`（+`GlobalSearchLimit`/`SearchResult`）+
+`internal/httpapi.handleSearchFiles`（`GET /api/v1/files/search`，路由注册在
+`GET /api/v1/files` 的 `{id}` 通配符之前）+ `web-ui/src/api/files.ts` 新增
+`searchFiles` + `HomeShell.tsx` 顶部栏新增全局搜索框/下拉面板（含 300ms 防抖、
+迟到响应丢弃的竞态守卫、Escape/点外部收起、跳转导航）+ `web-ui/src/styles.css`
+新增 `.global-search`/`.global-search-panel`/`.global-search-result` 等样式。
+
+**实现中发现的一个设计缺口，已按最小方案解决**：点击结果跳转时，切片只拿到
+命中项的直接父目录 id/名字（§4 `parentId`/`path`），没有完整祖先 id 链——因为
+现有面包屑状态（`FolderRef[]`）历来只靠"逐层点击子文件夹"或"点已知的祖先
+crumb"来增量构建，从未需要过"任意跳转到树上某一点"这种能力，这个接口也没有
+设计成返回完整祖先链。处理方式：跳转后面包屑只重建"当前目录"这一级（根目录
+本身由现有 `goToRoot` 单独渲染），不尝试复原完整祖先链——落点始终正确，深层
+嵌套时中间层级暂时不可点击回退,可以接受;真的需要"完整路径可逐级返回"时再
+单独考虑要不要加祖先 id 链接口，这次不做。
+
+**自验证（均实际执行，非声称）：**
+
+- `internal/files` 新增 7 个 `SearchNodes` 单测：跨目录大小写不敏感匹配、
+  `path` 对根目录/嵌套目录的取值、空/纯空白查询返回空结果（不是全部节点）、
+  无匹配、按 `OwnerID` 隔离不跨用户泄露、回收站内节点不出现在结果里、文件夹
+  恒排最前+其余按名称排序、超过 `GlobalSearchLimit` 时截断但 `total` 不截断
+  ——全部通过。
+- `internal/httpapi` 新增 `TestSearchFilesQueryParam`：跨目录命中+`path`
+  取值、`q` 省略/为空返回空结果而非 400、无匹配、未登录 401、跨用户隔离
+  ——通过。
+- 全量 `go test -p 1 ./... -timeout 3600s` 通过（15 个有测试的包全部
+  `ok`，`internal/files` 985.7s、`internal/httpapi` 2430.1s 是当中最慢的
+  两个，符合已知的迁移重放耗时规律，没有中途 OOM）。
+- `npm --prefix web-ui run build`、`npm --prefix web-ui run lint`（无新增
+  告警）、`make build` 均通过。
+- 黑盒验证：另起一次性 Docker MySQL 8.4 容器 + 独立端口
+  （`127.0.0.1:28299`）的 `zonevaultd` 实例（不是用户真实的 `0.0.0.0:28282`
+  实例，未触碰真实数据/配置/活动服务），用真实 `admin`/`admininit` 登录，
+  跨多个目录层级构造测试数据（根目录/嵌套子目录混合，含 9 个同前缀文件夹用于
+  触发截断），headless Chrome 通过 CDP 驱动真实渲染的前端页面（不是静态
+  原型），依次验证：搜索框常驻可见且居右、跨目录多结果命中+路径展示正确、
+  点结果跳转（面包屑更新、面板收起、输入框清空、目标目录内容正确）、超过 8
+  条命中时的截断提示文案、无匹配态、Escape 收起面板并保留关键字、点面板
+  外部收起面板并保留关键字、重新聚焦非空输入框时重新展开面板、清除按钮、
+  和多选态共存、760px 窄屏布局——全部符合预期。验证完成后已销毁这个一次性
+  MySQL 容器、`zonevaultd` 进程和一次性 Chrome 实例。
+  - 验证过程中发现两处"假阳性"：最初用 CDP 派发 Escape 键盘事件、用
+    `element.click()` 模拟点击面板外部时,面板都没有收起——排查后确认是
+    测试脚本本身的问题(没有真正让输入框获得焦点就发键盘事件；
+    `element.click()` 只派发 `click`，不派发本项目点外部检测依赖的
+    `mousedown`),不是被测代码的缺陷。改用真实的 CDP 鼠标事件
+    （`Input.dispatchMouseEvent`）来聚焦/点击后，两处都符合预期。
+
+**未做/待用户黑盒验收确认：**
+
+- 没有用真实文件（受限于这个一次性环境没有注册真实/合成 zonefs 设备，上传的
+  文件卡在后台 worker 队列里没有落地，和切片 42 黑盒验证遇到的限制一样）
+  验证过"点文件类型的搜索结果跳转到其父目录"在浏览器里的真实渲染效果——这条
+  路径的正确性由 Go 单测（`internal/files`/`internal/httpapi` 都覆盖了文件
+  类型的命中+`path`取值）和前端 `openGlobalSearchResult` 的文件分支代码覆盖，
+  但没有对着真实文件走一遍完整的点击跳转 UI 截图。
+- 用户尚未从普通用户视角完成黑盒验收，也没有合并到 `main`。
