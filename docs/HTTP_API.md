@@ -1248,7 +1248,11 @@ Web UI"全部文件"页面对桶根目录的删除/移动按钮呈禁用态并�
 | `GET /{bucket}/{key}` | `GetObject`——下载对象内容,响应头带 `ETag`/`Content-Length`/`Last-Modified`/`Accept-Ranges`。目标不存在或是一个目录前缀返回 `404 NoSuchKey`;内容所在设备当前不可用返回 `503 ServiceUnavailable`。**支持标准 HTTP Range/条件请求**(切片 [28-range-reads](slices/28-range-reads.md),单段/多段 Range、`If-Range` 等,详见 §7.5) |
 | `HEAD /{bucket}/{key}` | `HeadObject`——同 `GetObject` 的错误/响应头语义,不返回响应体 |
 | `DELETE /{bucket}/{key}` | `DeleteObject`——复用 Web UI 同一套回收站(`Files.Delete`),删除的对象可在 Web UI 里还原。目标 key 不存在按 S3 规范静默返回 `204`(天然幂等,不是 `404`) |
-| 分段上传(`?uploads`/`?partNumber=` 等)及其它未识别的路径/方法组合 | 统一返回标准 `501 NotImplemented` |
+| `POST /{bucket}/{key}?uploads` | `InitiateMultipartUpload`(切片 39)——新建一次分段上传会话,返回 `UploadId`,详见下方"分段上传"小节 |
+| `PUT /{bucket}/{key}?partNumber=N&uploadId=X` | `UploadPart`(切片 39)——上传一个分段,`handlePutObject` 按有没有这两个查询参数分流,不是独立路由,详见下方"分段上传"小节 |
+| `POST /{bucket}/{key}?uploadId=X` | `CompleteMultipartUpload`(切片 39)——请求体是 XML 分段列表,按顺序拼接完成,详见下方"分段上传"小节 |
+| `DELETE /{bucket}/{key}?uploadId=X` | `AbortMultipartUpload`(切片 39)——放弃一次进行中的分段上传,`handleDeleteObject` 按有没有 `uploadId` 分流,详见下方"分段上传"小节 |
+| `GET /{bucket}?uploads`、`GET /{bucket}/{key}?uploadId=`(`ListMultipartUploads`/`ListParts`)及其它未识别的路径/方法组合 | 统一返回标准 `501 NotImplemented`(切片 39 §1.4 决策 3 已确认不做这两个只读列表接口) |
 
 **对象写入模型(`PutObject`,切片 26 §1.4 决策 1)**:请求体流式落本地上传缓存(边落盘边
 算 `sha256`/`md5`)、插入 `upload_tasks` 队列任务(`overwrite=true`,见 SCHEMA.md §3.5)
@@ -1264,6 +1268,34 @@ bug;`aws-cli`/`rclone` 等同步/备份场景的典型使用方式不依赖立�
 进制,双引号包裹,`zone_contents.md5` 列,切片 25 §2.1 遗留的空 ETag 缺口已在切片 26 补
 上);升级前已存在的历史内容没有 md5,`ListObjectsV2` 输出空字符串 `""` 作为 `ETag`,
 `GetObject`/`HeadObject` 则不带 `ETag` 响应头(不是带空字符串)。
+
+### 分段上传(切片 39)
+
+支持 `InitiateMultipartUpload`/`UploadPart`/`CompleteMultipartUpload`/
+`AbortMultipartUpload` 四个核心动作,让超过 `s3.max_object_bytes`(默认 5 GiB)的大
+文件也能上传成功,`aws-cli`/`rclone`/`restic` 等标准客户端会自动在超限时切换到分段
+上传。`ListMultipartUploads`/`ListParts` 两个只读列表接口不做,继续落到上表最后一行
+的 `501 NotImplemented`(切片 [39-s3-multipart-upload](slices/39-s3-multipart-upload.md)
+§1.4 决策 3)。
+
+- **分段暂存**:每个分段各自流式落到 `upload_cache.dir` 下专属的暂存子目录,不参与
+  现有按内容寻址的去重机制,配额仍复用同一个 `upload_cache.max_bytes` 记账。单个分段
+  大小上限复用 `s3.max_object_bytes`,**分段上传对象的总大小不受这个值限制**;真正的
+  上限是 S3 协议本身(单次最多 10000 个分段)和磁盘配额背压。
+- **完成时的拼接**:`CompleteMultipartUpload` 按分段号顺序重新读取全部分段、拼成一个
+  逻辑流,复用和 `PutObject` 完全相同的落缓存→入队→异步写 zone 三步(见上方"对象写入
+  模型"),包括同样的读己之写窗口。成功后对象的 `ETag` 是拼接后内容的真实 MD5(不是
+  真实 S3 规范里的复合 ETag 格式,切片 39 §1.4 决策 2 已确认的取舍),和非分段上传的
+  对象完全一致。
+- **会话不跨重启存活**:`zonevaultd` 启动时清空全部进行中的分段上传会话(元数据行和
+  暂存文件),客户端对一个重启前的 `uploadId` 操作会收到标准 `404 NoSuchUpload`,标准
+  客户端的应对是重新发起一次 `InitiateMultipartUpload`。
+- **配额峰值**:`Complete` 阶段"已上传的全部分段"和"正在拼接的新文件"会短暂同时计入
+  配额,峰值接近对象大小的 2 倍,不是 1 倍——`upload_cache.max_bytes` 需要按这个量级
+  留余量,见 DEPLOYMENT.md §3 的运维提示。
+- **错误码新增**:`NoSuchUpload`(404,`uploadId` 不存在或和当前签名用户/桶/key 不
+  匹配)、`InvalidPart`(400,`Complete` 请求里某个分段查不到或 `ETag` 不匹配)、
+  `InvalidPartOrder`(400,分段号不是严格递增)。
 
 ### 桶级匿名公开读（切片 31）
 

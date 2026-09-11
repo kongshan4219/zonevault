@@ -209,6 +209,29 @@ worker 消费完(观察 `upload_tasks` 行数或 `dir` 占用趋于稳定)再操
   迁移或同步步骤。
 
 
+### 分段上传的运维特征(切片 39)
+
+对应 [切片 39](slices/39-s3-multipart-upload.md),让超过 `s3.max_object_bytes` 的大
+文件也能通过 `aws-cli`/`rclone`/`restic` 等标准客户端的分段上传流程传成功(接口契约见
+[HTTP_API.md §15"分段上传"小节](HTTP_API.md))。
+
+- **配额要按 2 倍量级留余量**:`upload_cache.max_bytes`(2.1 节)是分段上传和普通
+  `PutObject` 共用的同一个配额。`CompleteMultipartUpload` 完成拼接前,"已上传的全部
+  分段"和"正在拼接的新文件"会短暂同时计入配额——这不是免拷贝挪用,是重新读一遍所有
+  分段字节再落一份新文件。也就是说,要保证一个 N 字节的大对象能完成分段上传,
+  `max_bytes` 需要留出明显超过 `2×N` 的余量,只按对象本身大小配置会在 `Complete`
+  阶段撞上 `503 ServiceUnavailable`(`CACHE_BUSY`)。
+- **大对象的 Complete 可能耗时到分钟级,客户端超时要相应调大**:拼接阶段要把全部分段
+  重新读一遍、边读边算 sha256/md5 再落盘,几 GB 级别的对象可能耗时超过很多 S3 SDK
+  (包括 `boto3`)默认的读超时(通常 60 秒)。客户端超时后如果对同一个 `uploadId`
+  重试 `CompleteMultipartUpload`,可能在原请求还没处理完、分段配额还没释放时撞上
+  配额上限,报出看似故障、实为客户端等待不够久的 `503 ServiceUnavailable`——现象上
+  容易被误判成服务端配额不够,实际加大配额也无法根治,需要同时调大客户端读超时(如
+  `boto3` 的 `Config(read_timeout=...)`)。
+- **分段上传会话不跨重启存活**:重启后客户端对旧 `uploadId` 的操作会收到标准
+  `404 NoSuchUpload`,标准客户端(`aws-cli`/`rclone`/`restic`)遇到这个错误的标准应对
+  是重新发起一次 `InitiateMultipartUpload`,不需要运维介入清理。
+
 ### S3 图床公开读
 
 对应 [切片 31](slices/31-s3-bucket-public-read.md)。

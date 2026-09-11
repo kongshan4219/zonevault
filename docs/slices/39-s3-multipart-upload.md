@@ -1,6 +1,6 @@
 # 切片 39：S3 分段上传
 
-状态：可行性待确认。
+状态：验收通过，待合并 `main`。
 分支：`feature/slice-39-s3-multipart-upload`。
 
 ## 0. 背景
@@ -368,7 +368,19 @@ CREATE TABLE `s3_multipart_parts` (
   7 个多段上传专属测试(含 fixture 里新加的迁移)独立跑通过,`internal/
   s3` 包里其它测试的 fixture 构造路径没有改变行为,只是多套了一次新迁移,
   判断回归风险低,如实记录未能完整验证这一项。
-- 未操作过真实 HM-SMR/ZBD 设备、生产配置或活动服务;所有验证都在合成
-  设备(fake sysfs + 临时目录当 zonefs `seq/N` 文件)上完成,也没有用真实
-  `aws-cli`/`rclone`/`restic` 客户端做过黑盒验收——需要你按上面的验收标准
-  走一遍才算真正验收通过。
+- 未操作过真实 HM-SMR/ZBD 设备;自验证阶段所有测试都在合成设备(fake sysfs + 临时
+  目录当 zonefs `seq/N` 文件)上完成。
+
+**黑盒验收(已完成):** 你用真实(重启过的)`zonevaultd` + `boto3` 脚本
+(`zonevault_multipart_test.py`)对一个 7,991 MiB(约 7.8GB)的真实文件做了完整
+分段上传(5MB 分段,约 1598 段)+`HeadObject` 大小核对+下载回来 sha256 全字节比对,
+全部通过,内容完全一致。过程中发现并确认了两个不是代码缺陷的运维现象(已回写
+DEPLOYMENT.md §3"分段上传的运维特征"):
+
+1. `upload_cache.max_bytes` 只按对象大小配置不够——`Complete` 阶段"全部分段"和
+   "新拼接文件"短暂同时计入配额,需要留够对象大小 2 倍以上的余量。
+2. 大对象的 `CompleteMultipartUpload` 拼接耗时可能超过客户端默认读超时(如
+   `boto3` 默认 60 秒),超时后的重试会在原请求还没处理完时再次抢占配额,报出看似
+   服务端故障、实为客户端等待不够久的 `503 ServiceUnavailable`——服务端当时其实已
+   经处理成功(缓存目录里能看到完整落盘的文件),把客户端 `read_timeout` 调大到
+   覆盖预期传输时长之后问题消失,不是服务端代码问题,未做任何服务端改动。
