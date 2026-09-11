@@ -477,6 +477,44 @@ S3 桶双向同步目标配置(切片 [36-s3-bucket-sync](slices/36-s3-bucket-sy
 `<name>.conflict-remote-<时间戳>.<ext>` 命名),在"全部文件"或 S3 客户端里直接可见,
 不需要专门的表去追踪历史冲突记录。
 
+### 3.16 `s3_multipart_uploads`
+
+S3 分段上传会话(切片 [39-s3-multipart-upload](slices/39-s3-multipart-upload.md)
+§5.1):一行代表一次进行中的分段上传,`id` 就是 S3 协议里的 `UploadId`。由
+`0041_s3_multipart_uploads.up.sql` 创建。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | `BINARY(16) NOT NULL` | 主键(UUIDv7),即 S3 协议里的 `UploadId` |
+| `user_id` | `BINARY(16) NOT NULL` | 发起这次会话的用户,对应 `users.id`,应用层维护 |
+| `bucket_id` | `BINARY(16) NOT NULL` | 对应 `buckets.id`(§3.12),应用层维护 |
+| `object_key` | `VARCHAR(1024) NOT NULL` | 目标 key,规则同 `PutObject` |
+| `created_at` | `DATETIME(3) NOT NULL` | UTC |
+
+主键 `(id)`。不加 `user_id`/`bucket_id` 索引——查询入口永远是客户端给出的
+`uploadId`(主键查询),没有"列出某个用户/某个桶下所有进行中会话"这个需求
+(`ListMultipartUploads` 未实现,见 HTTP_API.md §15)。`zonevaultd` 启动时清空全部
+行,分段上传会话不跨重启存活。
+
+### 3.17 `s3_multipart_parts`
+
+分段上传里已上传的分段(切片 [39-s3-multipart-upload](slices/39-s3-multipart-upload.md)
+§5.2)。由 `0041_s3_multipart_uploads.up.sql` 同一个迁移文件创建。
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `upload_id` | `BINARY(16) NOT NULL` | 对应 `s3_multipart_uploads.id`(§3.16),应用层维护 |
+| `part_number` | `INT UNSIGNED NOT NULL` | 1-10000,应用层校验范围 |
+| `md5` | `CHAR(32) NOT NULL` | 该分段内容的 MD5 十六进制,小写 |
+| `size_bytes` | `BIGINT UNSIGNED NOT NULL` | 该分段的字节数 |
+| `created_at` | `DATETIME(3) NOT NULL` | UTC,覆盖上传时更新为最新一次的时间 |
+
+主键 `(upload_id, part_number)`——覆盖上传同一个分段号直接 `REPLACE`,不产生历史行。
+不设外键约束(和仓库里其它跨表引用一致,应用层维护)。分段的物理暂存文件独立于这张
+表(`upload_cache.dir` 下专属子目录,按 `uploadId`/`partNumber` 命名),不复用现有按
+`sha256+userID` 内容寻址的去重缓存,避免和 `upload_tasks` 消费完即删缓存文件的既有
+逻辑(§3.5)耦合。
+
 ## 4. 启动时的校验
 
 `zonevaultd` 在做任何别的事之前,先把 `schema_migrations` 的记录和二进制里实际存在的 `.sql`

@@ -226,6 +226,34 @@ func handlerCreateFilesTable(t *testing.T, db *sql.DB, prefix string) {
 	}
 }
 
+// handlerApplyMultipartMigration 应用 0041_s3_multipart_uploads——单个迁移
+// 文件里建了两张表,不能复用只替换一个表名的 handlerApplyMigration,和
+// handlerCreateFilesTable 同一个"一次替换多个表名"的处理方式。
+func handlerApplyMultipartMigration(t *testing.T, db *sql.DB, prefix string) {
+	t.Helper()
+	source, err := migrate.EmbeddedSource()
+	if err != nil {
+		t.Fatalf("load embedded migrations: %v", err)
+	}
+	ctx := handlerTestCtx(t)
+	var m migrate.Migration
+	var found bool
+	for _, cand := range source {
+		if cand.Name == "s3_multipart_uploads" {
+			m, found = cand, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("embedded migration %q not found", "s3_multipart_uploads")
+	}
+	ddl := strings.ReplaceAll(m.SQL, "`s3_multipart_uploads`", "`"+prefix+"s3_multipart_uploads`")
+	ddl = strings.ReplaceAll(ddl, "`s3_multipart_parts`", "`"+prefix+"s3_multipart_parts`")
+	if _, err := db.ExecContext(ctx, ddl); err != nil {
+		t.Fatalf("apply s3_multipart_uploads migration against %s: %v", prefix, err)
+	}
+}
+
 var handlerTestEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // testHandlerEnv 打包一次测试要用到的全部依赖:s3.Service(建密钥/建对照
@@ -248,6 +276,7 @@ func newTestHandlerEnv(t *testing.T, now time.Time) testHandlerEnv {
 	handlerApplyMigration(t, db, "buckets_ids_to_uuid", "buckets", prefix)
 	handlerApplyMigration(t, db, "buckets_add_public_read", "buckets", prefix)
 	handlerCreateFilesTable(t, db, prefix)
+	handlerApplyMultipartMigration(t, db, prefix)
 	t.Cleanup(func() { handlerDropPrefixed(t, db, prefix) })
 
 	filesSvc := &files.Service{
@@ -259,6 +288,7 @@ func newTestHandlerEnv(t *testing.T, now time.Time) testHandlerEnv {
 	s3Svc := &s3.Service{
 		DB: db, Files: filesSvc,
 		CredentialsTable: prefix + "s3_credentials", BucketsTable: prefix + "buckets",
+		MultipartUploadsTable: prefix + "s3_multipart_uploads", MultipartPartsTable: prefix + "s3_multipart_parts",
 		Now: func() time.Time { return now },
 	}
 	return testHandlerEnv{s3: s3Svc, files: filesSvc, handler: NewHandler(s3Svc, nil, nil, 0)}
@@ -568,18 +598,34 @@ func TestHandleGetBucketAclReturnsNotImplemented(t *testing.T) {
 
 // docs/slices/26-s3-object-read-write.md 实现了对象级 PUT/GET/HEAD/DELETE,
 // 切片 25 时期"对象路径统一 NotImplemented"的旧断言不再成立(见 objects_test.go
-// 里针对这几个端点的真实行为测试)。真正还没实现的是分段上传发起
-// (POST .../{key}?uploads,切片 27),POST 方法没有注册任何对象级路由,
-// 仍然落到 handleUnsupported 兜底。
-func TestHandleUnsupportedMultipartInitiateReturnsNotImplemented(t *testing.T) {
+// 里针对这几个端点的真实行为测试)。分段上传(切片 39,docs/slices/
+// 39-s3-multipart-upload.md)起 POST .../{key}?uploads 不再落到
+// handleUnsupported——真实行为测试见 multipart_test.go;这里只保留一个
+// "确实注册了 POST 路由、不是 501"的最小断言,和 handleGetBucket 等其它
+// 桶级端点测试放在同一个文件延续既有分组。
+func TestHandleInitiateMultipartUploadReturnsUploadID(t *testing.T) {
 	env := newTestHandlerEnv(t, handlerTestEpoch)
 	accessKeyID, secret := mustCreateCredential(t, env, testOwnerID)
+	folder := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", folder.ID); err != nil {
+		t.Fatalf("CreateBucket: %v", err)
+	}
 
 	r := env.signedRequest(t, accessKeyID, secret, handlerTestEpoch, "POST", "http://s3.example.internal/backup-nas/some/object/key.txt?uploads")
 	rec := httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, r)
-	if rec.Code != http.StatusNotImplemented {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var resp initiateMultipartUploadResult
+	if err := xml.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v; body=%s", err, rec.Body.String())
+	}
+	if resp.Bucket != "backup-nas" || resp.Key != "some/object/key.txt" || resp.UploadID == "" {
+		t.Fatalf("resp = %+v, want bucket/key echoed and a non-empty UploadId", resp)
+	}
+	if _, err := uuid.Parse(resp.UploadID); err != nil {
+		t.Errorf("UploadId = %q is not a valid UUID: %v", resp.UploadID, err)
 	}
 }
 

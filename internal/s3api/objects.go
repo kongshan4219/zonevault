@@ -21,9 +21,10 @@ import (
 )
 
 // defaultMaxObjectBytes 是 config.json 未配置 s3.max_object_bytes 时的默认
-// 单对象大小上限(docs/slices/26-s3-object-read-write.md §1.4 决策 2):对齐
-// 真实 S3 单次 PutObject 的官方上限,超过这个大小的对象本来就该走分段上传
-// (切片 27),不在这里垫一个临时拼接方案。
+// 单次写入上限(docs/slices/26-s3-object-read-write.md §1.4 决策 2):对齐
+// 真实 S3 单次 PutObject 的官方上限。超过这个大小走分段上传(切片
+// 39-s3-multipart-upload.md)——这个值同时也是分段上传里单个分段的大小
+// 上限(§1.5 非分歧事项),分段上传对象的总大小不受这个值限制。
 const defaultMaxObjectBytes = 5 << 30 // 5 GiB
 
 // maxKeyLength/maxKeySegmentLength 是 §1.5 的 key 语法边界:总长度对齐真实
@@ -108,6 +109,13 @@ func (h *handler) handlePutObject(w http.ResponseWriter, r *http.Request) {
 	}
 	if !found || b.OwnerID != userID {
 		writeXMLError(w, r, "NoSuchBucket", "The specified bucket does not exist.")
+		return
+	}
+
+	// docs/slices/39-s3-multipart-upload.md §4:UploadPart 复用这条 PUT 路由,
+	// 按有没有 uploadId 查询参数分流,不单独注册路由。
+	if r.URL.Query().Has("uploadId") {
+		h.handleUploadPart(w, r, b, key)
 		return
 	}
 
@@ -307,6 +315,13 @@ func (h *handler) handleDeleteObject(w http.ResponseWriter, r *http.Request) {
 	}
 	if !found || b.OwnerID != userID {
 		writeXMLError(w, r, "NoSuchBucket", "The specified bucket does not exist.")
+		return
+	}
+
+	// docs/slices/39-s3-multipart-upload.md §4:AbortMultipartUpload 复用这条
+	// DELETE 路由,按有没有 uploadId 查询参数分流,不单独注册路由。
+	if r.URL.Query().Has("uploadId") {
+		h.handleAbortMultipartUpload(w, r, b, key)
 		return
 	}
 

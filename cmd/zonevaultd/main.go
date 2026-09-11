@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -145,6 +146,15 @@ func serve(cfg *config.Config, out io.Writer) error {
 	devicesService := &devices.Service{DB: db}
 	messagesService := &messages.Service{DB: db}
 	s3Service := &s3.Service{DB: db, Files: filesService}
+	// docs/slices/39-s3-multipart-upload.md §3.3:分段上传会话不跨服务重启
+	// 存活,启动时清空全部进行中会话的元数据行和物理暂存文件,和上面
+	// uploadCache.Reconcile 同一个时机(开始监听之前)。
+	if err := s3Service.ResetAllMultipartUploads(reconcileCtx); err != nil {
+		return fmt.Errorf("reset multipart uploads: %w", err)
+	}
+	if err := os.RemoveAll(filepath.Join(cfg.UploadCache.Dir, "multipart")); err != nil {
+		return fmt.Errorf("clear multipart staging dir: %w", err)
+	}
 	// internal/files 不能直接依赖 internal/s3(方向相反会成环),改成在组装层
 	// 用函数值接上:Move/BatchMove/Delete/BatchDelete 靠这个钩子判断某个
 	// file id 是不是任意桶的根目录(docs/slices/25-s3-endpoint-and-buckets.md §5.3)。

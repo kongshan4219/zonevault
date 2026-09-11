@@ -1,8 +1,8 @@
 // handlers.go 实现 docs/slices/25-s3-endpoint-and-buckets.md §4.2 表格里的
 // 桶级原生 S3 协议端点。对象读写(PutObject/GetObject/HeadObject/
 // DeleteObject)是切片 26(docs/slices/26-s3-object-read-write.md)补上的,
-// 实现在 objects.go;handleUnsupported 现在只兜底分段上传(切片 27)等真正
-// 未实现的操作,不再包含对象读写。
+// 实现在 objects.go;分段上传(切片 39,docs/slices/39-s3-multipart-upload.md)
+// 实现在 multipart.go。handleUnsupported 现在只兜底其它真正未实现的操作。
 package s3api
 
 import (
@@ -48,10 +48,15 @@ func NewHandler(s3Service *s3.Service, uploadCache *uploadcache.Service, zoneWri
 	mux.HandleFunc("GET /{bucket}/{key...}", h.handleGetObject)
 	mux.HandleFunc("HEAD /{bucket}/{key...}", h.handleHeadObject)
 	mux.HandleFunc("DELETE /{bucket}/{key...}", h.handleDeleteObject)
-	// 兜底:分段上传(?uploads/?partNumber=,切片 27)等真正未识别的组合,
-	// 统一报标准 NotImplemented,而不是标准库 ServeMux 默认的纯文本 404——
-	// 那不是一个合法的 S3 错误信封,会让客户端把"这个操作还没做"误判成
-	// "传输层错误"。
+	// 分段上传(docs/slices/39-s3-multipart-upload.md §4)的
+	// InitiateMultipartUpload/CompleteMultipartUpload 都是 POST,内部按
+	// ?uploads/?uploadId= 分流;UploadPart/AbortMultipartUpload 复用上面
+	// 已经注册的 PUT/DELETE 路由,在 handlePutObject/handleDeleteObject 内部
+	// 按查询参数分流,不需要单独注册路由。
+	mux.HandleFunc("POST /{bucket}/{key...}", h.handlePostObject)
+	// 兜底:真正未识别的方法/路径组合,统一报标准 NotImplemented,而不是
+	// 标准库 ServeMux 默认的纯文本 404——那不是一个合法的 S3 错误信封,会让
+	// 客户端把"这个操作还没做"误判成"传输层错误"。
 	mux.HandleFunc("/", h.handleUnsupported)
 
 	signed := withSigV4Auth(v, s3Service, mux)
@@ -77,6 +82,7 @@ type handler struct {
 
 type userIDContextKey struct{}
 type pendingAuthContextKey struct{}
+type bufferedBodyContextKey struct{}
 
 func userIDFromContext(ctx context.Context) uuid.UUID {
 	v, _ := ctx.Value(userIDContextKey{}).(uuid.UUID)
@@ -85,6 +91,16 @@ func userIDFromContext(ctx context.Context) uuid.UUID {
 
 func pendingAuthFromContext(ctx context.Context) *PendingAuth {
 	v, _ := ctx.Value(pendingAuthContextKey{}).(*PendingAuth)
+	return v
+}
+
+// bufferedBodyFromContext 取出 withSigV4Auth 已经整包读完并校验过的请求体
+// (docs/slices/39-s3-multipart-upload.md §4:CompleteMultipartUpload 是第
+// 一个"非 PutObject 但需要读请求体"的端点)。之前这批字节读完就丢弃,因为
+// 桶操作类接口都不需要请求体;不存在时返回 nil,和空请求体(len==0)在
+// 调用方看来没有区别。
+func bufferedBodyFromContext(ctx context.Context) []byte {
+	v, _ := ctx.Value(bufferedBodyContextKey{}).([]byte)
 	return v
 }
 
@@ -124,15 +140,19 @@ func withSigV4Auth(v *Verifier, s3Service *s3.Service, next http.Handler) http.H
 			writeXMLError(w, r, authErr.Code, authErr.Message)
 			return
 		}
+		var body []byte
 		if !isPutObjectRequest(r) {
-			if _, bodyErr := pending.ReadBuffered(r); bodyErr != nil {
+			b, bodyErr := pending.ReadBuffered(r)
+			if bodyErr != nil {
 				writeXMLError(w, r, bodyErr.Code, bodyErr.Message)
 				return
 			}
+			body = b
 		}
 		_ = s3Service.TouchLastUsed(r.Context(), pending.CredentialID)
 		ctx := context.WithValue(r.Context(), userIDContextKey{}, pending.UserID)
 		ctx = context.WithValue(ctx, pendingAuthContextKey{}, pending)
+		ctx = context.WithValue(ctx, bufferedBodyContextKey{}, body)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -308,8 +328,8 @@ func (h *handler) etagFor(ctx context.Context, contentID *uuid.UUID) string {
 	return `"` + md5Hex + `"`
 }
 
-// handleUnsupported 兜底处理分段上传(切片 27)等真正未实现的操作和其它
-// 未识别的路径/方法组合。
+// handleUnsupported 兜底处理真正未实现的操作(比如 §4.2 表格里明确列出统一
+// 返回 501 的那批桶子资源)和其它未识别的路径/方法组合。
 func (h *handler) handleUnsupported(w http.ResponseWriter, r *http.Request) {
 	writeXMLError(w, r, "NotImplemented", "This operation is not supported by ZoneVault's S3 endpoint yet.")
 }
