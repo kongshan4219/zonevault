@@ -1,6 +1,6 @@
 # 切片 39：S3 分段上传
 
-状态：验收通过，待合并 `main`。
+状态：验收通过，已合并 `main`（`76c2934`）。
 分支：`feature/slice-39-s3-multipart-upload`。
 
 ## 0. 背景
