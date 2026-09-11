@@ -1,8 +1,9 @@
 # 切片 42：文件列表搜索 / 排序 / 类型筛选
 
-状态：设计中。可行性、原型已于 2026-09-11 确认；本文档同时给出字段/接口/数据设计，
-待确认后进入实现与验收。
-分支：待创建 `feature/slice-42-file-list-search-sort-filter`
+状态：实现完成，自验证通过，待用户黑盒验收。可行性、原型、字段/接口/数据设计均已于
+2026-09-11 确认。
+分支：`feature/slice-42-file-list-search-sort-filter`（提交 `e30be76` 设计确认、
+`998977b` 实现）
 
 ## 1. 可行性
 
@@ -163,3 +164,35 @@ func filterAndSortChildren(items []Node, params ListChildrenParams) []Node
   改变后重置到第一页/第一批、清空多选。
 
 确认以上字段/接口/数据设计后进入"实现与验收"步骤。
+
+## 6. 实现与验收
+
+**实现**：`internal/files.filterAndSortChildren`（`ListChildren` 里 `childrenOf` 之后、
+分页切片之前调用）+ `internal/httpapi.handleListFiles` 解析四个新查询参数 +
+`web-ui/src/api/files.ts` `listFiles` 扩展 `opts` 参数 + `HomeShell.tsx` 新增工具栏
+（搜索框 300ms 去抖 + 类型筛选/排序下拉）。commit `998977b`。
+
+**自验证（均实际执行，非声称）：**
+
+- `internal/files`/`internal/httpapi` 新增单测：子串搜索大小写不敏感、类型筛选、
+  `size`/`modified`/`name` 六种排序组合、文件夹恒排最前且不受 `sortBy`/`sortDir`
+  影响、不认识的参数值落回默认、和分页组合使用——全部通过（对 `config.json` 配置的
+  真实 MySQL，`zvtest_` 前缀隔离）。
+- 全量 `go test -p 1 ./... -timeout 3600s` 通过（16 个包，`internal/httpapi` 等包
+  因迁移重放耗时较长——约 40 分钟——但本次完整跑完，没有中途 OOM）。
+- `npm --prefix web-ui run build` 通过，`make build` 生成 `build/zonevaultd`。
+- 黑盒验证：另起一个一次性 Docker MySQL 8.4 + 独立端口（`127.0.0.1:28299`）的
+  `zonevaultd` 实例（不是用户的真实实例，未触碰真实数据/配置/活动服务），用真实
+  `admin`/`admininit` 登录拿到真实 session cookie，注入进一个 headless Chrome（CDP
+  驱动，非 mock fetch），对真实运行中的前端页面依次验证：搜索命中结果、搜索无
+  结果（"清除搜索和筛选"按钮生效）、类型筛选、排序。验证完成后已销毁这个一次性
+  MySQL 容器和 `zonevaultd` 进程。
+
+**未做/待用户黑盒验收确认：**
+
+- 没有用真实文件（受限于这个一次性环境没有注册真实/合成 zonefs 设备，上传的文件
+  卡在后台 worker 队列里没有落地）验证过 `sortBy=size`/`modified` 在浏览器里的
+  真实渲染效果——这部分的正确性由 Go 单测在 service/handler 两层覆盖（含
+  `sortBy=name&sortDir=desc` 专门补的一个用例），但没有对着真实文件走一遍完整的
+  UI 截图。
+- 用户尚未从普通用户视角完成黑盒验收，也没有合并到 `main`。
