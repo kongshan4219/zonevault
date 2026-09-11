@@ -4,6 +4,8 @@
 // 这条路由面向浏览器地址栏/<img>/CDN 回源，不是本项目自己的 API 客户端)，
 // 所以不复用 client.ts 的 adminFetch/toApiError，单独一个轻量实现。
 
+import { PREVIEW_GENERIC_ERROR, PREVIEW_STATUS_MESSAGES } from "./files";
+
 export interface SharedItem {
   name: string;
   type: "file" | "folder";
@@ -53,4 +55,30 @@ export async function fetchSharedFolder(token: string, segments: string[]): Prom
     throw new Error("这个分享链接不存在、已经过期，或者分享的文件夹已经被删除。");
   }
   return (await res.json()) as SharedFolderListing;
+}
+
+// ---- 目录分享浏览页的预览(docs/slices/41-shared-folder-preview.md) ----
+// internal/httpapi/public_handlers.go 的 writeSharedFileContent 本来就无条件
+// 按 previewContentType 白名单决定 inline/attachment，sharedFileHref 这个
+// 既有地址直接就能当预览内容源，不需要像认证态 previewContentUrl 那样额外
+// 传 disposition=inline 查询参数。这两个函数和 api/files.ts 的
+// checkPreviewAvailable/fetchPreviewText 一一对应，只是用不带 cookie 的普通
+// fetch(和本文件其它函数风格一致)替代 adminFetch。
+
+export async function checkSharedPreviewAvailable(token: string, segments: string[]): Promise<string | null> {
+  try {
+    const res = await fetch(sharedFileHref(token, segments), { method: "HEAD" });
+    if (res.ok) return null;
+    return PREVIEW_STATUS_MESSAGES[res.status] ?? PREVIEW_GENERIC_ERROR;
+  } catch {
+    return PREVIEW_GENERIC_ERROR;
+  }
+}
+
+export async function fetchSharedPreviewText(token: string, segments: string[]): Promise<string> {
+  const res = await fetch(sharedFileHref(token, segments));
+  if (!res.ok) {
+    throw new Error(PREVIEW_STATUS_MESSAGES[res.status] ?? PREVIEW_GENERIC_ERROR);
+  }
+  return res.text();
 }

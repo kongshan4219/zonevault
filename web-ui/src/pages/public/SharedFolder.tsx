@@ -1,6 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { fetchSharedFolder, sharedFileHref, sharedFolderPagePath, type SharedFolderListing } from "../../api/publicShare";
+import { PREVIEW_GENERIC_ERROR, PREVIEW_MAX_TEXT_BYTES, previewKindOf, type PreviewKind } from "../../api/files";
+import {
+  checkSharedPreviewAvailable,
+  fetchSharedFolder,
+  fetchSharedPreviewText,
+  sharedFileHref,
+  sharedFolderPagePath,
+  type SharedFolderListing,
+  type SharedItem,
+} from "../../api/publicShare";
 
 // 无认证的目录分享浏览页(docs/slices/34-folder-share-links.md §3.4)，对应
 // designs/zonevault/pages/public/shared-folder.html 原型。不复用 HomeShell
@@ -24,6 +33,18 @@ function FileIcon() {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path>
       <polyline points="14 3 14 8 19 8"></polyline>
+    </svg>
+  );
+}
+
+// AudioIcon 是预览弹层音频态用的图标(docs/slices/41-shared-folder-preview.md)，
+// 和 HomeShell.tsx 里认证态预览用的同一个图标，各自维护一份。
+function AudioIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 18V5l12-2v13"></path>
+      <circle cx="6" cy="18" r="3"></circle>
+      <circle cx="18" cy="16" r="3"></circle>
     </svg>
   );
 }
@@ -59,6 +80,18 @@ export default function SharedFolderPage() {
   const [listing, setListing] = useState<SharedFolderListing | null>(null);
   const [errorText, setErrorText] = useState("");
 
+  // ---- 预览(docs/slices/41-shared-folder-preview.md) ----
+  // 和 HomeShell.tsx 认证态预览同构，区别只是数据来源换成无认证的分享内容
+  // 地址。分享清单不回传内部 id(sharedItemResponse 现有注释)，用拼好的路径
+  // 字符串当异步竞态守卫的 key。
+  type PreviewPhase = "loading" | "loaded" | "error" | "oversize";
+  const [previewItem, setPreviewItem] = useState<SharedItem | null>(null);
+  const [previewSegments, setPreviewSegments] = useState<string[]>([]);
+  const [previewPhase, setPreviewPhase] = useState<PreviewPhase>("loading");
+  const [previewErrorMessage, setPreviewErrorMessage] = useState<string | null>(null);
+  const [previewText, setPreviewText] = useState<string | null>(null);
+  const previewKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     let cancelled = false;
     setState("loading");
@@ -80,6 +113,57 @@ export default function SharedFolderPage() {
     // 渲染都因为数组引用变化而重新请求。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, rawPath]);
+
+  function handlePreview(item: SharedItem, itemSegments: string[]) {
+    void openPreview(item, itemSegments);
+  }
+
+  async function openPreview(item: SharedItem, itemSegments: string[]) {
+    const kind = previewKindOf(item.name);
+    if (!kind) return;
+    const key = itemSegments.join("/");
+    previewKeyRef.current = key;
+    setPreviewItem(item);
+    setPreviewSegments(itemSegments);
+    setPreviewErrorMessage(null);
+    setPreviewText(null);
+
+    if (kind === "text" && (item.sizeBytes ?? 0) > PREVIEW_MAX_TEXT_BYTES) {
+      setPreviewPhase("oversize");
+      return;
+    }
+    setPreviewPhase("loading");
+
+    if (kind === "text") {
+      try {
+        const text = await fetchSharedPreviewText(token, itemSegments);
+        if (previewKeyRef.current !== key) return;
+        setPreviewText(text);
+        setPreviewPhase("loaded");
+      } catch (err) {
+        if (previewKeyRef.current !== key) return;
+        setPreviewErrorMessage(err instanceof Error ? err.message : PREVIEW_GENERIC_ERROR);
+        setPreviewPhase("error");
+      }
+      return;
+    }
+
+    const failMessage = await checkSharedPreviewAvailable(token, itemSegments);
+    if (previewKeyRef.current !== key) return;
+    if (failMessage) {
+      setPreviewErrorMessage(failMessage);
+      setPreviewPhase("error");
+    } else {
+      setPreviewPhase("loaded");
+    }
+  }
+
+  function closePreview() {
+    previewKeyRef.current = null;
+    setPreviewItem(null);
+  }
+
+  const previewKind: PreviewKind | null = previewItem ? previewKindOf(previewItem.name) : null;
 
   const items = listing?.items ?? [];
   const title = listing?.name ?? (segments.length > 0 ? segments[segments.length - 1] : "");
@@ -177,6 +261,11 @@ export default function SharedFolderPage() {
                               <FolderIcon />
                               <span>{item.name}</span>
                             </Link>
+                          ) : previewKindOf(item.name) ? (
+                            <button type="button" className="entry-name is-previewable" onClick={() => handlePreview(item, childSegments)}>
+                              <FileIcon />
+                              <span>{item.name}</span>
+                            </button>
                           ) : (
                             <span className="entry-name">
                               <FileIcon />
@@ -187,6 +276,11 @@ export default function SharedFolderPage() {
                         <td className="muted-cell">{isFolder ? "—" : formatBytes(item.sizeBytes ?? 0)}</td>
                         <td className="muted-cell">{isFolder ? "—" : item.modifiedAt ? formatDateTime(item.modifiedAt) : "—"}</td>
                         <td className="align-right">
+                          {!isFolder && previewKindOf(item.name) && (
+                            <button type="button" className="op-btn" onClick={() => handlePreview(item, childSegments)}>
+                              预览
+                            </button>
+                          )}
                           {!isFolder && (
                             <a className="op-btn" href={sharedFileHref(token, childSegments)}>
                               下载
@@ -204,6 +298,103 @@ export default function SharedFolderPage() {
       )}
 
       <p className="shared-footnote">由 ZoneVault 用户分享 · 只读浏览，不能在这里登录或管理文件</p>
+
+      {previewItem && (
+        <div
+          className="dialog-mask is-open"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closePreview();
+          }}
+        >
+          <div className="dialog-panel dialog-wide">
+            <div className="dialog-head">
+              <h2 className="dialog-title">{previewItem.name}</h2>
+              <button type="button" className="dialog-close" aria-label="关闭" onClick={closePreview}>
+                ×
+              </button>
+            </div>
+
+            {previewPhase === "loading" && (
+              <div className="dialog-body">
+                <div className="preview-state">
+                  <span className="spinner spinner-lg" aria-hidden="true" />
+                  <p>正在加载内容…</p>
+                </div>
+              </div>
+            )}
+
+            {previewPhase === "error" && (
+              <div className="dialog-body">
+                <div className="alert danger">
+                  <span className="dot" />
+                  <div>{previewErrorMessage}</div>
+                </div>
+              </div>
+            )}
+
+            {previewPhase === "oversize" && (
+              <div className="dialog-body">
+                <div className="preview-state">
+                  <div className="preview-state-badge">
+                    <FileIcon />
+                  </div>
+                  <p>这个文本文件超过 2MB，不支持预览，请下载后查看。</p>
+                </div>
+              </div>
+            )}
+
+            {previewPhase === "loaded" && previewKind === "image" && (
+              <div className="preview-body">
+                <img src={sharedFileHref(token, previewSegments)} alt={previewItem.name} />
+              </div>
+            )}
+
+            {previewPhase === "loaded" && previewKind === "video" && (
+              <div className="preview-body">
+                <video src={sharedFileHref(token, previewSegments)} controls />
+              </div>
+            )}
+
+            {previewPhase === "loaded" && previewKind === "pdf" && (
+              <div className="preview-body">
+                <iframe src={sharedFileHref(token, previewSegments)} title={previewItem.name} />
+              </div>
+            )}
+
+            {previewPhase === "loaded" && previewKind === "audio" && (
+              <div className="preview-body">
+                <div className="preview-audio-card">
+                  <div className="preview-audio-icon">
+                    <AudioIcon />
+                  </div>
+                  <div className="target-path">{previewItem.name}</div>
+                  <div className="preview-meta">
+                    {formatBytes(previewItem.sizeBytes ?? 0)} · 音频
+                  </div>
+                  <audio src={sharedFileHref(token, previewSegments)} controls />
+                </div>
+              </div>
+            )}
+
+            {previewPhase === "loaded" && previewKind === "text" && (
+              <div className="preview-body preview-text-wrap">
+                <pre className="preview-text">{previewText}</pre>
+              </div>
+            )}
+
+            <div className="dialog-foot">
+              {previewPhase === "oversize" && (
+                <a className="btn btn-secondary" href={sharedFileHref(token, previewSegments)}>
+                  下载
+                </a>
+              )}
+              <button type="button" className="btn btn-secondary" onClick={closePreview}>
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

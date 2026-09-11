@@ -216,7 +216,7 @@ export function previewContentUrl(id: string): string {
   return `/api/v1/files/${id}/content?disposition=inline`;
 }
 
-const PREVIEW_STATUS_MESSAGES: Record<number, string> = {
+export const PREVIEW_STATUS_MESSAGES: Record<number, string> = {
   503: "存放这个文件的设备当前不可用，请稍后重试。",
   404: "这个文件可能已经被删除或移动，请刷新页面后重试。",
 };
