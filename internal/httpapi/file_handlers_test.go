@@ -398,6 +398,15 @@ func decodeListFiles(t *testing.T, rec *httptest.ResponseRecorder) listFilesResp
 	return l
 }
 
+func decodeGlobalSearch(t *testing.T, rec *httptest.ResponseRecorder) globalSearchResponse {
+	t.Helper()
+	var g globalSearchResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &g); err != nil {
+		t.Fatalf("decode global search response: %v, body = %s", err, rec.Body.String())
+	}
+	return g
+}
+
 func decodeListTrash(t *testing.T, rec *httptest.ResponseRecorder) listTrashResponse {
 	t.Helper()
 	var l listTrashResponse
@@ -610,6 +619,75 @@ func TestListFilesSearchTypeSortQueryParams(t *testing.T) {
 	page2 := decodeListFiles(t, doAdminRequest(t, s, s.handleListFiles, "GET", "/api/v1/files?search=log&type=file&sortBy=size&sortDir=desc&pageSize=1&page=2", cookie, "", ""))
 	if page2.Total != 2 || len(page2.Items) != 1 || page2.Items[0].Name != "log-b.txt" {
 		t.Fatalf("page2 = %+v, want [log-b.txt]/2", page2)
+	}
+}
+
+// docs/slices/43-global-file-search.md §4:GET /api/v1/files/search。
+func TestSearchFilesQueryParam(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	insertUser(t, db, prefix, "other", "correct horse too")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+	otherCookie := loginAndGetCookie(t, s, "other", "correct horse too")
+	ownerID := idOf(t, db, prefix, "member")
+	otherOwnerID := idOf(t, db, prefix, "other")
+
+	proj, ferr := s.Files.CreateFolder(context.Background(), ownerID, nil, "项目文档")
+	if ferr != nil {
+		t.Fatalf("CreateFolder: %v", ferr)
+	}
+	if _, ferr := s.Files.CreateFile(context.Background(), ownerID, &proj.ID, "架构图.png", 10, uuid.New()); ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
+	if _, ferr := s.Files.CreateFile(context.Background(), ownerID, nil, "站点图标.svg", 1, uuid.New()); ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
+	if _, ferr := s.Files.CreateFile(context.Background(), otherOwnerID, nil, "图标备份.svg", 1, uuid.New()); ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
+
+	// 跨目录命中、按名称子串大小写不敏感匹配,且不含另一个用户的同名文件。
+	result := decodeGlobalSearch(t, doAdminRequest(t, s, s.handleSearchFiles, "GET", "/api/v1/files/search?q=图", cookie, "", ""))
+	if result.Total != 2 {
+		t.Fatalf("result = %+v, want total 2(架构图.png + 站点图标.svg,不含另一个用户的图标备份.svg)", result)
+	}
+	byName := map[string]globalSearchResultResponse{}
+	for _, it := range result.Items {
+		byName[it.Name] = it
+	}
+	if got := byName["架构图.png"].Path; got != "/项目文档" {
+		t.Errorf("架构图.png 的 path = %q, want /项目文档", got)
+	}
+	if got := byName["站点图标.svg"].Path; got != "/" {
+		t.Errorf("站点图标.svg 的 path = %q, want /", got)
+	}
+
+	// q 省略/为空:200 + 空结果,不是 400。
+	empty := doAdminRequest(t, s, s.handleSearchFiles, "GET", "/api/v1/files/search", cookie, "", "")
+	if empty.Code != 200 {
+		t.Fatalf("缺省 q: status = %d, body = %s, want 200", empty.Code, empty.Body.String())
+	}
+	if r := decodeGlobalSearch(t, empty); r.Total != 0 || len(r.Items) != 0 {
+		t.Fatalf("缺省 q 结果 = %+v, want 空结果", r)
+	}
+
+	// 没有命中:200 + 空结果,不是错误。
+	noMatch := decodeGlobalSearch(t, doAdminRequest(t, s, s.handleSearchFiles, "GET", "/api/v1/files/search?q=不存在的关键字xyz", cookie, "", ""))
+	if noMatch.Total != 0 || len(noMatch.Items) != 0 {
+		t.Fatalf("noMatch = %+v, want 空结果", noMatch)
+	}
+
+	// 未登录:401。
+	noAuth := doAdminRequest(t, s, s.handleSearchFiles, "GET", "/api/v1/files/search?q=图", nil, "", "")
+	if noAuth.Code != http.StatusUnauthorized {
+		t.Fatalf("未登录: status = %d, want 401", noAuth.Code)
+	}
+
+	// 另一个用户搜同一个关键字,只看到自己的文件。
+	otherResult := decodeGlobalSearch(t, doAdminRequest(t, s, s.handleSearchFiles, "GET", "/api/v1/files/search?q=图", otherCookie, "", ""))
+	if otherResult.Total != 1 || len(otherResult.Items) != 1 || otherResult.Items[0].Name != "图标备份.svg" {
+		t.Fatalf("otherResult = %+v, want 只命中 图标备份.svg", otherResult)
 	}
 }
 

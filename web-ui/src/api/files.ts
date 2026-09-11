@@ -76,6 +76,36 @@ export async function listFiles(
   return (await res.json()) as ListFilesResult;
 }
 
+// ---- docs/slices/43-global-file-search.md §4 的全局跨目录搜索 ----
+// 和上面的 listFiles(目录内搜索,切片 42)是两个独立入口:这里搜的是当前
+// 用户名下全部节点,不限于某个父目录,不支持类型筛选/排序,最多返回 8 条
+// (和后端 files.GlobalSearchLimit 一致),total 是未截断的真实命中数。
+
+export interface GlobalSearchResult {
+  id: string;
+  name: string;
+  type: FileNodeType;
+  parentId: string | null;
+  // path 是命中项所在目录的虚拟路径,根目录下是 "/",前端直接展示不用再拼。
+  path: string;
+}
+
+export interface GlobalSearchOutcome {
+  items: GlobalSearchResult[];
+  total: number;
+}
+
+// searchFiles 在 query trim 后为空时直接返回空结果,不发请求——和后端
+// GET /api/v1/files/search 在 q 为空时的响应形状一致,调用方(HomeShell)
+// 也不会在空输入时调这个函数,这里的短路只是双重保险。
+export async function searchFiles(query: string): Promise<GlobalSearchOutcome> {
+  const q = query.trim();
+  if (!q) return { items: [], total: 0 };
+  const res = await adminFetch(`/api/v1/files/search?q=${encodeURIComponent(q)}`);
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as GlobalSearchOutcome;
+}
+
 export async function createFolder(parentId: string | null, name: string): Promise<FileNode> {
   const res = await adminFetch("/api/v1/files/folders", {
     method: "POST",

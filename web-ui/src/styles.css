@@ -1247,10 +1247,88 @@ form {
   color: var(--text);
 }
 
+/* ---- 全局搜索（切片 43）：顶部栏常驻输入框 + 下拉结果面板，和上面
+   .filter-row 里"目录内搜索"是两个独立入口，不共用状态；这里的 .search-box
+   复用同一套图标/输入框/清除按钮视觉，只是不再横向撑满，改成固定宽度，因为
+   顶部栏右边还有新建文件夹/视图切换/分页控件要放。 ---- */
+.global-search { position: relative; flex: 0 0 240px; }
+
+.global-search .search-box { max-width: none; }
+
+.global-search-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  display: none;
+  width: 360px;
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.global-search-panel.is-open { display: block; }
+
+.global-search-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.global-search-result:hover { background: var(--bg-well); }
+
+.global-search-result svg { width: 18px; height: 18px; flex: 0 0 auto; color: var(--text-muted); }
+
+.global-search-result.is-folder svg { color: var(--accent); }
+
+.global-search-result-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+
+.global-search-result-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.global-search-result-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.global-search-more, .global-search-empty, .global-search-error {
+  padding: 12px 14px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.global-search-more { border-top: 1px solid var(--border); text-align: left; }
+
+.global-search-error { color: var(--danger); }
+
 @media (max-width: 760px) {
   .filter-row { padding: 10px 18px; }
 
   .search-box { flex-basis: 100%; max-width: none; }
+
+  .global-search { flex: 1 1 160px; min-width: 0; }
+
+  .global-search-panel { width: 100%; }
 }
 
 /* ---- 分页 / 无限滚动状态行：只在条目数超过一页时出现

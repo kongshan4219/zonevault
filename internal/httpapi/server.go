@@ -87,6 +87,9 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	// requireAuthenticated(任意登录用户,不要求 is_admin)。"folders"/"upload"
 	// 和 "{id}" 通配符共存的道理与上面的 "scan"/"probe" 一致。
 	mux.HandleFunc("GET /api/v1/files", s.handleListFiles)
+	// docs/slices/43-global-file-search.md §4:全局跨目录搜索,同样是比 "{id}"
+	// 更长的字面量路径,共存道理不变。
+	mux.HandleFunc("GET /api/v1/files/search", s.handleSearchFiles)
 	mux.HandleFunc("POST /api/v1/files/folders", s.handleCreateFolder)
 	mux.HandleFunc("POST /api/v1/files/upload", s.handleUploadFile)
 	// docs/slices/09-upload-cache.md §4.1:免传快速路径,"upload/commit" 是

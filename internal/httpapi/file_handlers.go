@@ -241,6 +241,45 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// globalSearchResultResponse 是切片 43(docs/slices/43-global-file-search.md §4)
+// 全局搜索一条命中项的响应形状。不复用 fileNodeResponse——下拉面板不展示大小/
+// 修改时间/分享状态,没必要带上这些字段。
+type globalSearchResultResponse struct {
+	ID       uuid.UUID  `json:"id"`
+	Name     string     `json:"name"`
+	Type     string     `json:"type"`
+	ParentID *uuid.UUID `json:"parentId"`
+	Path     string     `json:"path"`
+}
+
+type globalSearchResponse struct {
+	Items []globalSearchResultResponse `json:"items"`
+	Total int                          `json:"total"`
+}
+
+// handleSearchFiles 实现 §4 GET /api/v1/files/search(docs/slices/
+// 43-global-file-search.md):跨目录按名称搜索这个用户名下全部存活节点,不分页,
+// 最多返回 files.GlobalSearchLimit 条,total 是未截断的真实命中数。q 省略或
+// trim 后为空时 files.SearchNodes 直接返回空结果,不单独报 400。
+func (s *Server) handleSearchFiles(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.requireAuthenticated(w, r)
+	if !ok {
+		return
+	}
+	items, total := s.Files.SearchNodes(r.Context(), userID, r.URL.Query().Get("q"))
+	resp := globalSearchResponse{Items: make([]globalSearchResultResponse, len(items)), Total: total}
+	for i, it := range items {
+		resp.Items[i] = globalSearchResultResponse{
+			ID:       it.Node.ID,
+			Name:     it.Node.Name,
+			Type:     string(it.Node.Type),
+			ParentID: it.Node.ParentID,
+			Path:     it.Path,
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 type createFolderRequest struct {
 	ParentID *uuid.UUID `json:"parentId"`
 	Name     string     `json:"name"`
