@@ -1,7 +1,9 @@
 # 切片 44：存储用量统计 + 回收站保留策略
 
-状态：实现完成待验收（全量 `go test ./...` 门禁受宿主机内存压力影响未能跑完，见 §6 说明）。
-分支：`feature/slice-44-storage-stats-and-trash-retention`
+状态：验收通过，已合并 `main`（`860625e`）。全量 `go test ./...` 门禁受宿主机内存压力
+影响连续 3 次未能跑完（非代码问题），用户在知悉这一点后确认验收，详见 §6。
+分支：`feature/slice-44-storage-stats-and-trash-retention`（已删除；提交 `d5e86bd` 设计
+确认、`9db6445` 实现）
 
 ## 1. 可行性
 
