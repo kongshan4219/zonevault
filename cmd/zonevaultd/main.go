@@ -183,6 +183,11 @@ func serve(cfg *config.Config, out io.Writer) error {
 	// 扫描一次 schedule_enabled=1 的目标,和上面 zoneWrite.Run 同一种启动方式。
 	go s3SyncService.RunScheduler(context.Background(), time.Minute)
 
+	// docs/slices/44-storage-stats-and-trash-retention.md §5:回收站保留策略,
+	// 每小时扫描一次物理删除超过 30 天的回收站条目——30 天粒度不需要分钟级
+	// 精度,不用像上面 s3sync 那样 60 秒扫一次。
+	go filesService.RunTrashRetentionSweep(context.Background(), time.Hour)
+
 	// docs/slices/25-s3-endpoint-and-buckets.md §1.5/§4.2:原生 S3 协议是
 	// 独立监听端口,和 :28282 的 Web API 完全隔离。config.json 不配置 "s3"
 	// 小节(ListenAddr 为空)时完全不起这个监听器,保持现有部署的暴露面

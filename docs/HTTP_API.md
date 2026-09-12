@@ -809,6 +809,26 @@ GC——底层内容引用消失之后由既有的浅/深 GC 流程(§9/§11)按
 | :--- | :--- | :--- |
 | 401 | `NOT_AUTHENTICATED` | 未登录 |
 
+### 7.17 `GET /api/v1/files/stats`(当前用户的存储用量统计,切片
+[44-storage-stats-and-trash-retention](slices/44-storage-stats-and-trash-retention.md))
+
+不接受任何查询参数,只返回当前登录用户自己的用量,不能查别人。
+
+```json
+{ "usedBytes": 137904488550 }
+```
+
+`usedBytes` 是当前用户名下**存活文件**(`type=file`,不含文件夹、不含回收站)的
+`sizeBytes` 求和,算法和 §8.1 `storage.logicalBytes` 一致,只是按当前用户过滤,不是全用户
+聚合。这是一个纯统计展示(不做配额上限,不影响上传/写入行为)。
+
+回收站保留策略(固定 30 天,超期条目由后台协程每小时扫描一次自动物理删除)不新增任何
+HTTP 接口,是纯后台行为。
+
+| HTTP 状态 | `error.code` | 触发条件 |
+| :--- | :--- | :--- |
+| 401 | `NOT_AUTHENTICATED` | 未登录 |
+
 ## 8. 后台看板接口(`/api/v1/admin/overview`)
 
 切片 [11-admin-dashboard](slices/11-admin-dashboard.md)。前缀延续 §5 的 `/api/v1/admin/`

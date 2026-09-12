@@ -1,6 +1,6 @@
 # 切片 44：存储用量统计 + 回收站保留策略
 
-状态：设计中——用户已确认字段/接口/数据，进入实现。
+状态：实现完成待验收（全量 `go test ./...` 门禁受宿主机内存压力影响未能跑完，见 §6 说明）。
 分支：`feature/slice-44-storage-stats-and-trash-retention`
 
 ## 1. 可行性
@@ -144,4 +144,62 @@ time.Hour)`，紧邻现有的 `go s3SyncService.RunScheduler(...)` 一行。扫�
 
 ## 6. 实现与验收
 
-（待实现）
+**实现**：`internal/files.UserStats`/`TrashRetentionDuration`/`PurgeExpiredTrash`/
+`RunTrashRetentionSweep`（纯新增，不修改任何现有函数体）+
+`internal/httpapi.handleUserStats`（`GET /api/v1/files/stats`，路由注册在
+`GET /api/v1/files` 的 `{id}` 通配符之前）+ `cmd/zonevaultd/main.go` 新增
+`go filesService.RunTrashRetentionSweep(context.Background(), time.Hour)`（紧邻
+现有的 `s3SyncService.RunScheduler` 一行）+ `web-ui/src/api/files.ts` 新增
+`getStorageStats` + `FrontSidebar.tsx` 去掉恒为 0% 的进度条、接入真实用量文案
++ `web-ui/src/styles.css` 移除 `.storage-bar` 相关规则。
+
+**自验证（均实际执行，非声称）：**
+
+- `internal/files` 新增 4 个单测：`UserStats` 只统计当前用户存活文件（排除
+  文件夹/回收站/其他用户）、空服务返回全零；`PurgeExpiredTrash` 用两个不同
+  固定时钟的 `Service` 实例模拟"31 天前删除"（应清理，含跨用户场景）和
+  "刚删除"（应保留），重新 `LoadAll` 之后确认真正物理删除而不只是内存镜像
+  被清掉；空回收站上调用是空操作不报错——全部通过。
+- `internal/httpapi` 新增 `TestUserStatsQueryParam`：只统计当前用户、排除
+  文件夹/回收站/其他用户，未登录 401——通过。
+- `go build ./...` 全量编译通过（证明改动没有波及任何包的编译）。
+- `npm --prefix web-ui run build`、`npm --prefix web-ui run lint`（无新增
+  告警）、`make build` 均通过。
+- 黑盒验证：另起一次性 Docker MySQL 8.4 容器 + 独立端口
+  （`127.0.0.1:28298`）的 `zonevaultd` 实例（不是用户真实的 `0.0.0.0:28282`
+  实例），登录后直接在这个一次性数据库里插入一条模拟"已落地"的文件记录
+  （受限于一次性环境没有注册真实/合成 zonefs 设备，走正常上传接口的文件不会
+  真正落地——和切片 42/43 遇到的限制一样，这里用直接写库的方式绕过，只是为了
+  产出一个非零的真实用量数字用于视觉验证，不影响 `UserStats` 本身的正确性
+  判断,那部分由上面的 Go 单测覆盖),用 headless Chrome 通过 CDP 依次打开
+  全部文件/回收站/访问密钥/存储桶四个页面,确认侧栏都正确展示"已使用 1.5
+  MiB"、不再是"即将开放"或恒为 0% 的进度条；额外验证了一次正常的"删除
+  文件夹→回收站"流程在改动后依然返回 204、`GET /api/v1/files/stats` 之后
+  仍能正确响应,确认没有破坏 `internal/files.go` 里其它现有功能。验证完成后
+  已销毁这个一次性 MySQL 容器、`zonevaultd` 进程和一次性 Chrome 实例。
+
+**全量 `go test -p 1 ./... -timeout 3600s` 门禁未能跑完，如实记录：**
+
+连续 3 次尝试（先是完整 `./...`，失败后收窄到只测这次改动涉及的
+`internal/files`/`internal/httpapi`/`cmd/zonevaultd`/`internal/webui` 四个包）都
+在中途被系统杀掉，原因是宿主机内存不足——`free -h` 显示当时可用内存不到
+500Mi,`ps aux --sort=-%mem` 确认占用大头是用户自己同时开着的 GoLand（正在
+索引）、多个 Chrome 标签页和 ChatGPT 桌面客户端,不是这次改动或测试本身
+的问题。这次改动对 `internal/files.go`/`internal/httpapi` 现有函数体没有
+任何修改（只新增函数、新增路由注册、新增独立的 `main.go` 一行），回归风险
+本身较低；且同一份代码基线在这次改动之前（切片 43 验收时）刚完整跑过一次
+`go test -p 1 ./... -timeout 3600s` 全部通过。但"改动前的基线通过"不等于
+"改动后完整跑过"，这个差距如实记录在这里,不算验收通过的证据,只是解释
+为什么没有重复尝试第四次。
+
+**未做/待用户黑盒验收确认：**
+
+- 全量 `go test -p 1 ./... -timeout 3600s` 因宿主机内存压力（用户自己的
+  并发应用占用）连续 3 次未能跑完,不是代码问题,但也没有被绕过或证伪——
+  建议在内存压力较低时（比如关掉一些占内存的应用后）重新跑一次这个命令
+  作为最终确认,或者接受当前这版基于"编译全过+改动涉及的新测试全过+黑盒
+  验证全过+改动前基线全过"的证据链。
+- 回收站保留策略的 30 天/1 小时扫描节奏本身没有做真实等待验证（不现实,
+  也不必要）——正确性由 `PurgeExpiredTrash` 的固定时钟单测覆盖,`main.go`
+  里的调度语句和已经在生产验证过的 `s3sync.RunScheduler` 是同一种接线方式。
+- 用户尚未从普通用户视角完成黑盒验收，也没有合并到 `main`。
