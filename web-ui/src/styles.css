@@ -609,23 +609,10 @@ form {
   border-top: 1px solid var(--border);
 }
 
-.storage-bar {
-  height: 6px;
-  border-radius: 999px;
-  background: var(--bg-well);
-  overflow: hidden;
-}
-
-.storage-bar i {
-  display: block;
-  height: 100%;
-  width: var(--pct, 0%);
-  border-radius: 999px;
-  background: var(--accent);
-}
-
+/* docs/slices/44-storage-stats-and-trash-retention.md §2:去掉了原来的
+   进度条(.storage-bar,恒为 0% 且没有配额分母可言,继续展示会造成误解),
+   只保留这一行文字。 */
 .storage-text {
-  margin-top: 8px;
   color: var(--text-muted);
   font-size: 11.5px;
 }

@@ -777,6 +777,91 @@ func (s *Service) TrashStats(_ context.Context) FileStats {
 	return st
 }
 
+// UserStats 和 Stats() 同一套"遍历内存节点树求和"逻辑,但按 ownerID 过滤到
+// 一个用户,供 GET /api/v1/files/stats(docs/slices/
+// 44-storage-stats-and-trash-retention.md §4)展示"我的存储用量"用。只统计
+// 文件(文件夹恒为 0 字节),天然不含回收站——s.nodes 本来就只装存活节点。
+func (s *Service) UserStats(_ context.Context, ownerID uuid.UUID) FileStats {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	var st FileStats
+	for _, n := range s.nodes {
+		if n.Type != TypeFile || n.OwnerID != ownerID {
+			continue
+		}
+		st.Total++
+		st.LogicalBytes += uint64(n.SizeBytes)
+	}
+	return st
+}
+
+// TrashRetentionDuration 是回收站条目的固定保留期限(docs/slices/
+// 44-storage-stats-and-trash-retention.md §1:用户明确要求固定 30 天,不做成
+// 可配置项)。
+const TrashRetentionDuration = 30 * 24 * time.Hour
+
+// PurgeExpiredTrash 物理删除 deleted_at 早于 TrashRetentionDuration 的全部
+// trashed_files 行(跨全部用户——和 s3sync.scanOnce 同一种"系统级后台扫描"
+// 范围,不是只扫某个用户)。和 EmptyTrash/PurgeDeleted 同一套"直接 DELETE
+// trashed_files 行"逻辑,不触碰 zone_contents——物理 zone 回收由独立的 Deep GC
+// 环节(切片 17/18)负责。
+func (s *Service) PurgeExpiredTrash(ctx context.Context) *Error {
+	cfg, err := s.resolve()
+	if err != nil {
+		return &Error{Code: CodeInternal, Err: err}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureInit()
+
+	cutoff := cfg.now().Add(-TrashRetentionDuration)
+	var doomed []uuid.UUID
+	for id, r := range s.trash {
+		if r.DeletedAt.Before(cutoff) {
+			doomed = append(doomed, id)
+		}
+	}
+	if len(doomed) == 0 {
+		return nil
+	}
+
+	placeholders := make([]string, len(doomed))
+	args := make([]any, len(doomed))
+	for i, id := range doomed {
+		placeholders[i] = "?"
+		args[i] = id[:]
+	}
+	query := fmt.Sprintf("DELETE FROM `%s` WHERE id IN (%s)", cfg.trashTable, strings.Join(placeholders, ","))
+	if _, err := cfg.db.ExecContext(ctx, query, args...); err != nil {
+		return &Error{Code: CodeInternal, Err: fmt.Errorf("purge expired trash: %w", err)}
+	}
+	for _, id := range doomed {
+		delete(s.trash, id)
+	}
+	return nil
+}
+
+// RunTrashRetentionSweep 阻塞运行直到 ctx 被取消,每隔 scanInterval 调一次
+// PurgeExpiredTrash,和 internal/s3sync.Service.RunScheduler 同一种
+// "go xxx.Run(ctx, interval)"启动方式(cmd/zonevaultd/main.go)。单次扫描
+// 失败安静跳过,下一轮再试,不能让后台协程的一次性错误变成整个进程的阻断
+// (同 s3sync.scanOnce)。
+func (s *Service) RunTrashRetentionSweep(ctx context.Context, scanInterval time.Duration) {
+	ticker := time.NewTicker(scanInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_ = s.PurgeExpiredTrash(ctx)
+		}
+	}
+}
+
 // ContentIDsInUse 返回当前被至少一个节点引用的 content_id 集合,供
 // internal/zonewrite 的浅/深 GC 做引用计数——"这份内容还有没有人指着"。
 // 回收站里的文件虽然已经从 files 表移出,它们在 trashed_files 里的记录仍然

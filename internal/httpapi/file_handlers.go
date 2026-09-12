@@ -280,6 +280,22 @@ func (s *Server) handleSearchFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+type userStatsResponse struct {
+	UsedBytes uint64 `json:"usedBytes"`
+}
+
+// handleUserStats 实现 §4 GET /api/v1/files/stats(docs/slices/
+// 44-storage-stats-and-trash-retention.md):只返回当前登录用户自己的存储用量,
+// 不接受任何查询参数、不能查别人。
+func (s *Server) handleUserStats(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.requireAuthenticated(w, r)
+	if !ok {
+		return
+	}
+	st := s.Files.UserStats(r.Context(), userID)
+	writeJSON(w, http.StatusOK, userStatsResponse{UsedBytes: st.LogicalBytes})
+}
+
 type createFolderRequest struct {
 	ParentID *uuid.UUID `json:"parentId"`
 	Name     string     `json:"name"`

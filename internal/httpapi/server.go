@@ -90,6 +90,9 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	// docs/slices/43-global-file-search.md §4:全局跨目录搜索,同样是比 "{id}"
 	// 更长的字面量路径,共存道理不变。
 	mux.HandleFunc("GET /api/v1/files/search", s.handleSearchFiles)
+	// docs/slices/44-storage-stats-and-trash-retention.md §4:当前用户的存储
+	// 用量统计,同样是比 "{id}" 更长的字面量路径,共存道理不变。
+	mux.HandleFunc("GET /api/v1/files/stats", s.handleUserStats)
 	mux.HandleFunc("POST /api/v1/files/folders", s.handleCreateFolder)
 	mux.HandleFunc("POST /api/v1/files/upload", s.handleUploadFile)
 	// docs/slices/09-upload-cache.md §4.1:免传快速路径,"upload/commit" 是

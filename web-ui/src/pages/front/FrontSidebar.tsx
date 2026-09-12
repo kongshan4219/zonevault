@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import type { AuthOutletContext } from "../../App";
 import ChangePasswordDialog from "../../components/ChangePasswordDialog";
 import FailureMessages from "../../components/FailureMessages";
+import { getStorageStats } from "../../api/files";
 
 // HomeShell/TrashPage/S3CredentialsPage/S3BucketsPage 共用的侧栏外壳:品牌区、
 // 上传入口(各页面内容不同,通过 uploadArea 传入)、导航、存储用量占位、用户
@@ -13,6 +14,22 @@ import FailureMessages from "../../components/FailureMessages";
 // 和该页面自己的 pageAlert 合并展示,不在侧栏这一层单独另起一处提示。
 // 管理后台 AdminLayout 的侧栏是另一套视觉设计(分组导航、无上传/存储用量、
 // 多一个返回链接),不在这次合并范围内。
+
+// docs/slices/44-storage-stats-and-trash-retention.md §2:和项目里另外 4 处
+// (HomeShell.tsx 等)各自独立实现的 formatBytes 同一套写法,不做成共享工具
+// 函数,沿用现状"不共享、各自本地实现"的惯例。
+function formatBytes(n: number): string {
+  const units = ["字节", "KiB", "MiB", "GiB", "TiB"];
+  let v = n;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  if (i === 0) return `${v} ${units[0]}`;
+  const formatted = v.toFixed(1).replace(/\.0$/, "");
+  return `${formatted} ${units[i]}`;
+}
 
 function avatarInitial(username: string): string {
   const first = Array.from(username.trim())[0] ?? "?";
@@ -88,6 +105,17 @@ export default function FrontSidebar({
   const [menuOpen, setMenuOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  // docs/slices/44-storage-stats-and-trash-retention.md §3:usedBytes 为
+  // null 期间保留占位文案;请求失败静默保留占位文案,不打断使用(这是装饰性
+  // 统计展示,不是关键路径)。FrontSidebar 被四个页面各自独立渲染,不是共享
+  // 的路由级 layout,切换页面即重新挂载、重新拉取一次,足够新鲜。
+  const [usedBytes, setUsedBytes] = useState<number | null>(null);
+  useEffect(() => {
+    getStorageStats()
+      .then((res) => setUsedBytes(res.usedBytes))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     function onDocClick(e: MouseEvent) {
@@ -176,10 +204,7 @@ export default function FrontSidebar({
       </nav>
 
       <div className="storage-meter">
-        <div className="storage-bar">
-          <i style={{ "--pct": "0%" } as CSSProperties} />
-        </div>
-        <div className="storage-text">存储用量统计 · 即将开放</div>
+        <div className="storage-text">{usedBytes === null ? "存储用量统计…" : `已使用 ${formatBytes(usedBytes)}`}</div>
       </div>
 
       <div className="user-menu" ref={menuRef}>

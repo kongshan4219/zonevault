@@ -691,6 +691,56 @@ func TestSearchFilesQueryParam(t *testing.T) {
 	}
 }
 
+// docs/slices/44-storage-stats-and-trash-retention.md §4:GET /api/v1/files/stats。
+func TestUserStatsQueryParam(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	insertUser(t, db, prefix, "other", "correct horse too")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+	ownerID := idOf(t, db, prefix, "member")
+	otherOwnerID := idOf(t, db, prefix, "other")
+
+	if _, ferr := s.Files.CreateFolder(context.Background(), ownerID, nil, "文件夹"); ferr != nil {
+		t.Fatalf("CreateFolder: %v", ferr)
+	}
+	if _, ferr := s.Files.CreateFile(context.Background(), ownerID, nil, "文件一.pdf", 100, uuid.New()); ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
+	if _, ferr := s.Files.CreateFile(context.Background(), ownerID, nil, "文件二.pdf", 40, uuid.New()); ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
+	if _, ferr := s.Files.CreateFile(context.Background(), otherOwnerID, nil, "别人的文件.pdf", 999, uuid.New()); ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
+	trashed, ferr := s.Files.CreateFile(context.Background(), ownerID, nil, "待删除.txt", 500, uuid.New())
+	if ferr != nil {
+		t.Fatalf("CreateFile: %v", ferr)
+	}
+	if ferr := s.Files.Delete(context.Background(), ownerID, trashed.ID); ferr != nil {
+		t.Fatalf("Delete: %v", ferr)
+	}
+
+	rec := decodeUserStats(t, doAdminRequest(t, s, s.handleUserStats, "GET", "/api/v1/files/stats", cookie, "", ""))
+	if rec.UsedBytes != 140 {
+		t.Fatalf("usedBytes = %d, want 140 (100+40,不含文件夹/回收站/别人的文件)", rec.UsedBytes)
+	}
+
+	noAuth := doAdminRequest(t, s, s.handleUserStats, "GET", "/api/v1/files/stats", nil, "", "")
+	if noAuth.Code != http.StatusUnauthorized {
+		t.Fatalf("未登录: status = %d, want 401", noAuth.Code)
+	}
+}
+
+func decodeUserStats(t *testing.T, rec *httptest.ResponseRecorder) userStatsResponse {
+	t.Helper()
+	var u userStatsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &u); err != nil {
+		t.Fatalf("decode user stats response: %v, body = %s", err, rec.Body.String())
+	}
+	return u
+}
+
 func TestCreateFolderRejectsDuplicateName(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")

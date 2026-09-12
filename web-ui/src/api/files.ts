@@ -106,6 +106,19 @@ export async function searchFiles(query: string): Promise<GlobalSearchOutcome> {
   return (await res.json()) as GlobalSearchOutcome;
 }
 
+// ---- docs/slices/44-storage-stats-and-trash-retention.md §4 的存储用量统计 ----
+// 只返回当前登录用户自己的用量,不接受参数、不能查别人。
+
+export interface StorageStats {
+  usedBytes: number;
+}
+
+export async function getStorageStats(): Promise<StorageStats> {
+  const res = await adminFetch("/api/v1/files/stats");
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as StorageStats;
+}
+
 export async function createFolder(parentId: string | null, name: string): Promise<FileNode> {
   const res = await adminFetch("/api/v1/files/folders", {
     method: "POST",

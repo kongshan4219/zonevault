@@ -1934,6 +1934,104 @@ func TestTrashStatsCountsFilesAndFolders(t *testing.T) {
 	}
 }
 
+// ---- docs/slices/44-storage-stats-and-trash-retention.md §4/§5:UserStats
+// (存储用量统计)/ PurgeExpiredTrash(回收站保留策略)----
+
+func TestUserStatsCountsOnlyOwnLiveFilesIgnoringFoldersTrashAndOtherOwners(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	mustFolder(t, s, testOwnerID, nil, "文件夹") // 文件夹不计入
+	mustFile(t, s, testOwnerID, nil, "文件一.pdf", 100)
+	mustFile(t, s, testOwnerID, nil, "文件二.pdf", 40)
+	mustFile(t, s, testOwnerID2, nil, "另一个用户的文件.pdf", 999) // 不计入 testOwnerID 的统计
+
+	trashed := mustFile(t, s, testOwnerID, nil, "待删除.txt", 500)
+	if err := s.Delete(context.Background(), testOwnerID, trashed.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+
+	st := s.UserStats(context.Background(), testOwnerID)
+	if st.Total != 2 {
+		t.Fatalf("UserStats.Total = %d, want 2 (文件一/文件二,不含文件夹、已删除、其他用户)", st.Total)
+	}
+	if st.LogicalBytes != 140 {
+		t.Fatalf("UserStats.LogicalBytes = %d, want 140 (100+40)", st.LogicalBytes)
+	}
+}
+
+func TestUserStatsOnEmptyService(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	st := s.UserStats(context.Background(), testOwnerID)
+	if st.Total != 0 || st.LogicalBytes != 0 {
+		t.Fatalf("UserStats on empty service = %+v, want all zero", st)
+	}
+}
+
+// TestPurgeExpiredTrashDeletesOnlyEntriesOlderThanRetentionAcrossOwners 验证
+// §1 决策"固定 30 天"+"跨全部用户扫描":用两个不同固定时钟的 Service 实例
+// 分别模拟"31 天前删除"（应被清理）和"当下删除"（应保留）,第三个实例
+// LoadAll 之后统一执行 PurgeExpiredTrash,和 TestGetSharedContentRejectsExpiredShare
+// 同一种"用不同时钟的 Service 实例模拟时间流逝"手法。
+func TestPurgeExpiredTrashDeletesOnlyEntriesOlderThanRetentionAcrossOwners(t *testing.T) {
+	base := newTestService(t, testEpoch)
+
+	oldClock := testEpoch.Add(-TrashRetentionDuration - 24*time.Hour) // 31 天前
+	oldSvc := &Service{DB: base.DB, FilesTable: base.FilesTable, TrashTable: base.TrashTable, SharesTable: base.SharesTable,
+		Now: func() time.Time { return oldClock }}
+	oldFile := mustFile(t, oldSvc, testOwnerID, nil, "过期文件.txt", 10)
+	if err := oldSvc.Delete(context.Background(), testOwnerID, oldFile.ID); err != nil {
+		t.Fatalf("Delete(old): %v", err)
+	}
+	// 另一个用户的过期条目也要能被清理——PurgeExpiredTrash 是系统级扫描,
+	// 不是只扫某一个用户。
+	oldFile2 := mustFile(t, oldSvc, testOwnerID2, nil, "另一用户的过期文件.txt", 20)
+	if err := oldSvc.Delete(context.Background(), testOwnerID2, oldFile2.ID); err != nil {
+		t.Fatalf("Delete(old, other owner): %v", err)
+	}
+
+	freshFile := mustFile(t, base, testOwnerID, nil, "刚删除的文件.txt", 5)
+	if err := base.Delete(context.Background(), testOwnerID, freshFile.ID); err != nil {
+		t.Fatalf("Delete(fresh): %v", err)
+	}
+
+	purger := &Service{DB: base.DB, FilesTable: base.FilesTable, TrashTable: base.TrashTable, SharesTable: base.SharesTable,
+		Now: func() time.Time { return testEpoch }}
+	if err := purger.LoadAll(context.Background()); err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+	if ferr := purger.PurgeExpiredTrash(context.Background()); ferr != nil {
+		t.Fatalf("PurgeExpiredTrash: %v", ferr)
+	}
+
+	items, total, ferr := purger.ListTrash(context.Background(), testOwnerID, ListTrashParams{})
+	if ferr != nil {
+		t.Fatalf("ListTrash: %v", ferr)
+	}
+	if total != 1 || len(items) != 1 || items[0].Name != "刚删除的文件.txt" {
+		t.Fatalf("ListTrash(testOwnerID) after purge = %+v/%d, want 只剩 刚删除的文件.txt", items, total)
+	}
+	if items2, total2, ferr := purger.ListTrash(context.Background(), testOwnerID2, ListTrashParams{}); ferr != nil || total2 != 0 || len(items2) != 0 {
+		t.Fatalf("ListTrash(testOwnerID2) after purge = %+v/%d, want 空(过期条目已被清理)", items2, total2)
+	}
+
+	// 独立于内存镜像,重新从数据库加载一次,确认真正物理删除而不只是内存镜像
+	// 被清掉。
+	reloaded := &Service{DB: base.DB, FilesTable: base.FilesTable, TrashTable: base.TrashTable, SharesTable: base.SharesTable,
+		Now: func() time.Time { return testEpoch }}
+	if err := reloaded.LoadAll(context.Background()); err != nil {
+		t.Fatalf("LoadAll(reloaded): %v", err)
+	}
+	if items, total, ferr := reloaded.ListTrash(context.Background(), testOwnerID, ListTrashParams{}); ferr != nil || total != 1 || len(items) != 1 || items[0].Name != "刚删除的文件.txt" {
+		t.Fatalf("重新加载后 ListTrash(testOwnerID) = %+v/%d, want 只剩 刚删除的文件.txt(确认是真正的物理删除)", items, total)
+	}
+}
+
+func TestPurgeExpiredTrashOnEmptyTrashIsNoop(t *testing.T) {
+	s := newTestService(t, testEpoch)
+	if ferr := s.PurgeExpiredTrash(context.Background()); ferr != nil {
+		t.Fatalf("PurgeExpiredTrash on empty trash: %v", ferr)
+	}
+}
+
 // TestContentIDsInUseIncludesTrashedFiles 验证 GC 引用计数(internal/zonewrite
 // 浅/深 GC)不会把回收站里文件仍然引用的 content_id 误判成"没人用了"——删除
 // 只是把节点从 files 表移出,trashed_files 里的行依然指着同一份内容。
