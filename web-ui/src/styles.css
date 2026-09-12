@@ -3504,11 +3504,68 @@ button.grid-name:hover {
   gap: 10px;
 }
 
-.deep-gc-running-hint {
+/* ---- 执行进度条（切片 45）：浅 GC / 深 GC 执行时的分块进度反馈,取代原来
+   "转圈+静态提示文案"的方案——服务端把响应改成分块流式返回,每处理完一个
+   zone 就下发一行进度,前端据此实时刷新这条进度条。浅 GC 在清理死内容之前
+   不知道会涉及多少个 zone（不确定态,条纹动画,不给数字）,等这一批 zone
+   定下来才切成确定态的"X / Y";深 GC 因为 admin 自己填了"本次执行数量",
+   总数从一开始就已知,直接是确定态。中途失败时进度条定格在失败位置,不
+   隐藏——这是浅 GC 之前完全没有的"失败前已经处理到第几个"可见性,深 GC
+   原来已经有 failedAtIndex,现在配一条对得上的可视化进度。和
+   designs/zonevault/pages/admin/dashboard.html 已确认的原型保持一致。 */
+.gc-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gc-progress-label {
   margin: 0;
-  color: var(--accent);
+  color: var(--text-secondary);
   font-size: 11.5px;
-  line-height: 1.5;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-track {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-well);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 200ms ease;
+}
+
+.progress-track.is-stopped .progress-fill {
+  background: var(--danger);
+}
+
+.progress-track.is-indeterminate .progress-fill {
+  position: absolute;
+  width: 40% !important;
+  animation: progress-sweep 1.2s ease-in-out infinite;
+}
+
+@keyframes progress-sweep {
+  0% {
+    left: -40%;
+  }
+  100% {
+    left: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-track.is-indeterminate .progress-fill {
+    animation: none;
+    left: 0;
+  }
 }
 
 .skel {

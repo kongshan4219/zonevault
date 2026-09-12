@@ -551,11 +551,68 @@
         gap: 10px;
       }
 
-      .deep-gc-running-hint {
+      /* ---- 执行进度条（切片 45）：浅 GC / 深 GC 执行时的分块进度反馈，取代
+         切片 13/17 里"转圈+静态提示文案"的原方案——服务端把响应改成分块流式
+         返回，每处理完一个 zone 就下发一行进度，前端据此实时刷新这条进度条。
+         浅 GC 在清理死内容之前不知道会涉及多少个 zone（不确定态，条纹动画，
+         不给数字），等这一批 zone 定下来才切成确定态的"X / Y"；深 GC 因为
+         admin 自己填了"本次执行数量"，总数从一开始就已知，直接是确定态。
+         中途失败时进度条定格在失败位置，不隐藏——这是浅 GC 之前完全没有的
+         "失败前已经处理到第几个"可见性，深 GC 原来已经有 failedAtIndex，
+         现在配一条对得上的可视化进度。 */
+      .gc-progress {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .gc-progress-label {
         margin: 0;
-        color: var(--accent);
+        color: var(--text-secondary);
         font-size: 11.5px;
-        line-height: 1.5;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .progress-track {
+        position: relative;
+        height: 6px;
+        border-radius: 3px;
+        background: var(--bg-well);
+        overflow: hidden;
+      }
+
+      .progress-fill {
+        height: 100%;
+        border-radius: 3px;
+        background: var(--accent);
+        transition: width 200ms ease;
+      }
+
+      .progress-track.is-stopped .progress-fill {
+        background: var(--danger);
+      }
+
+      .progress-track.is-indeterminate .progress-fill {
+        position: absolute;
+        width: 40% !important;
+        animation: progress-sweep 1.2s ease-in-out infinite;
+      }
+
+      @keyframes progress-sweep {
+        0% {
+          left: -40%;
+        }
+        100% {
+          left: 100%;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .progress-track.is-indeterminate .progress-fill {
+          animation: none;
+          left: 0;
+        }
       }
 
       /* ---- 骨架屏 ---- */
@@ -829,6 +886,13 @@
 
                 <div id="zoneUsageStats" class="zone-usage-stats-row" style="display: none"></div>
 
+                <div class="gc-progress" id="gcProgress" style="display: none">
+                  <p class="gc-progress-label" id="gcProgressLabel">正在清理死内容…</p>
+                  <div class="progress-track" id="gcProgressTrack">
+                    <div class="progress-fill" id="gcProgressFill" style="width: 0%"></div>
+                  </div>
+                </div>
+
                 <div class="gc-result" id="gcResult" style="display: none"></div>
 
                 <div class="deep-gc-divider"></div>
@@ -916,7 +980,12 @@
                         <span id="deepGcRunLabel">执行深度回收</span>
                       </button>
                     </div>
-                    <p class="deep-gc-running-hint" id="deepGcRunningHint" style="display: none">正在搬移存活数据，请勿关闭页面…</p>
+                    <div class="gc-progress" id="deepGcProgress" style="display: none">
+                      <p class="gc-progress-label" id="deepGcProgressLabel">正在搬移候选 Zone（0 / 20）· 请勿关闭页面…</p>
+                      <div class="progress-track" id="deepGcProgressTrack">
+                        <div class="progress-fill" id="deepGcProgressFill" style="width: 0%"></div>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
@@ -954,6 +1023,10 @@
         var gcRunIcon = document.getElementById("gcRunIcon");
         var gcRunLabel = document.getElementById("gcRunLabel");
         var gcResult = document.getElementById("gcResult");
+        var gcProgress = document.getElementById("gcProgress");
+        var gcProgressLabel = document.getElementById("gcProgressLabel");
+        var gcProgressTrack = document.getElementById("gcProgressTrack");
+        var gcProgressFill = document.getElementById("gcProgressFill");
 
         var zoneUsageHint = document.getElementById("zoneUsageHint");
         var zoneUsageLoading = document.getElementById("zoneUsageLoading");
@@ -979,8 +1052,11 @@
         var deepGcRunBtn = document.getElementById("deepGcRunBtn");
         var deepGcRunIcon = document.getElementById("deepGcRunIcon");
         var deepGcRunLabel = document.getElementById("deepGcRunLabel");
-        var deepGcRunningHint = document.getElementById("deepGcRunningHint");
         var deepGcResult = document.getElementById("deepGcResult");
+        var deepGcProgress = document.getElementById("deepGcProgress");
+        var deepGcProgressLabel = document.getElementById("deepGcProgressLabel");
+        var deepGcProgressTrack = document.getElementById("deepGcProgressTrack");
+        var deepGcProgressFill = document.getElementById("deepGcProgressFill");
 
         function setMode(mode) {
           kpiLoading.style.display = mode === "loading" ? "block" : "none";
@@ -1012,6 +1088,29 @@
           trashUsage.textContent = "2.1 GB";
           trashSub.textContent = "共 37 项";
           queueValue.innerHTML = '<div><span class="n">3</span> 个任务待处理</div><div class="bytes">共 128.4 MB</div>';
+        }
+
+        // mode: "hidden" | "scanning"（不确定态，还不知道涉及多少个 zone）|
+        // "progress"（确定态，done/total 已知）| "stopped"（中途失败，定格在
+        // 失败前最后处理完的位置，不隐藏，交给下面的错误 alert 补充说明）。
+        function setGcProgress(mode, done, total) {
+          if (mode === "hidden") {
+            gcProgress.style.display = "none";
+            return;
+          }
+          gcProgress.style.display = "flex";
+          gcProgressTrack.classList.toggle("is-indeterminate", mode === "scanning");
+          gcProgressTrack.classList.toggle("is-stopped", mode === "stopped");
+          if (mode === "scanning") {
+            gcProgressFill.style.width = "40%";
+            gcProgressLabel.textContent = "正在清理死内容…";
+          } else if (mode === "stopped") {
+            gcProgressFill.style.width = total > 0 ? Math.round((done / total) * 100) + "%" : "0%";
+            gcProgressLabel.textContent = "在第 " + (done + 1) + " 个 / 共 " + total + " 个 Zone 处停止";
+          } else {
+            gcProgressFill.style.width = total > 0 ? Math.round((done / total) * 100) + "%" : "0%";
+            gcProgressLabel.textContent = "正在回收 Zone（" + done + " / " + total + "）";
+          }
         }
 
         function setGcState(state, data) {
@@ -1046,15 +1145,27 @@
         gcRunBtn.addEventListener("click", function () {
           if (gcRunBtn.disabled) return;
           setGcState("running");
+          setGcProgress("scanning");
           window.setTimeout(function () {
-            setGcState("success", { zones: "3", bytes: "768.0 MiB" });
-            // 回收成功后重新扫描一遍 zone 用量（2026-08-31 用户确认：不留旧数字），
-            // 和顶部"刷新"按钮触发的是同一次扫描，不是回收接口本身返回的数据。
-            setZoneUsage("loading");
-            window.setTimeout(function () {
-              setZoneUsage("content", DEVICE_AFTER_RECLAIM);
-            }, 500);
-          }, 900);
+            var total = 3;
+            var done = 0;
+            setGcProgress("progress", 0, total);
+            var timer = setInterval(function () {
+              done++;
+              setGcProgress("progress", done, total);
+              if (done >= total) {
+                clearInterval(timer);
+                setGcProgress("hidden");
+                setGcState("success", { zones: "3", bytes: "768.0 MiB" });
+                // 回收成功后重新扫描一遍 zone 用量（2026-08-31 用户确认：不留旧数字），
+                // 和顶部"刷新"按钮触发的是同一次扫描，不是回收接口本身返回的数据。
+                setZoneUsage("loading");
+                window.setTimeout(function () {
+                  setZoneUsage("content", DEVICE_AFTER_RECLAIM);
+                }, 500);
+              }
+            }, 450);
+          }, 700);
         });
 
         // 单一可写设备（切片 10 决策 2/切片 13 §3.4，本切片沿用，不重复讨论）：
@@ -1180,9 +1291,27 @@
           }
         }
 
+        // mode: "hidden" | "running"（确定态，count 从一开始就已知）|
+        // "stopped"（中途失败，定格在 failedAtIndex 对应的位置）。深 GC 不需要
+        // 浅 GC 那种"scanning"不确定态——admin 自己填了"本次执行数量"，进度条
+        // 一开始就知道分母。
+        function setDeepGcProgress(mode, done, total) {
+          if (mode === "hidden") {
+            deepGcProgress.style.display = "none";
+            return;
+          }
+          deepGcProgress.style.display = "flex";
+          deepGcProgressTrack.classList.toggle("is-stopped", mode === "stopped");
+          deepGcProgressFill.style.width = total > 0 ? Math.round((done / total) * 100) + "%" : "0%";
+          if (mode === "stopped") {
+            deepGcProgressLabel.textContent = "在第 " + (done + 1) + " 个 / 共 " + total + " 个候选处停止";
+          } else {
+            deepGcProgressLabel.textContent = "正在搬移候选 Zone（" + done + " / " + total + "）· 请勿关闭页面…";
+          }
+        }
+
         function setDeepGcRunning(on) {
           deepGcRunBtn.disabled = on;
-          deepGcRunningHint.style.display = on ? "block" : "none";
           deepGcRunIcon.outerHTML = on
             ? '<span class="spinner" aria-hidden="true" id="deepGcRunIcon"></span>'
             : '<svg id="deepGcRunIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4"></path><path d="M20 9V5a1 1 0 0 1-1-1h-4"></path><path d="M4 15v4a1 1 0 0 0 1 1h4"></path><path d="M20 15v4a1 1 0 0 0-1 1h-4"></path><path d="M9 9 4 4"></path><path d="M15 9l5-5"></path><path d="M9 15l-5 5"></path><path d="M15 15l5 5"></path></svg>';
@@ -1259,12 +1388,20 @@
           if (deepGcRunBtn.disabled) return;
           setDeepGcResult("idle");
           setDeepGcRunning(true);
-          window.setTimeout(function () {
-            setDeepGcRunning(false);
-            var n = parseInt(deepGcExecCount.value, 10) || 0;
-            var bytesGiB = (n * 256) / 1024;
-            setDeepGcResult("success", { attempted: n, bytes: bytesGiB.toFixed(1) + " GiB" });
-          }, 1200);
+          var total = parseInt(deepGcExecCount.value, 10) || 0;
+          var done = 0;
+          setDeepGcProgress("running", 0, total);
+          var timer = setInterval(function () {
+            done++;
+            setDeepGcProgress("running", done, total);
+            if (done >= total) {
+              clearInterval(timer);
+              setDeepGcRunning(false);
+              setDeepGcProgress("hidden");
+              var bytesGiB = (total * 256) / 1024;
+              setDeepGcResult("success", { attempted: total, bytes: bytesGiB.toFixed(1) + " GiB" });
+            }
+          }, 220);
         });
 
         function renderEmpty() {
@@ -1320,6 +1457,8 @@
               renderData();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
+              setDeepGcProgress("hidden");
               setZoneUsage("content", DEVICE_SAMPLE);
             },
           },
@@ -1334,6 +1473,8 @@
               renderEmpty();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
+              setDeepGcProgress("hidden");
               setZoneUsage("empty");
             },
           },
@@ -1347,6 +1488,8 @@
               setRefreshing(false);
               setMode("loading");
               setGcState("idle");
+              setGcProgress("hidden");
+              setDeepGcProgress("hidden");
               setZoneUsage("loading");
             },
           },
@@ -1360,6 +1503,8 @@
               setRefreshing(false);
               setMode("error");
               setGcState("idle");
+              setGcProgress("hidden");
+              setDeepGcProgress("hidden");
               setZoneUsage("content", DEVICE_SAMPLE);
             },
           },
@@ -1374,12 +1519,14 @@
               setMode("content");
               setRefreshing(true);
               setGcState("idle");
+              setGcProgress("hidden");
+              setDeepGcProgress("hidden");
               setZoneUsage("content", DEVICE_SAMPLE);
             },
           },
           {
-            key: "gc-running",
-            label: "浅 GC·回收中",
+            key: "gc-scanning",
+            label: "浅 GC·清理死内容中",
             apply: function () {
               renderAlert(null, "");
               setDeepGcCandidate("idle");
@@ -1388,6 +1535,24 @@
               renderData();
               setMode("content");
               setGcState("running");
+              setGcProgress("scanning");
+              setDeepGcProgress("hidden");
+              setZoneUsage("content", DEVICE_SAMPLE);
+            },
+          },
+          {
+            key: "gc-running",
+            label: "浅 GC·回收进度中",
+            apply: function () {
+              renderAlert(null, "");
+              setDeepGcCandidate("idle");
+              setDeepGcResult("idle");
+              setRefreshing(false);
+              renderData();
+              setMode("content");
+              setGcState("running");
+              setGcProgress("progress", 1, 3);
+              setDeepGcProgress("hidden");
               setZoneUsage("content", DEVICE_SAMPLE);
             },
           },
@@ -1402,6 +1567,8 @@
               renderData();
               setMode("content");
               setGcState("success", { zones: "3", bytes: "768.0 MiB" });
+              setGcProgress("hidden");
+              setDeepGcProgress("hidden");
               setZoneUsage("content", DEVICE_AFTER_RECLAIM);
             },
           },
@@ -1416,12 +1583,14 @@
               renderData();
               setMode("content");
               setGcState("empty");
+              setGcProgress("hidden");
+              setDeepGcProgress("hidden");
               setZoneUsage("content", DEVICE_SAMPLE);
             },
           },
           {
             key: "gc-error",
-            label: "浅 GC·回收失败",
+            label: "浅 GC·回收中断",
             apply: function () {
               renderAlert(null, "");
               setDeepGcCandidate("idle");
@@ -1430,6 +1599,11 @@
               renderData();
               setMode("content");
               setGcState("error");
+              // 中途在第 3 个 zone 上失败——前面已经回收成功的 2 个不回滚，进度条
+              // 定格显示，不随失败结果一起隐藏（切片 45 新增的可见性，浅 GC 以前
+              // 出错是纯黑箱，现在至少知道停在哪）。
+              setGcProgress("stopped", 2, 5);
+              setDeepGcProgress("hidden");
               setZoneUsage("content", DEVICE_SAMPLE);
             },
           },
@@ -1444,6 +1618,8 @@
               renderData();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
+              setDeepGcProgress("hidden");
               setZoneUsage("loading");
             },
           },
@@ -1458,6 +1634,8 @@
               renderData();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
+              setDeepGcProgress("hidden");
               setZoneUsage("empty");
             },
           },
@@ -1472,6 +1650,8 @@
               renderData();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
+              setDeepGcProgress("hidden");
               setZoneUsage("content", DEVICE_NO_RECLAIM);
             },
           },
@@ -1486,6 +1666,8 @@
               renderData();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
+              setDeepGcProgress("hidden");
               setZoneUsage("content", DEVICE_CLEAN);
             },
           },
@@ -1500,6 +1682,8 @@
               renderData();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
+              setDeepGcProgress("hidden");
               setZoneUsage("error");
             },
           },
@@ -1512,8 +1696,10 @@
               renderData();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
               setZoneUsage("content", DEVICE_SAMPLE);
               setDeepGcResult("idle");
+              setDeepGcProgress("hidden");
               setDeepGcScanning(true);
               setDeepGcCandidate("loading");
             },
@@ -1527,9 +1713,11 @@
               renderData();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
               setZoneUsage("content", DEVICE_SAMPLE);
               setDeepGcScanning(false);
               setDeepGcResult("idle");
+              setDeepGcProgress("hidden");
               setDeepGcCandidate("content", { count: 340, threshold: 50, estBytes: "85.0 GiB", defaultExec: 20 });
             },
           },
@@ -1542,9 +1730,11 @@
               renderData();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
               setZoneUsage("content", DEVICE_SAMPLE);
               setDeepGcScanning(false);
               setDeepGcResult("idle");
+              setDeepGcProgress("hidden");
               deepGcThreshold.value = "5";
               setDeepGcCandidate("empty", { threshold: 5 });
             },
@@ -1558,25 +1748,29 @@
               renderData();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
               setZoneUsage("content", DEVICE_SAMPLE);
               setDeepGcScanning(false);
               setDeepGcResult("idle");
+              setDeepGcProgress("hidden");
               setDeepGcCandidate("error");
             },
           },
           {
             key: "deep-running",
-            label: "深 GC·执行中",
+            label: "深 GC·执行进度中",
             apply: function () {
               renderAlert(null, "");
               setRefreshing(false);
               renderData();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
               setZoneUsage("content", DEVICE_SAMPLE);
               setDeepGcResult("idle");
               setDeepGcCandidate("content", { count: 340, threshold: 50, estBytes: "85.0 GiB", defaultExec: 20 });
               setDeepGcRunning(true);
+              setDeepGcProgress("running", 8, 20);
             },
           },
           {
@@ -1588,8 +1782,10 @@
               renderData();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
               setZoneUsage("content", DEVICE_SAMPLE);
               setDeepGcRunning(false);
+              setDeepGcProgress("hidden");
               setDeepGcCandidate("content", { count: 320, threshold: 50, estBytes: "80.0 GiB", defaultExec: 20 });
               setDeepGcResult("success", { attempted: 20, bytes: "5.0 GiB" });
             },
@@ -1603,8 +1799,13 @@
               renderData();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
               setZoneUsage("content", DEVICE_SAMPLE);
               setDeepGcRunning(false);
+              // 在第 13 个候选上失败，前面 12 个已成功——进度条定格在 12/20，
+              // 不隐藏，和下面的 partial alert 对得上（deepgc.go 的 failedAtIndex
+              // 本来就是 1-based，这里 done=12 对应"在第 13 个处停止"）。
+              setDeepGcProgress("stopped", 12, 20);
               setDeepGcCandidate("content", { count: 328, threshold: 50, estBytes: "82.0 GiB", defaultExec: 20 });
               setDeepGcResult("partial", { failedAt: 13, attempted: 12, bytes: "3.0 GiB" });
             },
@@ -1618,8 +1819,10 @@
               renderData();
               setMode("content");
               setGcState("idle");
+              setGcProgress("hidden");
               setZoneUsage("content", DEVICE_SAMPLE);
               setDeepGcRunning(false);
+              setDeepGcProgress("hidden");
               setDeepGcCandidate("content", { count: 340, threshold: 50, estBytes: "85.0 GiB", defaultExec: 20 });
               setDeepGcResult("error");
             },

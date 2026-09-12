@@ -77,7 +77,16 @@ const maxDeepGCErrorMessageBytes = 2000
 
 // RunDeepGC 执行一次深度回收(§3.4 三步),整个方法在 s.mu 里(和
 // RunShallowGC/ConsumeOne 共用同一把全局锁,§1 决策 7)。
-func (s *Service) RunDeepGC(ctx context.Context, thresholdPercent, count int) (DeepGCResult, error) {
+//
+// onProgress 是 docs/slices/45-gc-execution-progress.md §4 新增的进度回调,
+// nil 安全,语义和 RunShallowGC 的同名参数一致:候选池算出实际要处理的
+// 数量 n(可能比调用方传入的 count 小)后先调用一次 onProgress(0, n)建立
+// 总数,之后每处理完一个候选 zone(不管是否真的被物理 Reset)调用一次,
+// done 递增;n==0 时不调用。第 1 步账本清理触及的 zone(和候选池是两回事)
+// 不计入这条进度——那部分是"顺手清理",不是这次执行数量选中的候选,前端
+// 确认过的进度条只反映"本次执行数量"这个分母(docs/slices/
+// 45-gc-execution-progress.md §3)。
+func (s *Service) RunDeepGC(ctx context.Context, thresholdPercent, count int, onProgress func(done, total int)) (DeepGCResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -137,6 +146,10 @@ func (s *Service) RunDeepGC(ctx context.Context, thresholdPercent, count int) (D
 		n = len(zones)
 	}
 
+	if n > 0 && onProgress != nil {
+		onProgress(0, n)
+	}
+
 	// 第 3 步:逐个执行迁移。任一步失败即停止,已经成功回收的 zone 保留,
 	// 不回滚(§1 决策 5)。
 	result := DeepGCResult{}
@@ -165,12 +178,18 @@ func (s *Service) RunDeepGC(ctx context.Context, thresholdPercent, count int) (D
 			// 全部段都已经切换到新位置,留在原地的只可能是迁移过程中新落进
 			// 来的段——但决策 2 已经排除了 partial/idle zone 被正常写入路径
 			// 选中的可能,只是多一层防御,不当错误处理。
+			if onProgress != nil {
+				onProgress(i+1, n)
+			}
 			continue
 		}
 		if err := resetZone(mountPoint, zone); err != nil {
 			return fail(i, &ZoneResetError{Zone: zone, Err: err})
 		}
 		result.Reclaimed++
+		if onProgress != nil {
+			onProgress(i+1, n)
+		}
 	}
 	result.BytesReclaimed = uint64(result.Reclaimed) * device.ZoneSizeBytes
 	return result, nil

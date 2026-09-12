@@ -188,7 +188,7 @@ func TestZoneUsageReclaimablePredictionMatchesGCAcrossZones(t *testing.T) {
 	}
 
 	// 预测之后真的跑一次浅 GC,结果应该完全对得上。
-	gcResult, gcErr := fx.svc.RunShallowGC(testCtx(t))
+	gcResult, gcErr := fx.svc.RunShallowGC(testCtx(t), nil)
 	if gcErr != nil {
 		t.Fatalf("RunShallowGC: %v", gcErr)
 	}

@@ -45,7 +45,15 @@ type ShallowGCResult struct {
 // RunShallowGC 执行一次浅 GC(§3.2 两步算法)。err 非空时 result 里已经
 // 处理成功的部分仍然是真实发生过的(§4 决策 2:不做整体回滚),调用方按
 // §4 的错误表映射状态码,但不把这个中间 result 下发给客户端。
-func (s *Service) RunShallowGC(ctx context.Context) (ShallowGCResult, error) {
+//
+// onProgress 是 docs/slices/45-gc-execution-progress.md §4 新增的进度回调,
+// nil 安全(不关心进度的调用方——现有全部测试——传 nil 即可,不强制每处都
+// 接进度)。触发时机:①"死内容清理完、touched zone 总数已知"那一刻先调用
+// 一次 onProgress(0, len(zones))建立总数;②之后每处理完一个 zone(不管
+// 这个 zone 是否真的被物理 Reset,只要 zoneIsEmpty 判断过)调用一次,done
+// 递增。len(zones)==0(没有 zone 需要处理)时不调用——总数为零没有进度可
+// 报告,和"scanning 阶段之后直接进入终态"的前端语义对应,不是遗漏。
+func (s *Service) RunShallowGC(ctx context.Context, onProgress func(done, total int)) (ShallowGCResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -73,19 +81,29 @@ func (s *Service) RunShallowGC(ctx context.Context) (ShallowGCResult, error) {
 	}
 	sort.Slice(zones, func(i, j int) bool { return zones[i] < zones[j] })
 
+	if len(zones) > 0 && onProgress != nil {
+		onProgress(0, len(zones))
+	}
+
 	result := ShallowGCResult{}
-	for _, zone := range zones {
+	for i, zone := range zones {
 		empty, err := cfg.zoneIsEmpty(ctx, device.ID, zone)
 		if err != nil {
 			return result, fmt.Errorf("zonewrite: gc check zone %d: %w", zone, err)
 		}
 		if !empty {
+			if onProgress != nil {
+				onProgress(i+1, len(zones))
+			}
 			continue
 		}
 		if err := resetZone(mountPoint, zone); err != nil {
 			return result, &ZoneResetError{Zone: zone, Err: err}
 		}
 		result.ZonesReclaimed++
+		if onProgress != nil {
+			onProgress(i+1, len(zones))
+		}
 	}
 	result.BytesReclaimed = uint64(result.ZonesReclaimed) * device.ZoneSizeBytes
 	return result, nil

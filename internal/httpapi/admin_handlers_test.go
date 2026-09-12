@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +78,34 @@ func doAdminRequest(t *testing.T, s *Server, handler http.HandlerFunc, method, p
 	rec := httptest.NewRecorder()
 	handler(rec, req)
 	return rec
+}
+
+// decodeGCStreamResult 解析浅 GC/深 GC 执行接口的 NDJSON 流式响应体
+// (docs/slices/45-gc-execution-progress.md §4),取最后一行(终止行,type
+// 是 "result" 或浅 GC 的 "error")解到 dst 里——dst 按需要的字段定义结构体,
+// 未出现在最后一行里的字段保持零值,不需要单独处理 "scanning"/"progress"
+// 这些中间行。
+func decodeGCStreamResult(t *testing.T, rec *httptest.ResponseRecorder, dst any) {
+	t.Helper()
+	lines := decodeGCStreamLines(t, rec)
+	if len(lines) == 0 {
+		t.Fatalf("empty GC stream body")
+	}
+	last := lines[len(lines)-1]
+	if err := json.Unmarshal([]byte(last), dst); err != nil {
+		t.Fatalf("decode last GC stream line: %v, line = %s, full body = %s", err, last, rec.Body.String())
+	}
+}
+
+// decodeGCStreamLines 按行拆开 NDJSON 流式响应体的原始 JSON 文本,用于测试
+// 需要检查进度行序列(不只是最后一行终止结果)的场景。
+func decodeGCStreamLines(t *testing.T, rec *httptest.ResponseRecorder) []string {
+	t.Helper()
+	raw := strings.TrimRight(rec.Body.String(), "\n")
+	if raw == "" {
+		return nil
+	}
+	return strings.Split(raw, "\n")
 }
 
 func TestAdminEndpointsRejectMissingSession(t *testing.T) {
@@ -931,9 +960,7 @@ func TestHandleRunGCReclaimsAfterFileDeleted(t *testing.T) {
 		t.Fatalf("gc run: status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	var body gcRunResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode gc response: %v, body = %s", err, rec.Body.String())
-	}
+	decodeGCStreamResult(t, rec, &body)
 	if body.ZonesReclaimed != 1 {
 		t.Errorf("zonesReclaimed = %d, want 1", body.ZonesReclaimed)
 	}
@@ -944,11 +971,92 @@ func TestHandleRunGCReclaimsAfterFileDeleted(t *testing.T) {
 	// 再跑一次:已经回收过的内容不会重复计入。
 	again := doAdminRequest(t, s, s.handleRunGC, "POST", "/api/v1/admin/gc/run", cookie, "", "")
 	var againBody gcRunResponse
-	if err := json.Unmarshal(again.Body.Bytes(), &againBody); err != nil {
-		t.Fatalf("decode second gc response: %v, body = %s", err, again.Body.String())
-	}
+	decodeGCStreamResult(t, again, &againBody)
 	if againBody.ZonesReclaimed != 0 {
 		t.Errorf("second run zonesReclaimed = %d, want 0", againBody.ZonesReclaimed)
+	}
+}
+
+// TestHandleRunGCStreamsProgressLines 验证 docs/slices/
+// 45-gc-execution-progress.md §4 的 NDJSON 行形状:和
+// TestHandleRunGCReclaimsAfterFileDeleted 同一套"上传→删除→清空回收站"
+// 设置(单个文件独占一个 zone),精确断言流的每一行,不只是最后一行终止行。
+func TestHandleRunGCStreamsProgressLines(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	uploadRec := doMultipartUpload(t, s, cookie, "", "流式浅gc.txt", "流式浅 GC 测试内容")
+	if uploadRec.Code != http.StatusAccepted {
+		t.Fatalf("upload: status = %d, body = %s", uploadRec.Code, uploadRec.Body.String())
+	}
+	drainQueue(t, s)
+	created := mustFindFileByName(t, s, cookie, "流式浅gc.txt")
+
+	delRec := doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", created.ID.String())
+	if delRec.Code != http.StatusNoContent {
+		t.Fatalf("delete: status = %d, body = %s", delRec.Code, delRec.Body.String())
+	}
+	emptyRec := doAdminRequest(t, s, s.handleEmptyTrash, "POST", "/api/v1/files/trash/empty", cookie, "", "")
+	if emptyRec.Code != http.StatusNoContent {
+		t.Fatalf("empty trash: status = %d, body = %s", emptyRec.Code, emptyRec.Body.String())
+	}
+
+	rec := doAdminRequest(t, s, s.handleRunGC, "POST", "/api/v1/admin/gc/run", cookie, "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("gc run: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/x-ndjson" {
+		t.Errorf("Content-Type = %q, want application/x-ndjson", ct)
+	}
+	lines := decodeGCStreamLines(t, rec)
+	want := []string{
+		`{"type":"scanning"}`,
+		`{"type":"progress","total":1}`,
+		`{"type":"progress","done":1,"total":1}`,
+		`{"type":"result","zonesReclaimed":1,"bytesReclaimed":` + strconv.FormatUint(uint64(testDeviceZoneSizeBytes), 10) + `}`,
+	}
+	if len(lines) != len(want) {
+		t.Fatalf("lines = %v, want %v", lines, want)
+	}
+	for i, w := range want {
+		if lines[i] != w {
+			t.Errorf("line[%d] = %s, want %s", i, lines[i], w)
+		}
+	}
+}
+
+// TestGCStreamEventsSerializeZeroFieldsExplicitly 是 gcResultEvent/
+// gcErrorEvent/deepGCResultEvent 刻意不对 zonesReclaimed/bytesReclaimed/
+// reclaimed/failed 用 omitempty 的回归用例(docs/slices/
+// 45-gc-execution-progress.md §4):这几个字段合法取零值(比如 touched
+// zone 里还有存活内容、一个都没真的被回收),必须显式下发,不能因为是零值
+// 就从 JSON 里消失——否则客户端没法把"这一行是零结果的终止行"和"这一行
+// 是别的类型"区分开。同时确认 gcProgressEvent/deepGCProgressEvent 的
+// done=0 确实按设计被省略(第一条 progress 事件建立分母的正常形态)。
+func TestGCStreamEventsSerializeZeroFieldsExplicitly(t *testing.T) {
+	cases := []struct {
+		name string
+		v    any
+		want string
+	}{
+		{"gc result zero", gcResultEvent{Type: "result"}, `{"type":"result","zonesReclaimed":0,"bytesReclaimed":0}`},
+		{"gc error zero reclaimed", gcErrorEvent{Type: "error", Code: "GC_FAILED", Message: "boom"}, `{"type":"error","code":"GC_FAILED","message":"boom","zonesReclaimed":0,"bytesReclaimed":0}`},
+		{"gc progress first tick omits done", gcProgressEvent{Type: "progress", Done: 0, Total: 3}, `{"type":"progress","total":3}`},
+		{"deep gc result zero", deepGCResultEvent{Type: "result"}, `{"type":"result","reclaimed":0,"bytesReclaimed":0,"failed":false}`},
+		{"deep gc progress first tick omits done", deepGCProgressEvent{Type: "progress", Done: 0, Total: 5}, `{"type":"progress","total":5}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := json.Marshal(tc.v)
+			if err != nil {
+				t.Fatalf("Marshal: %v", err)
+			}
+			if got := string(b); got != tc.want {
+				t.Errorf("got %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -1065,9 +1173,7 @@ func TestHandleZoneUsageReflectsRealZoneState(t *testing.T) {
 	// 回收到这个 zone,证明 zones/usage 没有提前把账本删掉或把 zone Reset。
 	gcRec := doAdminRequest(t, s, s.handleRunGC, "POST", "/api/v1/admin/gc/run", cookie, "", "")
 	var gcBody gcRunResponse
-	if err := json.Unmarshal(gcRec.Body.Bytes(), &gcBody); err != nil {
-		t.Fatalf("decode gc response: %v, body = %s", err, gcRec.Body.String())
-	}
+	decodeGCStreamResult(t, gcRec, &gcBody)
 	if gcBody.ZonesReclaimed != 1 {
 		t.Errorf("gc zonesReclaimed = %d, want 1 (zones/usage must not have already reclaimed it)", gcBody.ZonesReclaimed)
 	}
@@ -1272,10 +1378,29 @@ func TestHandleDeepGCEndToEndMigratesLiveContentAndPreservesDownload(t *testing.
 	if runRec.Code != http.StatusOK {
 		t.Fatalf("run: status = %d, body = %s", runRec.Code, runRec.Body.String())
 	}
-	var run deepGCRunResponse
-	if err := json.Unmarshal(runRec.Body.Bytes(), &run); err != nil {
-		t.Fatalf("decode run: %v, body = %s", err, runRec.Body.String())
+	if ct := runRec.Header().Get("Content-Type"); ct != "application/x-ndjson" {
+		t.Errorf("Content-Type = %q, want application/x-ndjson", ct)
 	}
+	// docs/slices/45-gc-execution-progress.md §4:total 是服务端算出的实际
+	// 候选数(这里是 1),不是请求里的 count(10)——请求参数和响应分母不是
+	// 同一个数字,这是流式协议的关键契约点,单独断言原始行验证。
+	wantLines := []string{
+		`{"type":"progress","total":1}`,
+		`{"type":"progress","done":1,"total":1}`,
+		`{"type":"result","reclaimed":1,"bytesReclaimed":4096,"failed":false}`,
+	}
+	gotLines := decodeGCStreamLines(t, runRec)
+	if len(gotLines) != len(wantLines) {
+		t.Fatalf("lines = %v, want %v", gotLines, wantLines)
+	}
+	for i, w := range wantLines {
+		if gotLines[i] != w {
+			t.Errorf("line[%d] = %s, want %s", i, gotLines[i], w)
+		}
+	}
+
+	var run deepGCRunResponse
+	decodeGCStreamResult(t, runRec, &run)
 	if run.Failed {
 		t.Fatalf("run.Failed = true, errorMessage = %s", run.ErrorMessage)
 	}

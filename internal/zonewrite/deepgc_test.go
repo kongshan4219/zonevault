@@ -139,7 +139,7 @@ func TestDeepGCQueryAndExecuteCandidateCountsMatch(t *testing.T) {
 		t.Fatalf("CandidateZones = %d, want 2", candidates.CandidateZones)
 	}
 
-	result, err := fx.svc.RunDeepGC(testCtx(t), 90, 100)
+	result, err := fx.svc.RunDeepGC(testCtx(t), 90, 100, nil)
 	if err != nil {
 		t.Fatalf("RunDeepGC: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestRunDeepGCMigratesCheapestZoneFirstAndPreservesContent(t *testing.T) {
 	markZoneFull(t, fx, 1, 8192)
 	// zone 2、zone 3 留空作迁移目标。
 
-	result, err := fx.svc.RunDeepGC(testCtx(t), 90, 1)
+	result, err := fx.svc.RunDeepGC(testCtx(t), 90, 1, nil)
 	if err != nil {
 		t.Fatalf("RunDeepGC: %v", err)
 	}
@@ -223,7 +223,7 @@ func TestRunDeepGCCleansDeadLedgerBeforeComputingCandidates(t *testing.T) {
 
 	// 死内容清理前,存活率(按未清理前的口径 6024/8192=73.5%)会显得偏高;
 	// 清理后应该只剩 1024/8192=12.5%,明显低于阈值,是候选并被处理。
-	result, err := fx.svc.RunDeepGC(testCtx(t), 50, 10)
+	result, err := fx.svc.RunDeepGC(testCtx(t), 50, 10, nil)
 	if err != nil {
 		t.Fatalf("RunDeepGC: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestRunDeepGCResetsFullyDeadZoneEvenWhenNotACandidate(t *testing.T) {
 	fileID := seedLiveFileFor(t, fx, testOwnerID, "a.txt", c0)
 	dropFileFor(t, fx, testOwnerID, fileID)
 
-	result, err := fx.svc.RunDeepGC(testCtx(t), 50, 10)
+	result, err := fx.svc.RunDeepGC(testCtx(t), 50, 10, nil)
 	if err != nil {
 		t.Fatalf("RunDeepGC: %v", err)
 	}
@@ -280,7 +280,7 @@ func TestRunDeepGCNoOpWhenNoCandidates(t *testing.T) {
 	seedLiveFileFor(t, fx, testOwnerID, "a.txt", c0)
 	markZoneFull(t, fx, 0, 8192)
 
-	result, err := fx.svc.RunDeepGC(testCtx(t), 50, 10)
+	result, err := fx.svc.RunDeepGC(testCtx(t), 50, 10, nil)
 	if err != nil {
 		t.Fatalf("RunDeepGC: %v", err)
 	}
@@ -311,7 +311,7 @@ func TestRunDeepGCPartialFailureKeepsPriorReclaims(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(zone1Path, 0o644) })
 
-	result, err := fx.svc.RunDeepGC(testCtx(t), 90, 2)
+	result, err := fx.svc.RunDeepGC(testCtx(t), 90, 2, nil)
 	if err != nil {
 		t.Fatalf("RunDeepGC: %v, want nil error (failure reported via result fields, §3.5)", err)
 	}
@@ -353,12 +353,113 @@ func TestRunDeepGCPartialFailureKeepsPriorReclaims(t *testing.T) {
 	}
 }
 
+// TestRunDeepGCProgressCallback 验证 docs/slices/45-gc-execution-progress.md
+// §4 的 onProgress 时序:候选池实际处理数量 n 确定后先来一次 done=0,之后
+// 每处理完一个候选 zone done 递增一次。和
+// TestDeepGCQueryAndExecuteCandidateCountsMatch 同一份两候选构造。
+func TestRunDeepGCProgressCallback(t *testing.T) {
+	fx := newFixture(t)
+	setZoneSizeBytes(t, fx, 8192)
+
+	c0 := seedCommittedContent(t, fx, "cheap", [][3]uint64{{0, 0, 1024}})
+	seedLiveFileFor(t, fx, testOwnerID, "cheap.txt", c0)
+	markZoneFull(t, fx, 0, 8192)
+
+	c1 := seedCommittedContent(t, fx, "pricier", [][3]uint64{{1, 0, 3000}})
+	seedLiveFileFor(t, fx, testOwnerID, "pricier.txt", c1)
+	markZoneFull(t, fx, 1, 8192)
+
+	type tick struct{ done, total int }
+	var ticks []tick
+	result, err := fx.svc.RunDeepGC(testCtx(t), 90, 100, func(done, total int) {
+		ticks = append(ticks, tick{done, total})
+	})
+	if err != nil {
+		t.Fatalf("RunDeepGC: %v", err)
+	}
+	if result.Reclaimed != 2 {
+		t.Fatalf("Reclaimed = %d, want 2", result.Reclaimed)
+	}
+	want := []tick{{0, 2}, {1, 2}, {2, 2}}
+	if len(ticks) != len(want) {
+		t.Fatalf("ticks = %+v, want %+v", ticks, want)
+	}
+	for i, w := range want {
+		if ticks[i] != w {
+			t.Errorf("ticks[%d] = %+v, want %+v", i, ticks[i], w)
+		}
+	}
+}
+
+// TestRunDeepGCProgressCallbackNotCalledWhenNoCandidates 验证 n==0(本次实际
+// 要处理的候选数量为零)时 onProgress 一次都不会被调用。
+func TestRunDeepGCProgressCallbackNotCalledWhenNoCandidates(t *testing.T) {
+	fx := newFixture(t)
+	setZoneSizeBytes(t, fx, 8192)
+
+	c0 := seedCommittedContent(t, fx, "mostly-live", [][3]uint64{{0, 0, 7000}})
+	seedLiveFileFor(t, fx, testOwnerID, "a.txt", c0)
+	markZoneFull(t, fx, 0, 8192)
+
+	called := false
+	_, err := fx.svc.RunDeepGC(testCtx(t), 50, 10, func(done, total int) { called = true })
+	if err != nil {
+		t.Fatalf("RunDeepGC: %v", err)
+	}
+	if called {
+		t.Errorf("onProgress called, want not called (no candidates, zero total)")
+	}
+}
+
+// TestRunDeepGCProgressCallbackStopsAtFailure 和
+// TestRunDeepGCPartialFailureKeepsPriorReclaims 同一个手法,额外断言进度
+// 回调序列停在失败候选之前,不包含它自己那一次。
+func TestRunDeepGCProgressCallbackStopsAtFailure(t *testing.T) {
+	fx := newFixture(t)
+	setZoneSizeBytes(t, fx, 4096)
+
+	c0 := seedCommittedContent(t, fx, "cheap-ok", [][3]uint64{{0, 0, 1024}})
+	seedLiveFileFor(t, fx, testOwnerID, "ok.txt", c0)
+	markZoneFull(t, fx, 0, 4096)
+
+	c1 := seedCommittedContent(t, fx, "pricier-broken", [][3]uint64{{1, 0, 2048}})
+	seedLiveFileFor(t, fx, testOwnerID, "broken.txt", c1)
+	markZoneFull(t, fx, 1, 4096)
+
+	zone1Path := filepath.Join(fx.mountPoint, "seq", "1")
+	if err := os.Chmod(zone1Path, 0o000); err != nil {
+		t.Fatalf("chmod zone 1 unreadable: %v", err)
+	}
+	t.Cleanup(func() { os.Chmod(zone1Path, 0o644) })
+
+	type tick struct{ done, total int }
+	var ticks []tick
+	result, err := fx.svc.RunDeepGC(testCtx(t), 90, 2, func(done, total int) {
+		ticks = append(ticks, tick{done, total})
+	})
+	if err != nil {
+		t.Fatalf("RunDeepGC: %v, want nil error (failure reported via result fields)", err)
+	}
+	if !result.Failed {
+		t.Fatalf("result.Failed = false, want true")
+	}
+	want := []tick{{0, 2}, {1, 2}}
+	if len(ticks) != len(want) {
+		t.Fatalf("ticks = %+v, want %+v (must stop before the failing candidate's own tick)", ticks, want)
+	}
+	for i, w := range want {
+		if ticks[i] != w {
+			t.Errorf("ticks[%d] = %+v, want %+v", i, ticks[i], w)
+		}
+	}
+}
+
 func TestRunDeepGCErrNoWritableDeviceWhenZeroActiveDevices(t *testing.T) {
 	fx := newFixture(t)
 	if _, err := fx.db.ExecContext(testCtx(t), "DELETE FROM `"+fx.prefix+"devices`"); err != nil {
 		t.Fatalf("delete devices: %v", err)
 	}
-	_, err := fx.svc.RunDeepGC(testCtx(t), 50, 10)
+	_, err := fx.svc.RunDeepGC(testCtx(t), 50, 10, nil)
 	if !errors.Is(err, ErrNoWritableDevice) {
 		t.Fatalf("err = %v, want ErrNoWritableDevice", err)
 	}
@@ -367,7 +468,7 @@ func TestRunDeepGCErrNoWritableDeviceWhenZeroActiveDevices(t *testing.T) {
 func TestRunDeepGCErrNoWritableDeviceWhenMultipleActiveDevices(t *testing.T) {
 	fx := newFixture(t)
 	addSecondOkDevice(t, fx)
-	_, err := fx.svc.RunDeepGC(testCtx(t), 50, 10)
+	_, err := fx.svc.RunDeepGC(testCtx(t), 50, 10, nil)
 	if !errors.Is(err, ErrNoWritableDevice) {
 		t.Fatalf("err = %v, want ErrNoWritableDevice", err)
 	}
@@ -402,7 +503,7 @@ func TestDeepGCCandidatesIncludesOrphanZoneRegardlessOfThreshold(t *testing.T) {
 		t.Errorf("EstimatedBytes = %d, want 8192", result.EstimatedBytes)
 	}
 
-	runResult, err := fx.svc.RunDeepGC(testCtx(t), 1, 10)
+	runResult, err := fx.svc.RunDeepGC(testCtx(t), 1, 10, nil)
 	if err != nil {
 		t.Fatalf("RunDeepGC: %v", err)
 	}
@@ -432,7 +533,7 @@ func TestRunDeepGCReclaimsMixedZoneMigratingLiveDataAndDiscardingOrphanTail(t *t
 	seedLiveFileFor(t, fx, testOwnerID, "keep.txt", c0)
 	writeZoneBytes(t, fx.mountPoint, 2, 2048, 6000-2048)
 
-	result, err := fx.svc.RunDeepGC(testCtx(t), 1, 10)
+	result, err := fx.svc.RunDeepGC(testCtx(t), 1, 10, nil)
 	if err != nil {
 		t.Fatalf("RunDeepGC: %v", err)
 	}
@@ -484,7 +585,7 @@ func TestDeepGCSortsOrphanZonesBeforeThresholdCandidates(t *testing.T) {
 	c1 := seedCommittedContent(t, fx, "cheap-threshold", [][3]uint64{{1, 8192 - 500, 500}})
 	seedLiveFileFor(t, fx, testOwnerID, "z1.txt", c1)
 
-	result, err := fx.svc.RunDeepGC(testCtx(t), 90, 1) // count=1,只处理排最前的候选
+	result, err := fx.svc.RunDeepGC(testCtx(t), 90, 1, nil) // count=1,只处理排最前的候选
 	if err != nil {
 		t.Fatalf("RunDeepGC: %v", err)
 	}
