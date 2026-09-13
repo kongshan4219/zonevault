@@ -52,11 +52,13 @@ export interface DirUploadNode {
 }
 
 // 上传成功进入 "writing" 后没有任务状态接口可查,只能轮询目标目录的列表看
-// 文件名是否出现;单次轮询间隔 1.2s、最多 150 次(约 3 分钟)——超过这个时长
-// 大概率是写入本身很慢或任务被静默丢弃(docs/DEPLOYMENT.md §2),不再当作
-// 前端能处理的错误,只是提示用户自行刷新确认。
+// 文件名是否出现;单次轮询间隔 1.2s、最多 1000 次(约 20 分钟,docs/slices/
+// 46-upload-poll-timeout.md)——大目录上传要经过决策 7 的全局单写锁排队,
+// 排到后面耗时超过旧的 3 分钟阈值是正常情况,不是卡住;真超过这个更长的
+// 时长,大概率是写入本身很慢或任务被静默丢弃(docs/DEPLOYMENT.md §2),不再
+// 当作前端能处理的错误,只是提示用户自行刷新确认。
 const UPLOAD_POLL_INTERVAL_MS = 1200;
-const UPLOAD_POLL_MAX_ATTEMPTS = 150;
+const UPLOAD_POLL_MAX_ATTEMPTS = 1000;
 
 // docs/slices/21-directory-upload.md §1 决策 4:限流并发,同一时刻最多这么多
 // 个文件在传字节,避免大目录瞬间打满浏览器并发连接数和服务端 upload_cache
