@@ -5,6 +5,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -302,6 +303,11 @@ func (s *Server) handleUnlockUser(w http.ResponseWriter, r *http.Request) {
 const (
 	codeNoWritableDevice = "NO_WRITABLE_DEVICE"
 	codeGCFailed         = "GC_FAILED"
+	// codeGCAlreadyRunning 对应 docs/slices/45-gc-execution-progress.md 补充
+	// 确认的场景:管理员在一个 GC(浅或深,不区分)还在执行时又发起了一次执行
+	// 请求——ZoneWrite.beginGC 在抢 mu 之前就能立刻判断,不会让第二个请求挂起
+	// 等锁。
+	codeGCAlreadyRunning = "GC_ALREADY_RUNNING"
 )
 
 // maxGCErrorMessageBytes 对齐格式化接口 FORMAT_FAILED 的先例
@@ -309,22 +315,136 @@ const (
 // 错误原文,防止意外的超长错误信息。
 const maxGCErrorMessageBytes = 2000
 
-// handleRunGC 实现 docs/slices/13-shallow-gc.md §4 POST
-// /api/v1/admin/gc/run:无请求体,同步执行完浅 GC 并直接返回这次的回收结果。
-// 鉴权按 docs/slices/17-deep-gc.md §1 决策 6 从 requireAdmin 提升到
-// requireSuperAdmin——浅 GC 和深 GC 都是真实设备写入/擦除类操作,统一到同一
-// 档权限,对已验收切片 13 行为的一次修订。
+// gcStream 是 docs/slices/45-gc-execution-progress.md §4 的分块 NDJSON 流式
+// 响应帮手,浅 GC/深 GC 两个执行接口共用。started 记录"是否已经写出过第一个
+// 字节"——这是状态码能不能再变的唯一分界线:一旦 write 被调用过一次,HTTP
+// 状态就锁定在 200,后续任何失败都只能通过流的最后一行表达,不能再改用
+// writeError。write 本身刻意忽略 Encode/Flush 的错误:按 §3 已确认的"客户端
+// 断线不中止服务端执行",这里写失败只说明这一条通知送不到客户端了,不代表
+// 也不应该影响服务端继续真实处理后面的 zone。
+type gcStream struct {
+	w       http.ResponseWriter
+	flusher http.Flusher
+	enc     *json.Encoder
+	started bool
+}
+
+func newGCStream(w http.ResponseWriter) *gcStream {
+	flusher, _ := w.(http.Flusher)
+	return &gcStream{w: w, flusher: flusher}
+}
+
+func (g *gcStream) write(v any) {
+	if !g.started {
+		g.started = true
+		g.w.Header().Set("Content-Type", "application/x-ndjson")
+		g.w.WriteHeader(http.StatusOK)
+		g.enc = json.NewEncoder(g.w)
+	}
+	_ = g.enc.Encode(v)
+	if g.flusher != nil {
+		g.flusher.Flush()
+	}
+}
+
+// gcProgressEvent 是浅 GC 执行流的 "scanning"/"progress" 行。Done 用
+// omitempty 是因为第一条 progress 事件天然是 done=0(建立分母),这时候就该
+// 省略,不是遗漏;Total 同理留 omitempty,但 onProgress 只在 len(zones)>0
+// 时才会被调用(gc.go),实际不会出现 total=0 被吞掉的情况。
+type gcProgressEvent struct {
+	Type  string `json:"type"`
+	Done  int    `json:"done,omitempty"`
+	Total int    `json:"total,omitempty"`
+}
+
+// gcResultEvent 是浅 GC 执行流的成功终止行,字段和 gcRunResponse 完全一致
+// ——刻意不用 omitempty:zonesReclaimed=0(比如 touched zone 都还有存活内容,
+// 一个都没真的被回收)也是合法结果,必须显式下发,不能让客户端把"字段缺失"
+// 和"零"混为一谈。
+type gcResultEvent struct {
+	Type           string `json:"type"`
+	ZonesReclaimed int    `json:"zonesReclaimed"`
+	BytesReclaimed uint64 `json:"bytesReclaimed"`
+}
+
+// gcErrorEvent 是浅 GC 执行流中途失败的终止行,ZonesReclaimed/BytesReclaimed
+// 是失败前已经真实回收的部分(和 gcResultEvent 同一个"不用 omitempty"理由),
+// 和 deep GC 的 partial 语义对齐。
+type gcErrorEvent struct {
+	Type           string `json:"type"`
+	Code           string `json:"code"`
+	Message        string `json:"message"`
+	ZonesReclaimed int    `json:"zonesReclaimed"`
+	BytesReclaimed uint64 `json:"bytesReclaimed"`
+}
+
+// handleRunGC 实现 docs/slices/13-shallow-gc.md §4/docs/slices/
+// 45-gc-execution-progress.md §4 的 POST /api/v1/admin/gc/run:无请求体,
+// 执行仍是同步阻塞的单次调用,但响应体从切片 13 的一次性 JSON 改成分块
+// NDJSON 流,通过 RunShallowGC 的 onProgress 回调边执行边下发进度。鉴权按
+// docs/slices/17-deep-gc.md §1 决策 6 维持 requireSuperAdmin。
+//
+// 是否进入流式模式,由 RunShallowGC 内部第一次调用 onProgress 的时机决定:
+// 调用过,说明已经过了 findSingleActiveDevice 检查、touched zone 总数非零,
+// 状态码已经锁定 200;从没调用过(要么更早的前置检查就失败,要么 touched
+// 总数为 0 没有 zone 需要处理),完全等同切片 13 原来的一次性 JSON 路径,
+// 状态码可以照常是 409/500。
 func (s *Server) handleRunGC(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireSuperAdmin(w, r); !ok {
 		return
 	}
-	result, err := s.ZoneWrite.RunShallowGC(r.Context())
-	if err != nil {
-		status, code, message := mapGCError(err)
-		writeError(w, status, code, message, time.Time{})
+
+	stream := newGCStream(w)
+	firstProgress := true
+	// docs/slices/45-gc-execution-progress.md §2/§3 已确认的决策:客户端断线
+	// 不中止服务端执行——真实的 Zone Reset 一旦开始就跑完这一批。net/http 在
+	// 客户端连接断开时会取消 r.Context(),而循环内部的 DB 查询用的是同一个
+	// ctx(QueryContext/ExecContext 会因 ctx 取消而报错、提前中断循环),所以
+	// 必须用 context.WithoutCancel 摘掉取消信号再传进去,只保留 ctx 里的值。
+	result, err := s.ZoneWrite.RunShallowGC(context.WithoutCancel(r.Context()), func(done, total int) {
+		if firstProgress {
+			firstProgress = false
+			stream.write(gcProgressEvent{Type: "scanning"})
+		}
+		stream.write(gcProgressEvent{Type: "progress", Done: done, Total: total})
+	})
+
+	if !stream.started {
+		if err != nil {
+			status, code, message := mapGCError(err)
+			writeError(w, status, code, message, time.Time{})
+			return
+		}
+		writeJSON(w, http.StatusOK, gcRunResponse{
+			ZonesReclaimed: result.ZonesReclaimed,
+			BytesReclaimed: result.BytesReclaimed,
+		})
 		return
 	}
-	writeJSON(w, http.StatusOK, gcRunResponse{
+
+	if err != nil {
+		code := "INTERNAL_ERROR"
+		message := "服务器内部错误，请稍后重试"
+		var zoneErr *zonewrite.ZoneResetError
+		if errors.As(err, &zoneErr) {
+			code = codeGCFailed
+			msg := zoneErr.Error()
+			if len(msg) > maxGCErrorMessageBytes {
+				msg = msg[:maxGCErrorMessageBytes]
+			}
+			message = msg
+		}
+		stream.write(gcErrorEvent{
+			Type:           "error",
+			Code:           code,
+			Message:        message,
+			ZonesReclaimed: result.ZonesReclaimed,
+			BytesReclaimed: result.BytesReclaimed,
+		})
+		return
+	}
+	stream.write(gcResultEvent{
+		Type:           "result",
 		ZonesReclaimed: result.ZonesReclaimed,
 		BytesReclaimed: result.BytesReclaimed,
 	})
@@ -338,6 +458,9 @@ type gcRunResponse struct {
 func mapGCError(err error) (status int, code, message string) {
 	if errors.Is(err, zonewrite.ErrNoWritableDevice) {
 		return http.StatusConflict, codeNoWritableDevice, "没有找到唯一可写设备，请检查设备登记状态"
+	}
+	if errors.Is(err, zonewrite.ErrGCAlreadyRunning) {
+		return http.StatusConflict, codeGCAlreadyRunning, "已经有一个 GC 在执行中，请等它完成后再试"
 	}
 	var zoneErr *zonewrite.ZoneResetError
 	if errors.As(err, &zoneErr) {
@@ -354,17 +477,24 @@ func mapGCError(err error) (status int, code, message string) {
 // /api/v1/admin/zones/usage:普通管理员权限即可,无请求体/参数,纯只读。
 // available=false(零个或多个 status=ok 设备)不是错误,是 §4 决策 2 定下的
 // 正常空态,响应里不下发其它字段(不是"全零")。
+//
+// gcInProgress 是 docs/slices/45-gc-execution-progress.md 补充确认的字段:
+// 直接读 ZoneWrite.GCInProgress()(纯原子读,不经过 GC 用的那把 mu,即使真有
+// GC 在跑也立刻返回),不管 available 是否为 true 都下发——这是否有 GC 在跑
+// 和是否存在可写设备是两件独立的事,两种响应形状都带上,前端不用为了这一个
+// 字段区分两种响应。
 func (s *Server) handleZoneUsage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
+	gcInProgress := s.ZoneWrite.GCInProgress()
 	result, available, err := s.ZoneWrite.ZoneUsage(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "服务器内部错误，请稍后重试", time.Time{})
 		return
 	}
 	if !available {
-		writeJSON(w, http.StatusOK, zoneUsageUnavailableResponse{Available: false})
+		writeJSON(w, http.StatusOK, zoneUsageUnavailableResponse{Available: false, GCInProgress: gcInProgress})
 		return
 	}
 	writeJSON(w, http.StatusOK, zoneUsageResponse{
@@ -378,17 +508,19 @@ func (s *Server) handleZoneUsage(w http.ResponseWriter, r *http.Request) {
 		ReclaimableBytes: result.ReclaimableBytes,
 		InvalidZones:     result.InvalidZones,
 		InvalidBytes:     result.InvalidBytes,
+		GCInProgress:     gcInProgress,
 	})
 }
 
 type zoneUsageUnavailableResponse struct {
-	Available bool `json:"available"`
+	Available    bool `json:"available"`
+	GCInProgress bool `json:"gcInProgress"`
 }
 
 // zoneUsageResponse 的 InvalidZones/InvalidBytes 是
 // docs/slices/32-zone-invalid-data-visibility.md §4 新增的两个字段:字节
 // 精确统计的无效数据,覆盖范围包含 ReclaimableZones/ReclaimableBytes 对应
-// 的整 zone 部分,两者不可相加。
+// 的整 zone 部分,两者不可相加。GCInProgress 见 handleZoneUsage 上面的注释。
 type zoneUsageResponse struct {
 	Available        bool   `json:"available"`
 	DevicePath       string `json:"devicePath"`
@@ -400,6 +532,7 @@ type zoneUsageResponse struct {
 	ReclaimableBytes uint64 `json:"reclaimableBytes"`
 	InvalidZones     int    `json:"invalidZones"`
 	InvalidBytes     uint64 `json:"invalidBytes"`
+	GCInProgress     bool   `json:"gcInProgress"`
 }
 
 const (
@@ -468,11 +601,39 @@ type deepGCRunResponse struct {
 	ErrorMessage   string `json:"errorMessage,omitempty"`
 }
 
-// handleRunDeepGC 实现 docs/slices/17-deep-gc.md §4.2 POST
-// /api/v1/admin/gc/deep/run:requireSuperAdmin(§1 决策 6)。一旦真实开始处理
-// 候选 zone(RunDeepGC 内部第 3 步),不管处理了几个都返回 200,用响应体的
-// failed/failedAtIndex/errorMessage 表达结果(§3.5,刻意不沿用浅 GC"失败报
-// 500"的先例);409/500 只出现在这之前的前置检查失败。
+// deepGCProgressEvent 是深 GC 执行流的 "progress" 行,total 是服务端算出的
+// 实际候选数 n,可能比客户端提交的 count 小。深 GC 不需要浅 GC 那种
+// "scanning" 不确定态:count 由管理员自己填,一开始就知道分母(docs/slices/
+// 45-gc-execution-progress.md §3)。
+type deepGCProgressEvent struct {
+	Type  string `json:"type"`
+	Done  int    `json:"done,omitempty"`
+	Total int    `json:"total,omitempty"`
+}
+
+// deepGCResultEvent 是深 GC 执行流的终止行,字段和 deepGCRunResponse 完全
+// 一致(同样刻意不对 Reclaimed/BytesReclaimed/Failed 用 omitempty,理由和
+// gcResultEvent 一样)——深 GC 一旦进入第 3 步处理循环,中途失败也只通过
+// Failed/FailedAtIndex/ErrorMessage 表达,不需要单独的 "error" type,§3.5
+// 原有语义不变。
+type deepGCResultEvent struct {
+	Type           string `json:"type"`
+	Reclaimed      int    `json:"reclaimed"`
+	BytesReclaimed uint64 `json:"bytesReclaimed"`
+	Failed         bool   `json:"failed"`
+	FailedAtIndex  int    `json:"failedAtIndex,omitempty"`
+	ErrorMessage   string `json:"errorMessage,omitempty"`
+}
+
+// handleRunDeepGC 实现 docs/slices/17-deep-gc.md §4.2/docs/slices/
+// 45-gc-execution-progress.md §4 的 POST /api/v1/admin/gc/deep/run:
+// requireSuperAdmin(§1 决策 6)。响应体从一次性 JSON 改成分块 NDJSON 流,
+// 通过 RunDeepGC 的 onProgress 回调边执行边下发进度,是否进入流式模式的
+// 判断方式和 handleRunGC 完全一样(第一次 onProgress 调用之前的失败,包括
+// requireSuperAdmin/请求体校验/ErrNoWritableDevice/第 1 步账本清理阶段的
+// 失败,都还没写过响应头,可以照常返回 400/409/500);一旦真实开始处理候选
+// zone(RunDeepGC 内部第 3 步,状态码已经锁定 200),不管处理了几个都用流的
+// 最后一行 result 表达 failed/failedAtIndex/errorMessage(§3.5)。
 func (s *Server) handleRunDeepGC(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireSuperAdmin(w, r); !ok {
 		return
@@ -491,16 +652,40 @@ func (s *Server) handleRunDeepGC(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, codeInvalidCount, "count 必须是大于等于 1 的整数", time.Time{})
 		return
 	}
-	result, err := s.ZoneWrite.RunDeepGC(r.Context(), req.Threshold, req.Count)
-	if err != nil {
-		if errors.Is(err, zonewrite.ErrNoWritableDevice) {
-			writeError(w, http.StatusConflict, codeNoWritableDevice, "没有找到唯一可写设备，请检查设备登记状态", time.Time{})
+
+	stream := newGCStream(w)
+	// 同 handleRunGC:断线不中止服务端执行,摘掉 ctx 的取消信号(见上面的注释)。
+	result, err := s.ZoneWrite.RunDeepGC(context.WithoutCancel(r.Context()), req.Threshold, req.Count, func(done, total int) {
+		stream.write(deepGCProgressEvent{Type: "progress", Done: done, Total: total})
+	})
+
+	if !stream.started {
+		if err != nil {
+			if errors.Is(err, zonewrite.ErrNoWritableDevice) {
+				writeError(w, http.StatusConflict, codeNoWritableDevice, "没有找到唯一可写设备，请检查设备登记状态", time.Time{})
+				return
+			}
+			if errors.Is(err, zonewrite.ErrGCAlreadyRunning) {
+				writeError(w, http.StatusConflict, codeGCAlreadyRunning, "已经有一个 GC 在执行中，请等它完成后再试", time.Time{})
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "服务器内部错误，请稍后重试", time.Time{})
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "服务器内部错误，请稍后重试", time.Time{})
+		writeJSON(w, http.StatusOK, deepGCRunResponse{
+			Reclaimed:      result.Reclaimed,
+			BytesReclaimed: result.BytesReclaimed,
+			Failed:         result.Failed,
+			FailedAtIndex:  result.FailedAtIndex,
+			ErrorMessage:   result.ErrorMessage,
+		})
 		return
 	}
-	writeJSON(w, http.StatusOK, deepGCRunResponse{
+
+	// 进入过流式模式之后 RunDeepGC 的 err 恒为 nil(deepgc.go 文档注释:第 3
+	// 步一旦开始,失败只通过 result.Failed 表达),终止行直接是 result。
+	stream.write(deepGCResultEvent{
+		Type:           "result",
 		Reclaimed:      result.Reclaimed,
 		BytesReclaimed: result.BytesReclaimed,
 		Failed:         result.Failed,

@@ -113,7 +113,7 @@ func TestRunShallowGCReclaimsFullyDeadZone(t *testing.T) {
 	fileID := seedLiveFileFor(t, fx, testOwnerID, "a.txt", contentID)
 	dropFileFor(t, fx, testOwnerID, fileID)
 
-	result, err := fx.svc.RunShallowGC(testCtx(t))
+	result, err := fx.svc.RunShallowGC(testCtx(t), nil)
 	if err != nil {
 		t.Fatalf("RunShallowGC: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestRunShallowGCSkipsZoneWithLiveContent(t *testing.T) {
 	deadFileID := seedLiveFileFor(t, fx, testOwnerID, "drop.txt", deadContentID)
 	dropFileFor(t, fx, testOwnerID, deadFileID)
 
-	result, err := fx.svc.RunShallowGC(testCtx(t))
+	result, err := fx.svc.RunShallowGC(testCtx(t), nil)
 	if err != nil {
 		t.Fatalf("RunShallowGC: %v", err)
 	}
@@ -159,7 +159,7 @@ func TestRunShallowGCNoOpWhenNothingDead(t *testing.T) {
 	contentID := seedCommittedContent(t, fx, "still-alive", [][3]uint64{{0, 0, 4096}})
 	seedLiveFileFor(t, fx, testOwnerID, "keep.txt", contentID)
 
-	result, err := fx.svc.RunShallowGC(testCtx(t))
+	result, err := fx.svc.RunShallowGC(testCtx(t), nil)
 	if err != nil {
 		t.Fatalf("RunShallowGC: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestRunShallowGCDeletesLedgerAcrossZonesEvenWhenOneZoneStaysLive(t *testing
 	cFileID := seedLiveFileFor(t, fx, testOwnerID, "c.txt", contentC)
 	dropFileFor(t, fx, testOwnerID, cFileID)
 
-	result, err := fx.svc.RunShallowGC(testCtx(t))
+	result, err := fx.svc.RunShallowGC(testCtx(t), nil)
 	if err != nil {
 		t.Fatalf("RunShallowGC: %v", err)
 	}
@@ -204,16 +204,22 @@ func TestRunShallowGCErrNoWritableDeviceWhenZeroActiveDevices(t *testing.T) {
 	if _, err := fx.db.ExecContext(testCtx(t), "DELETE FROM `"+fx.prefix+"devices`"); err != nil {
 		t.Fatalf("delete devices: %v", err)
 	}
-	_, err := fx.svc.RunShallowGC(testCtx(t))
+	_, err := fx.svc.RunShallowGC(testCtx(t), nil)
 	if !errors.Is(err, ErrNoWritableDevice) {
 		t.Fatalf("err = %v, want ErrNoWritableDevice", err)
+	}
+	// docs/slices/45-gc-execution-progress.md 补充:即使在 beginGC() 之后
+	// 最早的前置检查就失败,defer s.endGC() 也必须照常释放标记——否则这一次
+	// 失败会永久卡死后续所有 GC 调用。
+	if fx.svc.GCInProgress() {
+		t.Errorf("GCInProgress() = true after RunShallowGC returned (even on early error), want false")
 	}
 }
 
 func TestRunShallowGCErrNoWritableDeviceWhenMultipleActiveDevices(t *testing.T) {
 	fx := newFixture(t)
 	addSecondOkDevice(t, fx)
-	_, err := fx.svc.RunShallowGC(testCtx(t))
+	_, err := fx.svc.RunShallowGC(testCtx(t), nil)
 	if !errors.Is(err, ErrNoWritableDevice) {
 		t.Fatalf("err = %v, want ErrNoWritableDevice", err)
 	}
@@ -240,7 +246,7 @@ func TestRunShallowGCPartialFailureKeepsPriorReclaims(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(zone1Path, 0o644) })
 
-	result, err := fx.svc.RunShallowGC(testCtx(t))
+	result, err := fx.svc.RunShallowGC(testCtx(t), nil)
 	if err == nil {
 		t.Fatalf("RunShallowGC: want error from zone 1 truncate failure, got nil (result=%+v)", result)
 	}
@@ -259,4 +265,145 @@ func TestRunShallowGCPartialFailureKeepsPriorReclaims(t *testing.T) {
 	}
 	assertZoneContentsCount(t, fx, contentZone0, 0)
 	assertZoneContentsCount(t, fx, contentZone1, 0)
+}
+
+// TestRunShallowGCProgressCallback 验证 docs/slices/45-gc-execution-progress.md
+// §4 的 onProgress 时序:touched 总数确定后先来一次 done=0 建立分母,之后
+// 每处理完一个 zone(按排序后的顺序,不管是否真的被物理 Reset)done 递增
+// 一次。
+func TestRunShallowGCProgressCallback(t *testing.T) {
+	fx := newFixture(t)
+	c0 := seedCommittedContent(t, fx, "dead-zone-0", [][3]uint64{{0, 0, 4096}})
+	f0 := seedLiveFileFor(t, fx, testOwnerID, "a.txt", c0)
+	dropFileFor(t, fx, testOwnerID, f0)
+
+	c1 := seedCommittedContent(t, fx, "dead-zone-1", [][3]uint64{{1, 0, 4096}})
+	f1 := seedLiveFileFor(t, fx, testOwnerID, "b.txt", c1)
+	dropFileFor(t, fx, testOwnerID, f1)
+
+	type tick struct{ done, total int }
+	var ticks []tick
+	result, err := fx.svc.RunShallowGC(testCtx(t), func(done, total int) {
+		ticks = append(ticks, tick{done, total})
+	})
+	if err != nil {
+		t.Fatalf("RunShallowGC: %v", err)
+	}
+	if result.ZonesReclaimed != 2 {
+		t.Fatalf("ZonesReclaimed = %d, want 2", result.ZonesReclaimed)
+	}
+	want := []tick{{0, 2}, {1, 2}, {2, 2}}
+	if len(ticks) != len(want) {
+		t.Fatalf("ticks = %+v, want %+v", ticks, want)
+	}
+	for i, w := range want {
+		if ticks[i] != w {
+			t.Errorf("ticks[%d] = %+v, want %+v", i, ticks[i], w)
+		}
+	}
+}
+
+// TestRunShallowGCProgressCallbackNotCalledWhenNothingDead 验证"总数为零不
+// 报告进度"的约定(gc.go RunShallowGC 文档注释)——没有任何 zone 需要处理时
+// onProgress 一次都不会被调用,不是"调用一次 (0,0)"。
+func TestRunShallowGCProgressCallbackNotCalledWhenNothingDead(t *testing.T) {
+	fx := newFixture(t)
+	contentID := seedCommittedContent(t, fx, "still-alive", [][3]uint64{{0, 0, 4096}})
+	seedLiveFileFor(t, fx, testOwnerID, "keep.txt", contentID)
+
+	called := false
+	_, err := fx.svc.RunShallowGC(testCtx(t), func(done, total int) { called = true })
+	if err != nil {
+		t.Fatalf("RunShallowGC: %v", err)
+	}
+	if called {
+		t.Errorf("onProgress called, want not called (nothing dead, zero total)")
+	}
+}
+
+// TestGCInProgressReflectsBeginEndGC 直接测试 docs/slices/
+// 45-gc-execution-progress.md 补充确认的 gcRunning 原语本身,不依赖任何真实
+// GC 循环——beginGC/endGC/GCInProgress 是纯内存操作,不需要 newFixture 那一
+// 整套 DB/zonefs 夹具。
+func TestGCInProgressReflectsBeginEndGC(t *testing.T) {
+	s := &Service{}
+	if s.GCInProgress() {
+		t.Fatalf("GCInProgress() = true initially, want false")
+	}
+	if !s.beginGC() {
+		t.Fatalf("beginGC() = false on first call, want true")
+	}
+	if !s.GCInProgress() {
+		t.Errorf("GCInProgress() = false after beginGC() succeeded, want true")
+	}
+	if s.beginGC() {
+		t.Errorf("beginGC() = true while already running, want false")
+	}
+	s.endGC()
+	if s.GCInProgress() {
+		t.Errorf("GCInProgress() = true after endGC(), want false")
+	}
+	if !s.beginGC() {
+		t.Errorf("beginGC() = false after endGC() released it, want true")
+	}
+}
+
+// TestRunShallowGCReturnsErrGCAlreadyRunningWhenAnotherGCIsInProgress 验证
+// docs/slices/45-gc-execution-progress.md 补充确认的"禁止并发发起 GC":
+// beginGC() 抢在 mu.Lock() 之前,已经有一个在跑时第二次调用立刻返回
+// ErrGCAlreadyRunning,不会排队等锁挂起(用直接调用 fx.svc.beginGC() 模拟
+// "另一个请求正在跑",不需要真的起一个 goroutine 制造竞态)。
+func TestRunShallowGCReturnsErrGCAlreadyRunningWhenAnotherGCIsInProgress(t *testing.T) {
+	fx := newFixture(t)
+	if !fx.svc.beginGC() {
+		t.Fatalf("beginGC() = false, want true (simulating another GC in progress)")
+	}
+	_, err := fx.svc.RunShallowGC(testCtx(t), nil)
+	if !errors.Is(err, ErrGCAlreadyRunning) {
+		t.Fatalf("err = %v, want ErrGCAlreadyRunning", err)
+	}
+	fx.svc.endGC()
+	// 释放之后应该恢复正常,不会被上面这次拒绝永久卡住。
+	if _, err := fx.svc.RunShallowGC(testCtx(t), nil); err != nil {
+		t.Fatalf("RunShallowGC after endGC: %v, want nil", err)
+	}
+}
+
+// TestRunShallowGCProgressCallbackStopsAtFailure 验证进度回调只覆盖"已经
+// 处理完"的 zone:zone 1 的物理 Reset 失败时,回调序列应该停在 zone 0 成功
+// 之后,不包含 zone 1 这一次。
+func TestRunShallowGCProgressCallbackStopsAtFailure(t *testing.T) {
+	fx := newFixture(t)
+	contentZone0 := seedCommittedContent(t, fx, "dead-zone-0", [][3]uint64{{0, 0, 4096}})
+	fileZone0 := seedLiveFileFor(t, fx, testOwnerID, "a.txt", contentZone0)
+	dropFileFor(t, fx, testOwnerID, fileZone0)
+
+	contentZone1 := seedCommittedContent(t, fx, "dead-zone-1", [][3]uint64{{1, 0, 4096}})
+	fileZone1 := seedLiveFileFor(t, fx, testOwnerID, "b.txt", contentZone1)
+	dropFileFor(t, fx, testOwnerID, fileZone1)
+
+	zone1Path := filepath.Join(fx.mountPoint, "seq", "1")
+	if err := os.Chmod(zone1Path, 0o444); err != nil {
+		t.Fatalf("chmod zone 1 read-only: %v", err)
+	}
+	t.Cleanup(func() { os.Chmod(zone1Path, 0o644) })
+
+	type tick struct{ done, total int }
+	var ticks []tick
+	_, err := fx.svc.RunShallowGC(testCtx(t), func(done, total int) {
+		ticks = append(ticks, tick{done, total})
+	})
+	var zoneErr *ZoneResetError
+	if !errors.As(err, &zoneErr) {
+		t.Fatalf("err = %v, want *ZoneResetError", err)
+	}
+	want := []tick{{0, 2}, {1, 2}}
+	if len(ticks) != len(want) {
+		t.Fatalf("ticks = %+v, want %+v (must stop before zone 1's own tick)", ticks, want)
+	}
+	for i, w := range want {
+		if ticks[i] != w {
+			t.Errorf("ticks[%d] = %+v, want %+v", i, ticks[i], w)
+		}
+	}
 }

@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import {
+  GCStreamDisconnected,
+  ShallowGCFailedError,
   getDeepGCCandidates,
   getOverview,
   getZoneUsage,
@@ -19,10 +21,19 @@ import {
 
 type LoadState = "loading" | "loaded" | "error";
 
-// GcState 是切片 13 浅 GC 按钮的五态状态机(docs/slices/13-shallow-gc.md
+// GcState 是切片 13 浅 GC 按钮的状态机(docs/slices/13-shallow-gc.md
 // §3.1),独立于上面看板整体的 LoadState——结果只存在于当前页面会话内存
-// 中,不跨刷新持久化。
-type GcState = "idle" | "running" | "success" | "empty" | "error";
+// 中,不跨刷新持久化。"unknown" 是切片 45 新增的第六态:执行流在收到终止
+// 行之前断开(网络中断),按已确认的设计决策"客户端断线不中止服务端执行"
+// (docs/slices/45-gc-execution-progress.md §3),这不等于失败,不能和
+// "error" 共用同一条文案。
+type GcState = "idle" | "running" | "success" | "empty" | "error" | "unknown";
+
+// GcProgress 是切片 45 新增的浅 GC 执行进度(docs/slices/
+// 45-gc-execution-progress.md §3):"scanning" 对应清理死内容阶段(总数
+// 未知),"progress" 是 done/total 已知之后的每一步,"stopped" 是中途失败时
+// 定格显示的终态(done/total 保持失败前最后一次 progress 事件的值,不清零)。
+type GcProgress = { phase: "scanning" | "progress" | "stopped"; done: number; total: number };
 
 // ZoneUsageState 是切片 14 Zone 用量子卡片区的状态机(docs/slices/
 // 14-zone-usage.md §3.1),和 GcState 是两条独立状态机,同挂在合并后的
@@ -33,7 +44,15 @@ type ZoneUsageState = "loading" | "content" | "empty" | "error";
 // 状态机(docs/slices/17-deep-gc.md §3.1),嵌在同一张合并卡片里,和上面两条
 // 状态机相互独立。
 type DeepGcCandidateState = "idle" | "loading" | "content" | "empty" | "error";
-type DeepGcRunState = "idle" | "running" | "success" | "partial" | "error";
+// "unknown" 和 GcState 的同名新增态同一个理由(切片 45,断线不等于失败)。
+type DeepGcRunState = "idle" | "running" | "success" | "partial" | "error" | "unknown";
+
+// DeepGcProgress 是切片 45 新增的深 GC 执行进度。深 GC 不需要 GcProgress 那种
+// "scanning" 不确定态——total 来自执行流的第一条 progress 事件(服务端算出的
+// 实际候选数,可能比管理员填的"本次执行数量"小),不是提前假设,一开始
+// deepGcProgress 是 null,第一条事件到达才出现进度条。stopped=true 时是
+// 中途失败定格的终态,done/total 保持失败前最后一次事件的值。
+type DeepGcProgress = { done: number; total: number; stopped: boolean };
 
 // formatBytes 和 DeviceManagementPage.tsx/HomeShell.tsx 里的同名函数是同一个
 // 实现,ZoneVault 的页面组件刻意不共享这类小工具(和后端各包 fixture 不共用
@@ -68,6 +87,7 @@ export default function AdminDashboardPage() {
   const [refreshError, setRefreshError] = useState(false);
   const [gcState, setGcState] = useState<GcState>("idle");
   const [gcResult, setGcResult] = useState<ShallowGCResult | null>(null);
+  const [gcProgress, setGcProgress] = useState<GcProgress | null>(null);
   const [zoneUsageState, setZoneUsageState] = useState<ZoneUsageState>("loading");
   const [zoneUsage, setZoneUsage] = useState<ZoneUsage | null>(null);
   const [deepGcThresholdInput, setDeepGcThresholdInput] = useState("50");
@@ -76,6 +96,15 @@ export default function AdminDashboardPage() {
   const [deepGcExecCountInput, setDeepGcExecCountInput] = useState("20");
   const [deepGcRunState, setDeepGcRunState] = useState<DeepGcRunState>("idle");
   const [deepGcResult, setDeepGcResult] = useState<DeepGCResult | null>(null);
+  const [deepGcProgress, setDeepGcProgress] = useState<DeepGcProgress | null>(null);
+
+  // otherGcRunning 是 docs/slices/45-gc-execution-progress.md 补充确认的
+  // "禁止重复发起 GC":来自最近一次 zone 用量快照的 gcInProgress,反映的是
+  // "服务端现在有没有一个 GC 在跑"——覆盖"另一个标签页/页面刷新前发起的 GC
+  // 还没跑完"这种本地 gcState/deepGcRunState 看不到的情况。两个按钮的
+  // disabled 条件都是"这个标签页自己在跑" OR "别处有一个在跑",不需要具体
+  // 进度,只是防止重复点击(服务端 409 GC_ALREADY_RUNNING 是兜底)。
+  const otherGcRunning = zoneUsage?.gcInProgress ?? false;
 
   function loadZoneUsage() {
     setZoneUsageState("loading");
@@ -91,8 +120,14 @@ export default function AdminDashboardPage() {
 
   function runGC() {
     setGcState("running");
-    runShallowGC()
+    setGcProgress({ phase: "scanning", done: 0, total: 0 });
+    runShallowGC((progress) => {
+      setGcProgress(
+        progress.phase === "scanning" ? { phase: "scanning", done: 0, total: 0 } : { phase: "progress", done: progress.done, total: progress.total },
+      );
+    })
       .then((result) => {
+        setGcProgress(null);
         setGcResult(result);
         setGcState(result.zonesReclaimed > 0 ? "success" : "empty");
         // 回收后子卡片区自动重新扫描一遍(docs/slices/14-zone-usage.md
@@ -101,8 +136,16 @@ export default function AdminDashboardPage() {
           loadZoneUsage();
         }
       })
-      .catch(() => {
-        setGcState("error");
+      .catch((err) => {
+        if (err instanceof ShallowGCFailedError) {
+          // 中途失败——进度条定格在失败前最后一次成功的位置(切片 45),
+          // 不清空,配合下面的失败提示一起展示"停在哪"。
+          setGcProgress((prev) => (prev ? { phase: "stopped", done: prev.done, total: prev.total } : { phase: "stopped", done: 0, total: 0 }));
+          setGcState("error");
+          return;
+        }
+        setGcProgress(null);
+        setGcState(err instanceof GCStreamDisconnected ? "unknown" : "error");
       });
   }
 
@@ -160,17 +203,26 @@ export default function AdminDashboardPage() {
     const threshold = parseDeepGcThreshold();
     const count = parseDeepGcExecCount(deepGcCandidates.candidateZones);
     setDeepGcRunState("running");
-    runDeepGC(threshold, count)
+    // total 要等执行流的第一条 progress 事件才知道(服务端算出的实际候选数
+    // 可能比 count 小),这里先置 null,不提前假设分母(docs/slices/
+    // 45-gc-execution-progress.md §4)。
+    setDeepGcProgress(null);
+    runDeepGC(threshold, count, (progress) => {
+      setDeepGcProgress({ done: progress.done, total: progress.total, stopped: false });
+    })
       .then((result) => {
         setDeepGcResult(result);
         setDeepGcRunState(result.failed ? (result.reclaimed > 0 ? "partial" : "error") : "success");
+        // 失败时进度条定格(切片 45),否则隐藏。
+        setDeepGcProgress((prev) => (result.failed && prev ? { ...prev, stopped: true } : null));
         // 和浅 GC 同一个理由(§2"回收后的联动"):执行完之后候选池和 zone
         // 用量都变了,两处都重新拉一遍,避免停在执行前的旧数字。
         loadDeepGcCandidates();
         loadZoneUsage();
       })
-      .catch(() => {
-        setDeepGcRunState("error");
+      .catch((err) => {
+        setDeepGcProgress(null);
+        setDeepGcRunState(err instanceof GCStreamDisconnected ? "unknown" : "error");
       });
   }
 
@@ -371,7 +423,12 @@ export default function AdminDashboardPage() {
                   {zoneUsageState === "content" && "该设备的 zone 写入进度、可回收与无效数据情况一览（无效数据已包含可整 zone 回收的部分）"}
                 </p>
               </div>
-              <button type="button" className="btn btn-secondary" disabled={gcState === "running"} onClick={runGC}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={gcState === "running" || otherGcRunning}
+                onClick={runGC}
+              >
                 {gcState === "running" ? (
                   <span className="spinner" aria-hidden="true" />
                 ) : (
@@ -380,7 +437,7 @@ export default function AdminDashboardPage() {
                     <polyline points="21 3 21 9 15 9"></polyline>
                   </svg>
                 )}
-                {gcState === "running" ? "回收中…" : "手动回收空间"}
+                {gcState === "running" ? "回收中…" : otherGcRunning ? "已有 GC 在执行中" : "手动回收空间"}
               </button>
             </div>
 
@@ -428,6 +485,33 @@ export default function AdminDashboardPage() {
               </div>
             )}
 
+            {gcProgress && (
+              <div className="gc-progress">
+                <p className="gc-progress-label">
+                  {gcProgress.phase === "scanning" && "正在清理死内容…"}
+                  {gcProgress.phase === "progress" && `正在回收 Zone（${gcProgress.done} / ${gcProgress.total}）`}
+                  {gcProgress.phase === "stopped" && `在第 ${gcProgress.done + 1} 个 / 共 ${gcProgress.total} 个 Zone 处停止`}
+                </p>
+                <div
+                  className={`progress-track${gcProgress.phase === "scanning" ? " is-indeterminate" : ""}${
+                    gcProgress.phase === "stopped" ? " is-stopped" : ""
+                  }`}
+                >
+                  <div
+                    className="progress-fill"
+                    style={{
+                      width:
+                        gcProgress.phase === "scanning"
+                          ? "40%"
+                          : gcProgress.total > 0
+                            ? `${Math.round((gcProgress.done / gcProgress.total) * 100)}%`
+                            : "0%",
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
             {gcState === "success" && gcResult && (
               <div className="alert success">
                 <span className="dot" />
@@ -441,6 +525,12 @@ export default function AdminDashboardPage() {
               <div className="alert danger">
                 <span className="dot" />
                 <div>回收失败，请检查网络后重试</div>
+              </div>
+            )}
+            {gcState === "unknown" && (
+              <div className="alert warning">
+                <span className="dot" />
+                <div>连接中断，无法确认执行结果，请刷新查看 Zone 用量确认实际情况</div>
               </div>
             )}
 
@@ -544,7 +634,12 @@ export default function AdminDashboardPage() {
                         />
                       </span>
                     </label>
-                    <button type="button" className="btn btn-secondary" disabled={deepGcRunState === "running"} onClick={runDeepGcAction}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={deepGcRunState === "running" || otherGcRunning}
+                      onClick={runDeepGcAction}
+                    >
                       {deepGcRunState === "running" ? (
                         <span className="spinner" aria-hidden="true" />
                       ) : (
@@ -559,10 +654,24 @@ export default function AdminDashboardPage() {
                           <path d="M15 15l5 5"></path>
                         </svg>
                       )}
-                      {deepGcRunState === "running" ? "回收中…" : "执行深度回收"}
+                      {deepGcRunState === "running" ? "回收中…" : otherGcRunning ? "已有 GC 在执行中" : "执行深度回收"}
                     </button>
                   </div>
-                  {deepGcRunState === "running" && <p className="deep-gc-running-hint">正在搬移存活数据，请勿关闭页面…</p>}
+                  {deepGcProgress && (
+                    <div className="gc-progress">
+                      <p className="gc-progress-label">
+                        {deepGcProgress.stopped
+                          ? `在第 ${deepGcProgress.done + 1} 个 / 共 ${deepGcProgress.total} 个候选处停止`
+                          : `正在搬移候选 Zone（${deepGcProgress.done} / ${deepGcProgress.total}）· 请勿关闭页面…`}
+                      </p>
+                      <div className={`progress-track${deepGcProgress.stopped ? " is-stopped" : ""}`}>
+                        <div
+                          className="progress-fill"
+                          style={{ width: deepGcProgress.total > 0 ? `${Math.round((deepGcProgress.done / deepGcProgress.total) * 100)}%` : "0%" }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -588,6 +697,12 @@ export default function AdminDashboardPage() {
               <div className="alert danger">
                 <span className="dot" />
                 <div>深度回收失败，请检查网络后重试</div>
+              </div>
+            )}
+            {deepGcRunState === "unknown" && (
+              <div className="alert warning">
+                <span className="dot" />
+                <div>连接中断，无法确认执行结果，请刷新查看 Zone 用量确认实际情况</div>
               </div>
             )}
           </div>

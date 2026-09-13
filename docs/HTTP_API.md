@@ -882,23 +882,45 @@ HTTP 接口,是纯后台行为。
 
 管理员手动触发一次浅 GC:一个 zone 里涉及的全部内容都已经没有任何存活 `files` 引用时,
 才对整个 zone 执行 Reset(物理 `truncate` 到 0);只要 zone 里还有一份存活内容,这个
-zone 本轮不被回收。无请求体,同步执行完直接返回这次的回收结果,不做异步轮询。
+zone 本轮不被回收。无请求体,执行仍是一次同步阻塞调用,但响应体自切片
+[45-gc-execution-progress](slices/45-gc-execution-progress.md)起从一次性 JSON 改成
+分块 NDJSON 流,边执行边下发进度(不做异步任务/轮询——请求的生命周期就是这次 GC
+执行的生命周期)。
 
-成功响应 `200`:
+**没有 zone 需要处理时**(死内容清理完之后没有触及任何 zone),走一次性 JSON,响应形状
+和切片 45 之前完全一样,`Content-Type: application/json`:
 
 ```json
-{ "zonesReclaimed": 3, "bytesReclaimed": 805306368 }
+{ "zonesReclaimed": 0, "bytesReclaimed": 0 }
 ```
 
-`zonesReclaimed = 0` 就是"本次无可回收",不是错误,也不是单独的响应形状。
-`bytesReclaimed` 是原始字节数(`zonesReclaimed × devices.zone_size_bytes`),回收拿回
-的是整个 zone 的容量,不是"死内容原来占的字节数"。
+**有 zone 需要处理时**,响应变成 `200` + `Content-Type: application/x-ndjson` 的分块
+流,每行一个 JSON 对象、`\n` 分隔,依次是:
+
+- `{ "type": "scanning" }` —— 清理死内容阶段,touched zone 总数还未知,只出现一次,
+  最先。
+- `{ "type": "progress", "done": 0, "total": 3 }` —— touched zone 总数确定后的第一条
+  (`done` 从 0 开始建立分母),之后每处理完一个 zone(不管是否真的被物理 Reset)再来
+  一条,`done` 递增。
+- 终止行,只出现一次,永远是最后一行:
+  - 成功:`{ "type": "result", "zonesReclaimed": 3, "bytesReclaimed": 805306368 }`
+    (字段含义同上面的一次性 JSON 形状)。
+  - 中途失败:`{ "type": "error", "code": "GC_FAILED", "message": "…", "zonesReclaimed": 1, "bytesReclaimed": 268435456 }`
+    —— `zonesReclaimed`/`bytesReclaimed` 是失败前已经真实回收的部分,不整体回滚;
+    `message` 截断到 2000 字节的错误原文。
+
+**一旦流式响应已经开始(已经写出过第一行),HTTP 状态码就锁定在 200**,下表的
+409/500 只会出现在流式模式开始之前(等价于走上面"没有 zone 需要处理"一次性 JSON
+路径之前的同一批前置检查):
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 409 | `NO_WRITABLE_DEVICE` | 零个或多个 `status=ok` 已登记设备,不区分具体是哪种 |
-| 500 | `GC_FAILED` | 物理 Reset 某个 zone 时失败(真实设备 I/O 错误等);处理到这一步之前已经成功 Reset 的 zone 结果保留,不整体回滚,`error.message` 截断到 2000 字节的错误原文 |
-| 500 | `INTERNAL_ERROR` | 数据库查询/删除失败等服务端内部错误 |
+| 409 | `GC_ALREADY_RUNNING` | 已经有一个浅/深 GC 在执行中(不区分种类),2026-09-13 补充:进程内一个 `atomic.Bool` 标记,抢不到立刻返回,不会排队等锁 |
+| 500 | `INTERNAL_ERROR` | 账本清理阶段的数据库错误,发生在真实处理任何 zone 之前 |
+
+物理 Reset 某个 zone 失败(真实设备 I/O 错误等)不再体现为 HTTP 500——这一步已经在
+流式模式里,通过上面终止行的 `{ "type": "error", "code": "GC_FAILED", … }` 表达。
 
 ## 10. Zone 用量接口(`/api/v1/admin/zones/usage`)
 
@@ -926,16 +948,23 @@ GC 用的全局锁。无请求体,无查询参数。
   "reclaimableZones": 128,
   "reclaimableBytes": 34359738368,
   "invalidZones": 163,
-  "invalidBytes": 48978542592
+  "invalidBytes": 48978542592,
+  "gcInProgress": false
 }
 ```
 
 ```json
-{ "available": false }
+{ "available": false, "gcInProgress": false }
 ```
 
+`gcInProgress`(切片 [45-gc-execution-progress](slices/45-gc-execution-progress.md)
+2026-09-13 补充)是"现在有没有一个浅/深 GC 在执行中",和 `available` 是两件独立的事,
+两种响应形状都带这一个字段——直接读进程内存里的原子标记,不做设备/数据库 I/O,不受
+`available=false` 影响。前端据此把 §9.1/§11.2 的两个执行按钮都禁用,防止在另一个页面
+发起的 GC 还没跑完时重复发起(§9.1/§11.2 的 `409 GC_ALREADY_RUNNING` 是服务端兜底)。
+
 `available=false` 对应零个或多个 `status=ok` 已登记设备,是正常空态,不是错误,`200`
-状态码,响应体只有这一个字段(不下发全零的其它字段)。`available=true` 时:
+状态码,除 `gcInProgress` 外不下发其它字段(不是全零)。`available=true` 时:
 `idleZones + partialZones + fullZones = totalZones`,`totalZones` 只统计
 `<mountPoint>/seq/` 下的 zone 文件,比设备登记时的 `devices.nr_zones` 通常少 1(`mkzonefs`
 默认排除末尾不完整的 runt zone)且不含 `cnv/` 目录的 conventional zone。`devicePath` 是
@@ -1007,7 +1036,9 @@ GC 用的全局锁。无请求体,无查询参数。
 ### 11.2 `POST /api/v1/admin/gc/deep/run`
 
 执行一次深度回收:给定存活率阈值和本次执行数量,同步跑完账本清理→重新计算候选池→
-逐个迁移的三步算法,返回执行结果。
+逐个迁移的三步算法,返回执行结果。响应体自切片
+[45-gc-execution-progress](slices/45-gc-execution-progress.md)起从一次性 JSON 改成
+分块 NDJSON 流,边执行边下发进度,和 §9.1 浅 GC 同一套机制。
 
 请求体:
 
@@ -1018,24 +1049,34 @@ GC 用的全局锁。无请求体,无查询参数。
 `threshold` 规则同 §11.1;`count` 必填,≥1 的整数,不设上限——耗时由管理员通过这个数字
 自己控制,超过实际候选数不是错误,按实际候选数处理。
 
-成功响应恒为 `200`(下同,和 §9.1"失败整体报 500"是刻意不同的选择——执行是管理员主动
-指定数量的批量操作,需要能看到批次进度):
+**本次实际要处理的候选数量为 0 时**(候选池为空,或还没进入第 3 步就已经确定没有候选
+需要处理),走一次性 JSON,响应形状和切片 45 之前完全一样,`Content-Type:
+application/json`:
 
 ```json
-{ "reclaimed": 20, "bytesReclaimed": 5368709120, "failed": false }
+{ "reclaimed": 0, "bytesReclaimed": 0, "failed": false }
 ```
 
-中途失败时(`reclaimed`/`bytesReclaimed` 是已经成功的部分,不整体回滚):
+**实际要处理的数量大于 0 时**,响应变成 `200` + `Content-Type: application/x-ndjson`
+的分块流,每行一个 JSON 对象、`\n` 分隔:
 
-```json
-{ "reclaimed": 12, "bytesReclaimed": 3221225472, "failed": true, "failedAtIndex": 13, "errorMessage": "…" }
-```
+- `{ "type": "progress", "done": 0, "total": 20 }` —— `total` 是服务端算出的实际处理
+  数量(`min(count, 候选池大小)`,可能比请求里的 `count` 小,调用方要以这里报的
+  `total` 为准),第一条 `done:0` 建立分母之后每处理完一个候选 zone(不管是否真的被
+  物理 Reset)再来一条,`done` 递增。深 GC 不需要浅 GC 那种"scanning"不确定态——
+  `count` 是管理员自己填的,一开始就知道分母。
+- 终止行,只出现一次,永远是最后一行,字段和上面的一次性 JSON 形状完全一样:
+  - 成功:`{ "type": "result", "reclaimed": 20, "bytesReclaimed": 5368709120, "failed": false }`
+  - 中途失败(`reclaimed`/`bytesReclaimed` 是已经成功的部分,不整体回滚):
+    `{ "type": "result", "reclaimed": 12, "bytesReclaimed": 3221225472, "failed": true, "failedAtIndex": 13, "errorMessage": "…" }`
 
 `failedAtIndex`(候选池排序后第几个,1-based——孤儿 zone 分组排最前面,组内以及非孤儿候选
 内部都按存活字节升序,见 [18-orphan-zone-reclaim](slices/18-orphan-zone-reclaim.md)
 §3.1)/`errorMessage` 只在
 `failed=true` 时下发(`omitempty`);`errorMessage` 截断到 2000 字节,和 §6.7 格式化接口
-`FORMAT_FAILED` 同一个先例。
+`FORMAT_FAILED` 同一个先例。深 GC 一旦进入第 3 步的处理循环,中途失败也只通过终止行的
+`failed`/`failedAtIndex`/`errorMessage` 表达,不需要单独的 `"error"` type(和 §9.1
+浅 GC 的区别——deep GC 从切片 17 起就没有"失败整体报 500"这条先例)。
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
@@ -1044,10 +1085,11 @@ GC 用的全局锁。无请求体,无查询参数。
 | 401 | `NOT_AUTHENTICATED` | 未登录/会话失效 |
 | 403 | `FORBIDDEN` | 已登录但不是超级管理员 |
 | 409 | `NO_WRITABLE_DEVICE` | 零个或多个 `status=ok` 已登记设备——这一步之前(还没开始处理任何候选 zone)的前置检查 |
+| 409 | `GC_ALREADY_RUNNING` | 已经有一个浅/深 GC 在执行中,同 §9.1(2026-09-13 补充) |
 | 500 | `INTERNAL_ERROR` | 账本清理或候选池计算阶段的数据库错误,同样发生在真实处理任何候选 zone 之前 |
 
-**一旦进入真实处理候选 zone 的循环,不管处理了几个候选、成功还是失败,响应恒为 `200`**
-——只有在这之前的失败才会体现为 400/401/403/409/500。
+**一旦流式响应已经开始(已经写出过第一行进度),响应恒为 `200`**——只有在这之前的
+失败才会体现为 400/401/403/409/500。
 
 ## 12. `POST /api/v1/auth/change-password`
 
