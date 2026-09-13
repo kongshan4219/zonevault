@@ -1,9 +1,9 @@
 # 切片 16：文件延迟落库（推翻切片 10 的 pending 节点设计）
 
-状态：验收通过（原始设计）；2026-09-14 生产问题修复轮（§6）实现完成，自验证通过，
-等待用户黑盒验收。
+状态：验收通过（原始设计）；2026-09-14 生产问题修复轮（§6）验收通过，含用户在真实
+`/dev/sda` 设备上的黑盒复测，已合并 `main`（`f5fb232`）。
 分支：`feature/slice-16-defer-file-commit`（原始实现，已删除）；本轮修复分支
-`fix/zone-write-empty-file-and-rollback-cleanup`
+`fix/zone-write-empty-file-and-rollback-cleanup`（已删除；提交 `c064778` 实现）
 
 ## 1. 可行性
 
