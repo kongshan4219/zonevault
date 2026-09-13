@@ -68,6 +68,146 @@ func TestConsumeOneWritesNewContentAndCommitsFile(t *testing.T) {
 	}
 }
 
+// TestConsumeOneCommitsZeroByteContentWithoutTouchingDevice 覆盖 2026-09-13
+// 真机定位到的 bug:0 字节文件(比如 .nojekyll/.hugo_build.lock 这类静态
+// 站点生成器的标准空占位文件)上传后,旧逻辑必现写入失败——分配器把 0 字节
+// 硬凑成 1 字节,又从本来就是 0 字节的缓存文件里读这 1 字节,必然 EOF。
+// 修复后 0 字节内容应该完全不碰真实 zone,直接提交成功。
+func TestConsumeOneCommitsZeroByteContentWithoutTouchingDevice(t *testing.T) {
+	fx := newFixture(t)
+	sum := sha256Sum("")
+	if err := os.WriteFile(fx.uc.Path(sum, testOwnerID), nil, 0o644); err != nil {
+		t.Fatalf("seed empty cache file: %v", err)
+	}
+	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: testOwnerID, SHA256: sum, Path: "/.nojekyll", SizeBytes: 0}); err != nil {
+		t.Fatalf("InsertTask: %v", err)
+	}
+
+	processed, err := fx.svc.ConsumeOne(testCtx(t))
+	if err != nil {
+		t.Fatalf("ConsumeOne: %v", err)
+	}
+	if !processed {
+		t.Fatalf("processed = false, want true")
+	}
+
+	node := mustGetByName(t, fx, testOwnerID, ".nojekyll")
+	if node.ContentID == nil {
+		t.Fatalf("node = %+v, want a ContentID", node)
+	}
+
+	loc, found, ok, err := fx.svc.ResolveContent(testCtx(t), *node.ContentID)
+	if err != nil || !found || !ok {
+		t.Fatalf("ResolveContent: found=%v ok=%v err=%v", found, ok, err)
+	}
+	if loc.TotalLength != 0 {
+		t.Fatalf("TotalLength = %d, want 0", loc.TotalLength)
+	}
+	var buf bytes.Buffer
+	if err := WriteContent(&buf, loc); err != nil {
+		t.Fatalf("WriteContent: %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("downloaded %d bytes, want 0", buf.Len())
+	}
+
+	// 不该真的分配/写过任何 zone:全部合成 zone 文件大小仍是 0。
+	for i := 0; i < 4; i++ {
+		info, statErr := os.Stat(filepath.Join(fx.mountPoint, "seq", strconv.Itoa(i)))
+		if statErr != nil {
+			t.Fatalf("stat zone %d: %v", i, statErr)
+		}
+		if info.Size() != 0 {
+			t.Errorf("zone %d size = %d, want 0 (empty-content upload must not touch real zones)", i, info.Size())
+		}
+	}
+}
+
+// TestConsumeOneDedupsZeroByteContentAcrossFiles 确认 0 字节内容依然走既有
+// 的去重路径:两个不同路径的空文件应该共享同一行 zone_contents。
+func TestConsumeOneDedupsZeroByteContentAcrossFiles(t *testing.T) {
+	fx := newFixture(t)
+	sum := sha256Sum("")
+	if err := os.WriteFile(fx.uc.Path(sum, testOwnerID), nil, 0o644); err != nil {
+		t.Fatalf("seed empty cache file: %v", err)
+	}
+	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: testOwnerID, SHA256: sum, Path: "/a.lock", SizeBytes: 0}); err != nil {
+		t.Fatalf("InsertTask a: %v", err)
+	}
+	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: testOwnerID, SHA256: sum, Path: "/b.lock", SizeBytes: 0}); err != nil {
+		t.Fatalf("InsertTask b: %v", err)
+	}
+
+	for i := 0; i < 2; i++ {
+		processed, err := fx.svc.ConsumeOne(testCtx(t))
+		if err != nil || !processed {
+			t.Fatalf("ConsumeOne #%d: processed=%v err=%v", i, processed, err)
+		}
+	}
+
+	a := mustGetByName(t, fx, testOwnerID, "a.lock")
+	b := mustGetByName(t, fx, testOwnerID, "b.lock")
+	if a.ContentID == nil || b.ContentID == nil || *a.ContentID != *b.ContentID {
+		t.Fatalf("a.ContentID=%v b.ContentID=%v, want the same content id (dedup)", a.ContentID, b.ContentID)
+	}
+	var contentRows int
+	if err := fx.db.QueryRowContext(testCtx(t), "SELECT COUNT(*) FROM `"+fx.prefix+"zone_contents`").Scan(&contentRows); err != nil {
+		t.Fatalf("count zone_contents: %v", err)
+	}
+	if contentRows != 1 {
+		t.Errorf("zone_contents rows = %d, want 1", contentRows)
+	}
+}
+
+// TestConsumeOneKeepsSharedCacheFileUntilLastSiblingProcessed 覆盖 2026-09-13
+// 真机定位到的第二个 bug:多个 upload_tasks 行共享同一份 (sha256, user_id)
+// 缓存文件时,旧逻辑不管一行处理成功还是失败,处理完就删共享缓存——第一行
+// 写入失败后,后面共享同一份内容的任务再处理到时开不到源文件("no such
+// file or directory")。用一个比 SizeBytes 短的缓存文件制造确定性的写入
+// 失败(和真实的"读源内容 EOF"是同一种失败,不需要真实设备也能复现)。
+func TestConsumeOneKeepsSharedCacheFileUntilLastSiblingProcessed(t *testing.T) {
+	fx := newFixture(t)
+	content := "这段内容会在写入时人为造成读取失败"
+	sum := sha256Sum(content)
+	short := []byte(content)[:len(content)-5]
+	cachePath := fx.uc.Path(sum, testOwnerID)
+	if err := os.WriteFile(cachePath, short, 0o644); err != nil {
+		t.Fatalf("seed truncated cache file: %v", err)
+	}
+	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: testOwnerID, SHA256: sum, Path: "/a.txt", SizeBytes: uint64(len(content))}); err != nil {
+		t.Fatalf("InsertTask a: %v", err)
+	}
+	if err := fx.uc.InsertTask(testCtx(t), uploadcache.Task{UserID: testOwnerID, SHA256: sum, Path: "/b.txt", SizeBytes: uint64(len(content))}); err != nil {
+		t.Fatalf("InsertTask b: %v", err)
+	}
+
+	// 第一行:写入必然失败(缓存文件比声明的 size 短),但因为第二行还在
+	// 排队共享同一份缓存,cleanupTask 不应该删掉这份缓存文件。
+	processed, err := fx.svc.ConsumeOne(testCtx(t))
+	if err != nil {
+		t.Fatalf("ConsumeOne #1: %v", err)
+	}
+	if !processed {
+		t.Fatalf("processed #1 = false, want true (failed task should still be drained, not stuck)")
+	}
+	if _, statErr := os.Stat(cachePath); statErr != nil {
+		t.Fatalf("cache file removed after first failure while a sibling task still queued: %v", statErr)
+	}
+
+	// 第二行:同样的缓存文件、同样会失败,但这次是最后一个引用者,处理完
+	// 之后缓存文件应该被真的删掉——确认修复没有反过来变成"永远不删"。
+	processed, err = fx.svc.ConsumeOne(testCtx(t))
+	if err != nil {
+		t.Fatalf("ConsumeOne #2: %v", err)
+	}
+	if !processed {
+		t.Fatalf("processed #2 = false, want true")
+	}
+	if _, statErr := os.Stat(cachePath); !os.IsNotExist(statErr) {
+		t.Fatalf("cache file still present after the last sibling task was processed: err = %v", statErr)
+	}
+}
+
 func TestConsumeOneDedupsAcrossUsers(t *testing.T) {
 	fx := newFixture(t)
 	content := "两个用户都传了同一份内容"

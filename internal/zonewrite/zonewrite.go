@@ -442,37 +442,56 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 			return false, nil
 		}
 
-		var aerr error
-		segments, aerr = AllocateSegments(mountPoint, task.SizeBytes, device.ZoneSizeBytes)
-		if aerr != nil {
-			log.Printf("zonewrite: 跳过任务 %s:分配 zone 空间失败: %v", task.ID, aerr)
-			return false, nil
-		}
-
-		newContentID, err := cfg.insertPendingContent(ctx, task.SHA256, task.SizeBytes, device.ID, segments)
-		if err != nil {
-			return false, err
-		}
-
-		md5Hex, werr := cfg.writeAndVerify(mountPoint, segments, task.SHA256, s.UploadCache, task.UserID)
-		if werr != nil {
-			if terr := truncateSegments(mountPoint, segments); terr != nil {
-				log.Printf("zonewrite: 任务 %s 回滚 truncate 失败: %v(真实磁盘占用可能和分配器认知不一致)", task.ID, terr)
+		if task.SizeBytes == 0 {
+			// 0 字节内容:sequential zone 没有"写 0 字节"这回事,但 0 字节
+			// 文件本身不需要占用任何真实 zone 空间——不分配、不碰硬件,
+			// 直接记一行 0 段的内容账本。task.SHA256 已经在上传阶段校验过
+			// 是真实字节的哈希,对 0 字节输入必然等于这个值本身,不需要
+			// 再读一遍缓存文件确认(2026-09-13 真机定位:旧逻辑强行按 1
+			// 字节分配空间,再从本来就是 0 字节的缓存文件里读这 1 字节,
+			// 必然 EOF,任何空文件上传都会 100% 走到写入失败分支)。
+			newContentID, ierr := cfg.insertPendingContent(ctx, task.SHA256, 0, device.ID, nil)
+			if ierr != nil {
+				return false, ierr
 			}
-			if derr := cfg.deleteContent(ctx, newContentID); derr != nil {
-				log.Printf("zonewrite: 清理任务 %s 的失败内容行 %s 失败: %v", task.ID, newContentID, derr)
+			if cerr := cfg.commitContent(ctx, newContentID, emptyMD5Hex()); cerr != nil {
+				return false, cerr
 			}
-			log.Printf("zonewrite: 任务 %s 写入失败,静默丢弃: %v", task.ID, werr)
-			cfg.recordFailureMessage(ctx, task)
-			cfg.cleanupTask(ctx, s, task)
-			return true, nil
-		}
+			contentID = newContentID
+			freshlyWritten = true
+		} else {
+			var aerr error
+			segments, aerr = AllocateSegments(mountPoint, task.SizeBytes, device.ZoneSizeBytes)
+			if aerr != nil {
+				log.Printf("zonewrite: 跳过任务 %s:分配 zone 空间失败: %v", task.ID, aerr)
+				return false, nil
+			}
 
-		if err := cfg.commitContent(ctx, newContentID, md5Hex); err != nil {
-			return false, err
+			newContentID, ierr := cfg.insertPendingContent(ctx, task.SHA256, task.SizeBytes, device.ID, segments)
+			if ierr != nil {
+				return false, ierr
+			}
+
+			md5Hex, werr := cfg.writeAndVerify(mountPoint, segments, task.SHA256, s.UploadCache, task.UserID)
+			if werr != nil {
+				if terr := truncateSegments(mountPoint, segments); terr != nil {
+					log.Printf("zonewrite: 任务 %s 回滚 truncate 失败: %v", task.ID, terr)
+				}
+				if derr := cfg.deleteContent(ctx, newContentID); derr != nil {
+					log.Printf("zonewrite: 清理任务 %s 的失败内容行 %s 失败: %v", task.ID, newContentID, derr)
+				}
+				log.Printf("zonewrite: 任务 %s 写入失败,静默丢弃: %v", task.ID, werr)
+				cfg.recordFailureMessage(ctx, task)
+				cfg.cleanupTask(ctx, s, task)
+				return true, nil
+			}
+
+			if cerr := cfg.commitContent(ctx, newContentID, md5Hex); cerr != nil {
+				return false, cerr
+			}
+			contentID = newContentID
+			freshlyWritten = true
 		}
-		contentID = newContentID
-		freshlyWritten = true
 	}
 
 	// docs/slices/16-defer-file-commit.md §3.3:内容已经确定,现在才第一次
@@ -495,7 +514,7 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 		log.Printf("zonewrite: 任务 %s 无法按路径 %q 落地为可见文件,静默丢弃: %v", task.ID, task.Path, ferr)
 		if freshlyWritten {
 			if terr := truncateSegments(mountPoint, segments); terr != nil {
-				log.Printf("zonewrite: 任务 %s 回滚 truncate 失败: %v(真实磁盘占用可能和分配器认知不一致)", task.ID, terr)
+				log.Printf("zonewrite: 任务 %s 回滚 truncate 失败: %v", task.ID, terr)
 			}
 			if derr := cfg.deleteContent(ctx, contentID); derr != nil {
 				log.Printf("zonewrite: 清理任务 %s 的内容行 %s 失败: %v", task.ID, contentID, derr)
@@ -515,20 +534,48 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 // docs/slices/16-defer-file-commit.md:files 行的创建/是否创建已经在
 // ConsumeOne 里处理完,这里不再需要区分 MarkCommitted/Discard。
 func (cfg *resolved) cleanupTask(ctx context.Context, s *Service, task uploadTask) {
-	removed, rerr := s.UploadCache.RemoveFileIfExists(task.SHA256, task.UserID)
-	if rerr != nil {
-		log.Printf("zonewrite: 任务 %s 删除缓存文件失败: %v", task.ID, rerr)
-	} else if removed {
-		// 只有真的删除了物理文件才释放配额:同一个 (sha256, userID) 可能
-		// 有多行 upload_tasks 共享同一份缓存文件(用户把同一份内容传到了
-		// 多个目标路径),谁先处理到就由谁完成这次删除+释放,后来者发现
-		// 文件已经不在了,不重复释放。
-		s.UploadCache.Release(task.SizeBytes)
+	// 2026-09-13 真机定位:同一个 (sha256, user_id) 可能有多行 upload_tasks
+	// 共享同一份缓存文件(用户把同一份内容传到了多个目标路径)。旧逻辑不
+	// 管这一行成功还是失败,处理完就删缓存文件——一个目录里多个空文件
+	// 共享同一份 0 字节缓存,第一个任务写入失败后缓存被删,后面同内容的
+	// 任务再处理到时开不到源文件。现在删除前先确认没有别的行还需要它。
+	stillShared, serr := cfg.otherTasksShareCache(ctx, task)
+	if serr != nil {
+		// 查不出来就保守起见不删:错误地留着缓存文件顶多多占一点配额,
+		// 错误地删掉却可能让还在排队、共享同一份内容的任务读不到源字节。
+		log.Printf("zonewrite: 任务 %s 检查缓存文件是否仍被其它排队任务共享失败,保守起见暂不删除: %v", task.ID, serr)
+		stillShared = true
+	}
+	if !stillShared {
+		removed, rerr := s.UploadCache.RemoveFileIfExists(task.SHA256, task.UserID)
+		if rerr != nil {
+			log.Printf("zonewrite: 任务 %s 删除缓存文件失败: %v", task.ID, rerr)
+		} else if removed {
+			// 只有真的删除了物理文件才释放配额,避免同一份缓存占用被
+			// 重复释放。
+			s.UploadCache.Release(task.SizeBytes)
+		}
 	}
 
 	if err := cfg.deleteTask(ctx, task.ID); err != nil {
 		log.Printf("zonewrite: 任务 %s 删除队列行失败: %v", task.ID, err)
 	}
+}
+
+// otherTasksShareCache 判断除了 task 自己以外,upload_tasks 里是否还有别的
+// 行指向同一个 (sha256, user_id)——也就是共享同一份物理缓存文件(决策 6,
+// internal/uploadcache 按这两个字段命名)。有的话,cleanupTask 必须把删除
+// 这份缓存文件的动作留给最后处理到的那一行,不能因为自己这一行处理完了
+// (不管成功还是失败)就删掉别人还需要读的源字节。
+func (cfg *resolved) otherTasksShareCache(ctx context.Context, task uploadTask) (bool, error) {
+	var n int
+	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT COUNT(*) FROM `%s` WHERE sha256 = ? AND user_id = ? AND id != ?", cfg.uploadTasksTable),
+		task.SHA256, task.UserID[:], task.ID[:])
+	if err := row.Scan(&n); err != nil {
+		return false, fmt.Errorf("count tasks sharing cache file: %w", err)
+	}
+	return n > 0, nil
 }
 
 // Run 持续消费 upload_tasks,直到 ctx 被取消。队列空了或这一轮暂时处理不了

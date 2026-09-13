@@ -1,7 +1,9 @@
 # 切片 16：文件延迟落库（推翻切片 10 的 pending 节点设计）
 
-状态：验收通过
-分支：`feature/slice-16-defer-file-commit`
+状态：验收通过（原始设计）；2026-09-14 生产问题修复轮（§6）实现完成，自验证通过，
+等待用户黑盒验收。
+分支：`feature/slice-16-defer-file-commit`（原始实现，已删除）；本轮修复分支
+`fix/zone-write-empty-file-and-rollback-cleanup`
 
 ## 1. 可行性
 
@@ -198,3 +200,81 @@ ALTER TABLE `upload_tasks`
 
 **确认结论（2026-08-31，用户通过 AskUserQuestion 确认）：** 三处决策（响应形状/worker
 落地失败处理/看板卡片）均按本文档设计确定，进入实现。
+
+## 6. 生产问题定位与修复（2026-09-13）
+
+**现象。** 你用真实设备（`/dev/sda`，正式库）上传一个目录，日志出现两组"回滚 truncate
+失败"+"写入失败，静默丢弃"（分别指向 zone 41/51，后者报错文案不同：一个是
+`read content for zone 41: EOF`，一个是 `open cached file: ... no such file or
+directory`）。只读核对正式库（`upload_tasks`/`zone_contents`/`failure_messages`，均为
+`SELECT`，未写入、未碰任何真实块设备/挂载点）确认对应的两个文件是 `.nojekyll`
+（GitHub Pages 标准占位空文件）和 `.hugo_build.lock`（Hugo 构建锁文件）——都是 0 字节。
+
+**根因，三个关联的 bug：**
+
+1. **0 字节文件上传必现失败（直接原因，和硬件无关）。** `AllocateSegments`
+   （`alloc.go`）对 0 字节内容强制按 1 字节分配空间("sequential zone 没有写 0 字节这
+   回事")，但 `writeSegments`/`storage.ZoneFS.AppendFrom` 真正写入时，这 1 字节是从
+   上传缓存文件里读出来的——0 字节文件的缓存文件本来就是 0 字节，`io.ReadFull` 立刻
+   `EOF`。任何 0 字节文件上传，不管哪块盘，都会 100% 走到写入失败分支。
+2. **真实 zonefs 不支持截断到非零偏移（顺带发现的硬件限制，和切片 10 当年的
+   O_DIRECT 发现同一类问题）。** [10-zone-write.md §1 决策 4](10-zone-write.md) 的
+   `truncateSegments` 回滚假定可以把 zone truncate 回任意记录的 offset，但真实
+   zonefs 只认 truncate 到 0（触发 Zone Reset）或满容量（触发 Finish），其它偏移一律
+   被内核拒绝返回 `EPERM`——顺序 zone 的写指针只能整体复位，没有"回退到任意中间
+   位置"这个硬件操作。测试用的合成挂载点是普通文件系统，truncate 到任意偏移天然
+   成功，这个限制从未被自动化测试或此前的真机验收触发过（此前的失败都恰好发生在
+   offset=0 的场景）。这次因为失败发生在读缓存这一步、真实 zone 还没写一个字节，
+   回滚失败没有造成真的物理泄漏；但这个限制本身是真实的，以后任何"写到一半真的
+   报错"都救不回来，只能靠已有的深度 GC 孤儿 zone 探测事后收编。
+3. **`cleanupTask` 不看是否还有排队中的同内容任务就删共享缓存文件（由前两个连带
+   暴露，和空文件无关，任意重复内容都会中招）。** 同一个 `(sha256, user_id)` 可能有
+   多行 `upload_tasks` 共享同一份缓存文件（这次是多个 `.nojekyll`/`.hugo_build.lock`）；
+   第一个任务写入失败后，`cleanupTask` 照样删掉这份共享缓存，后面排队的同内容任务
+   再处理到时开不到源文件——这就是两条日志报错文案不同的原因。
+
+**修复（`internal/zonewrite/alloc.go`/`zonewrite.go`，不改接口、不改表结构）：**
+
+- `ConsumeOne` 对 `task.SizeBytes == 0` 单独处理：不分配、不碰真实 zone，直接记一行
+  0 段的 `zone_contents`（仍复用现有"唯一 status=ok 设备"前置检查），下载这类文件按
+  既有逻辑自然返回 0 字节。首次提交后，后续同内容的 0 字节文件走已有去重命中路径。
+- `truncateSegments` 只对 `Offset == 0` 的段真的调用 `Truncate`；非零偏移不再尝试，
+  只记一条信息日志——残留的物理空间留给 [17-deep-gc.md](17-deep-gc.md)/
+  [18-orphan-zone-reclaim.md](18-orphan-zone-reclaim.md) 已有的孤儿 zone 探测事后
+  收编，那条链路本来就是为"zone 物理占用比 DB 认知更多"设计的。两处"回滚 truncate
+  失败"日志去掉了原来"真实磁盘占用可能和分配器认知不一致"这句容易误导的推测性
+  措辞。
+- `cleanupTask` 删共享缓存文件前，新增 `otherTasksShareCache` 查询：`upload_tasks`
+  里还有其它行指向同一个 `(sha256, user_id)` 就不删，留给最后处理到的那一行收尾时
+  再删；查询本身失败按保守方向处理（暂不删，顶多多占一点缓存配额）。
+
+**测试覆盖（新增，均通过）：**
+
+- `internal/zonewrite/alloc_test.go`：`TestTruncateSegmentsSkipsNonZeroOffset`/
+  `TestTruncateSegmentsStillResetsZeroOffset`。
+- `internal/zonewrite/service_test.go`：
+  `TestConsumeOneCommitsZeroByteContentWithoutTouchingDevice`（0 字节内容不碰任何
+  合成 zone 文件、下载精确返回 0 字节）、`TestConsumeOneDedupsZeroByteContentAcrossFiles`、
+  `TestConsumeOneKeepsSharedCacheFileUntilLastSiblingProcessed`（用一个比声明大小
+  短的缓存文件制造确定性写入失败，验证共享缓存文件在还有排队任务时不会被提前删除，
+  处理完最后一个引用者后才真的删除）。
+
+**验证命令与结果（均通过，未回归）：**
+
+```
+go build ./...                                                    # 通过
+go vet ./...                                                       # 通过
+go test ./internal/zonewrite/... -timeout 1200s -v                 # 69 个测试全过（1131.9s）
+make test                                                          # 全部包 ok
+  # httpapi 2563.9s / s3api 766.0s / s3sync 1106.0s / zonewrite 1132.4s，均在预期范围
+```
+
+**真实环境边界。** 定位阶段只读核对了 `config.json` 指向的正式 MySQL（`upload_tasks`/
+`zone_contents`/`failure_messages`，均为 `SELECT`，查完即删除临时诊断程序）；自验证
+全部用合成 `zonefs` 挂载点（磁盘临时目录）和 `zvtest_` 前缀表，没有写入、格式化、
+挂载、卸载过任何真实块设备。
+
+**未覆盖，留给你黑盒验收：** 用真实 `/dev/sda` 重新上传同一批目录（至少包含一个 0
+字节文件，比如原样重传 `.nojekyll`/`.hugo_build.lock` 所在的目录），确认这类文件这次
+能正常出现在文件列表并可下载、内容为 0 字节；确认不再出现本节开头那两行"回滚
+truncate 失败"噪音日志。

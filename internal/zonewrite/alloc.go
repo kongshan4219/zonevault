@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log"
 
 	"zonevault/internal/storage"
 )
@@ -162,13 +163,34 @@ func writeSegments(mountPoint string, segments []Segment, src io.Reader) (sha256
 // truncateSegments 是决策 4 的崩溃/失败回滚:把每个段涉及的 zone 文件
 // truncate 回它记录的起始 Offset,丢弃这次写入(可能只写了一部分)留下的
 // 全部字节,和参考项目 operations.go 的 RecoverPendingWrites 是同一个技术。
+//
+// 只对 Offset == 0 的段真的调用 Truncate:真实 zonefs 只支持 truncate 到 0
+// (触发 Zone Reset)或 zone 满容量(触发 Finish),截断到其它任意偏移会被
+// 内核拒绝返回 EPERM(2026-09-13 真机定位确认,见 docs/slices/
+// 16-defer-file-commit.md 追加记录)——顺序 zone 的写指针只能整体复位,没有
+// "回退到任意中间位置"这个硬件操作,这是这个设计从移植参考项目时就带着的
+// 限制,不是偶发故障。Offset 非 0 的段因此不再尝试 truncate,只记一条信息
+// 日志;残留的物理空间留给深度 GC(docs/slices/17-deep-gc.md/
+// 18-orphan-zone-reclaim.md)的孤儿 zone 探测事后收编——那条链路本来就是为
+// "zone 物理占用比 DB 认知更多"这类情况设计的。
 func truncateSegments(mountPoint string, segments []Segment) error {
 	zfs := storage.NewZoneFS(mountPoint)
 	var firstErr error
 	for _, seg := range segments {
+		if seg.Offset != 0 {
+			log.Printf("zonewrite: zone %d 的回滚目标偏移 %d 非零,真实 zonefs 不支持截断到非零偏移,跳过(残留物理空间留给深度 GC 处理)", seg.Zone, seg.Offset)
+			continue
+		}
 		if err := zfs.Truncate(seg.Zone, seg.Offset); err != nil && firstErr == nil {
 			firstErr = fmt.Errorf("zonewrite: %w", err)
 		}
 	}
 	return firstErr
+}
+
+// emptyMD5Hex 是 0 字节内容的 MD5,标准库现算(不是抄来的魔法字符串),供
+// ConsumeOne 处理 0 字节任务时直接使用——这类任务不分配真实 zone、不走
+// writeAndVerify 的真实读流程,没有别的地方能产出这个值。
+func emptyMD5Hex() string {
+	return hex.EncodeToString(md5.New().Sum(nil))
 }
