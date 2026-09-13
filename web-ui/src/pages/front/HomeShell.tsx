@@ -399,16 +399,28 @@ export default function HomeShell() {
   // rootFileId -> 桶名称,加载失败按"没有任何桶根"处理(保护降级为不生效,
   // 不影响页面其它功能——底层 files 包本身仍然会拒绝真正命中的请求)。
   const [bucketRoots, setBucketRoots] = useState<Map<string, string>>(new Map());
+  // 桶根的完整虚拟路径,只给"删除"用来判断子孙保护(见下面 nestedBucketRoot
+  // ——后端 files.Delete 会拒绝子树里任何一个是桶根的删除,不只是节点自己,
+  // 这里按路径前缀补上同等的前端判断,和 bucketRoots 的 id 精确匹配互补,不
+  // 取代它)。移动/分享后端只检查节点自己是不是桶根(内容随父目录一起搬走
+  // 不影响桶绑定的 file id),不需要这份按路径的子孙判断。
+  const [bucketRootPaths, setBucketRootPaths] = useState<{ name: string; path: string }[]>([]);
 
   useEffect(() => {
     listS3Buckets()
-      .then((buckets) => setBucketRoots(new Map(buckets.map((b) => [b.rootFileId, b.name]))))
-      .catch(() => setBucketRoots(new Map()));
+      .then((buckets) => {
+        setBucketRoots(new Map(buckets.map((b) => [b.rootFileId, b.name])));
+        setBucketRootPaths(buckets.map((b) => ({ name: b.name, path: b.rootPath })));
+      })
+      .catch(() => {
+        setBucketRoots(new Map());
+        setBucketRootPaths([]);
+      });
   }, []);
 
   function bucketBoundTooltip(id: string): string | undefined {
     const name = bucketRoots.get(id);
-    return name ? `这是存储桶 “${name}” 绑定的目录，请先解绑后再删除/移动` : undefined;
+    return name ? `这是存储桶 “${name}” 绑定的目录，请先解绑后再移动` : undefined;
   }
 
   // docs/slices/34-folder-share-links.md §1.6/§3.1:桶根目录不支持单独分享
@@ -417,6 +429,37 @@ export default function HomeShell() {
   function shareBucketBoundTooltip(id: string): string | undefined {
     const name = bucketRoots.get(id);
     return name ? `这是存储桶 “${name}” 绑定的目录，不支持单独分享，可以在“存储桶”里开启桶的公开读` : undefined;
+  }
+
+  // it 在当前目录(breadcrumb)下的完整虚拟路径,和后端 files.fullPathOf 同一套
+  // "/段/段" 记法。
+  function folderPath(it: FileNode): string {
+    const base = breadcrumb.map((c) => c.name).join("/");
+    return base ? `/${base}/${it.name}` : `/${it.name}`;
+  }
+
+  // it 是文件夹且路径上真包含(不含自己)某个桶根时返回那个桶,否则 undefined。
+  // 按路径前缀匹配,拼接时带上分隔符再比较,避免"/Photos"误判成"/PhotosOld"的
+  // 前缀。
+  function nestedBucketRoot(it: FileNode): { name: string; path: string } | undefined {
+    if (it.type !== "folder") return undefined;
+    const prefix = folderPath(it) + "/";
+    return bucketRootPaths.find((b) => b.path.startsWith(prefix));
+  }
+
+  // 删除按钮的禁用判断:节点自己是桶根,或者它的子孙里有桶根——两种情况
+  // 后端 files.Delete/BatchDelete 都会在真正执行前拒绝(整棵子树校验,见
+  // internal/files/files.go trashOne),这里让禁用状态和 tooltip 提前说明,
+  // 不用等提交后才从错误横幅里看到原因。
+  function deleteBoundTooltip(it: FileNode): string | undefined {
+    const ownName = bucketRoots.get(it.id);
+    if (ownName) return `这是存储桶 “${ownName}” 绑定的目录，请先解绑后再删除`;
+    const nested = nestedBucketRoot(it);
+    return nested ? `这个目录下包含存储桶 “${nested.name}” 绑定的目录，请先解绑后再删除` : undefined;
+  }
+
+  function isDeleteBlockedByBucket(it: FileNode): boolean {
+    return bucketRoots.has(it.id) || nestedBucketRoot(it) !== undefined;
   }
 
   // docs/slices/20-file-list-pagination.md:paged 关闭=无限滚动,打开=传统分页
@@ -503,6 +546,10 @@ export default function HomeShell() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const selectedItems = items.filter((it) => selectedIds.has(it.id));
   const selectionHasBucketRoot = selectedItems.some((it) => bucketRoots.has(it.id));
+  // 批量删除按钮专用:除了选中项自己是桶根,选中的文件夹子孙里有桶根也要
+  // 挡住(和单条删除按钮的 isDeleteBlockedByBucket 同一条规则)。批量移动
+  // 不受影响,继续用上面的 selectionHasBucketRoot。
+  const selectionBlocksDelete = selectedItems.some((it) => isDeleteBlockedByBucket(it));
 
   const [batchMoveOpen, setBatchMoveOpen] = useState(false);
   const [batchMoveTargetFolderId, setBatchMoveTargetFolderId] = useState<string | null>(null);
@@ -1202,8 +1249,8 @@ export default function HomeShell() {
               <button
                 type="button"
                 className="btn btn-danger"
-                disabled={selectionHasBucketRoot}
-                title={selectionHasBucketRoot ? "选中项包含存储桶绑定的目录，请先解绑后再删除" : undefined}
+                disabled={selectionBlocksDelete}
+                title={selectionBlocksDelete ? "选中项包含存储桶绑定的目录，请先解绑后再删除" : undefined}
                 onClick={() => setBatchDeleteOpen(true)}
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1564,8 +1611,8 @@ export default function HomeShell() {
                             <button
                               type="button"
                               className="op-btn danger"
-                              disabled={bucketRoots.has(it.id)}
-                              title={bucketBoundTooltip(it.id)}
+                              disabled={isDeleteBlockedByBucket(it)}
+                              title={deleteBoundTooltip(it)}
                               onClick={() => setDeleteTarget(it)}
                             >
                               删除
@@ -1639,8 +1686,8 @@ export default function HomeShell() {
                     <button
                       type="button"
                       className="op-btn danger"
-                      disabled={bucketRoots.has(it.id)}
-                      title={bucketBoundTooltip(it.id)}
+                      disabled={isDeleteBlockedByBucket(it)}
+                      title={deleteBoundTooltip(it)}
                       onClick={() => setDeleteTarget(it)}
                     >
                       删除
