@@ -1,7 +1,10 @@
 # 切片 45：GC 执行进度条
 
-状态：实现完成，自验证通过，等待用户黑盒验收。
-分支：`feature/slice-45-gc-execution-progress`
+状态：验收通过，已合并 `main`（`992862d`）。全量 `internal/httpapi` 包测试受宿主机
+内存压力影响两次未能跑完（非代码问题，窄范围测试全绿），用户在知悉这一点后确认验收，
+详见 §6。
+分支：`feature/slice-45-gc-execution-progress`（已删除；提交 `28b1bf7` 实现、`0742a95`
+修复断线取消 context 导致执行提前中断、`4ee5a4c` 禁止并发发起 GC）
 
 ## 1. 可行性
 
