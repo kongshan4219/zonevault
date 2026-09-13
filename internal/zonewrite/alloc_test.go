@@ -177,3 +177,44 @@ func TestWriteSegmentsThenTruncateSegmentsRollsBack(t *testing.T) {
 		t.Fatalf("zone size after rollback = %d, want %d (back to pre-write offset)", got, segs[0].Offset)
 	}
 }
+
+// TestTruncateSegmentsSkipsNonZeroOffset 覆盖 2026-09-13 真机定位到的限制:
+// 真实 zonefs 只支持 truncate 到 0(Zone Reset)或 zone 满容量(Finish),
+// 截断到其它任意偏移会被内核拒绝(operation not permitted)。旧逻辑对任意
+// offset 都直接调用 Truncate,在合成测试目录(普通文件系统,truncate 到任意
+// 偏移天然成功)上从来没暴露过这个问题,只有真实设备会拒绝。这个测试用
+// Offset != 0 的段验证 truncateSegments 不再尝试真的截断这部分,不报错、
+// 也不改变文件大小——物理空间留给深度 GC 处理,不是这里的责任。
+func TestTruncateSegmentsSkipsNonZeroOffset(t *testing.T) {
+	mount := newSyntheticMount(t, 1)
+	// 模拟"zone 0 已经有一份先前提交的内容,写到偏移 4096 为止"。
+	if err := os.WriteFile(filepath.Join(mount, "seq", "0"), make([]byte, 4096), 0o644); err != nil {
+		t.Fatalf("seed prior content: %v", err)
+	}
+	segs := []Segment{{Zone: 0, Offset: 4096, Length: 100}}
+
+	if err := truncateSegments(mount, segs); err != nil {
+		t.Fatalf("truncateSegments: %v, want nil (non-zero offset must be skipped, not attempted)", err)
+	}
+	if got := zoneSize(t, mount, 0); got != 4096 {
+		t.Fatalf("zone size = %d, want unchanged 4096 (truncate to a non-zero offset must not be attempted)", got)
+	}
+}
+
+// TestTruncateSegmentsStillResetsZeroOffset 确认上面那条修复没有连带破坏
+// "offset 恰好是 0"这个真实支持的场景(这个 zone 是这次写入之前的第一次
+// 使用,回滚就是真正的 Zone Reset)。
+func TestTruncateSegmentsStillResetsZeroOffset(t *testing.T) {
+	mount := newSyntheticMount(t, 1)
+	if err := os.WriteFile(filepath.Join(mount, "seq", "0"), make([]byte, 4096), 0o644); err != nil {
+		t.Fatalf("seed written content: %v", err)
+	}
+	segs := []Segment{{Zone: 0, Offset: 0, Length: 100}}
+
+	if err := truncateSegments(mount, segs); err != nil {
+		t.Fatalf("truncateSegments: %v", err)
+	}
+	if got := zoneSize(t, mount, 0); got != 0 {
+		t.Fatalf("zone size = %d, want 0 (offset 0 must still really truncate/reset)", got)
+	}
+}
