@@ -5,6 +5,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -390,7 +391,12 @@ func (s *Server) handleRunGC(w http.ResponseWriter, r *http.Request) {
 
 	stream := newGCStream(w)
 	firstProgress := true
-	result, err := s.ZoneWrite.RunShallowGC(r.Context(), func(done, total int) {
+	// docs/slices/45-gc-execution-progress.md §2/§3 已确认的决策:客户端断线
+	// 不中止服务端执行——真实的 Zone Reset 一旦开始就跑完这一批。net/http 在
+	// 客户端连接断开时会取消 r.Context(),而循环内部的 DB 查询用的是同一个
+	// ctx(QueryContext/ExecContext 会因 ctx 取消而报错、提前中断循环),所以
+	// 必须用 context.WithoutCancel 摘掉取消信号再传进去,只保留 ctx 里的值。
+	result, err := s.ZoneWrite.RunShallowGC(context.WithoutCancel(r.Context()), func(done, total int) {
 		if firstProgress {
 			firstProgress = false
 			stream.write(gcProgressEvent{Type: "scanning"})
@@ -630,7 +636,8 @@ func (s *Server) handleRunDeepGC(w http.ResponseWriter, r *http.Request) {
 	}
 
 	stream := newGCStream(w)
-	result, err := s.ZoneWrite.RunDeepGC(r.Context(), req.Threshold, req.Count, func(done, total int) {
+	// 同 handleRunGC:断线不中止服务端执行,摘掉 ctx 的取消信号(见上面的注释)。
+	result, err := s.ZoneWrite.RunDeepGC(context.WithoutCancel(r.Context()), req.Threshold, req.Count, func(done, total int) {
 		stream.write(deepGCProgressEvent{Type: "progress", Done: done, Total: total})
 	})
 

@@ -195,6 +195,17 @@ JSON）。流在收到终止行之前就断开（网络中断，不是服务端�
 GC 执行全程通过真实网络流到浏览器"这个端到端组合，需要用户自己在真实环境里做黑盒验收时
 补上。
 
+**用户黑盒验收期间发现并修复的问题：** 用户提出疑问"深度回收是异步执行的吗，执行中
+web UI 能不能关闭"，复核代码时发现 `handleRunGC`/`handleRunDeepGC` 把 `r.Context()`
+原样传给 `RunShallowGC`/`RunDeepGC`——net/http 在客户端连接断开时会取消这个
+context，而循环内部的 DB 查询（`zoneIsEmpty`/`migrateOneSegment` 等）用的是同一个
+ctx，取消后查询报错、导致回收循环提前中断退出，和 §2/§3 已确认的"客户端断线不中止
+服务端执行"这个决策直接矛盾。修复：两处调用改用 `context.WithoutCancel(r.Context())`
+摘掉取消信号（保留 ctx 里可能带的值），已重跑 `internal/httpapi`、`internal/zonewrite`
+两个包里全部 GC 相关测试（含新增的三个进度回调测试）确认修复未引入回归，全部
+PASS；未重新跑全量 `go test ./...`（这处改动只影响这两个 handler 传入的 context 对象，
+不涉及其它包，判断没有必要为此重跑全量门禁）。
+
 **未确认/待用户验收：** 用户尚未从普通管理员视角在真实环境黑盒验收本切片。分支
 `feature/slice-45-gc-execution-progress` 未合并到 `main`，未删除，等待用户验收后再合并。
 未操作任何真实 HM-SMR/ZBD 设备、真实挂载点、生产配置、生产数据库或用户的活动
