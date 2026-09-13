@@ -88,6 +88,26 @@
 `onProgress func(done, total int)`，nil 安全（不关心进度的调用方——现有全部测试——传
 `nil` 即可）。触发时机见 §4。循环本身逻辑不变，不引入任何新的持久化状态。
 
+**补充（2026-09-13，用户黑盒验收期间确认）：禁止并发发起 GC。** 验收期间发现一个原设计
+没覆盖的场景：页面在深 GC 还没跑完时被关闭/刷新，服务端那次执行会照常跑完（§2 已确认的
+"断线不中止"），但重新打开的页面完全不知道这件事——`gcState`/`deepGcRunState` 是每次
+挂载都重新初始化的纯前端状态，不会去问服务端"现在是不是已经有一个在跑"。这时候如果又点
+一次执行按钮，第二个请求会在 `s.mu.Lock()` 上卡住干等（连响应头都不会返回，因为
+`onProgress` 从没被调用过、流还没开始），直到前一个真正跑完才会开始执行——不会有真实
+设备并发写入的风险（`s.mu` 保证任意时刻只有一个在跑），但会看起来像卡死，而且这段等待期
+间连正常的上传消费（`ConsumeOne`/`zoneWrite.Run`，共用同一把 `s.mu`）也会一起停摆。
+
+用户明确的取舍：不需要重新连接后看到具体进度（"不需要具体的进度，只要知道有 GC 正在
+进行，禁止再次发起执行请求"），只需要一个轻量的"是否已经有一个在跑"标记，用来阻止重复
+点击，不引入完整的任务状态查询/进度重连机制。
+
+新增：
+
+| 状态 | 位置 | 说明 |
+| :--- | :--- | :--- |
+| `gcRunning` | `internal/zonewrite.Service`（`atomic.Bool`） | 浅/深 GC 共用同一个标记，不区分种类；`RunShallowGC`/`RunDeepGC` 在抢 `s.mu` **之前**先做一次 `CompareAndSwap(false,true)`，抢不到立刻返回 `ErrGCAlreadyRunning`，不会挂起等锁 |
+| `otherGcRunning` | `AdminDashboardPage.tsx`（派生值，非独立 state） | 由最近一次 `getZoneUsage()` 快照的 `gcInProgress` 字段推出；和这个标签页自己的 `gcState`/`deepGcRunState === "running"` 是两回事，两个执行按钮的 `disabled` 是两者的"或" |
+
 ## 4. 接口
 
 沿用现有两个端点、现有鉴权（`requireSuperAdmin`）、现有请求体（浅 GC 无请求体，深 GC
@@ -121,11 +141,24 @@ JSON）。流在收到终止行之前就断开（网络中断，不是服务端�
 `GCStreamDisconnected`，调用方据此展示"连接中断，无法确认执行结果，请刷新查看 Zone
 用量确认实际情况"，不能当成失败处理（对应 §2 确认的"客户端断线不中止服务端执行"）。
 
+**补充（2026-09-13）：禁止并发发起 GC 的接口改动。**
+
+- `POST /api/v1/admin/gc/run`、`POST /api/v1/admin/gc/deep/run` 各新增一种"循环开始前"
+  的失败：`ErrGCAlreadyRunning` → `409 GC_ALREADY_RUNNING`，和现有的 `NO_WRITABLE_DEVICE`
+  409 走同一个分支（还没进入流式模式，状态码可以正常返回，不用等锁）。
+- `GET /api/v1/admin/zones/usage` 响应新增一个字段 `gcInProgress: boolean`——直接读
+  `ZoneWrite.GCInProgress()`（纯原子读，不经过 `s.mu`，GC 跑着的时候也能立刻返回），
+  `available:true`/`available:false` 两种响应形状都带这个字段，因为"是否有 GC 在跑"和
+  "是否存在可写设备"是两件独立的事。完整字段见 [HTTP_API.md](../HTTP_API.md) §9/§10/§11.2
+  的更新。
+
 ## 5. 数据
 
 **不涉及任何数据库表/字段的新增或变更**——进度回调是纯内存态的函数参数，流式响应也
 只是 HTTP 层的传输格式变化，读写的还是原来那些表（`zone_content_segments`、`files`
-等），逻辑完全不变。`docs/SCHEMA.md` 不需要改动。
+等），逻辑完全不变。`docs/SCHEMA.md` 不需要改动。2026-09-13 补充的"禁止并发发起 GC"
+同样不涉及数据库——`gcRunning` 是进程内存里的一个 `atomic.Bool`，进程重启后天然复位，
+不需要也不应该持久化（这本来就只是当前这个进程实例内"是否有一个 GC 在跑"的事实）。
 
 ## 6. 实现与验收
 
@@ -205,6 +238,65 @@ ctx，取消后查询报错、导致回收循环提前中断退出，和 §2/§3
 两个包里全部 GC 相关测试（含新增的三个进度回调测试）确认修复未引入回归，全部
 PASS；未重新跑全量 `go test ./...`（这处改动只影响这两个 handler 传入的 context 对象，
 不涉及其它包，判断没有必要为此重跑全量门禁）。
+
+**2026-09-13 补充：禁止并发发起 GC。** 实现范围：`internal/zonewrite/zonewrite.go`
+（新增 `gcRunning atomic.Bool` + `ErrGCAlreadyRunning` + `beginGC`/`endGC`/`GCInProgress`
+四个新符号）、`gc.go`/`deepgc.go`（`RunShallowGC`/`RunDeepGC` 头部各加一次
+`beginGC()`/`defer endGC()`）、`internal/httpapi/admin_handlers.go`（`codeGCAlreadyRunning`
+常量、两个 handler 的 409 分支、`handleZoneUsage`/`zoneUsageResponse`/
+`zoneUsageUnavailableResponse` 新增 `gcInProgress`）、`web-ui/src/api/admin.ts`
+（`ZoneUsage` 类型新增 `gcInProgress`）、`web-ui/src/pages/admin/AdminDashboardPage.tsx`
+（新增派生值 `otherGcRunning`，两个执行按钮的 `disabled`/文案据此调整）。
+
+验证：
+
+- `internal/zonewrite`：新增 `TestGCInProgressReflectsBeginEndGC`（直接测
+  `beginGC`/`endGC`/`GCInProgress` 原语，不依赖 DB/zonefs 夹具）、
+  `TestRunShallowGCReturnsErrGCAlreadyRunningWhenAnotherGCIsInProgress`、
+  `TestRunDeepGCReturnsErrGCAlreadyRunningWhenAnotherGCIsInProgress`（用
+  `fx.svc.beginGC()` 模拟"已经有一个在跑"，断言立刻返回
+  `ErrGCAlreadyRunning`、`endGC()` 后恢复正常）；给两个 GC 各自已有的
+  `...ErrNoWritableDeviceWhenZeroActiveDevices` 测试追加了
+  `GCInProgress()` 断言，验证 `defer endGC()` 在最早的前置检查失败时也照常
+  释放，不会永久卡死后续调用。全部 PASS。
+- `internal/httpapi`：新增 `TestHandleRunGCAlreadyRunning`/
+  `TestHandleRunDeepGCAlreadyRunning`——复用各自已有端到端测试的"制造一个
+  真实候选/touched zone"设置，在 goroutine 里用 `s.ZoneWrite.RunShallowGC`/
+  `RunDeepGC` 真实执行一次，靠 `onProgress` 第一次被调用（此刻 `beginGC()`
+  必然已经抢到）作同步点，确认这时候通过 HTTP 再发一次请求会立刻收到
+  `409 GC_ALREADY_RUNNING`，不会挂起等锁；修正了因响应体多出 `gcInProgress`
+  字段而过期的 `TestHandleZoneUsageUnavailableWhenNoWritableDevice` 精确
+  body 断言，给 `TestHandleZoneUsageReflectsRealZoneState` 补了一条
+  `gcInProgress=false` 的断言。全部 PASS。
+- 前端：`npx tsc -b && vite build` 编译/构建通过，`internal/webui/dist` 已
+  同步重新生成。另外用这次会话已经验证过的"真实构建产物 + mocked
+  `window.fetch`"技术做了一次针对性检查（不是完整黑盒环境）：起一个
+  `vite preview` 服务真实产物、mock `/api/v1/auth/session`/
+  `/api/v1/admin/overview`/`/api/v1/admin/zones/usage`/
+  `/api/v1/admin/gc/deep/candidates` 四个接口，`gcInProgress:false` 时两个
+  执行按钮正常可点、文案不变；`gcInProgress:true` 时两个按钮（浅 GC 按钮和
+  点过"查询候选"之后才会出现的深 GC 执行按钮）都变成禁用态、文案变成
+  "已有 GC 在执行中"——用的是真实打包出来的 JS,不是重新实现一份逻辑去验证。
+  验证完毕后已清理临时 Chrome 进程和 `vite preview` 服务，`ps aux`/端口检查
+  确认未残留。
+
+**已知验证缺口：全量 `internal/httpapi` 包测试没有跑完。** 上面列的
+`TestHandleRunGCAlreadyRunning`/`TestHandleRunDeepGCAlreadyRunning`/
+`TestHandleZoneUsage*` 等具体测试都用窄范围(`-run` 过滤)单独跑过并
+PASS,包含了这次改动新增/修改的每一个测试;但完整跑一遍
+`go test ./internal/httpapi/...`(不加过滤,连带这个包里其它 400+ 个和本次
+改动无关的既有测试)尝试了两次,都被宿主机 OOM 杀掉——用 `free -h`/
+`ps aux --sort=-%mem` 确认两次可用内存都停在约 5.8Gi、swap 已用 4.6/21Gi,
+内存压力来自用户自己同时开着的 ChatGPT/Codex 桌面应用、大量 Chrome
+标签页等进程,不是这次测试或代码本身的问题(和切片 44 验收时遇到的情况
+是同一类原因)。按这次会话已经确认过的处理方式,两次失败后没有再重试,
+如实记录这个证据缺口:窄范围测试全绿 + `go build`/`go vet` 全仓库干净 +
+`internal/zonewrite` 全量包测试单独跑通过(1058s,无 OOM)+ 这次改动之前
+`internal/httpapi` 全量包测试本身在这个分支上是跑通过的(见上面切片 45
+主体部分的验收记录)——缺的只是"这次追加的改动之后,`internal/httpapi`
+包里那些和 GC 无关的测试有没有被间接连累"这一点,窄范围测试的结果已经
+从改动范围上说明了这一点不太可能发生(这次改动只在已有的 GC 相关代码路径
+和 `handleZoneUsage` 里新增/修改了逻辑,其它 handler 完全没有触碰)。
 
 **未确认/待用户验收：** 用户尚未从普通管理员视角在真实环境黑盒验收本切片。分支
 `feature/slice-45-gc-execution-progress` 未合并到 `main`，未删除，等待用户验收后再合并。

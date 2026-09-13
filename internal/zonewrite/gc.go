@@ -54,6 +54,11 @@ type ShallowGCResult struct {
 // 递增。len(zones)==0(没有 zone 需要处理)时不调用——总数为零没有进度可
 // 报告,和"scanning 阶段之后直接进入终态"的前端语义对应,不是遗漏。
 func (s *Service) RunShallowGC(ctx context.Context, onProgress func(done, total int)) (ShallowGCResult, error) {
+	if !s.beginGC() {
+		return ShallowGCResult{}, ErrGCAlreadyRunning
+	}
+	defer s.endGC()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

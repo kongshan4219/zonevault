@@ -303,6 +303,11 @@ func (s *Server) handleUnlockUser(w http.ResponseWriter, r *http.Request) {
 const (
 	codeNoWritableDevice = "NO_WRITABLE_DEVICE"
 	codeGCFailed         = "GC_FAILED"
+	// codeGCAlreadyRunning 对应 docs/slices/45-gc-execution-progress.md 补充
+	// 确认的场景:管理员在一个 GC(浅或深,不区分)还在执行时又发起了一次执行
+	// 请求——ZoneWrite.beginGC 在抢 mu 之前就能立刻判断,不会让第二个请求挂起
+	// 等锁。
+	codeGCAlreadyRunning = "GC_ALREADY_RUNNING"
 )
 
 // maxGCErrorMessageBytes 对齐格式化接口 FORMAT_FAILED 的先例
@@ -454,6 +459,9 @@ func mapGCError(err error) (status int, code, message string) {
 	if errors.Is(err, zonewrite.ErrNoWritableDevice) {
 		return http.StatusConflict, codeNoWritableDevice, "没有找到唯一可写设备，请检查设备登记状态"
 	}
+	if errors.Is(err, zonewrite.ErrGCAlreadyRunning) {
+		return http.StatusConflict, codeGCAlreadyRunning, "已经有一个 GC 在执行中，请等它完成后再试"
+	}
 	var zoneErr *zonewrite.ZoneResetError
 	if errors.As(err, &zoneErr) {
 		msg := zoneErr.Error()
@@ -469,17 +477,24 @@ func mapGCError(err error) (status int, code, message string) {
 // /api/v1/admin/zones/usage:普通管理员权限即可,无请求体/参数,纯只读。
 // available=false(零个或多个 status=ok 设备)不是错误,是 §4 决策 2 定下的
 // 正常空态,响应里不下发其它字段(不是"全零")。
+//
+// gcInProgress 是 docs/slices/45-gc-execution-progress.md 补充确认的字段:
+// 直接读 ZoneWrite.GCInProgress()(纯原子读,不经过 GC 用的那把 mu,即使真有
+// GC 在跑也立刻返回),不管 available 是否为 true 都下发——这是否有 GC 在跑
+// 和是否存在可写设备是两件独立的事,两种响应形状都带上,前端不用为了这一个
+// 字段区分两种响应。
 func (s *Server) handleZoneUsage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
+	gcInProgress := s.ZoneWrite.GCInProgress()
 	result, available, err := s.ZoneWrite.ZoneUsage(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "服务器内部错误，请稍后重试", time.Time{})
 		return
 	}
 	if !available {
-		writeJSON(w, http.StatusOK, zoneUsageUnavailableResponse{Available: false})
+		writeJSON(w, http.StatusOK, zoneUsageUnavailableResponse{Available: false, GCInProgress: gcInProgress})
 		return
 	}
 	writeJSON(w, http.StatusOK, zoneUsageResponse{
@@ -493,17 +508,19 @@ func (s *Server) handleZoneUsage(w http.ResponseWriter, r *http.Request) {
 		ReclaimableBytes: result.ReclaimableBytes,
 		InvalidZones:     result.InvalidZones,
 		InvalidBytes:     result.InvalidBytes,
+		GCInProgress:     gcInProgress,
 	})
 }
 
 type zoneUsageUnavailableResponse struct {
-	Available bool `json:"available"`
+	Available    bool `json:"available"`
+	GCInProgress bool `json:"gcInProgress"`
 }
 
 // zoneUsageResponse 的 InvalidZones/InvalidBytes 是
 // docs/slices/32-zone-invalid-data-visibility.md §4 新增的两个字段:字节
 // 精确统计的无效数据,覆盖范围包含 ReclaimableZones/ReclaimableBytes 对应
-// 的整 zone 部分,两者不可相加。
+// 的整 zone 部分,两者不可相加。GCInProgress 见 handleZoneUsage 上面的注释。
 type zoneUsageResponse struct {
 	Available        bool   `json:"available"`
 	DevicePath       string `json:"devicePath"`
@@ -515,6 +532,7 @@ type zoneUsageResponse struct {
 	ReclaimableBytes uint64 `json:"reclaimableBytes"`
 	InvalidZones     int    `json:"invalidZones"`
 	InvalidBytes     uint64 `json:"invalidBytes"`
+	GCInProgress     bool   `json:"gcInProgress"`
 }
 
 const (
@@ -645,6 +663,10 @@ func (s *Server) handleRunDeepGC(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			if errors.Is(err, zonewrite.ErrNoWritableDevice) {
 				writeError(w, http.StatusConflict, codeNoWritableDevice, "没有找到唯一可写设备，请检查设备登记状态", time.Time{})
+				return
+			}
+			if errors.Is(err, zonewrite.ErrGCAlreadyRunning) {
+				writeError(w, http.StatusConflict, codeGCAlreadyRunning, "已经有一个 GC 在执行中，请等它完成后再试", time.Time{})
 				return
 			}
 			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "服务器内部错误，请稍后重试", time.Time{})

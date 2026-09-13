@@ -916,6 +916,7 @@ zone 本轮不被回收。无请求体,执行仍是一次同步阻塞调用,但�
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 409 | `NO_WRITABLE_DEVICE` | 零个或多个 `status=ok` 已登记设备,不区分具体是哪种 |
+| 409 | `GC_ALREADY_RUNNING` | 已经有一个浅/深 GC 在执行中(不区分种类),2026-09-13 补充:进程内一个 `atomic.Bool` 标记,抢不到立刻返回,不会排队等锁 |
 | 500 | `INTERNAL_ERROR` | 账本清理阶段的数据库错误,发生在真实处理任何 zone 之前 |
 
 物理 Reset 某个 zone 失败(真实设备 I/O 错误等)不再体现为 HTTP 500——这一步已经在
@@ -947,16 +948,23 @@ GC 用的全局锁。无请求体,无查询参数。
   "reclaimableZones": 128,
   "reclaimableBytes": 34359738368,
   "invalidZones": 163,
-  "invalidBytes": 48978542592
+  "invalidBytes": 48978542592,
+  "gcInProgress": false
 }
 ```
 
 ```json
-{ "available": false }
+{ "available": false, "gcInProgress": false }
 ```
 
+`gcInProgress`(切片 [45-gc-execution-progress](slices/45-gc-execution-progress.md)
+2026-09-13 补充)是"现在有没有一个浅/深 GC 在执行中",和 `available` 是两件独立的事,
+两种响应形状都带这一个字段——直接读进程内存里的原子标记,不做设备/数据库 I/O,不受
+`available=false` 影响。前端据此把 §9.1/§11.2 的两个执行按钮都禁用,防止在另一个页面
+发起的 GC 还没跑完时重复发起(§9.1/§11.2 的 `409 GC_ALREADY_RUNNING` 是服务端兜底)。
+
 `available=false` 对应零个或多个 `status=ok` 已登记设备,是正常空态,不是错误,`200`
-状态码,响应体只有这一个字段(不下发全零的其它字段)。`available=true` 时:
+状态码,除 `gcInProgress` 外不下发其它字段(不是全零)。`available=true` 时:
 `idleZones + partialZones + fullZones = totalZones`,`totalZones` 只统计
 `<mountPoint>/seq/` 下的 zone 文件,比设备登记时的 `devices.nr_zones` 通常少 1(`mkzonefs`
 默认排除末尾不完整的 runt zone)且不含 `cnv/` 目录的 conventional zone。`devicePath` 是
@@ -1077,6 +1085,7 @@ application/json`:
 | 401 | `NOT_AUTHENTICATED` | 未登录/会话失效 |
 | 403 | `FORBIDDEN` | 已登录但不是超级管理员 |
 | 409 | `NO_WRITABLE_DEVICE` | 零个或多个 `status=ok` 已登记设备——这一步之前(还没开始处理任何候选 zone)的前置检查 |
+| 409 | `GC_ALREADY_RUNNING` | 已经有一个浅/深 GC 在执行中,同 §9.1(2026-09-13 补充) |
 | 500 | `INTERNAL_ERROR` | 账本清理或候选池计算阶段的数据库错误,同样发生在真实处理任何候选 zone 之前 |
 
 **一旦流式响应已经开始(已经写出过第一行进度),响应恒为 `200`**——只有在这之前的

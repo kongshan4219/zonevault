@@ -463,6 +463,30 @@ func TestRunDeepGCErrNoWritableDeviceWhenZeroActiveDevices(t *testing.T) {
 	if !errors.Is(err, ErrNoWritableDevice) {
 		t.Fatalf("err = %v, want ErrNoWritableDevice", err)
 	}
+	// docs/slices/45-gc-execution-progress.md 补充:同 gc_test.go 里浅 GC 的
+	// 同名断言,defer s.endGC() 必须在最早的前置检查失败时也照常释放。
+	if fx.svc.GCInProgress() {
+		t.Errorf("GCInProgress() = true after RunDeepGC returned (even on early error), want false")
+	}
+}
+
+// TestRunDeepGCReturnsErrGCAlreadyRunningWhenAnotherGCIsInProgress 是
+// gc_test.go 里 TestRunShallowGCReturnsErrGCAlreadyRunningWhenAnotherGCIsInProgress
+// 的深 GC 版本——两者共用同一个 gcRunning 标记,分开验证是因为调用方(浅/深)
+// 各自独立,不能假设测过一个另一个就一定对。
+func TestRunDeepGCReturnsErrGCAlreadyRunningWhenAnotherGCIsInProgress(t *testing.T) {
+	fx := newFixture(t)
+	if !fx.svc.beginGC() {
+		t.Fatalf("beginGC() = false, want true (simulating another GC in progress)")
+	}
+	_, err := fx.svc.RunDeepGC(testCtx(t), 50, 10, nil)
+	if !errors.Is(err, ErrGCAlreadyRunning) {
+		t.Fatalf("err = %v, want ErrGCAlreadyRunning", err)
+	}
+	fx.svc.endGC()
+	if _, err := fx.svc.RunDeepGC(testCtx(t), 50, 10, nil); err != nil {
+		t.Fatalf("RunDeepGC after endGC: %v, want nil", err)
+	}
 }
 
 func TestRunDeepGCErrNoWritableDeviceWhenMultipleActiveDevices(t *testing.T) {

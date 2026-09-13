@@ -208,6 +208,12 @@ func TestRunShallowGCErrNoWritableDeviceWhenZeroActiveDevices(t *testing.T) {
 	if !errors.Is(err, ErrNoWritableDevice) {
 		t.Fatalf("err = %v, want ErrNoWritableDevice", err)
 	}
+	// docs/slices/45-gc-execution-progress.md 补充:即使在 beginGC() 之后
+	// 最早的前置检查就失败,defer s.endGC() 也必须照常释放标记——否则这一次
+	// 失败会永久卡死后续所有 GC 调用。
+	if fx.svc.GCInProgress() {
+		t.Errorf("GCInProgress() = true after RunShallowGC returned (even on early error), want false")
+	}
 }
 
 func TestRunShallowGCErrNoWritableDeviceWhenMultipleActiveDevices(t *testing.T) {
@@ -312,6 +318,54 @@ func TestRunShallowGCProgressCallbackNotCalledWhenNothingDead(t *testing.T) {
 	}
 	if called {
 		t.Errorf("onProgress called, want not called (nothing dead, zero total)")
+	}
+}
+
+// TestGCInProgressReflectsBeginEndGC 直接测试 docs/slices/
+// 45-gc-execution-progress.md 补充确认的 gcRunning 原语本身,不依赖任何真实
+// GC 循环——beginGC/endGC/GCInProgress 是纯内存操作,不需要 newFixture 那一
+// 整套 DB/zonefs 夹具。
+func TestGCInProgressReflectsBeginEndGC(t *testing.T) {
+	s := &Service{}
+	if s.GCInProgress() {
+		t.Fatalf("GCInProgress() = true initially, want false")
+	}
+	if !s.beginGC() {
+		t.Fatalf("beginGC() = false on first call, want true")
+	}
+	if !s.GCInProgress() {
+		t.Errorf("GCInProgress() = false after beginGC() succeeded, want true")
+	}
+	if s.beginGC() {
+		t.Errorf("beginGC() = true while already running, want false")
+	}
+	s.endGC()
+	if s.GCInProgress() {
+		t.Errorf("GCInProgress() = true after endGC(), want false")
+	}
+	if !s.beginGC() {
+		t.Errorf("beginGC() = false after endGC() released it, want true")
+	}
+}
+
+// TestRunShallowGCReturnsErrGCAlreadyRunningWhenAnotherGCIsInProgress 验证
+// docs/slices/45-gc-execution-progress.md 补充确认的"禁止并发发起 GC":
+// beginGC() 抢在 mu.Lock() 之前,已经有一个在跑时第二次调用立刻返回
+// ErrGCAlreadyRunning,不会排队等锁挂起(用直接调用 fx.svc.beginGC() 模拟
+// "另一个请求正在跑",不需要真的起一个 goroutine 制造竞态)。
+func TestRunShallowGCReturnsErrGCAlreadyRunningWhenAnotherGCIsInProgress(t *testing.T) {
+	fx := newFixture(t)
+	if !fx.svc.beginGC() {
+		t.Fatalf("beginGC() = false, want true (simulating another GC in progress)")
+	}
+	_, err := fx.svc.RunShallowGC(testCtx(t), nil)
+	if !errors.Is(err, ErrGCAlreadyRunning) {
+		t.Fatalf("err = %v, want ErrGCAlreadyRunning", err)
+	}
+	fx.svc.endGC()
+	// 释放之后应该恢复正常,不会被上面这次拒绝永久卡住。
+	if _, err := fx.svc.RunShallowGC(testCtx(t), nil); err != nil {
+		t.Fatalf("RunShallowGC after endGC: %v, want nil", err)
 	}
 }
 

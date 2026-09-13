@@ -18,6 +18,7 @@ import (
 	"log"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -63,6 +64,39 @@ type Service struct {
 	// mu 是决策 7 的全局写锁:ConsumeOne 整个方法(查重判断 + 可能的真实
 	// 写入 + 收尾)都在这把锁里,任意时刻最多一次真实 zone 写入在进行。
 	mu sync.Mutex
+
+	// gcRunning 是 docs/slices/45-gc-execution-progress.md 补充确认的"禁止
+	// 重复发起 GC"标记,故意和上面的 mu 分开:必须在 RunShallowGC/RunDeepGC
+	// 抢 mu 之前就能快速判断"是否已经有一个 GC 在跑"并立刻拒绝,不能排在 mu
+	// 后面——排在后面的话第二个请求会一直卡在 Lock() 上等,等到的时候已经没
+	// 有意义(前一个早跑完了),达不到"立刻告诉管理员已经有一个在跑,不要重复
+	// 点"的目的。只统计 RunShallowGC/RunDeepGC 两个真正的 GC 入口,不含
+	// ConsumeOne——正常的上传消费在 GC 运行期间照常在 mu 上排队等,这是已经
+	// 确认过的现有行为,不受这个标记影响。
+	gcRunning atomic.Bool
+}
+
+// ErrGCAlreadyRunning 对应 docs/slices/45-gc-execution-progress.md 新增的
+// 409 GC_ALREADY_RUNNING:浅 GC/深 GC 共用同一个 gcRunning 标记,不区分是哪
+// 一种在跑——调用方(httpapi)据此立刻返回错误,不会等锁挂起。
+var ErrGCAlreadyRunning = errors.New("zonewrite: 已经有一个 GC 在执行中")
+
+// GCInProgress 供 ZoneUsage 汇报 docs/slices/45-gc-execution-progress.md 新增
+// 的 gcInProgress 字段——纯内存原子读,不需要也不经过 mu,GC 跑着的时候也能
+// 立刻返回。
+func (s *Service) GCInProgress() bool {
+	return s.gcRunning.Load()
+}
+
+// beginGC/endGC 是 RunShallowGC/RunDeepGC 共用的"占用/释放"一对操作。
+// beginGC 抢不到时返回 false,调用方直接返回 ErrGCAlreadyRunning,不进入
+// mu.Lock()。
+func (s *Service) beginGC() bool {
+	return s.gcRunning.CompareAndSwap(false, true)
+}
+
+func (s *Service) endGC() {
+	s.gcRunning.Store(false)
 }
 
 type resolved struct {

@@ -98,6 +98,14 @@ export default function AdminDashboardPage() {
   const [deepGcResult, setDeepGcResult] = useState<DeepGCResult | null>(null);
   const [deepGcProgress, setDeepGcProgress] = useState<DeepGcProgress | null>(null);
 
+  // otherGcRunning 是 docs/slices/45-gc-execution-progress.md 补充确认的
+  // "禁止重复发起 GC":来自最近一次 zone 用量快照的 gcInProgress,反映的是
+  // "服务端现在有没有一个 GC 在跑"——覆盖"另一个标签页/页面刷新前发起的 GC
+  // 还没跑完"这种本地 gcState/deepGcRunState 看不到的情况。两个按钮的
+  // disabled 条件都是"这个标签页自己在跑" OR "别处有一个在跑",不需要具体
+  // 进度,只是防止重复点击(服务端 409 GC_ALREADY_RUNNING 是兜底)。
+  const otherGcRunning = zoneUsage?.gcInProgress ?? false;
+
   function loadZoneUsage() {
     setZoneUsageState("loading");
     getZoneUsage()
@@ -415,7 +423,12 @@ export default function AdminDashboardPage() {
                   {zoneUsageState === "content" && "该设备的 zone 写入进度、可回收与无效数据情况一览（无效数据已包含可整 zone 回收的部分）"}
                 </p>
               </div>
-              <button type="button" className="btn btn-secondary" disabled={gcState === "running"} onClick={runGC}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={gcState === "running" || otherGcRunning}
+                onClick={runGC}
+              >
                 {gcState === "running" ? (
                   <span className="spinner" aria-hidden="true" />
                 ) : (
@@ -424,7 +437,7 @@ export default function AdminDashboardPage() {
                     <polyline points="21 3 21 9 15 9"></polyline>
                   </svg>
                 )}
-                {gcState === "running" ? "回收中…" : "手动回收空间"}
+                {gcState === "running" ? "回收中…" : otherGcRunning ? "已有 GC 在执行中" : "手动回收空间"}
               </button>
             </div>
 
@@ -621,7 +634,12 @@ export default function AdminDashboardPage() {
                         />
                       </span>
                     </label>
-                    <button type="button" className="btn btn-secondary" disabled={deepGcRunState === "running"} onClick={runDeepGcAction}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={deepGcRunState === "running" || otherGcRunning}
+                      onClick={runDeepGcAction}
+                    >
                       {deepGcRunState === "running" ? (
                         <span className="spinner" aria-hidden="true" />
                       ) : (
@@ -636,7 +654,7 @@ export default function AdminDashboardPage() {
                           <path d="M15 15l5 5"></path>
                         </svg>
                       )}
-                      {deepGcRunState === "running" ? "回收中…" : "执行深度回收"}
+                      {deepGcRunState === "running" ? "回收中…" : otherGcRunning ? "已有 GC 在执行中" : "执行深度回收"}
                     </button>
                   </div>
                   {deepGcProgress && (

@@ -87,6 +87,11 @@ const maxDeepGCErrorMessageBytes = 2000
 // 确认过的进度条只反映"本次执行数量"这个分母(docs/slices/
 // 45-gc-execution-progress.md §3)。
 func (s *Service) RunDeepGC(ctx context.Context, thresholdPercent, count int, onProgress func(done, total int)) (DeepGCResult, error) {
+	if !s.beginGC() {
+		return DeepGCResult{}, ErrGCAlreadyRunning
+	}
+	defer s.endGC()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

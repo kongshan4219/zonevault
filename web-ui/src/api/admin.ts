@@ -230,10 +230,16 @@ export async function runShallowGC(onProgress?: (progress: GCProgress) => void):
 
 // ---- docs/slices/14-zone-usage.md §4 的 Zone 用量只读快照接口 ----
 
+// gcInProgress 是 docs/slices/45-gc-execution-progress.md 补充确认的字段:
+// 是否已经有一个浅/深 GC 在执行中(不区分是哪一种),和 available 是两件独立
+// 的事,两种响应形状都带。调用方据此把"手动回收空间"/"执行深度回收"两个
+// 按钮都禁用,不需要具体进度,只是防止重复发起(服务端 409 GC_ALREADY_RUNNING
+// 是兜底,这里是不让请求发出去)。
 export type ZoneUsage =
-  | { available: false }
+  | { available: false; gcInProgress: boolean }
   | {
       available: true;
+      gcInProgress: boolean;
       devicePath: string;
       totalZones: number;
       idleZones: number;

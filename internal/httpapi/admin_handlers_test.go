@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -977,6 +978,62 @@ func TestHandleRunGCReclaimsAfterFileDeleted(t *testing.T) {
 	}
 }
 
+// TestHandleRunGCAlreadyRunning 验证 docs/slices/
+// 45-gc-execution-progress.md 补充确认的"禁止并发发起 GC":复用
+// TestHandleRunGCReclaimsAfterFileDeleted 同一套"上传→删除→清空回收站"
+// 设置制造一个真实的 touched zone,直接调用 s.ZoneWrite.RunShallowGC 在
+// goroutine 里跑,靠它自己的 onProgress 第一次被调用来确认 beginGC() 已经
+// 抢到标记(这一刻它一定持有 mu),这时候通过 HTTP 层再发一次请求应该立刻
+// 收到 409,不会挂起等锁。
+func TestHandleRunGCAlreadyRunning(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	uploadRec := doMultipartUpload(t, s, cookie, "", "并发浅gc.txt", "并发浅 GC 测试内容")
+	if uploadRec.Code != http.StatusAccepted {
+		t.Fatalf("upload: status = %d, body = %s", uploadRec.Code, uploadRec.Body.String())
+	}
+	drainQueue(t, s)
+	created := mustFindFileByName(t, s, cookie, "并发浅gc.txt")
+	if delRec := doAdminRequest(t, s, s.handleDeleteFile, "DELETE", "/api/v1/files/{id}", cookie, "", created.ID.String()); delRec.Code != http.StatusNoContent {
+		t.Fatalf("delete: status = %d, body = %s", delRec.Code, delRec.Body.String())
+	}
+	if emptyRec := doAdminRequest(t, s, s.handleEmptyTrash, "POST", "/api/v1/files/trash/empty", cookie, "", ""); emptyRec.Code != http.StatusNoContent {
+		t.Fatalf("empty trash: status = %d, body = %s", emptyRec.Code, emptyRec.Body.String())
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		_, _ = s.ZoneWrite.RunShallowGC(context.Background(), func(done, total int) {
+			if done == 0 {
+				close(started)
+				<-release
+			}
+		})
+	}()
+	// 必须等后台这次真的跑完(不只是放行 release)才能让测试函数返回——
+	// 否则 newFixture 注册的 DB/临时目录清理可能在这个 goroutine 还在用
+	// 它们的时候就执行了。
+	t.Cleanup(func() {
+		close(release)
+		<-finished
+	})
+	<-started
+
+	rec := doAdminRequest(t, s, s.handleRunGC, "POST", "/api/v1/admin/gc/run", cookie, "", "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != codeGCAlreadyRunning {
+		t.Errorf("error.code = %s, want %s", env.Error.Code, codeGCAlreadyRunning)
+	}
+}
+
 // TestHandleRunGCStreamsProgressLines 验证 docs/slices/
 // 45-gc-execution-progress.md §4 的 NDJSON 行形状:和
 // TestHandleRunGCReclaimsAfterFileDeleted 同一套"上传→删除→清空回收站"
@@ -1121,6 +1178,9 @@ func TestHandleZoneUsageReflectsRealZoneState(t *testing.T) {
 	if !before.Available {
 		t.Fatalf("available = false, want true")
 	}
+	if before.GCInProgress {
+		t.Errorf("gcInProgress = true, want false (no GC has been triggered in this test)")
+	}
 	if before.DevicePath != "/dev/sda" {
 		t.Errorf("devicePath = %q, want /dev/sda", before.DevicePath)
 	}
@@ -1192,8 +1252,11 @@ func TestHandleZoneUsageUnavailableWhenNoWritableDevice(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (unavailable is not an error), body = %s", rec.Code, rec.Body.String())
 	}
-	if got := rec.Body.String(); got != `{"available":false}`+"\n" {
-		t.Errorf("body = %q, want exactly {\"available\":false} (no other fields)", got)
+	// docs/slices/45-gc-execution-progress.md 补充:gcInProgress 是唯一在
+	// available=false 时也下发的字段("有没有 GC 在跑"和"有没有可写设备"是
+	// 两件独立的事),其余字段仍然保持"不下发全零"。
+	if got := rec.Body.String(); got != `{"available":false,"gcInProgress":false}`+"\n" {
+		t.Errorf("body = %q, want exactly {\"available\":false,\"gcInProgress\":false} (no other fields)", got)
 	}
 }
 
@@ -1417,5 +1480,53 @@ func TestHandleDeepGCEndToEndMigratesLiveContentAndPreservesDownload(t *testing.
 	}
 	if got := downloadRec.Body.String(); got != content {
 		t.Errorf("downloaded content = %q, want %q (must survive migration byte-for-byte)", got, content)
+	}
+}
+
+// TestHandleRunDeepGCAlreadyRunning 是 TestHandleRunGCAlreadyRunning 的深
+// GC 版本(docs/slices/45-gc-execution-progress.md 补充确认):复用上面
+// TestHandleDeepGCEndToEndMigratesLiveContentAndPreservesDownload 同一套
+// "缩小 zone_size_bytes 到 4096 + 一次小文件上传"设置制造一个真实候选,
+// 靠 onProgress 第一次被调用确认 beginGC() 已经抢到标记,这时候通过 HTTP
+// 层再发一次执行请求应该立刻收到 409,不会挂起等锁。
+func TestHandleRunDeepGCAlreadyRunning(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "admin", "correct horse", withAdmin())
+	s := newFileTestServer(t, db, prefix, epoch)
+	if _, err := db.ExecContext(testCtx(t), "UPDATE `"+prefix+"devices` SET zone_size_bytes = 4096"); err != nil {
+		t.Fatalf("shrink zone_size_bytes: %v", err)
+	}
+	cookie := loginAndGetCookie(t, s, "admin", "correct horse")
+
+	uploadRec := doMultipartUpload(t, s, cookie, "", "并发深gc.txt", "并发深 GC 测试内容")
+	if uploadRec.Code != http.StatusAccepted {
+		t.Fatalf("upload: status = %d, body = %s", uploadRec.Code, uploadRec.Body.String())
+	}
+	drainQueue(t, s)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		_, _ = s.ZoneWrite.RunDeepGC(context.Background(), 99, 10, func(done, total int) {
+			if done == 0 {
+				close(started)
+				<-release
+			}
+		})
+	}()
+	t.Cleanup(func() {
+		close(release)
+		<-finished
+	})
+	<-started
+
+	rec := doAdminRequest(t, s, s.handleRunDeepGC, "POST", "/api/v1/admin/gc/deep/run", cookie, `{"threshold":99,"count":10}`, "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409, body = %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != codeGCAlreadyRunning {
+		t.Errorf("error.code = %s, want %s", env.Error.Code, codeGCAlreadyRunning)
 	}
 }
