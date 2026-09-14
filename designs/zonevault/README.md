@@ -97,13 +97,11 @@ HTML 原型没有组件复用机制，早期做法是每个文件各自整份复
 
 ## 在线浏览：claude.ai/design
 
-这个目录同步维护在 claude.ai/design 项目 **ZoneVault**：
+这个目录的线上镜像位于 claude.ai/design 项目 **ZoneVault**：
 <https://claude.ai/design/p/9bbd3324-a129-441f-bfeb-9faf911cece3>
 
-这个仓库目录是唯一源码；claude.ai/design 项目是它的只读镜像，方便在线打开看，不在网页上直接
-改。本地文件有增删改之后，需要让 Claude 用 `DesignSync` 工具重新推一次（list_files 对比 →
-write_files 增量写 → 页面路径变化时 delete_files）；新增的原型页面额外调 `register_assets`
-才会在 Design System 面板里出现预览卡片。
+线上镜像最后一次同步是 **2026-09-14**，之后不再更新，仅保留供历史浏览。
+本仓库目录是唯一源码，后续原型以本地文件为准；本地浏览方式见上文“怎么看”。
 
 ## 和真实实现的关系
 
