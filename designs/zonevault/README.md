@@ -82,6 +82,9 @@ HTML 原型没有组件复用机制，早期做法是每个文件各自整份复
 在原文件上原地修订。只有当新旧确实是同一路由/组件里两个都要长期演示的不同侧面（比如场景
 太多、拆开看更清楚）才新建文件，且理由要写进切片文档。
 
+切片 31 的两份存储桶原型是已确认保留的历史例外，见下文“切片 31 · 桶级公开读”。
+后续新增或修订原型继续遵守原地修订约定，不据此新增并行历史稿。
+
 新增/修订原型页面或组件时：
 
 1. 页面放 `pages/`（按上面的路径分段对齐命名），组件放 `components/`。`<link>` 引入
@@ -115,7 +118,13 @@ HTML 原型没有组件复用机制，早期做法是每个文件各自整份复
 ## 切片 31 · 桶级公开读（原型已确认）
 
 可行性到数据库设计均已确认，正式实现已获用户交付与合并批准，见 [切片文档](../../docs/slices/31-s3-bucket-public-read.md)。
-新稿沿用共享样式与存储桶表格；通过
-`pages/front/index.html?view=s3-buckets&prototype=bucket-public-read` 查看完整外壳，
-内容稿为 `pages/front/s3-buckets-public-read.html`。此稿的所有操作都是内存模拟。
-原有 `s3-buckets.html` 保持为已确认稿；新建桶的真实目录选择器以 React 的逐级选择为准。
+用户于 2026-09-14 确认保持两份 HTML，作为“原地修订”约定的历史例外：切片文档 §2
+已记录“原有已确认稿不覆盖”，本轮仅澄清入口用途，保留既有设计记录与交互。
+
+- 原存储桶稿：[`pages/front/index.html?view=s3-buckets`](pages/front/index.html?view=s3-buckets)，
+  加载 `pages/front/s3-buckets.html`，演示切片 25 的基础新建/解绑交互，不含公开读。
+- 公开读确认稿：[`pages/front/index.html?view=s3-buckets&prototype=bucket-public-read`](pages/front/index.html?view=s3-buckets&prototype=bucket-public-read)，
+  加载 `pages/front/s3-buckets-public-read.html`，沿用基础表格和操作，补充切片 31 的公开读
+  开关、确认/失败场景及链接用法；查看公开读交互时使用此入口。
+
+两份稿的操作均为内存模拟；新建桶的真实目录选择器以 React 的逐级选择为准。
