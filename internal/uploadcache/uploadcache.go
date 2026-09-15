@@ -343,7 +343,8 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	}
 	present := make(map[string]bool, len(entries))
 	for _, e := range entries {
-		if !e.IsDir() {
+		// 单实例锁文件(lock.go)不是缓存文件,当孤儿删掉会让互斥失效。
+		if !e.IsDir() && e.Name() != LockFileName {
 			present[e.Name()] = true
 		}
 	}
