@@ -24,6 +24,7 @@ zonevault/
   index.html              原型索引（导航页），按路由/组件分组
   styles.css               共享设计 token 与组件样式，所有页面引用同一份
   js/prototype-kit.js      共享的"原型场景切换条"小工具
+  _d_meta.json             baoyu-design 生成的资产元数据（见下文"用 baoyu-design 做原型"）
   assets/fonts/             随包分发的字体（见 NOTICE.md）
   pages/                   真实路由页面，一个文件对应一条真实路由的当前确认态
     login.html               /login
@@ -96,7 +97,22 @@ HTML 原型没有组件复用机制，早期做法是每个文件各自整份复
 3. 在 `index.html` 里按路由/组件分组加一行入口，"对应切片"标注这个条目由哪些切片累积
    修订而成。
 4. 对应 `docs/slices/<编号>-<名称>.md` 的"原型"小节记录设计取舍和确认结论；这个项目本身
-   只是可交互的产出物，不是决策记录。
+   只是可交互的产出物，不是决策记录。引用原型时写本地文件路径，不再贴线上镜像链接。
+
+## 用 baoyu-design 做原型（Codex）
+
+开发契约 §4 第 2 步在 Claude Code 下用 `/design`，在 Codex 下用 `~/.codex/skills/baoyu-design`
+（从 `SKILL.md` 读起）。两者出自同一套设计方法论，切片需要的正常/空/错误态、多方案对比和
+用户确认都能覆盖；切片 31 的公开读原型就是这样做出来的。
+
+- 调用时要明确输出位置是现有的 `designs/zonevault/`，否则它默认另建一个
+  `designs/<项目名>/`；同时交代遵守上面"新增/修订原型页面或组件时"的约定。
+- 预览用上文"怎么看"的本地静态服务，在 Codex 应用内浏览器打开。
+- 它的 Tweaks 面板（`starter-components/tweaks-panel.jsx`）要等宿主发来
+  `__activate_edit_mode` 才会打开，Codex 应用内浏览器没有这个宿主，面板不会出现，不要依赖；
+  多方案并排对比画布（`starter-components/design-canvas.jsx`）可以正常使用。
+- 根目录的 `_d_meta.json` 由它的 `agents/record-asset.mjs` 生成，记录已确认的原型资产，
+  保留即可。
 
 ## 在线浏览：claude.ai/design
 
