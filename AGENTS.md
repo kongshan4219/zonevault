@@ -111,10 +111,14 @@ AI 负责分析、列方案、设计、实现和自验证，用户负责判断�
 - 不得对真实设备或数据执行写入、初始化、挂载、卸载、Reset、格式化、恢复、Truncate 或 GC；
   唯一例外是下文“AI 自验证”允许的、通过 ZoneVault 页面和接口正常使用产生的读写。
 - 任何真实环境变更都必须先获得用户对确切命令、目标、影响和恢复方案的明确批准。
-- AI 编写和运行的数据库测试直接连接 `config.json` 配置的 MySQL，但只准操作
-  `zvtest_<pid>_<序号>_` 前缀的表：每个测试 fixture 用完即删，绝不读写不带前缀的真实业务表
-  （`users`、`sessions`、`schema_migrations` 等）。其余测试用临时目录、配置、锁、日志和合成
-  设备标识。正式表只由运行中的 `zonevaultd` 读写（用户的 `make dev`，或下文 AI 自验证启动的实例）。
+- AI 编写和运行的数据库测试直接连接 `config.json` 配置的 MySQL，但只准操作 `zvtest_` 前缀的表，
+  绝不读写不带前缀的真实业务表（`users`、`sessions`、`schema_migrations` 等）。前缀的具体形状
+  各包自定（切片 48 起多数包是整包共用的 `zvtest_<pid>_`，`internal/s3sync` 是
+  `zvtest_<pid>_a_`/`_b_` 两个槽位，`internal/s3` 改表结构的测试是 `zvtest_iso<pid>_<n>_`，
+  `internal/migrate` 仍是逐测试的 `zvtest_<pid>_<序号>_`），但 `zvtest_` 这一层不可变。测试正常
+  跑完会自己删掉建的表；被中断留下的残表用 `make test-clean` 清理（只删 `zvtest_` 前缀表）。
+  其余测试用临时目录、配置、锁、日志和合成设备标识。正式表只由运行中的 `zonevaultd` 读写
+  （用户的 `make dev`，或下文 AI 自验证启动的实例）。
 - 开发构建输出到项目内的 `build/` 目录（已加入 `.gitignore`），不运行
   `go install`，不覆盖已安装二进制。
 - 验收由用户从普通用户视角黑盒执行，AI 的自验证不代替验收。
