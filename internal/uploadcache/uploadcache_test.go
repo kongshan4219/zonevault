@@ -395,6 +395,34 @@ func TestReconcileRemovesOrphanedCacheFile(t *testing.T) {
 	}
 }
 
+func TestReconcileKeepsInstanceLockFile(t *testing.T) {
+	s := newFixture(t, 1<<20)
+	lock, err := AcquireInstanceLock(s.Dir)
+	if err != nil {
+		t.Fatalf("AcquireInstanceLock: %v", err)
+	}
+	defer lock.Release()
+	orphan := s.Path(strings.Repeat("c", 64), uuid.New())
+	if err := os.WriteFile(orphan, []byte("orphan"), 0o600); err != nil {
+		t.Fatalf("write orphan file: %v", err)
+	}
+
+	if err := s.Reconcile(testCtx(t)); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(s.Dir, LockFileName)); err != nil {
+		t.Errorf("Reconcile removed the instance lock file: %v", err)
+	}
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Errorf("orphaned cache file %q still exists after Reconcile", orphan)
+	}
+	// 锁文件如果被删过,再加锁会落到新 inode 上并成功;这里必须仍然被拒绝。
+	if again, err := AcquireInstanceLock(s.Dir); !errors.Is(err, ErrInstanceLocked) {
+		again.Release()
+		t.Errorf("AcquireInstanceLock after Reconcile = %v, want ErrInstanceLocked", err)
+	}
+}
+
 func TestQueueStatsOnEmptyQueue(t *testing.T) {
 	s := newFixture(t, 1<<20)
 	count, bytes, err := s.QueueStats(testCtx(t))

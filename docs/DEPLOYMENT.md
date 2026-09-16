@@ -181,6 +181,22 @@ worker 消费完(观察 `upload_tasks` 行数或 `dir` 占用趋于稳定)再操
 
 这是一次性的升级注意事项,迁移执行完之后不再适用。
 
+### 2.4 单实例锁:同一个缓存目录同时只能跑一个 `zonevaultd`
+
+对应切片 [47-single-instance-lock](slices/47-single-instance-lock.md)。`zonevaultd` 启动时在连数据库
+之前,先对 `<upload_cache.dir>/zonevaultd.lock` 加 `flock` 独占锁,一直持有到进程退出:
+
+- 同一份配置(同一个 `upload_cache.dir`)再启动第二个实例,会立即退出并报
+  `another zonevaultd instance is running: <路径> is held by pid N`,不连数据库,也不跑迁移和启动
+  对账。原因:多个实例共用同一个库、缓存目录和设备,后启动的实例在监听端口之前就会清空全部分段
+  上传、截断所有 `pending` 内容所在的 zone,端口冲突拦不住。
+- 锁由内核在进程退出时释放(包括 `kill -9`、崩溃),重启前不需要清理任何文件。
+- **不要删除锁文件**:进程运行期间删掉它,下一个实例会在新文件上加锁成功,互斥随之失效。文件里的
+  pid 只用于报错提示。
+- `zonevaultd -check` 和 `zonevaultd set-admin-password` 不加锁,服务运行时照常可用。
+- 边界:只能拦住共用同一个缓存目录的实例。另写一份配置、缓存目录不同但连同一个库的实例拦不住,
+  不要这样部署。
+
 ## 3. S3 协议端点(可选,默认不开启)
 
 切片 [25-s3-endpoint-and-buckets](slices/25-s3-endpoint-and-buckets.md)。让

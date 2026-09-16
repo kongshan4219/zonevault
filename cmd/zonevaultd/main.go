@@ -64,6 +64,17 @@ func run(args []string, stdin io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// docs/slices/47-single-instance-lock.md:同一个缓存目录同时只允许一个实例。
+	// 必须在连数据库、跑迁移和启动对账之前拿到——后启动的实例一旦跑到对账,就会
+	// 清空另一个实例进行中的分段上传、截断它正在写的 zone。-check 只读,不参与
+	// 互斥。进程退出时内核释放这把锁。
+	if !*checkOnly {
+		lock, err := uploadcache.AcquireInstanceLock(cfg.UploadCache.Dir)
+		if err != nil {
+			return err
+		}
+		defer lock.Release()
+	}
 	source, err := migrate.EmbeddedSource()
 	if err != nil {
 		return err
