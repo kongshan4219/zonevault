@@ -270,3 +270,18 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string)
 
 - 没有操作真实 HM-SMR/ZBD 设备、`zonefs` 挂载点、生产配置或活动服务；没有启动 `zonevaultd`。
 - 没有抽 `internal/dbtest` 公共包，没有改 `bcrypt` cost，没有放开 `-p 1`（§1.5 被否/暂缓项）。
+
+## 5. 修复记录
+
+### 2026-09-16：`AGENTS.md` §6 的 `zvtest_` 前缀描述回写为实际做法
+
+**原因。** 本切片改了测试表的组织方式，但当时只同步了 `AGENTS.md` §7，漏掉了 §6。§6 那条
+"只准操作 `zvtest_<pid>_<序号>_` 前缀的表：每个测试 fixture 用完即删"在切片 48 之后前缀格式和
+生命周期都不成立了——按 AGENTS.md §3，与代码不一致的文档是错误上下文。
+
+**改动。** §6 的约束改成"只准操作 `zvtest_` 前缀的表"，前缀的具体形状交给各包自定并列出当前四
+种形状（`zvtest_<pid>_` / `zvtest_<pid>_a_`、`_b_` / `zvtest_iso<pid>_<n>_` /
+`zvtest_<pid>_<序号>_`），同时写明表由测试自己删、被中断的残表用 `make test-clean` 清。约束本身
+没有放宽：不带 `zvtest_` 前缀的真实业务表依然一行不碰。
+
+**对应提交。** 分支 `docs/agents-section6-test-table-prefix`。
