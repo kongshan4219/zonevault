@@ -1,7 +1,7 @@
 # 切片 48：测试 fixture 提速
 
-状态：实现完成，待用户验收。
-分支：`chore/test-fixture-speedup`
+状态：验收通过，已合并 `main`（`2b3e612`）。
+分支：`chore/test-fixture-speedup`（已删除；提交 `2a28eb2` 实现）
 
 ## 1. 可行性
 
