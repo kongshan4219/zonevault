@@ -284,4 +284,4 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string)
 `zvtest_<pid>_<序号>_`），同时写明表由测试自己删、被中断的残表用 `make test-clean` 清。约束本身
 没有放宽：不带 `zvtest_` 前缀的真实业务表依然一行不碰。
 
-**对应提交。** 分支 `docs/agents-section6-test-table-prefix`。
+**对应提交。** `68d1c0a`，已合并 `main`（`f02d749`）；分支 `docs/agents-section6-test-table-prefix` 已删除。
