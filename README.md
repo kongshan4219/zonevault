@@ -4,8 +4,7 @@ ZoneVault 是 Linux 上面向 Host-Managed SMR/ZBD 和 `zonefs` 的本地 Web �
 单一 Go 可执行文件内嵌 React 前端产物,提供日常使用和管理入口。
 
 技术栈固定为 Go(后端)+ React/TypeScript(前端)+ MySQL 8.4(运行时元数据库),
-详细边界见 [AGENTS.md](AGENTS.md) 第 1 节。本仓库从空白 Schema 和新代码基开始,
-按垂直切片增量实现,见第 4 节。
+详细边界见 [AGENTS.md](AGENTS.md) 第 1 节。功能按垂直切片增量实现,流程见第 4 节。
 
 ## 快速开始
 
@@ -59,13 +58,18 @@ internal/config/    config.json 加载
 internal/devices/   设备发现与登记业务逻辑,只读 internal/storage 暴露的 Scanner
 internal/files/     文件管理树(节点表 + 内存镜像,parent_id 自引用)
 internal/httpapi/   HTTP 接口 handler
+internal/idgen/     统一生成各表主键使用的 UUIDv7
+internal/messages/  写入/落地失败的站内消息通知
 internal/migrate/   基于 internal/migrate/sql/*.up.sql 的 schema 迁移(无回滚)
+internal/s3/        S3 访问密钥与桶绑定的业务逻辑
+internal/s3api/     独立监听器上的原生 S3 协议端点(SigV4、对象读写、分段上传、公开读)
+internal/s3sync/    本地桶与外部 S3 兼容端点的双向同步(含定时同步)
 internal/storage/   直接接触 /sys、/proc/mounts 和 mkzonefs 的唯一一层
 internal/uploadcache/ 上传缓存(流式落盘 + upload_tasks 队列),不碰 zonefs/设备
 internal/webui/     go:embed 内嵌 web-ui 构建产物
 internal/zonewrite/ zone 写入消费流水线 + 浅/深 GC + zone 用量统计
 web-ui/             React + TypeScript 前端源码
-designs/zonevault/  /design 产出的高保真原型(独立于 web-ui,不参与构建)
+designs/zonevault/  高保真原型,约定见该目录 README.md(独立于 web-ui,不参与构建)
 docs/               权威文档(见下)+ docs/slices/ 切片设计文档
 ```
 
@@ -79,38 +83,15 @@ docs/               权威文档(见下)+ docs/slices/ 切片设计文档
 
 ## 切片进度
 
-| 编号 | 名称 | 状态 |
-| :--- | :--- | :--- |
-| [00](docs/slices/00-schema-bootstrap.md) | Schema 引导与启动校验 | 验收通过 |
-| [01](docs/slices/01-login.md) | 登录 | 验收通过 |
-| [02](docs/slices/02-home-shell.md) | 默认首页导航壳 | 验收通过(文件管理功能待存储后端就绪后再实现) |
-| [03](docs/slices/03-session-restore.md) | 会话恢复 | 验收通过 |
-| [04](docs/slices/04-admin-console.md) | 后台管理控制台 | 验收通过 |
-| [05](docs/slices/05-super-admin-protection.md) | 管理员权限保护 | 验收通过 |
-| [06](docs/slices/06-device-discovery.md) | 设备发现与登记 | 验收通过 |
-| [07](docs/slices/07-device-format.md) | 设备格式化 | 验收通过 |
-| [08](docs/slices/08-file-browser.md) | 文件管理(占位后端) | 验收通过 |
-| [09](docs/slices/09-upload-cache.md) | 上传缓存(真实存储引擎接入·一期) | 验收通过 |
-| [10](docs/slices/10-zone-write.md) | zone 写入 | 验收通过(pending 节点设计已被切片 16 推翻) |
-| [11](docs/slices/11-admin-dashboard.md) | 后台看板 | 验收通过 |
-| [12](docs/slices/12-admin-unlock.md) | 管理员解锁 | 验收通过 |
-| [13](docs/slices/13-shallow-gc.md) | 浅 GC | 验收通过 |
-| [14](docs/slices/14-zone-usage.md) | Zone 用量卡片 | 验收通过 |
-| [15](docs/slices/15-admin-list-scope.md) | 普通管理员用户列表可见范围收紧 | 验收通过 |
-| [16](docs/slices/16-defer-file-commit.md) | 文件延迟落库(推翻切片 10 的 pending 节点设计) | 验收通过 |
-| [17](docs/slices/17-deep-gc.md) | 深 GC | 验收通过 |
-| [18](docs/slices/18-orphan-zone-reclaim.md) | 孤儿 zone 回收 | 验收通过 |
-| [19](docs/slices/19-web-change-password.md) | Web 端修改密码 | 验收通过 |
-| [20](docs/slices/20-file-list-pagination.md) | 文件列表分页 / 无限滚动切换 | 验收通过 |
-| [21](docs/slices/21-directory-upload.md) | 目录上传 | 验收通过 |
-| [22](docs/slices/22-batch-file-operations.md) | 文件列表批量操作 | 验收通过 |
-| [23](docs/slices/23-recycle-bin.md) | 回收站 | 验收通过 |
-| [24](docs/slices/24-write-failure-notifications.md) | 写入失败消息通知 | 验收通过 |
+切片清单和进度以 [docs/slices/](docs/slices/) 下各切片文档开头的"状态"行为准,本文件不另维护
+进度表(见 [AGENTS.md](AGENTS.md) 第 3 节)。一次列出全部切片的状态:
 
-全部 25 个切片(00-24)均已合并 main 并通过用户黑盒验收。状态以 `git log` 和各切片
-文档的"状态"行为准,本表仅作导航,如有出入以前者为准。
+```bash
+grep -m1 '^状态' docs/slices/*.md
+```
 
 ## 真实环境安全
 
-真实块设备、`zonefs` 挂载点、活动服务、生产配置、数据库默认只读,任何真实环境变更都需要
-明确批准,细则见 [AGENTS.md](AGENTS.md) 第 6 节。
+真实块设备、`zonefs` 挂载点、活动服务、生产配置、数据库、上传缓存目录默认只读。开发阶段 AI
+可以用根目录 `config.json` 启动单个实例、按正常使用方式自验证;格式化、GC 等不可逆操作仍需明确
+批准。细则见 [AGENTS.md](AGENTS.md) 第 6 节。
