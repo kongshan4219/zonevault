@@ -27,8 +27,8 @@ import (
 )
 
 // setupDevicesTable 和 auth_handlers_test.go 的 createUsersAndSessions 是
-// 同一个思路:用真实的 0005_devices.up.sql 建出这个 fixture 专属的
-// zvtest_<pid>_<n>_devices 表。
+// 同一个思路:用真实的 0005_devices.up.sql 建出本包共用的
+// zvtest_<pid>_devices 表。
 func setupDevicesTable(t *testing.T, prefix string) {
 	t.Helper()
 	db := testDB(t)
@@ -75,12 +75,12 @@ func setupDevicesTable(t *testing.T, prefix string) {
 	}
 }
 
-// newDeviceFixture 扩展 newFixture:除了 users/sessions,再建一张这个 fixture
-// 专属的 devices 表。
+// newDeviceFixture 和 newFixture 拿到的是同一套共用表——devices 表在
+// createHTTPAPITables 里已经一起建好了,这里只是给设备相关的测试一个语义
+// 更清楚的入口。
 func newDeviceFixture(t *testing.T) (prefix string) {
 	t.Helper()
 	_, prefix = newFixture(t)
-	setupDevicesTable(t, prefix)
 	return prefix
 }
 

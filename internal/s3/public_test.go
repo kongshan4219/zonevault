@@ -12,7 +12,9 @@ import (
 )
 
 func TestPublicReadMigrationDefaultsExistingBuckets(t *testing.T) {
-	s := newTestService(t, time.Now())
+	// 这个测试会改表结构(删掉 public_read 再重放 0034),必须独占一套表,
+	// 不能用整包共用的那套——见 newIsolatedTestService。
+	s := newIsolatedTestService(t, time.Now())
 	ctx := context.Background()
 	owner := uuid.New()
 	root := mustFolder(t, s.Files, owner, nil, "历史目录")

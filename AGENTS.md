@@ -149,16 +149,21 @@ AI 负责分析、列方案、设计、实现和自验证，用户负责判断�
 UI 相关切片在交付前自行运行并截图确认渲染结果。
 自动化测试和自验证都不代表真实硬件验收通过。
 
-测试与验证经验（2026-09-14 补确认）：
+测试与验证经验（2026-09-16 补确认）：
 
-- `internal/httpapi`、`internal/zonewrite`、`internal/s3api` 的数据库 fixture 会在隔离表中
-  重放相关迁移，远程 MySQL 的建表和迁移耗时会让单包测试超过默认 600s；慢不等于卡死，
-  也不是每个测试都会重放全部迁移。单独跑包时加 `-timeout 1800s`，缓存和临时目录仍落在
-  `/srv/cache`（与 Makefile 同路径），例如
-  `env GOCACHE=/srv/cache/zonevault-go-build-cache GOTMPDIR=/srv/cache/zonevault-go-tmp go test -timeout 1800s ./internal/httpapi/`。
-  全量使用已有 `make test`（`-p 1`、`-timeout 3600s`）。历史全量耗时从约 40 分钟到超过
-  1 小时，不以固定时长判断卡死。用户已拒绝为缩短耗时重构测试 fixture，
-  不得擅自进行此类重构。
+- 数据库 fixture 整包共用一套 `zvtest_<pid>_` 前缀的表：建表只做一次，测试之间用
+  `DELETE FROM` 清行（切片 48，见 `docs/slices/48-test-fixture-speedup.md`）。远程 MySQL 一条
+  `CREATE`/`ALTER TABLE` 要 0.2–1.2s，一条 `DELETE` 只要 1ms，逐测试建表曾经占掉全量耗时的
+  九成以上。**给某个包的 fixture 新增表时**不需要登记表名——清行用的表名清单是建表之后从
+  `information_schema` 回读的；但必须让新表由该包那一个建表函数建出来，散在别处建的表不会
+  被清行覆盖，行会漏进下一个测试。
+- 缓存和临时目录落在 `/srv/cache`（与 Makefile 同路径），例如
+  `env GOCACHE=/srv/cache/zonevault-go-build-cache GOTMPDIR=/srv/cache/zonevault-go-tmp go test ./internal/httpapi/`。
+  全量使用已有 `make test`（`-p 1`、`-timeout 3600s`）。切片 48 之前全量要 40 分钟到 1 小时以上
+  （2026-09-16 实测基线 7526s ≈ 125 分钟，`internal/httpapi` 单包 2529s）；之后全量 435s ≈ 7 分钟，
+  `internal/httpapi` 单包 115s。单包不再需要额外加 `-timeout`。
+- 测试被 Ctrl-C 打断会在库里留下 `zvtest_` 前缀的残表，用 `make test-clean` 清理；它只删
+  `zvtest_` 前缀表，正式业务表一行不碰。不要在测试正在跑的时候执行。
 - 前端可用静态服务加载真实构建产物并 mock `fetch`，用浏览器验证渲染与交互；这种验证不能据此
   声称文件已落地或端到端上传通过。需要真实后端时按第 6 节“AI 自验证”启动实例，不再另起临时
   Docker MySQL。

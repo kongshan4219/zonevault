@@ -1,12 +1,12 @@
 // 本文件测试 docs/slices/24-write-failure-notifications.md §4 的三个接口。
-// 四个用例共用同一套 fixture(一次建表 + 一次登录),按顺序累积状态
-// (List → MarkAllRead → Clear)而不是各自独立建表——内部包实测每个真实
-// MySQL fixture 的建表+登录开销在这台机器上高达 8~9 秒,四份独立 fixture
-// 会把这个已经逼近 Go 默认 600s 测试超时的包(§ AGENTS.md §7 的
-// `go test ./...` 门禁不带 -timeout)直接推过界。
+// 四个用例共用同一套 fixture,按顺序累积状态(List → MarkAllRead → Clear)。
+// 当初这么写是因为每个 fixture 都要重新建表,开销高达 8~9 秒;切片 48
+// (docs/slices/48-test-fixture-speedup.md)之后建表整包只做一次,这个理由
+// 已经不成立,累积状态的写法保留只是因为它本身读起来是一条完整的用户动线。
 package httpapi
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,14 +16,20 @@ import (
 	"zonevault/internal/messages"
 )
 
-// newMessageTestServer 建好一张专属的 failure_messages 表,返回一个带真实
-// Auth+Messages 的 Server。
-func newMessageTestServer(t *testing.T, prefix string) *Server {
+// setupFailureMessagesTable 建出 failure_messages 表,重放它在生产环境经历过
+// 的迁移序列(0016 建表 → 0030 换 UUID 主键 → 0040 加 kind/detail)。
+func setupFailureMessagesTable(t *testing.T, db *sql.DB, prefix string) {
 	t.Helper()
-	db := testDB(t)
 	applyPrefixedMigration(t, db, prefix, "failure_messages", "failure_messages")
 	applyPrefixedMigration(t, db, prefix, "failure_messages_ids_to_uuid", "failure_messages")
 	applyPrefixedMigration(t, db, prefix, "failure_messages_add_kind", "failure_messages")
+}
+
+// newMessageTestServer 返回一个带真实 Auth+Messages 的 Server;表统一在
+// createHTTPAPITables 里建,这里只做接线。
+func newMessageTestServer(t *testing.T, prefix string) *Server {
+	t.Helper()
+	db := testDB(t)
 	s := newTestServer(db, prefix, epoch)
 	s.Messages = &messages.Service{DB: db, Table: prefix + "failure_messages", Now: func() time.Time { return epoch }}
 	return s

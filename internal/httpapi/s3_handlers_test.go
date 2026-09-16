@@ -17,13 +17,25 @@ import (
 )
 
 // newS3TestServer 在 newTestServer 的基础上再接上 files.Service 和
-// s3.Service,各自专属的 zvtest_<prefix> 表——和 file_handlers_test.go 的
-// newFileTestServer 是同一个思路,只是这里还要额外建 s3_credentials/buckets
-// 两张表。
+// s3.Service,都指向本包共用的 zvtest_ 前缀表——和 file_handlers_test.go 的
+// newFileTestServer 是同一个思路,只是多接一个 s3.Service。
 func newS3TestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *Server {
 	t.Helper()
-	setupFilesTable(t, prefix)
+	// 表统一在 createHTTPAPITables 里建,整包只建一次;这里只做接线。
+	s := newTestServer(db, prefix, now)
+	s.Files = &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", SharesTable: prefix + "file_shares", Now: func() time.Time { return now }}
+	s.S3 = &s3.Service{
+		DB: db, Files: s.Files,
+		CredentialsTable: prefix + "s3_credentials", BucketsTable: prefix + "buckets",
+		Now: func() time.Time { return now },
+	}
+	return s
+}
 
+// setupS3Tables 建出 s3_credentials/buckets 两张表,重放它们在生产环境经历过
+// 的迁移序列(0017/0018 建表 → 0031/0032 换 UUID 主键 → 0034 加 public_read)。
+func setupS3Tables(t *testing.T, db *sql.DB, prefix string) {
+	t.Helper()
 	source, err := migrate.EmbeddedSource()
 	if err != nil {
 		t.Fatalf("load embedded migrations: %v", err)
@@ -55,14 +67,6 @@ func newS3TestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *Se
 	if _, err := db.ExecContext(testCtx(t), publicDDL); err != nil {
 		t.Fatalf("apply public read migration: %v", err)
 	}
-	s := newTestServer(db, prefix, now)
-	s.Files = &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", SharesTable: prefix + "file_shares", Now: func() time.Time { return now }}
-	s.S3 = &s3.Service{
-		DB: db, Files: s.Files,
-		CredentialsTable: prefix + "s3_credentials", BucketsTable: prefix + "buckets",
-		Now: func() time.Time { return now },
-	}
-	return s
 }
 
 func TestS3EndpointsRejectMissingSession(t *testing.T) {

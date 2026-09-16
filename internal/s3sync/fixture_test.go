@@ -1,7 +1,8 @@
 // 这套 DB/设备 fixture 工具是特意从 internal/s3api/handlers_test.go 和
 // internal/s3api/objects_test.go 复制过来的(AGENTS.md §6:各包 fixture 刻意
-// 不共用):只连一次 config.json 里的 MySQL,每个 fixture 用自己专属的
-// zvtest_<pid>_<n>_ 表名前缀隔离,用前用后都删掉;合成 HM-SMR 设备让
+// 不共用):只连一次 config.json 里的 MySQL,整包共用两套 zvtest_<pid>_ 前缀
+// 的表(local/remote 各一套),建表只做一次,测试之间用 DELETE 清行
+// (切片 48);合成 HM-SMR 设备让
 // zonewrite 的后台 worker 能在真实(合成)写入流水线上落地内容。
 package s3sync
 
@@ -41,8 +42,157 @@ var (
 	testDBHandle *sql.DB
 	testDBSkip   string
 	testDBErr    error
-	prefixSeq    atomic.Uint64
 )
+
+// 切片 48(docs/slices/48-test-fixture-speedup.md):整包共用表,建表只做一次,
+// 测试之间用 DELETE 清行——远程 MySQL 一条 CREATE/ALTER TABLE 要 0.2–1.2s,
+// 一条 DELETE 只要 1ms。
+//
+// 本包和其它包不一样的地方:一个测试最多同时要两套互不相干的表(newSyncTestEnv
+// 的 local 侧和 remote 侧各起一整套技术栈),所以共用表按两个槽位准备,
+// newStack 每次领一个当前测试还没占用的槽位。包内测试串行,槽位的占用标记
+// 不需要加锁。
+type stackSlot struct {
+	prefix string
+	// tables 存的是这个槽位带前缀的完整表名,在第一次建表之后从
+	// information_schema 回读填上。不手写清单:手写的迟早会和建表流程对不上,
+	// 漏登记的表不会被清空,它的行会漏进下一个测试,这种污染极难排查。
+	tables []string
+	ready  bool // 这个槽位的表建好了没有
+	inUse  bool // 当前测试是否已经领走了这个槽位
+}
+
+// 两个槽位的前缀互相都不是对方的前缀,按前缀扫表时不会误伤。
+var stackSlots = []*stackSlot{
+	{prefix: fmt.Sprintf("zvtest_%d_a_", os.Getpid())},
+	{prefix: fmt.Sprintf("zvtest_%d_b_", os.Getpid())},
+}
+
+// TestMain 在整包跑完之后统一删掉两个槽位的表。
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if testDBHandle != nil {
+		for _, slot := range stackSlots {
+			dropSlotTables(testDBHandle, slot)
+		}
+		testDBHandle.Close()
+	}
+	os.Exit(code)
+}
+
+// dropSlotTables 不接 *testing.T:TestMain 里没有 T,而且这是尽力而为的收尾,
+// 失败不该改变已经跑完的测试结果,只往 stderr 打一行。
+func dropSlotTables(db *sql.DB, slot *stackSlot) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	for _, name := range slot.tables {
+		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS `"+name+"`"); err != nil {
+			fmt.Fprintf(os.Stderr, "drop %s: %v\n", name, err)
+		}
+	}
+}
+
+// listPrefixed 列出当前库里所有以 prefix 开头的表。用 Go 过滤而不是 SQL 的
+// LIKE:'_' 是 LIKE 的通配符,而这些前缀里全是下划线。
+func listPrefixed(t *testing.T, db *sql.DB, prefix string) []string {
+	t.Helper()
+	rows, err := db.QueryContext(testCtx(t),
+		"SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
+	if err != nil {
+		t.Fatalf("list tables: %v", err)
+	}
+	var found []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			t.Fatalf("list tables: %v", err)
+		}
+		if strings.HasPrefix(name, prefix) {
+			found = append(found, name)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatalf("list tables: %v", err)
+	}
+	return found
+}
+
+// dropPrefixed 删掉所有以 prefix 开头的表,只在建表之前清理上一次跑的残留时
+// 用得到。
+func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
+	t.Helper()
+	ctx := testCtx(t)
+	for _, name := range listPrefixed(t, db, prefix) {
+		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS `"+name+"`"); err != nil {
+			t.Fatalf("drop %s: %v", name, err)
+		}
+	}
+}
+
+// claimStackSlot 领一个当前测试还没占用的槽位,测试结束时归还。
+func claimStackSlot(t *testing.T) *stackSlot {
+	t.Helper()
+	for _, slot := range stackSlots {
+		if slot.inUse {
+			continue
+		}
+		slot.inUse = true
+		t.Cleanup(func() { slot.inUse = false })
+		return slot
+	}
+	t.Fatalf("stack 槽位不够用:一个测试最多同时用 %d 套表", len(stackSlots))
+	return nil
+}
+
+// ensureSlotTables 第一次用到这个槽位时建表,之后每次只清空行。清行放在
+// setup 而不是 teardown:上一个测试无论怎么失败或 panic,下一个测试拿到的
+// 都是空表。建表失败时 ready 保持 false,下一个测试会重试。
+func ensureSlotTables(t *testing.T, db *sql.DB, slot *stackSlot) {
+	t.Helper()
+	if !slot.ready {
+		// 同一个 pid 上一次跑剩下的表(比如上次跑到一半被 Ctrl-C 打断)先
+		// 清掉,否则 CREATE TABLE 会撞名。
+		dropPrefixed(t, db, slot.prefix)
+		createSyncStackTables(t, db, slot.prefix)
+		// 建完之后回读一遍,slot.tables 就是"实际建出来的全部表",不依赖
+		// 任何人手工维护的清单。
+		slot.tables = listPrefixed(t, db, slot.prefix)
+		slot.ready = true
+		return // 刚建出来就是空的,不用再清一遍
+	}
+	ctx := testCtx(t)
+	for _, name := range slot.tables {
+		if _, err := db.ExecContext(ctx, "DELETE FROM `"+name+"`"); err != nil {
+			t.Fatalf("clear %s: %v", name, err)
+		}
+	}
+}
+
+// createSyncStackTables 建出一个槽位要用的全部表,顺序就是这些表在生产环境
+// 经历过的迁移顺序。s3_sync_targets/s3_sync_baseline_entries/failure_messages
+// 三组表只有 local 一侧用得到,但两个槽位都建——多几张空表没有影响,省掉
+// newSyncTestEnv/newCRUDTestEnv 各自再补一轮 DDL。
+func createSyncStackTables(t *testing.T, db *sql.DB, prefix string) {
+	t.Helper()
+	applyMigration(t, db, "s3_credentials", "s3_credentials", prefix)
+	applyMigration(t, db, "s3_credentials_ids_to_uuid", "s3_credentials", prefix)
+	applyMigration(t, db, "buckets", "buckets", prefix)
+	applyMigration(t, db, "buckets_ids_to_uuid", "buckets", prefix)
+	applyMigration(t, db, "buckets_add_public_read", "buckets", prefix)
+	createFilesTable(t, db, prefix)
+	applyMigration(t, db, "trashed_files", "trashed_files", prefix)
+	applyMigration(t, db, "trashed_files_ids_to_uuid", "trashed_files", prefix)
+	createZoneWriteTables(t, db, prefix)
+	applyMigration(t, db, "s3_sync_targets", "s3_sync_targets", prefix)
+	applyMigration(t, db, "s3_sync_targets_add_region", "s3_sync_targets", prefix)
+	applyMigration(t, db, "s3_sync_targets_add_schedule", "s3_sync_targets", prefix)
+	applyMigration(t, db, "s3_sync_baseline_entries", "s3_sync_baseline_entries", prefix)
+	applyMigration(t, db, "failure_messages", "failure_messages", prefix)
+	applyMigration(t, db, "failure_messages_ids_to_uuid", "failure_messages", prefix)
+	applyMigration(t, db, "failure_messages_add_kind", "failure_messages", prefix)
+}
 
 func testDB(t *testing.T) *sql.DB {
 	t.Helper()
@@ -89,36 +239,6 @@ func testCtx(t *testing.T) context.Context {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
 	return ctx
-}
-
-func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
-	t.Helper()
-	ctx := testCtx(t)
-	rows, err := db.QueryContext(ctx,
-		"SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
-	if err != nil {
-		t.Fatalf("list tables: %v", err)
-	}
-	var doomed []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			t.Fatalf("list tables: %v", err)
-		}
-		if strings.HasPrefix(name, prefix) {
-			doomed = append(doomed, name)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		t.Fatalf("list tables: %v", err)
-	}
-	for _, name := range doomed {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS `"+name+"`"); err != nil {
-			t.Fatalf("drop %s: %v", name, err)
-		}
-	}
 }
 
 var checkConstraintNamePattern = regexp.MustCompile("`(chk_[a-zA-Z0-9_]+)`")

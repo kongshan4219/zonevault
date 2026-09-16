@@ -13,10 +13,6 @@ import (
 func newCRUDTestEnv(t *testing.T) (svc *Service, ownerID, bucketID uuid.UUID) {
 	t.Helper()
 	local := newStack(t, testEpoch)
-	applyMigration(t, testDB(t), "s3_sync_targets", "s3_sync_targets", local.prefix)
-	applyMigration(t, testDB(t), "s3_sync_targets_add_region", "s3_sync_targets", local.prefix)
-	applyMigration(t, testDB(t), "s3_sync_targets_add_schedule", "s3_sync_targets", local.prefix)
-	applyMigration(t, testDB(t), "s3_sync_baseline_entries", "s3_sync_baseline_entries", local.prefix)
 	svc = &Service{
 		DB: testDB(t), Files: local.files, UploadCache: local.uploadCache, ZoneWrite: local.zoneWrite, S3: local.s3,
 		TargetsTable: local.prefix + "s3_sync_targets", BaselineTable: local.prefix + "s3_sync_baseline_entries",

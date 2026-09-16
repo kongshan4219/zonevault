@@ -15,9 +15,7 @@ package s3sync
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"net/http/httptest"
-	"os"
 	"testing"
 	"time"
 
@@ -60,18 +58,11 @@ func (st stack) drain(t *testing.T) {
 func newStack(t *testing.T, now time.Time) stack {
 	t.Helper()
 	db := testDB(t)
-	prefix := fmt.Sprintf("zvtest_%d_%d_", os.Getpid(), prefixSeq.Add(1))
-	dropPrefixed(t, db, prefix)
-	applyMigration(t, db, "s3_credentials", "s3_credentials", prefix)
-	applyMigration(t, db, "s3_credentials_ids_to_uuid", "s3_credentials", prefix)
-	applyMigration(t, db, "buckets", "buckets", prefix)
-	applyMigration(t, db, "buckets_ids_to_uuid", "buckets", prefix)
-	applyMigration(t, db, "buckets_add_public_read", "buckets", prefix)
-	createFilesTable(t, db, prefix)
-	applyMigration(t, db, "trashed_files", "trashed_files", prefix)
-	applyMigration(t, db, "trashed_files_ids_to_uuid", "trashed_files", prefix)
-	createZoneWriteTables(t, db, prefix)
-	t.Cleanup(func() { dropPrefixed(t, db, prefix) })
+	// 建表统一在 fixture_test.go 的 createSyncStackTables 里做,每个槽位只做
+	// 一次;这里拿到的是清空过的共用表。
+	slot := claimStackSlot(t)
+	ensureSlotTables(t, db, slot)
+	prefix := slot.prefix
 
 	nowFn := func() time.Time { return now }
 	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", SharesTable: prefix + "file_shares", Now: nowFn}
@@ -122,13 +113,6 @@ func newSyncTestEnv(t *testing.T, now time.Time) *syncTestEnv {
 	ownerID := uuid.New()
 
 	local := newStack(t, now)
-	applyMigration(t, testDB(t), "s3_sync_targets", "s3_sync_targets", local.prefix)
-	applyMigration(t, testDB(t), "s3_sync_targets_add_region", "s3_sync_targets", local.prefix)
-	applyMigration(t, testDB(t), "s3_sync_targets_add_schedule", "s3_sync_targets", local.prefix)
-	applyMigration(t, testDB(t), "s3_sync_baseline_entries", "s3_sync_baseline_entries", local.prefix)
-	applyMigration(t, testDB(t), "failure_messages", "failure_messages", local.prefix)
-	applyMigration(t, testDB(t), "failure_messages_ids_to_uuid", "failure_messages", local.prefix)
-	applyMigration(t, testDB(t), "failure_messages_add_kind", "failure_messages", local.prefix)
 	messagesSvc := &messages.Service{DB: testDB(t), Table: local.prefix + "failure_messages", Now: func() time.Time { return now }}
 	svc := &Service{
 		DB: testDB(t), Files: local.files, UploadCache: local.uploadCache, ZoneWrite: local.zoneWrite, S3: local.s3,

@@ -169,36 +169,10 @@ func newObjectTestEnv(t *testing.T, now time.Time) objectTestEnv {
 func newObjectTestEnvWithMaxBytes(t *testing.T, now time.Time, maxObjectBytes uint64) objectTestEnv {
 	t.Helper()
 	db := handlerTestDB(t)
-	prefix := fmt.Sprintf("zvtest_%d_%d_", os.Getpid(), handlerPrefixSeq.Add(1))
-	handlerDropPrefixed(t, db, prefix)
-	handlerApplyMigration(t, db, "s3_credentials", "s3_credentials", prefix)
-	handlerApplyMigration(t, db, "s3_credentials_ids_to_uuid", "s3_credentials", prefix)
-	handlerApplyMigration(t, db, "buckets", "buckets", prefix)
-	handlerApplyMigration(t, db, "buckets_ids_to_uuid", "buckets", prefix)
-	handlerApplyMigration(t, db, "buckets_add_public_read", "buckets", prefix)
-	handlerCreateFilesTable(t, db, prefix)
-	handlerApplyMultipartMigration(t, db, prefix)
-	handlerApplyMigration(t, db, "trashed_files", "trashed_files", prefix)
-	handlerApplyMigration(t, db, "trashed_files_ids_to_uuid", "trashed_files", prefix)
-	handlerApplyMigration(t, db, "upload_tasks", "upload_tasks", prefix)
-	handlerApplyMigration(t, db, "upload_tasks_add_target_file_id", "upload_tasks", prefix)
-	handlerApplyMigration(t, db, "upload_tasks_drop_target_file_id", "upload_tasks", prefix)
-	handlerApplyMigration(t, db, "upload_tasks_add_overwrite", "upload_tasks", prefix)
-	handlerApplyMigration(t, db, "upload_tasks_ids_to_uuid", "upload_tasks", prefix)
-	handlerApplyMigration(t, db, "zone_contents", "zone_contents", prefix)
-	handlerApplyMigration(t, db, "zone_content_segments", "zone_content_segments", prefix)
-	handlerApplyMigration(t, db, "zone_contents_add_md5", "zone_contents", prefix)
-	handlerApplyMigration(t, db, "zone_contents_ids_to_uuid", "zone_contents", prefix)
-	if _, err := db.ExecContext(handlerTestCtx(t), "ALTER TABLE `"+prefix+"zone_contents` DROP COLUMN `id_old`"); err != nil {
-		t.Fatalf("drop id_old from %szone_contents: %v", prefix, err)
-	}
-	handlerApplyMigration(t, db, "zone_content_segments_ids_to_uuid", "zone_content_segments", prefix)
-	handlerApplyMigration(t, db, "devices", "devices", prefix)
-	handlerApplyMigration(t, db, "devices_ids_to_uuid", "devices", prefix)
-	if _, err := db.ExecContext(handlerTestCtx(t), "ALTER TABLE `"+prefix+"devices` DROP COLUMN `id_old`"); err != nil {
-		t.Fatalf("drop id_old from %sdevices: %v", prefix, err)
-	}
-	t.Cleanup(func() { handlerDropPrefixed(t, db, prefix) })
+	// 建表统一在 handlers_test.go 的 createS3APITables 里做,整包只做一次;
+	// 这里拿到的是清空过的共用表。
+	ensureSharedTables(t, db)
+	prefix := sharedPrefix
 
 	nowFn := func() time.Time { return now }
 	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", SharesTable: prefix + "file_shares", Now: nowFn}
