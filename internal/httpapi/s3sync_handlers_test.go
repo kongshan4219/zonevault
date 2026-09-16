@@ -29,21 +29,29 @@ import (
 )
 
 // newS3SyncTestServer 在 newS3TestServer 的基础上再接一个 s3sync.Service,
-// 建好它专属的 zvtest_ 前缀两张表。s3sync.Run() 需要的 UploadCache/
+// 指向本包共用的 s3_sync_* 两张表。s3sync.Run() 需要的 UploadCache/
 // ZoneWrite 依赖这里留空——本文件不测试 Run() 的真实传输(见文件头注释)。
 func newS3SyncTestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *Server {
 	t.Helper()
+	// 表统一在 createHTTPAPITables 里建,整包只建一次;这里只做接线。
 	s := newS3TestServer(t, db, prefix, now)
-	applyS3SyncMigration(t, db, "s3_sync_targets", "s3_sync_targets", prefix)
-	applyS3SyncMigration(t, db, "s3_sync_targets_add_region", "s3_sync_targets", prefix)
-	applyS3SyncMigration(t, db, "s3_sync_targets_add_schedule", "s3_sync_targets", prefix)
-	applyS3SyncMigration(t, db, "s3_sync_baseline_entries", "s3_sync_baseline_entries", prefix)
 	s.S3Sync = &s3sync.Service{
 		DB: db, Files: s.Files, S3: s.S3,
 		TargetsTable: prefix + "s3_sync_targets", BaselineTable: prefix + "s3_sync_baseline_entries",
 		Now: func() time.Time { return now },
 	}
 	return s
+}
+
+// setupS3SyncTables 建出 s3_sync_targets/s3_sync_baseline_entries 两张表,
+// 重放它们在生产环境经历过的迁移序列(0036/0037 建表 → 0038 加 region →
+// 0039 加 schedule)。
+func setupS3SyncTables(t *testing.T, db *sql.DB, prefix string) {
+	t.Helper()
+	applyS3SyncMigration(t, db, "s3_sync_targets", "s3_sync_targets", prefix)
+	applyS3SyncMigration(t, db, "s3_sync_targets_add_region", "s3_sync_targets", prefix)
+	applyS3SyncMigration(t, db, "s3_sync_targets_add_schedule", "s3_sync_targets", prefix)
+	applyS3SyncMigration(t, db, "s3_sync_baseline_entries", "s3_sync_baseline_entries", prefix)
 }
 
 // applyS3SyncMigration 和 setupFilesTable 用的是同一个思路(按迁移名 + 表名

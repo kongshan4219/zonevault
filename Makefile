@@ -5,7 +5,7 @@ BIN := build/zonevaultd
 GOCACHE := /srv/cache/zonevault-go-build-cache
 GOTMPDIR := /srv/cache/zonevault-go-tmp
 
-.PHONY: dev build build-ui test
+.PHONY: dev build build-ui test test-clean
 
 # go:embed 编译时读的是磁盘上的 internal/webui/dist,web-ui/src 改动后不重新
 # npm build,dev/build 用的还是上一次的前端产物,所以两者都先依赖这一步。
@@ -27,7 +27,16 @@ build: build-ui
 # 二进制——多个包的测试二进制同时连这个真实 MySQL 跑并发 DDL 会互相拖慢,
 # 严重时能把某条语句拖到测试超时(chore/uuid-primary-keys 分支验收时踩过的
 # 坑,不是死锁,是资源争用),受影响的包也都没有用 t.Parallel(),包内本来
-# 就是顺序执行,-p 1 只需要管住包间并发。httpapi 包实测要跑 30 分钟左右,
-# 单包超时留够余量。
+# 就是顺序执行,-p 1 只需要管住包间并发。
+# 切片 48 之后每个包只建一次表(docs/slices/48-test-fixture-speedup.md),
+# 全量耗时从 40 分钟以上降到几分钟;-timeout 3600s 保留,建表本身仍然是
+# 真实 MySQL 的 DDL,慢的时候不该被超时截断。
 test:
 	env GOCACHE=$(GOCACHE) GOTMPDIR=$(GOTMPDIR) go test -p 1 ./... -timeout 3600s
+
+# 清掉库里所有 zvtest_ 前缀的残留测试表——测试被 Ctrl-C 打断时,建好的表
+# 来不及走 TestMain 的收尾清理就会留在库里。只删 zvtest_ 前缀表,正式业务表
+# 一行不碰(AGENTS.md §6)。不要在测试正在跑的时候执行:它会把测试正在用的
+# 表一起删掉。
+test-clean:
+	env GOCACHE=$(GOCACHE) GOTMPDIR=$(GOTMPDIR) go run scripts/zvtestclean.go

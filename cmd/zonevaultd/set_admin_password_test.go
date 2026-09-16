@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,7 +24,7 @@ import (
 )
 
 // 和 internal/auth/auth_test.go 用的是同一套工具:只连一次 config.json 里的
-// MySQL,每个 fixture 用自己专属的 zvtest_<pid>_<n>_ 表名前缀隔离(AGENTS.md
+// MySQL,整包共用一套 zvtest_<pid>_ 前缀的表,建表只做一次(AGENTS.md
 // §6)。updateAdminPassword 特意把表名做成参数,就是为了让这个包的测试永远不会
 // 碰到真正的 "users" 表。
 
@@ -34,7 +33,22 @@ var (
 	testDBHandle *sql.DB
 	testDBSkip   string
 	testDBErr    error
-	prefixSeq    atomic.Uint64
+)
+
+// 切片 48(docs/slices/48-test-fixture-speedup.md):整包共用一套 zvtest_ 表。
+// 远程 MySQL 一条 CREATE/ALTER TABLE 要 0.2–1.2s,一条 DELETE 只要 1ms,逐个
+// 测试建表再删表曾经占掉本包九成以上的耗时。共用是安全的:本仓库没有任何
+// t.Parallel(),包内测试严格串行。
+var (
+	// sharedPrefix 一个包一套;pid 保证并发跑的其它包不会撞上。
+	sharedPrefix = fmt.Sprintf("zvtest_%d_", os.Getpid())
+	// sharedTables 存的是带前缀的完整表名,在第一次建表之后从
+	// information_schema 回读填上。不手写清单:手写的迟早会和建表流程对不
+	// 上,漏登记的表不会被清空,它的行会漏进下一个测试,这种污染极难排查。
+	sharedTables []string
+	// sharedReady 只在串行的测试之间读写,不需要加锁;建表失败时保持 false,
+	// 下一个测试会重试,不会拿到建了一半的表。
+	sharedReady bool
 )
 
 func testDB(t *testing.T) *sql.DB {
@@ -91,12 +105,107 @@ var backfillBlockPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BA
 
 func stripBackfill(sql string) string { return backfillBlockPattern.ReplaceAllString(sql, "") }
 
+// TestMain 在整包跑完之后统一删表——建表只发生一次,删表也只发生一次。
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if testDBHandle != nil {
+		dropSharedTables(testDBHandle)
+		testDBHandle.Close()
+	}
+	os.Exit(code)
+}
+
+// dropSharedTables 不接 *testing.T:TestMain 里没有 T,而且这是尽力而为的
+// 收尾,失败不该改变已经跑完的测试结果,只往 stderr 打一行。
+func dropSharedTables(db *sql.DB) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	for _, name := range sharedTables {
+		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS `"+name+"`"); err != nil {
+			fmt.Fprintf(os.Stderr, "drop %s: %v\n", name, err)
+		}
+	}
+}
+
+// ensureSharedTables 第一次调用时建表,之后每次调用只清空行。清行放在 setup
+// 而不是 teardown:上一个测试无论怎么失败或 panic,下一个测试拿到的都是空表。
+func ensureSharedTables(t *testing.T, db *sql.DB) {
+	t.Helper()
+	if !sharedReady {
+		// 同一个 pid 上一次跑剩下的表(比如上次跑到一半被 Ctrl-C 打断)先
+		// 清掉,否则 CREATE TABLE 会撞名。
+		dropPrefixed(t, db, sharedPrefix)
+		createUsersTable(t, db, sharedPrefix)
+		// 建完之后回读一遍,sharedTables 就是"实际建出来的全部表",不依赖
+		// 任何人手工维护的清单。
+		sharedTables = listPrefixed(t, db, sharedPrefix)
+		sharedReady = true
+		return // 刚建出来就是空的,不用再清一遍
+	}
+	truncateSharedTables(t, db)
+}
+
+func truncateSharedTables(t *testing.T, db *sql.DB) {
+	t.Helper()
+	ctx := testCtx(t)
+	for _, name := range sharedTables {
+		if _, err := db.ExecContext(ctx, "DELETE FROM `"+name+"`"); err != nil {
+			t.Fatalf("clear %s: %v", name, err)
+		}
+	}
+}
+
+// listPrefixed 列出当前库里所有以 prefix 开头的表。用 Go 过滤而不是 SQL 的
+// LIKE:'_' 是 LIKE 的通配符,而这些前缀里全是下划线。
+func listPrefixed(t *testing.T, db *sql.DB, prefix string) []string {
+	t.Helper()
+	rows, err := db.QueryContext(testCtx(t),
+		"SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
+	if err != nil {
+		t.Fatalf("list tables: %v", err)
+	}
+	var found []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			t.Fatalf("list tables: %v", err)
+		}
+		if strings.HasPrefix(name, prefix) {
+			found = append(found, name)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatalf("list tables: %v", err)
+	}
+	return found
+}
+
+// dropPrefixed 删掉所有以 prefix 开头的表,只在建表之前清理上一次跑的残留时
+// 用得到。
+func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
+	t.Helper()
+	ctx := testCtx(t)
+	for _, name := range listPrefixed(t, db, prefix) {
+		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS `"+name+"`"); err != nil {
+			t.Fatalf("drop %s: %v", name, err)
+		}
+	}
+}
+
+// newUsersFixture 返回本包共用的 users 表,表里保证是空的。
 func newUsersFixture(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	db := testDB(t)
-	prefix := fmt.Sprintf("zvtest_%d_%d_", os.Getpid(), prefixSeq.Add(1))
-	dropPrefixed(t, db, prefix)
+	ensureSharedTables(t, db)
+	return db, sharedPrefix
+}
 
+// createUsersTable 用真实的嵌入迁移(0001 建表 → 0022 换 UUID 主键 → 0033
+// 删 id_old 归档列)建出 fixture 的 users 表,保证表结构和生产环境一致。
+func createUsersTable(t *testing.T, db *sql.DB, prefix string) {
+	t.Helper()
 	source, err := migrate.EmbeddedSource()
 	if err != nil {
 		t.Fatalf("load embedded migrations: %v", err)
@@ -129,38 +238,6 @@ func newUsersFixture(t *testing.T) (*sql.DB, string) {
 	}
 	if _, err := db.ExecContext(testCtx(t), "ALTER TABLE `"+prefix+"users` DROP COLUMN `id_old`"); err != nil {
 		t.Fatalf("drop id_old from %susers: %v", prefix, err)
-	}
-	t.Cleanup(func() { dropPrefixed(t, db, prefix) })
-	return db, prefix
-}
-
-func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
-	t.Helper()
-	ctx := testCtx(t)
-	rows, err := db.QueryContext(ctx,
-		"SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
-	if err != nil {
-		t.Fatalf("list tables: %v", err)
-	}
-	var doomed []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			t.Fatalf("list tables: %v", err)
-		}
-		if strings.HasPrefix(name, prefix) {
-			doomed = append(doomed, name)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		t.Fatalf("list tables: %v", err)
-	}
-	for _, name := range doomed {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS `"+name+"`"); err != nil {
-			t.Fatalf("drop %s: %v", name, err)
-		}
 	}
 }
 

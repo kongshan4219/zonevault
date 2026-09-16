@@ -37,8 +37,8 @@ import (
 )
 
 // setupUploadTasksTable 和 device_handlers_test.go 的 setupDevicesTable 是
-// 同一个思路:用真实的 0006_upload_tasks.up.sql 建出这个 fixture 专属的
-// zvtest_<pid>_<n>_upload_tasks 表。
+// 同一个思路:用真实的 0006_upload_tasks.up.sql 建出本包共用的
+// zvtest_<pid>_upload_tasks 表。
 func setupUploadTasksTable(t *testing.T, prefix string) {
 	t.Helper()
 	db := testDB(t)
@@ -285,7 +285,7 @@ func drainQueue(t *testing.T, s *Server) {
 }
 
 // newFileTestServer 和 newTestServer 一样起一个只连会话表的 Server,额外挂上
-// 一个指向这个 fixture 专属 files 表的 files.Service(docs/slices/
+// 一个指向本包共用 files 表的 files.Service(docs/slices/
 // 10-zone-write.md §3.1:节点表,不再是纯内存)、一个指向 upload_tasks 表 +
 // 独立临时目录的 uploadcache.Service(docs/slices/09-upload-cache.md),以及
 // 一个绑定合成 HM-SMR 设备的 zonewrite.Service——这个合成设备预先登记好、
@@ -293,12 +293,7 @@ func drainQueue(t *testing.T, s *Server) {
 // drainQueue 才会真的跑(异步,决策 8)。
 func newFileTestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *Server {
 	t.Helper()
-	setupUploadTasksTable(t, prefix)
-	setupFilesTable(t, prefix)
-	setupTrashedFilesTable(t, prefix)
-	setupZoneContentsTables(t, prefix)
-	setupDevicesTable(t, prefix)
-
+	// 表统一在 createHTTPAPITables 里建,整包只建一次;这里只做接线。
 	s := newTestServer(db, prefix, now)
 	s.Files = &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", SharesTable: prefix + "file_shares", Now: func() time.Time { return now }}
 	s.UploadCache = &uploadcache.Service{
@@ -1779,11 +1774,8 @@ func readCacheDir(t *testing.T, s *Server) ([]os.DirEntry, error) {
 func TestFileRoutesAreRegisteredOnTheRealMux(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
-	setupUploadTasksTable(t, prefix)
-	setupFilesTable(t, prefix)
-	setupTrashedFilesTable(t, prefix)
-	setupZoneContentsTables(t, prefix)
-	setupDevicesTable(t, prefix)
+	// 表在 createHTTPAPITables 里已经建好了(整包共用),这里只手工接线——
+	// 这个测试要的是真实的 NewMux,不是 newFileTestServer 那套装配好的 Server。
 	authSvc := &auth.Service{DB: db, UsersTable: prefix + "users", SessionsTable: prefix + "sessions", Now: func() time.Time { return epoch }}
 	uploadCacheSvc := &uploadcache.Service{Dir: t.TempDir(), MaxBytes: 1 << 30, DB: db, TasksTable: prefix + "upload_tasks", Now: func() time.Time { return epoch }}
 	filesSvc := &files.Service{DB: db, FilesTable: prefix + "files", TrashTable: prefix + "trashed_files", SharesTable: prefix + "file_shares", Now: func() time.Time { return epoch }}
