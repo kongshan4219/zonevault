@@ -1,7 +1,7 @@
 # 切片 47：单实例锁
 
-状态：实现完成，待用户验收。
-分支：`feature/single-instance-lock`（基于 `docs/agents-contract-review-fixes`，需在其之后合并）
+状态：验收通过，已合并 `main`（`70e6bbd`）。
+分支：`feature/single-instance-lock`（已删除；提交 `8288e45` 实现）
 
 ## 1. 可行性
 
