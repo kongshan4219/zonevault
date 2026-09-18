@@ -257,3 +257,46 @@
   这个同步目标,后台协程扫描到这个目标时 `Run` 会返回 `BUCKET_NOT_FOUND`,按失败处理推送
   一条 `sync_failure` 消息——这是跨切片联动缺口,不是本切片引入的新问题,不在本切片修复
   范围内。
+
+## 7. 修复记录
+
+### 2026-09-19：前置失败不落库导致每 60 秒重试并推一条消息
+
+**原因。** §3.2 确认过两条行为：失败的目标"下一次判断照样按新的 `lastSyncAt` 重新计时——
+不会对一个持续失败的目标（比如密钥已经过期）无限高频重试、反复打外部端点或本地资源"，
+以及失败时"`lastSyncFailed=true`、列表页'上次失败'标签置位"。实现没有达到这两条：
+`internal/s3sync.Service.Run` 在 `gatherSyncContext` 阶段失败（桶已解绑
+`resolveBucketRoot`、端点不可达或密钥失效 `listRemoteObjects`、本地遍历失败）时直接返回，
+走不到 `commitRun`，因此 `last_sync_at`/`last_sync_failed` 都不落库。后果是
+`scheduler.go` 的 `isDue` 永远按旧值（或从未同步时的 `NULL`）判定到期——后台扫描**每 60
+秒**重试一次并推一条 `sync_failure` 消息，列表页也不会显示"上次失败"。上一轮记录在 §6
+"已知边界"里的"解绑桶后仍推消息"只是这个缺陷的一个触发场景，真正的影响面覆盖所有
+前置失败。
+
+修复前已用新增的回归测试实证复现：同一把固定时钟连扫两轮，消息数为 2（期望 1）；桶被解绑
+后 `Run` 返回 `BUCKET_NOT_FOUND` 但 `last_sync_at` 仍为 `NULL`。
+
+**改动。** `internal/s3sync/run.go` 新增 `markRunFailed`（把这次尝试的时间写进
+`last_sync_at`、`last_sync_failed` 置 1，不碰基线，尽力而为、写失败不改变返回给调用方的
+原始错误），在 `Run` 的 `gatherSyncContext` 失败分支和 `commitRun` 失败分支各调用一次。
+`SYNC_ALREADY_RUNNING` 在这两个分支之前就返回，不受影响——"另一次执行正在跑"不是这个
+目标的一次失败。手动"立即同步"和定时触发走同一条 `Run`，因此两者的失败都会记账、都会置
+"上次失败"标签、都会把下一次定时执行按 §3.2 的语义顺延一个 interval。
+
+新增回归测试：`TestScanOnceFailureRecordsAttemptAndStopsRetryingEveryScan`（连扫两轮只推
+一条消息，且 `last_sync_at`/`last_sync_failed` 都已落库）、`TestRunOnUnboundBucketMarksFailure`
+（桶解绑后手动 `Run` 同样记账）。
+
+**一处可见的连带变化（非缺陷，记录留档）。** `Target.IsFirstSync()` 的判据是
+`last_sync_at IS NULL`，所以首次尝试就失败的目标，之后那次真正成功的同步在结果弹窗里不再
+显示"已删除 0 个（首次同步不删除任何内容）"，而是显示"已删除本地 0 / 已删除远端 0"两行。
+两种展示的数字都正确——首次同步的"零删除并集"来自空基线，不来自这个字段
+（`run.go` 包头注释："`isFirstSync` 字段只在结果里报告用，不参与决策"），失败尝试不写
+基线，所以同步语义没有任何变化，变的只是这一句解释性文案。
+
+**仍未覆盖、需要独立切片的部分。** 解绑桶时对遗留同步目标的联动处理（同步页那一行的桶名列
+为空白、点"立即同步"报 `BUCKET_NOT_FOUND`）没有在本次修复范围内：那会改变已确认的用户
+可见行为，按 AGENTS.md §4 须新开切片。修复后这类孤儿目标的失败消息频率从每 60 秒一条降到
+每个同步间隔一条。
+
+**对应提交。** 见本节所在提交及其合并提交。

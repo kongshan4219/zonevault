@@ -186,7 +186,13 @@ func TestRunRejectsConcurrentRunsOnSameTarget(t *testing.T) {
 	}
 }
 
-func TestRunUnreachableEndpointMakesNoChanges(t *testing.T) {
+// TestRunUnreachableEndpointMakesNoDataChanges:连接阶段失败走"同步未能开始"
+// (docs/slices/36-s3-bucket-sync.md §2),不上传、不下载、不删除、不写基线。
+// 这条断言原来还要求 last_sync_at 保持 NULL;切片 37 §7 的修复记录把 §2 的
+// "不产生任何改动"收窄为"不改动任何文件、对象和基线"——失败的这次尝试要记进
+// last_sync_at/last_sync_failed,否则 isDue 每一轮 60 秒扫描都判定到期(用户
+// 2026-09-19 确认这次收窄)。
+func TestRunUnreachableEndpointMakesNoDataChanges(t *testing.T) {
 	env := newSyncTestEnv(t, testEpoch)
 	bucket := env.newLocalBucket(t, "backup-nas")
 	env.putLocalFile(t, bucket.RootFileID, "a.txt", []byte("a"))
@@ -208,8 +214,11 @@ func TestRunUnreachableEndpointMakesNoChanges(t *testing.T) {
 	if ferr != nil {
 		t.Fatalf("getOwnedTarget: %v", ferr)
 	}
-	if reloaded.LastSyncAt != nil {
-		t.Fatalf("reloaded.LastSyncAt = %v, want nil (\"同步未能开始\"不应该产生任何改动)", reloaded.LastSyncAt)
+	if reloaded.LastSyncAt == nil {
+		t.Fatalf("reloaded.LastSyncAt = nil, want 这次失败的尝试也要落库(切片 37 §7)")
+	}
+	if !reloaded.LastSyncFailed {
+		t.Fatalf("reloaded.LastSyncFailed = false, want true(列表页“上次失败”标签置位)")
 	}
 
 	var count int
@@ -422,4 +431,36 @@ func readLocalContent(t *testing.T, zw *zonewrite.Service, contentID uuid.UUID) 
 		t.Fatalf("read content %s: %v", contentID, err)
 	}
 	return data
+}
+
+// TestRunOnUnboundBucketMarksFailure:桶在 Web 端被解绑、同步目标还留着时,
+// Run 在 resolveBucketRoot 就失败(BUCKET_NOT_FOUND),这条前置失败路径同样要
+// 把这次尝试落库——否则定时扫描会每一轮都判定到期(见 scheduler_test.go 的
+// TestScanOnceFailureRecordsAttemptAndStopsRetryingEveryScan),列表页的
+// “上次失败”标签也不会置位(docs/slices/37-s3-scheduled-sync.md §3.2)。
+func TestRunOnUnboundBucketMarksFailure(t *testing.T) {
+	env := newSyncTestEnv(t, testEpoch)
+	bucket := env.newLocalBucket(t, "backup-nas")
+	target := env.createTarget(t, bucket.ID)
+
+	if serr := env.local.s3.DeleteBucket(context.Background(), env.ownerID, bucket.ID); serr != nil {
+		t.Fatalf("DeleteBucket: %v", serr)
+	}
+
+	_, ferr := env.svc.Run(context.Background(), env.ownerID, target.ID)
+	if ferr == nil || ferr.Code != CodeBucketNotFound {
+		t.Fatalf("Run after unbind = %v, want %s", ferr, CodeBucketNotFound)
+	}
+
+	cfg := mustResolve(t, env.svc)
+	reloaded, gerr := env.svc.getOwnedTarget(context.Background(), cfg, env.ownerID, target.ID)
+	if gerr != nil {
+		t.Fatalf("getOwnedTarget: %v", gerr)
+	}
+	if reloaded.LastSyncAt == nil {
+		t.Fatalf("reloaded.LastSyncAt = nil, want 失败的这次尝试也要落库")
+	}
+	if !reloaded.LastSyncFailed {
+		t.Fatalf("reloaded.LastSyncFailed = false, want true")
+	}
 }

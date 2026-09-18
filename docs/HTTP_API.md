@@ -1543,7 +1543,9 @@ NOT_AUTHENTICATED`/`403 ACCOUNT_DISABLED` 同样适用,以下各节不再重复�
 
 `secretAccessKey` 不在任何响应里回显(和 §14.1 `s3_credentials` 省略 secret 同一个
 约定)。`lastSyncAt` 为 `null` 表示从未执行过同步——同时是判断"点立即同步走首次同步
-路径(零删除并集)还是走带预览的常规路径"的依据,不单独存一列"状态"。`region` 留空
+路径(零删除并集)还是走带预览的常规路径"的依据,不单独存一列"状态"。执行失败
+(含连接/认证/桶已解绑这类还没开始传输就失败的情况)同样刷新 `lastSyncAt` 并把
+`lastSyncFailed` 置 `true`,见切片 [37 §7 修复记录](slices/37-s3-scheduled-sync.md)。`region` 留空
 按 `us-east-1` 处理,列表/详情接口总是回显实际生效的值,不回显空字符串。
 `scheduleEnabled`/`scheduleIntervalMinutes`(切片 37)是定时同步开关和间隔分钟数,
 默认 `false`/`120`,具体行为见 §17.10。
@@ -1687,8 +1689,10 @@ NOT_AUTHENTICATED`/`403 ACCOUNT_DISABLED` 同样适用,以下各节不再重复�
 的 `Run` 函数,共用同一把并发锁(撞上已经在跑的直接跳过这一轮,不排队、不重试)。到期
 判断:`lastSyncAt IS NULL`(从未同步过)立刻到期;否则 `now - lastSyncAt >=
 scheduleIntervalMinutes` 分钟,不管上一次是手动触发还是定时触发,也不管上一次是否有
-失败项,统一按 `lastSyncAt` 重新计时。后台扫描周期固定 60 秒,不可配置,不是任何单个
-目标自己的间隔。
+失败项,统一按 `lastSyncAt` 重新计时——失败(包括还没开始传输的连接/认证/桶已解绑
+失败)同样记一次 `lastSyncAt`,所以一个持续失败的目标是每个 `scheduleIntervalMinutes`
+重试一次,不是每个扫描周期重试一次(切片 [37 §7 修复记录](slices/37-s3-scheduled-sync.md))。
+后台扫描周期固定 60 秒,不可配置,不是任何单个目标自己的间隔。
 
 定时同步失败(`Run` 报错或返回结果里 `failed` 非空)时,通过 §13 消息通知接口推送一条
 `kind="sync_failure"` 的消息,`detail` 是"本地桶名 ↔ 外部桶名";成功(即使有冲突)不

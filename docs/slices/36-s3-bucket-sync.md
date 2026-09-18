@@ -344,3 +344,25 @@ HM-SMR 设备 + 复用 `internal/s3api` 当"假外部 S3"服务器）。**尚未
   里永远是数组，符合本节本来就写的 `[{...}]` 契约。已重新跑
   `go test ./internal/s3sync/... ./internal/httpapi/...`、
   `npm --prefix web-ui run build`、`make build` 确认通过。
+
+## 7. 后续调整
+
+### 2026-09-19：§2「不产生任何改动」收窄为「不改动任何文件、对象和基线」
+
+§2 原型确认里那句"比对/连接阶段失败（认证失败、连接超时等）直接进入'同步未能开始'弹窗，
+不产生任何改动"，在实现里被 `TestRunUnreachableEndpointMakesNoChanges` 落实为一条更强的
+断言：连接失败后 `s3_sync_targets.last_sync_at` 必须保持 `NULL`。
+
+[切片 37 §3.2](37-s3-scheduled-sync.md) 之后这条不再成立：`last_sync_at` 同时承担"展示上次
+同步时间"和"定时同步的到期计时"两个职责，只记成功就意味着一个持续失败的目标永远判定到期
+——后台扫描每 60 秒重试一次并推一条失败消息，和切片 37 §3.2 已确认的"不会无限高频重试"
+以及"失败时列表页'上次失败'标签置位"两条同时矛盾（详见[切片 37 §7 修复记录](37-s3-scheduled-sync.md)）。
+
+**收窄后的口径（用户 2026-09-19 确认）：** "不产生任何改动"指**不改动任何文件、对象和
+基线**——不上传、不下载、不删除任何一侧的数据，不写 `s3_sync_baseline_entries`。这次失败
+尝试本身仍然要记进 `s3_sync_targets` 的 `last_sync_at`/`last_sync_failed`，它是调度和状态
+展示用的元数据，不是用户的数据。用户可见的变化：连接失败之后列表页那一行从"从未同步"变成
+显示这次尝试的时间加一个"上次失败"标签。
+
+对应测试更名为 `TestRunUnreachableEndpointMakesNoDataChanges`，"基线 0 行"的断言原样保留，
+只放开 `last_sync_at` 那一条。

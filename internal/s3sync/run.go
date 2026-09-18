@@ -245,6 +245,7 @@ func (s *Service) Run(ctx context.Context, ownerID, id uuid.UUID) (RunResult, *E
 
 	sc, ferr := s.gatherSyncContext(ctx, cfg, ownerID, id)
 	if ferr != nil {
+		s.markRunFailed(ctx, cfg, id)
 		return RunResult{}, ferr
 	}
 
@@ -267,6 +268,7 @@ func (s *Service) Run(ctx context.Context, ownerID, id uuid.UUID) (RunResult, *E
 	}
 
 	if err := s.commitRun(ctx, cfg, id, state, now); err != nil {
+		s.markRunFailed(ctx, cfg, id)
 		return RunResult{}, &Error{Code: CodeInternal, Err: err}
 	}
 
@@ -364,6 +366,23 @@ func (s *Service) resolveBucketRoot(ctx context.Context, ownerID, bucketID uuid.
 		}
 	}
 	return uuid.UUID{}, &Error{Code: CodeBucketNotFound}
+}
+
+// markRunFailed 是 Run 失败路径上的记账:把这次尝试的时间写进 last_sync_at、
+// last_sync_failed 置 1,不碰基线。前置失败(桶已解绑、端点不可达、密钥失效)
+// 在 gatherSyncContext 就返回,走不到 commitRun——不记账就意味着 last_sync_at
+// 停在旧值(或从未同步时的 NULL),scheduler.go 的 isDue 于是每一轮 60 秒扫描
+// 都判定到期,对一个持续失败的目标每 60 秒重试一次、推一条失败消息,和
+// docs/slices/37-s3-scheduled-sync.md §3.2 已确认的"不会无限高频重试、反复打
+// 外部端点或本地资源"以及"失败时列表页'上次失败'标签置位"两条直接矛盾。
+//
+// 尽力而为:这条记账本身写失败不改变要返回给调用方的原始错误——调用方要看到
+// 的是同步为什么失败,不是记账为什么失败。目标行已经不存在时(CodeTargetNotFound)
+// UPDATE 命中 0 行,同样无害。
+func (s *Service) markRunFailed(ctx context.Context, cfg *resolved, id uuid.UUID) {
+	_, _ = cfg.db.ExecContext(ctx, fmt.Sprintf(
+		"UPDATE `%s` SET last_sync_at = ?, last_sync_failed = 1 WHERE id = ?", cfg.targetsTable),
+		cfg.now().UTC(), id[:])
 }
 
 // commitRun 在一个事务里把这次 Run 的基线变化和目标行的 last_sync_at/
