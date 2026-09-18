@@ -152,6 +152,10 @@ func serve(cfg *config.Config, out io.Writer) error {
 	}
 
 	filesService := &files.Service{DB: db}
+	// authService 同时给下面的 /api/v1/ mux 和会话过期行清理协程用
+	// (docs/slices/49-session-expiry-sweep.md §2),所以在这里命名,不再在
+	// mux.Handle 那一行里临时构造。
+	authService := &auth.Service{DB: db}
 	// devicesService 既服务 /api/v1/admin/devices,也是 zonewrite 问"哪个设备
 	// 可写、挂在哪"的唯一出口——设备表的列名只有 internal/devices 知道。
 	devicesService := &devices.Service{DB: db}
@@ -199,6 +203,11 @@ func serve(cfg *config.Config, out io.Writer) error {
 	// 精度,不用像上面 s3sync 那样 60 秒扫一次。
 	go filesService.RunTrashRetentionSweep(context.Background(), time.Hour)
 
+	// docs/slices/49-session-expiry-sweep.md §2:会话过期行清理,每小时扫一次
+	// 删掉 expires_at 已过的 sessions 行。会话 TTL 是 12 小时,过期行多留最多
+	// 一小时没有副作用,粒度取和上面回收站保留策略一样的 1 小时。
+	go authService.RunSessionSweep(context.Background(), time.Hour)
+
 	// docs/slices/25-s3-endpoint-and-buckets.md §1.5/§4.2:原生 S3 协议是
 	// 独立监听端口,和 :28282 的 Web API 完全隔离。config.json 不配置 "s3"
 	// 小节(ListenAddr 为空)时完全不起这个监听器,保持现有部署的暴露面
@@ -214,7 +223,7 @@ func serve(cfg *config.Config, out io.Writer) error {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/v1/", httpapi.NewMux(&auth.Service{DB: db}, devicesService, filesService, uploadCache, zoneWrite, messagesService, s3Service, s3SyncService, cfg.CookieSecure))
+	mux.Handle("/api/v1/", httpapi.NewMux(authService, devicesService, filesService, uploadCache, zoneWrite, messagesService, s3Service, s3SyncService, cfg.CookieSecure))
 	// docs/slices/33-file-share-links.md §4.3:无认证的分享文件路由,和
 	// "/api/v1/"、"/"(SPA)平级单独注册,不能挂在 httpapi.NewMux 返回的
 	// /api/v1/ 子树里(那样实际地址会变成 "/api/v1/public/s/{token}")。

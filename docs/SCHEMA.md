@@ -98,7 +98,10 @@
 | `created_at` | `DATETIME(3) NOT NULL` | 会话创建时间(UTC) |
 
 主键 `(token_hash)`,索引 `idx_sessions_user_id (user_id)`、`idx_sessions_expires_at
-(expires_at)`。登出删除对应行;没有后台清理过期行的任务(留给后续切片按需处理)。
+(expires_at)`。登出删除对应行;改密删除同一用户的其它行(切片
+[19-web-change-password](slices/19-web-change-password.md));已过期的行由后台协程每小时
+按 `idx_sessions_expires_at` 分批删除(切片
+[49-session-expiry-sweep](slices/49-session-expiry-sweep.md),不涉及表结构变更)。
 
 ### 3.4 `devices`
 

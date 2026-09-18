@@ -711,3 +711,121 @@ func TestLogoutIsANoOpForAnUnknownOrEmptyToken(t *testing.T) {
 		t.Errorf("Logout(unknown) = %v, want nil", err)
 	}
 }
+
+// docs/slices/49-session-expiry-sweep.md §2:清理只删已经过期的行。边界上
+// expires_at 恰好等于当前时刻的行按严格小于保留(CheckSession 已经会把它判成
+// NOT_AUTHENTICATED,留到下一轮再删没有副作用);仍然有效的会话在清理之后必须
+// 还能正常通过校验。
+func TestPurgeExpiredSessionsRemovesOnlyExpiredRows(t *testing.T) {
+	db, prefix := newFixture(t)
+	id := insertUser(t, db, prefix, seedUser{Username: "admin", Password: "correct horse"})
+
+	insertSession(t, db, prefix, id, "expired-token", epoch.Add(-time.Second), epoch.Add(-13*time.Hour))
+	insertSession(t, db, prefix, id, "boundary-token", epoch, epoch.Add(-12*time.Hour))
+	insertSession(t, db, prefix, id, "valid-token", epoch.Add(time.Hour), epoch)
+
+	svc := newService(db, prefix, epoch)
+	deleted, err := svc.PurgeExpiredSessions(testCtx(t))
+	if err != nil {
+		t.Fatalf("PurgeExpiredSessions: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted = %d, want 1", deleted)
+	}
+	if n := sessionCount(t, db, prefix, hashToken("expired-token")); n != 0 {
+		t.Errorf("expired session rows = %d, want 0", n)
+	}
+	if n := sessionCount(t, db, prefix, hashToken("boundary-token")); n != 1 {
+		t.Errorf("boundary session rows = %d, want 1 (expires_at == now is kept)", n)
+	}
+	if n := sessionCount(t, db, prefix, hashToken("valid-token")); n != 1 {
+		t.Errorf("valid session rows = %d, want 1", n)
+	}
+	if _, sessErr := svc.CheckSession(testCtx(t), "valid-token"); sessErr != nil {
+		t.Errorf("CheckSession(valid) after purge = %v, want nil", sessErr)
+	}
+}
+
+// 过期行数超过单批上限时必须继续删到干净——这条覆盖 PurgeExpiredSessions 里的
+// 分批循环本身,不只是单条 DELETE。用一条多行 INSERT 造数据:远程 MySQL 上逐行
+// 插入一千多次会明显拖慢本包(切片 48 的同一个理由)。
+func TestPurgeExpiredSessionsDeletesBeyondOneBatch(t *testing.T) {
+	db, prefix := newFixture(t)
+	id := insertUser(t, db, prefix, seedUser{Username: "admin", Password: "correct horse"})
+
+	total := SessionSweepBatchSize + 1
+	var stmt strings.Builder
+	fmt.Fprintf(&stmt, "INSERT INTO `%ssessions` (token_hash, user_id, expires_at, created_at) VALUES ", prefix)
+	args := make([]any, 0, total*4)
+	for i := 0; i < total; i++ {
+		if i > 0 {
+			stmt.WriteString(",")
+		}
+		stmt.WriteString("(?, ?, ?, ?)")
+		args = append(args, fmt.Sprintf("%064d", i), id[:], epoch.Add(-time.Second), epoch.Add(-13*time.Hour))
+	}
+	if _, err := db.ExecContext(testCtx(t), stmt.String(), args...); err != nil {
+		t.Fatalf("insert %d sessions: %v", total, err)
+	}
+
+	svc := newService(db, prefix, epoch)
+	deleted, err := svc.PurgeExpiredSessions(testCtx(t))
+	if err != nil {
+		t.Fatalf("PurgeExpiredSessions: %v", err)
+	}
+	if deleted != int64(total) {
+		t.Fatalf("deleted = %d, want %d", deleted, total)
+	}
+	var remaining int
+	if err := db.QueryRowContext(testCtx(t), fmt.Sprintf("SELECT COUNT(*) FROM `%ssessions`", prefix)).Scan(&remaining); err != nil {
+		t.Fatalf("count sessions: %v", err)
+	}
+	if remaining != 0 {
+		t.Errorf("remaining session rows = %d, want 0", remaining)
+	}
+}
+
+func TestPurgeExpiredSessionsOnAnEmptyTableIsANoOp(t *testing.T) {
+	db, prefix := newFixture(t)
+	svc := newService(db, prefix, epoch)
+
+	deleted, err := svc.PurgeExpiredSessions(testCtx(t))
+	if err != nil {
+		t.Fatalf("PurgeExpiredSessions: %v", err)
+	}
+	if deleted != 0 {
+		t.Errorf("deleted = %d, want 0", deleted)
+	}
+}
+
+// RunSessionSweep 的两件事:到点真的清理一次,ctx 取消之后真的返回(不会把
+// goroutine 留在进程里)。这里用 10ms 的扫描周期,不等真实的一小时。
+func TestRunSessionSweepPurgesOnTickAndStopsOnCancel(t *testing.T) {
+	db, prefix := newFixture(t)
+	id := insertUser(t, db, prefix, seedUser{Username: "admin", Password: "correct horse"})
+	insertSession(t, db, prefix, id, "expired-token", epoch.Add(-time.Second), epoch.Add(-13*time.Hour))
+
+	svc := newService(db, prefix, epoch)
+	ctx, cancel := context.WithCancel(testCtx(t))
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		svc.RunSessionSweep(ctx, 10*time.Millisecond)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for sessionCount(t, db, prefix, hashToken("expired-token")) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("expired session row still present after 10s of sweeping")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("RunSessionSweep did not return after ctx cancel")
+	}
+}
