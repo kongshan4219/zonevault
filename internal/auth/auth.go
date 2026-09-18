@@ -395,6 +395,59 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	return nil
 }
 
+// SessionSweepBatchSize 是 PurgeExpiredSessions 单条 DELETE 的行数上限
+// (docs/slices/49-session-expiry-sweep.md §2)。分批删而不是一条语句删光,是
+// 为了避免首次启动时积压的大量历史行造成一次长事务、长时间持有行锁。
+const SessionSweepBatchSize = 1000
+
+// PurgeExpiredSessions 删除全部已过期的会话行,返回本次删掉的总行数
+// (docs/slices/49-session-expiry-sweep.md §2)。判定用的 cfg.now() 和
+// CheckSession 里 expiresAt.After(cfg.now()) 是同一把时钟、同一个边界——被删
+// 掉的行一定是 CheckSession 已经会判成 NOT_AUTHENTICATED 的行,不可能删掉任何
+// 一个当前仍然有效的会话;expires_at 恰好等于当前时刻的行按严格小于保留,留给
+// 下一轮。
+func (s *Service) PurgeExpiredSessions(ctx context.Context) (int64, error) {
+	cfg, err := s.resolve()
+	if err != nil {
+		return 0, err
+	}
+	query := fmt.Sprintf("DELETE FROM `%s` WHERE expires_at < ? LIMIT %d", cfg.sessionsTable, SessionSweepBatchSize)
+	var total int64
+	for {
+		res, execErr := cfg.db.ExecContext(ctx, query, cfg.now())
+		if execErr != nil {
+			return total, fmt.Errorf("auth: purge expired sessions: %w", execErr)
+		}
+		n, raErr := res.RowsAffected()
+		if raErr != nil {
+			return total, fmt.Errorf("auth: purge expired sessions: %w", raErr)
+		}
+		total += n
+		// 没删满一批说明已经删干净了,再来一轮只会是一次删到 0 行的空跑。
+		if n < SessionSweepBatchSize {
+			return total, nil
+		}
+	}
+}
+
+// RunSessionSweep 阻塞运行直到 ctx 被取消,每隔 scanInterval 调一次
+// PurgeExpiredSessions,和 internal/files.Service.RunTrashRetentionSweep、
+// internal/s3sync.Service.RunScheduler 同一种 "go xxx.Run(ctx, interval)" 的
+// 启动方式(cmd/zonevaultd/main.go)。单轮失败安静跳过,下一轮再试,不能让后台
+// 协程的一次性错误变成整个进程的阻断。
+func (s *Service) RunSessionSweep(ctx context.Context, scanInterval time.Duration) {
+	ticker := time.NewTicker(scanInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_, _ = s.PurgeExpiredSessions(ctx)
+		}
+	}
+}
+
 // ChangePassword 实现 docs/slices/19-web-change-password.md §4/§5 的
 // POST /api/v1/auth/change-password。currentToken 是发起这次请求的会话
 // token,改密成功后 DELETE 其它会话时要排除它,让当前这次请求继续有效。

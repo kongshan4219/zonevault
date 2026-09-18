@@ -1,6 +1,6 @@
 # 切片 49：会话过期行清理
 
-状态：设计确认，实现中。
+状态：实现完成，待用户黑盒验收。
 分支：`feature/slice-49-session-expiry-sweep`
 
 ## 1. 可行性
@@ -70,5 +70,27 @@
 4. 已过期的 `sessions` 行会在一小时内从数据库里消失——可直接查
    `SELECT COUNT(*) FROM sessions WHERE expires_at < NOW(3)` 验证其归零。
 
-**AI 自验证（第 7 节门禁）：** `internal/auth` 包测试 → `make test` → `make build`
-（改动涉及 `cmd/zonevaultd` 启动路径）。
+**AI 自验证（以下均为实际执行的结果，不是声称）：**
+
+- `internal/auth` 新增 4 个单测，全部通过：
+  - `TestPurgeExpiredSessionsRemovesOnlyExpiredRows`——三行会话（已过期／`expires_at`
+    恰好等于当前时刻／仍然有效）中只删掉第一行，边界行保留，有效会话在清理之后
+    `CheckSession` 依然通过。
+  - `TestPurgeExpiredSessionsDeletesBeyondOneBatch`——`SessionSweepBatchSize + 1`
+    行过期会话一次调用全部删干净，覆盖分批循环本身（不是只删一批就返回）。
+  - `TestPurgeExpiredSessionsOnAnEmptyTableIsANoOp`——空表返回 0、不报错。
+  - `TestRunSessionSweepPurgesOnTickAndStopsOnCancel`——10ms 周期下到点真的执行清理，
+    `ctx` 取消后协程真的返回。
+- `internal/auth` 整包：`ok`（17.0s）。
+- 全量 `make test`（`-p 1`，真实 `config.json` 的 MySQL，`zvtest_` 前缀隔离）：
+  全部包 `ok`，退出码 0，总耗时约 7.6 分钟；最慢的 `internal/httpapi` 118.7s、
+  `internal/s3sync` 101.7s，都在切片 48 之后的正常区间内。
+- `make build`：前端 `tsc -b && vite build` 通过，`internal/webui/dist` 产物哈希与已提交
+  版本一致（确定性构建，工作区无新增改动），`go build` 产出 `build/zonevaultd`。
+
+**未做的验证，如实记录：** 没有启动 `zonevaultd` 做真实服务端冒烟。自验证时
+`pgrep -af zonevaultd` 显示有一个用户自己启动的实例（`go run ./cmd/zonevaultd`）正在
+运行，按 AGENTS.md §6"同一配置只运行一个实例""不得停止、重启、替换用户启动的活动实例"，
+没有再起第二个实例，也没有触碰这个进程。因此"启动后台协程的真实进程行为"和 §3 的第 4 条
+标准（一小时后过期行归零）需要你在黑盒验收时确认——**验收前需要用新构建的二进制重启
+服务**，当前正在跑的实例是改动之前的版本，不包含这个清理协程。
