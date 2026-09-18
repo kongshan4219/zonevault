@@ -1,6 +1,6 @@
 # 切片 49：会话过期行清理
 
-状态：实现完成，待用户黑盒验收。
+状态：验收通过，已合并 `main`（`1a0ff88`）。
 分支：`feature/slice-49-session-expiry-sweep`
 
 ## 1. 可行性
