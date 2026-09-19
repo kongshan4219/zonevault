@@ -1268,6 +1268,11 @@ NOT_AUTHENTICATED`/`403 ACCOUNT_DISABLED` 同样适用,以下各节不再重复�
 文件在"全部文件"里原样可见。成功 `204`。失败:`404 NOT_FOUND`(`id` 不存在或不属于当前
 用户)。
 
+这个桶如果配置了 S3 同步目标(§17),在删除绑定关系的**同一个事务里**连带删除这个同步目标
+及其全部同步基线(切片 [50-bucket-unbind-sync-cascade](slices/50-bucket-unbind-sync-cascade.md));
+外部桶里的对象不受影响。连带删除失败时整个事务回滚、桶不会被解绑,按 `500 INTERNAL_ERROR`
+返回。前端解绑弹窗打开时用 §17.1 按 `bucketId` 查出同步目标,在确认之前提示这一后果。
+
 这条解绑接口和第 15 节原生协议的 `DeleteBucket` 是两个独立入口、语义刻意不同:原生协议
 遵守 S3 规范,要求桶必须为空才能删除,非空返回标准错误码 `BucketNotEmpty`。
 
@@ -1339,7 +1344,7 @@ Web UI"全部文件"页面对桶根目录的删除/移动按钮呈禁用态并�
 | `GET /` | `ListBuckets`——仅列当前签名用户自己的桶 |
 | `PUT /{bucket}` | `CreateBucket`——在当前用户根目录下新建一个同名文件夹并绑定;已存在且是自己的桶视为幂等成功。`400 InvalidBucketName`/`409 BucketAlreadyExists` |
 | `HEAD /{bucket}` | `HeadBucket`——存在性探测,仅限当前用户自己的桶,否则 `404`(无响应体) |
-| `DELETE /{bucket}` | `DeleteBucket`——**遵守 S3 规范,桶必须为空才能删除**,非空返回 `409 BucketNotEmpty`。和 14.6 节的 Web 解绑是两条独立入口,互不影响 |
+| `DELETE /{bucket}` | `DeleteBucket`——**遵守 S3 规范,桶必须为空才能删除**,非空返回 `409 BucketNotEmpty`。和 14.6 节的 Web 解绑是两条独立入口,互不影响;和 14.6 节一样在同一个事务里连带删除这个桶的 S3 同步目标及其基线(切片 50),响应不变 |
 | `GET /{bucket}?list-type=2` | `ListObjectsV2`——支持 `prefix`/`delimiter`/`max-keys`/`continuation-token`/`start-after`,按 UTF-8 字节序排序,目录节点产生 `CommonPrefixes`。不带 `list-type` 参数时按同一逻辑处理 |
 | `GET /{bucket}?location` | `GetBucketLocation`——固定返回空 region(本地部署没有区域概念) |
 | `GET /{bucket}?versioning` | `GetBucketVersioning`——固定返回"未启用"的合法空文档 |

@@ -4,6 +4,7 @@ import { ApiError } from "../../api/client";
 import { logout } from "../../api/auth";
 import { listFiles, type FileNode, type FolderRef } from "../../api/files";
 import { createS3Bucket, deleteS3Bucket, listS3Buckets, setS3BucketPublicRead, type S3Bucket } from "../../api/s3";
+import { listS3SyncTargets } from "../../api/s3sync";
 import type { AuthOutletContext } from "../../App";
 import FrontSidebar from "./FrontSidebar";
 
@@ -17,6 +18,10 @@ import FrontSidebar from "./FrontSidebar";
 // 命名规则和嵌套冲突检测。
 
 type LoadState = "loading" | "loaded" | "error";
+
+// 解绑弹窗里同步目标的查询结果(docs/slices/50-bucket-unbind-sync-cascade.md §3):
+// 解绑会连带删除这个桶的同步目标,确认之前要先查出来摆在弹窗里。
+type UnbindSync = { kind: "checking" } | { kind: "none" } | { kind: "has-target"; label: string } | { kind: "unknown" };
 
 function errorMessage(err: unknown): string {
   return err instanceof ApiError && err.message ? err.message : "操作失败，请稍后重试";
@@ -145,6 +150,10 @@ export default function S3BucketsPage() {
   const [unbindTarget, setUnbindTarget] = useState<S3Bucket | null>(null);
   const [unbindFileCount, setUnbindFileCount] = useState<number | null>(null);
   const [unbindSubmitting, setUnbindSubmitting] = useState(false);
+  const [unbindSync, setUnbindSync] = useState<UnbindSync>({ kind: "none" });
+  // 同步目标查询属于哪个桶:结果回来时弹窗已换成别的桶就丢弃,避免把上一个
+  // 桶的查询结果显示到下一个桶的弹窗里。
+  const unbindSyncBucketRef = useRef<string | null>(null);
 
   const [publicTarget, setPublicTarget] = useState<{ bucket: S3Bucket; enabled: boolean } | null>(null);
   const [publicSubmitting, setPublicSubmitting] = useState(false);
@@ -299,6 +308,9 @@ export default function S3BucketsPage() {
   async function openUnbindDialog(bucket: S3Bucket) {
     setUnbindTarget(bucket);
     setUnbindFileCount(null);
+    setUnbindSync({ kind: "checking" });
+    unbindSyncBucketRef.current = bucket.id;
+    void lookupUnbindSync(bucket);
     try {
       const res = await listFiles(bucket.rootFileId);
       setUnbindFileCount(res.total);
@@ -307,13 +319,29 @@ export default function S3BucketsPage() {
     }
   }
 
+  // 复用"S3 同步"页的列表接口按 bucketId 找同步目标,不为此新增接口
+  // (docs/slices/50-bucket-unbind-sync-cascade.md §3/§4)。查询失败不阻断解绑,
+  // 弹窗退化成一段"如果配置了……"的通用提示。
+  async function lookupUnbindSync(bucket: S3Bucket) {
+    let next: UnbindSync;
+    try {
+      const target = (await listS3SyncTargets()).find((t) => t.bucketId === bucket.id);
+      next = target ? { kind: "has-target", label: `${bucket.name} ↔ ${target.remoteBucket}` } : { kind: "none" };
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "NOT_AUTHENTICATED") { onLoggedOut(); return; }
+      next = { kind: "unknown" };
+    }
+    if (unbindSyncBucketRef.current === bucket.id) setUnbindSync(next);
+  }
+
   async function handleConfirmUnbind() {
     if (!unbindTarget) return;
     setUnbindSubmitting(true);
     try {
       await deleteS3Bucket(unbindTarget.id);
       setUnbindTarget(null);
-      setPageAlert({ kind: "success", text: `已解绑存储桶 "${unbindTarget.name}"，目录和其中的文件仍然保留。` });
+      const syncNote = unbindSync.kind === "has-target" ? `，同步目标 "${unbindSync.label}" 已一并删除；` : "，";
+      setPageAlert({ kind: "success", text: `已解绑存储桶 "${unbindTarget.name}"${syncNote}目录和其中的文件仍然保留。` });
       load();
     } catch (err) {
       setUnbindTarget(null);
@@ -564,12 +592,34 @@ export default function S3BucketsPage() {
                   该目录当前包含 <b>{unbindFileCount}</b> 个文件/文件夹。
                 </p>
               )}
+              {unbindSync.kind === "checking" && (
+                <p className="unbind-sync-checking">
+                  <span className="spinner" aria-hidden="true" />
+                  正在检查该桶是否配置了同步目标…
+                </p>
+              )}
+              {unbindSync.kind === "has-target" && (
+                <div className="alert warning unbind-sync-note">
+                  <span className="dot" />
+                  <div>
+                    该桶配置了同步目标 <b>{unbindSync.label}</b>，解绑会<b>一并删除这个同步目标</b>和已记录的同步基线。外部桶里的文件不受影响；之后如果重新绑定并添加同步，需要重新填写外部端点和密钥，第一次同步会被当作首次同步处理（只互相补齐，不删除任何内容）。
+                  </div>
+                </div>
+              )}
+              {unbindSync.kind === "unknown" && (
+                <div className="alert warning unbind-sync-note">
+                  <span className="dot" />
+                  <div>
+                    暂时无法确认该桶是否配置了同步目标。如果配置了，解绑会<b>一并删除这个同步目标</b>和已记录的同步基线，外部桶里的文件不受影响。
+                  </div>
+                </div>
+              )}
             </div>
             <div className="dialog-foot">
               <button type="button" className="btn btn-secondary" disabled={unbindSubmitting} onClick={() => setUnbindTarget(null)}>
                 取消
               </button>
-              <button type="button" className="btn btn-danger" disabled={unbindSubmitting} onClick={handleConfirmUnbind}>
+              <button type="button" className="btn btn-danger" disabled={unbindSubmitting || unbindSync.kind === "checking"} onClick={handleConfirmUnbind}>
                 {unbindSubmitting ? (
                   <>
                     <span className="spinner" aria-hidden="true" />

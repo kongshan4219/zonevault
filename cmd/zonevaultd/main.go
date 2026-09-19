@@ -179,6 +179,21 @@ func serve(cfg *config.Config, out io.Writer) error {
 	// S3 客户端连接外部端点,复用同一套 Files/UploadCache/ZoneWrite/S3
 	// 依赖,不新增监听端口,挂在下面同一个 /api/v1/ mux 上。
 	s3SyncService := &s3sync.Service{DB: db, Files: filesService, UploadCache: uploadCache, ZoneWrite: zoneWrite, S3: s3Service, Messages: messagesService}
+	// docs/slices/50-bucket-unbind-sync-cascade.md §5:删除桶(Web 解绑、原生
+	// S3 DeleteBucket)时在同一个事务里连带删除这个桶的同步目标和基线;和上面
+	// filesService.BucketRootFileIDs 一样在组装层用函数值接上,internal/s3 不
+	// 依赖 internal/s3sync。
+	s3Service.OnDeleteBucket = s3SyncService.DeleteForBucketTx
+	// 同一切片:清理切片 50 之前解绑桶遗留下来的孤儿同步目标和悬空基线行。
+	// 开始监听、启动定时同步协程之前做,和上面 ResetAllMultipartUploads 一样
+	// 失败即中止启动。
+	removedTargets, err := s3SyncService.PurgeOrphans(reconcileCtx)
+	if err != nil {
+		return fmt.Errorf("purge orphaned s3 sync targets: %w", err)
+	}
+	if removedTargets > 0 {
+		fmt.Fprintf(out, "removed %d orphaned s3 sync target(s)\n", removedTargets)
+	}
 	// docs/slices/10-zone-write.md §3.5:zonewrite.Reconcile 在 files.LoadAll
 	// 之前跑(顺序不严格要求,但和文档记录的顺序保持一致)——它只碰
 	// zone_contents/zone_content_segments/upload_tasks,不改 files 表。

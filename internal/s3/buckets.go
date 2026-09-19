@@ -334,14 +334,29 @@ func (s *Service) SetPublicRead(ctx context.Context, ownerID, id uuid.UUID, enab
 
 // DeleteBucket 是 Web 管理接口的解绑(§4.1):只删 buckets 行,不touch 目录/
 // 文件,不要求目录为空——和 §4.2 原生协议的 DeleteBucketRequireEmpty 是两条
-// 独立入口,语义刻意不同,见切片文档的分工说明。
+// 独立入口,语义刻意不同,见切片文档的分工说明。两条入口都经 deleteBucketTx
+// 连带删除依附在桶上的数据(切片 50)。
 func (s *Service) DeleteBucket(ctx context.Context, ownerID, id uuid.UUID) *Error {
 	cfg, err := s.resolve()
 	if err != nil {
 		return &Error{Code: CodeInternal, Err: err}
 	}
-	res, execErr := cfg.db.ExecContext(ctx, fmt.Sprintf(
+	return s.deleteBucketTx(ctx, cfg, id, fmt.Sprintf(
 		"DELETE FROM `%s` WHERE id = ? AND owner_id = ?", cfg.bucketsTable), id[:], ownerID[:])
+}
+
+// deleteBucketTx 在一个事务里执行删除 buckets 行的语句,命中 0 行报
+// CodeNotFound;命中之后调用 OnDeleteBucket,两者一起提交或一起回滚
+// (docs/slices/50-bucket-unbind-sync-cascade.md §4/§5)——不会出现"桶没了、
+// 同步目标还在"的中间态。
+func (s *Service) deleteBucketTx(ctx context.Context, cfg *resolved, id uuid.UUID, query string, args ...any) *Error {
+	tx, err := cfg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return &Error{Code: CodeInternal, Err: err}
+	}
+	defer tx.Rollback()
+
+	res, execErr := tx.ExecContext(ctx, query, args...)
 	if execErr != nil {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete bucket: %w", execErr)}
 	}
@@ -351,6 +366,14 @@ func (s *Service) DeleteBucket(ctx context.Context, ownerID, id uuid.UUID) *Erro
 	}
 	if n == 0 {
 		return &Error{Code: CodeNotFound}
+	}
+	if s.OnDeleteBucket != nil {
+		if herr := s.OnDeleteBucket(ctx, tx, id); herr != nil {
+			return &Error{Code: CodeInternal, Err: fmt.Errorf("delete bucket dependents: %w", herr)}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return &Error{Code: CodeInternal, Err: err}
 	}
 	return nil
 }
@@ -384,23 +407,33 @@ func (s *Service) DeleteBucketRequireEmpty(ctx context.Context, ownerID, id uuid
 		return &Error{Code: CodeBucketNotEmpty}
 	}
 
-	if _, execErr := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.bucketsTable), id[:]); execErr != nil {
-		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete bucket: %w", execErr)}
-	}
-	return nil
+	return s.deleteBucketTx(ctx, cfg, id, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.bucketsTable), id[:])
 }
 
 // BucketRootFileIDs 返回当前全部桶绑定的根目录 file id 集合,供
 // internal/files.Service.BucketRootFileIDs 钩子使用(见 internal/files/files.go
 // 里 Service.BucketRootFileIDs 字段的说明)。
 func (s *Service) BucketRootFileIDs(ctx context.Context) (map[uuid.UUID]struct{}, error) {
+	return s.bucketColumnSet(ctx, "root_file_id")
+}
+
+// BucketIDs 返回当前全部桶的 id 集合(系统级,不按用户过滤),供
+// internal/s3sync 启动时清理已经没有对应桶的同步目标
+// (docs/slices/50-bucket-unbind-sync-cascade.md §5)。
+func (s *Service) BucketIDs(ctx context.Context) (map[uuid.UUID]struct{}, error) {
+	return s.bucketColumnSet(ctx, "id")
+}
+
+// bucketColumnSet 把 buckets 表某一个 UUID 列的全部取值读成集合。column 只由
+// 本文件内的调用方传常量,不接受外部输入。
+func (s *Service) bucketColumnSet(ctx context.Context, column string) (map[uuid.UUID]struct{}, error) {
 	cfg, err := s.resolve()
 	if err != nil {
 		return nil, err
 	}
-	rows, qerr := cfg.db.QueryContext(ctx, fmt.Sprintf("SELECT root_file_id FROM `%s`", cfg.bucketsTable))
+	rows, qerr := cfg.db.QueryContext(ctx, fmt.Sprintf("SELECT %s FROM `%s`", column, cfg.bucketsTable))
 	if qerr != nil {
-		return nil, fmt.Errorf("s3: bucket root file ids: %w", qerr)
+		return nil, fmt.Errorf("s3: bucket %s set: %w", column, qerr)
 	}
 	defer rows.Close()
 
@@ -408,12 +441,12 @@ func (s *Service) BucketRootFileIDs(ctx context.Context) (map[uuid.UUID]struct{}
 	for rows.Next() {
 		var id uuid.UUID
 		if serr := rows.Scan(&id); serr != nil {
-			return nil, fmt.Errorf("s3: bucket root file ids scan: %w", serr)
+			return nil, fmt.Errorf("s3: bucket %s set scan: %w", column, serr)
 		}
 		result[id] = struct{}{}
 	}
 	if rerr := rows.Err(); rerr != nil {
-		return nil, fmt.Errorf("s3: bucket root file ids rows: %w", rerr)
+		return nil, fmt.Errorf("s3: bucket %s set rows: %w", column, rerr)
 	}
 	return result, nil
 }
