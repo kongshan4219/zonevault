@@ -259,6 +259,18 @@
       .dialog-body p { margin: 0 0 14px; color: var(--text-secondary); font-size: 13.5px; line-height: 1.6; }
       .dialog-body p:last-child { margin-bottom: 0; }
       .dialog-body .alert { margin: 0 0 14px; }
+      /* 切片 50：解绑弹窗打开时要先查这个桶有没有配置同步目标。检查中那一行
+         用和"确认解绑"按钮里同款的小号 spinner；查到之后的提示是整段的最后
+         一个元素，紧挨着按钮，确认之前一定看得到。 */
+      .dialog-body .alert:last-child { margin-bottom: 0; }
+      .sync-checking { display: flex; align-items: center; gap: 8px; }
+      /* 检查中和同步提示两个节点常驻 DOM、只切 display,p:last-child 因此
+         不再命中前面那段文件数说明——没有同步提示时由 JS 挂 no-sync-tail
+         把它的下边距收掉;检查中那一行出现时同步提示一定是隐藏的,它自己
+         就是可见的最后一行。真实实现是条件渲染,没有这个问题。 */
+      .dialog-body.no-sync-tail #unbindNonEmptyNote { margin-bottom: 0; }
+      .dialog-body .sync-checking { margin-bottom: 0; }
+      .sync-checking .spinner { border-color: var(--border-strong); border-top-color: var(--accent); }
 
       .dialog-foot {
         display: flex;
@@ -419,6 +431,8 @@
           <p>确定要解绑存储桶 <span class="target-name" id="unbindTargetName">my-bucket</span> 吗？</p>
           <p>解绑后，绑定的目录 <span class="target-name" id="unbindTargetPath">/备份</span> 和其中的文件<strong>不会被删除</strong>，仍然保留在"全部文件"里，只是不再能通过 S3 访问。</p>
           <p id="unbindNonEmptyNote" style="display: none; color: var(--text-secondary)">该目录当前包含 <b id="unbindFileCount">0</b> 个文件/文件夹。</p>
+          <p id="unbindSyncChecking" class="sync-checking" style="display: none"><span class="spinner" aria-hidden="true"></span>正在检查该桶是否配置了同步目标…</p>
+          <div class="alert warning" id="unbindSyncNote" style="display: none"><span class="dot"></span><div id="unbindSyncNoteText"></div></div>
         </div>
         <div class="dialog-foot">
           <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
@@ -485,7 +499,7 @@
         var demoFolders = ["/", "/项目文档", "/项目文档/2026-Q3", "/备份", "/备份/日志", "/归档日志"];
 
         var baseBuckets = [
-          { id: "b1", name: "backup-nas", path: "/备份", createdAt: "2026-08-22 11:00", fileCount: 128 },
+          { id: "b1", name: "backup-nas", path: "/备份", createdAt: "2026-08-22 11:00", fileCount: 128, syncTarget: { remoteBucket: "my-offsite-backup" } },
           { id: "b2", name: "images", path: "/图片", createdAt: "2026-08-30 09:15", fileCount: 64, publicRead: true },
           { id: "b3", name: "docs-sync", path: "/项目文档/2026-Q3", createdAt: "2026-09-01 16:40", fileCount: 12 },
         ];
@@ -687,14 +701,7 @@
           if (trigger) {
             var id = trigger.getAttribute("data-id");
             var bucket = buckets.filter(function (b) { return b.id === id; })[0];
-            if (bucket) {
-              document.getElementById("unbindTargetName").textContent = bucket.name;
-              document.getElementById("unbindTargetPath").textContent = bucket.path;
-              document.getElementById("unbindFileCount").textContent = bucket.fileCount;
-              document.getElementById("unbindNonEmptyNote").style.display = bucket.fileCount > 0 ? "block" : "none";
-              document.getElementById("confirmUnbindBtn").setAttribute("data-id", bucket.id);
-            }
-            openDialog(trigger.getAttribute("data-open-dialog"));
+            if (bucket) openUnbindDialog(bucket, "lookup");
             return;
           }
           if (e.target.id === "retryLoadBtn") {
@@ -748,9 +755,69 @@
           var bucket = buckets.filter(function (b) { return b.id === id; })[0];
           buckets = buckets.filter(function (b) { return b.id !== id; });
           closeAllDialogs();
-          renderAlert("success", '已解绑存储桶 "' + (bucket ? escapeHtml(bucket.name) : "") + '"，目录和其中的文件仍然保留。');
+          if (bucket && unbindSyncState === "has-target") {
+            renderAlert("success", '已解绑存储桶 "' + escapeHtml(bucket.name) + '"，同步目标 "' + escapeHtml(syncTargetLabel(bucket)) + '" 已一并删除；目录和其中的文件仍然保留。');
+          } else {
+            renderAlert("success", '已解绑存储桶 "' + (bucket ? escapeHtml(bucket.name) : "") + '"，目录和其中的文件仍然保留。');
+          }
           renderAll();
         });
+
+        // ---- 切片 50：解绑弹窗打开时查询这个桶有没有配置同步目标 ----
+        // 原型里用定时器模拟一次查询;场景切换条可以让它停在"检查中",或者
+        // 直接落到"查询失败"。查询没有结果之前"确认解绑"不可点——同步目标
+        // 会被一并删除,这个后果必须在确认之前摆出来。查询失败不阻断解绑,
+        // 退化成一段"如果配置了……"的通用提示(和上面文件数拿不到时退化成
+        // 不展示数量是同一个思路)。
+        var unbindSyncState = "none";
+        var unbindLookupTimer = null;
+
+        function syncTargetLabel(bucket) {
+          return bucket.name + " ↔ " + bucket.syncTarget.remoteBucket;
+        }
+
+        function renderUnbindSync(state, bucket) {
+          unbindSyncState = state;
+          var note = document.getElementById("unbindSyncNote");
+          var noteText = document.getElementById("unbindSyncNoteText");
+          document.getElementById("unbindSyncChecking").style.display = state === "checking" ? "" : "none";
+          document.querySelector("#unbindBucketDialog .dialog-body").classList.toggle("no-sync-tail", state === "none");
+          document.getElementById("confirmUnbindBtn").disabled = state === "checking";
+          if (state === "has-target") {
+            noteText.innerHTML = '该桶配置了同步目标 <b>' + escapeHtml(syncTargetLabel(bucket)) + '</b>，解绑会<b>一并删除这个同步目标</b>和已记录的同步基线。外部桶里的文件不受影响；之后如果重新绑定并添加同步，需要重新填写外部端点和密钥，第一次同步会被当作首次同步处理（只互相补齐，不删除任何内容）。';
+            note.style.display = "";
+          } else if (state === "unknown") {
+            noteText.innerHTML = '暂时无法确认该桶是否配置了同步目标。如果配置了，解绑会<b>一并删除这个同步目标</b>和已记录的同步基线，外部桶里的文件不受影响。';
+            note.style.display = "";
+          } else {
+            note.style.display = "none";
+          }
+        }
+
+        // lookup:"lookup" 模拟一次真实查询;"instant" 直接落到查询结果;
+        // "checking" 停在检查中;"failed" 直接落到查询失败。
+        function openUnbindDialog(bucket, lookup) {
+          document.getElementById("unbindTargetName").textContent = bucket.name;
+          document.getElementById("unbindTargetPath").textContent = bucket.path;
+          document.getElementById("unbindFileCount").textContent = bucket.fileCount;
+          document.getElementById("unbindNonEmptyNote").style.display = bucket.fileCount > 0 ? "block" : "none";
+          document.getElementById("confirmUnbindBtn").setAttribute("data-id", bucket.id);
+          window.clearTimeout(unbindLookupTimer);
+          var resolved = bucket.syncTarget ? "has-target" : "none";
+          if (lookup === "instant") renderUnbindSync(resolved, bucket);
+          else if (lookup === "failed") renderUnbindSync("unknown", bucket);
+          else {
+            renderUnbindSync("checking", bucket);
+            if (lookup === "lookup") {
+              unbindLookupTimer = window.setTimeout(function () { renderUnbindSync(resolved, bucket); }, 450);
+            }
+          }
+          openDialog("unbindBucketDialog");
+        }
+
+        function bucketById(id) {
+          return buckets.filter(function (b) { return b.id === id; })[0];
+        }
 
         var scenarios = [
           { key: "public-list", label: "公开读·正常态", apply: function () { resetAll(); buckets = baseBuckets.map(function (b) { return Object.assign({}, b); }); renderAll(); } },
@@ -817,17 +884,32 @@
           {
             key: "dialog-unbind-nonempty",
             label: "弹窗·解绑确认(非空目录)",
+            apply: function () { resetAll(); buckets = baseBuckets.map(function (b) { return Object.assign({}, b); }); renderAll(); openUnbindDialog(bucketById("b3"), "instant"); },
+          },
+          {
+            key: "dialog-unbind-sync",
+            label: "弹窗·解绑确认(有同步目标)",
+            apply: function () { resetAll(); buckets = baseBuckets.map(function (b) { return Object.assign({}, b); }); renderAll(); openUnbindDialog(bucketById("b1"), "instant"); },
+          },
+          {
+            key: "dialog-unbind-sync-checking",
+            label: "弹窗·解绑确认(检查同步配置中)",
+            apply: function () { resetAll(); buckets = baseBuckets.map(function (b) { return Object.assign({}, b); }); renderAll(); openUnbindDialog(bucketById("b1"), "checking"); },
+          },
+          {
+            key: "dialog-unbind-sync-failed",
+            label: "错误·同步配置查询失败",
+            apply: function () { resetAll(); buckets = baseBuckets.map(function (b) { return Object.assign({}, b); }); renderAll(); openUnbindDialog(bucketById("b1"), "failed"); },
+          },
+          {
+            key: "unbind-sync-done",
+            label: "结果·解绑成功(含同步目标)",
             apply: function () {
               resetAll();
               buckets = baseBuckets.map(function (b) { return Object.assign({}, b); });
               renderAll();
-              var b = buckets[0];
-              document.getElementById("unbindTargetName").textContent = b.name;
-              document.getElementById("unbindTargetPath").textContent = b.path;
-              document.getElementById("unbindFileCount").textContent = b.fileCount;
-              document.getElementById("unbindNonEmptyNote").style.display = "block";
-              document.getElementById("confirmUnbindBtn").setAttribute("data-id", b.id);
-              openDialog("unbindBucketDialog");
+              openUnbindDialog(bucketById("b1"), "instant");
+              document.getElementById("confirmUnbindBtn").click();
             },
           },
         ];
