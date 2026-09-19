@@ -1,6 +1,6 @@
 # 切片 50：解绑存储桶时联动删除同步目标
 
-状态：可行性、原型已确认；字段与状态、接口、数据待用户确认。
+状态：实现完成，待用户黑盒验收。
 分支：`feature/slice-50-bucket-unbind-sync-cascade`
 
 ## 1. 可行性
@@ -163,3 +163,58 @@
 4. 部署新版本后首次启动：若生产库里有孤儿同步目标，启动输出一行清理计数；"S3 同步"页不再有桶名
    空白的行，也不再收到对应的同步失败消息。
 5. 重新绑定同名桶并重新添加同步目标：第一次同步按首次同步处理（只互相补齐，不删除任何内容）。
+
+**用户确认（2026-09-19）：** §3～§6 没问题，进入实现。
+
+## 7. 实现与自验证
+
+**实现。**
+
+- `internal/s3`：`Service` 新增 `OnDeleteBucket` 钩子字段；`DeleteBucket` 和
+  `DeleteBucketRequireEmpty` 的删除步骤收进新的 `deleteBucketTx`（删 `buckets` 行 → 调钩子 →
+  提交，钩子失败整体回滚）；新增系统级 `BucketIDs`，和 `BucketRootFileIDs` 共用新的
+  `bucketColumnSet`。顺带的行为变化：`DeleteBucketRequireEmpty` 以前在"检查为空"和"删除"之间
+  桶被并发删掉时会忽略"命中 0 行"照样返回成功，现在和 `DeleteBucket` 一样返回 `CodeNotFound`
+  （原生 S3 入口映射为 `NoSuchBucket`）。
+- `internal/s3sync`：新增 `DeleteForBucketTx`（在调用方事务里按 `bucket_id` 删目标和基线）、
+  `PurgeOrphans`（启动清理，两步见 §5），两者共用新的 `deleteTargetRows`；既有的用户侧
+  `Delete` 不变。
+- `cmd/zonevaultd/main.go`：`s3Service.OnDeleteBucket = s3SyncService.DeleteForBucketTx`；构造完
+  `s3SyncService` 后立即调用 `PurgeOrphans`，失败中止启动，删到行时输出
+  `removed N orphaned s3 sync target(s)`。
+- `web-ui`：`S3BucketsPage.tsx` 按 §3 实现 `unbindSync` 状态、查询与竞态保护、弹窗三种提示、
+  检查中禁用"确认解绑"、成功提示文案；`styles.css` 新增 `.unbind-sync-checking` 和
+  `.alert.unbind-sync-note` 两条样式。
+- 文档：[HTTP_API.md](../HTTP_API.md) §14.6、§15 `DELETE /{bucket}` 一行，
+  [SCHEMA.md](../SCHEMA.md) §3.14 `bucket_id`、§3.15 基线索引说明。
+
+**AI 自验证（以下均为实际执行的结果）：**
+
+- `internal/s3` 新增 6 个测试（`buckets_cascade_test.go`）：两条删除入口都在删除之后、同一个
+  事务里调用钩子（钩子里用传入的 `tx` 查该桶行数为 0）；钩子返回错误时 `DeleteBucket` 报
+  `CodeInternal` 且桶仍在（回滚）；桶不存在、原生入口目录非空这两种不删桶的情况不调用钩子；
+  `BucketIDs` 返回跨用户的全部桶。连同既有的删桶、`BucketRootFileIDs` 测试全部通过。
+- `internal/s3sync` 新增 5 个测试（`cascade_test.go`），按 `main.go` 的方式接上钩子：Web 解绑
+  只删掉这个桶的目标和基线、另一个桶的目标和基线原样保留；原生 `DeleteBucketRequireEmpty`
+  同样级联；没有同步目标的桶照常删除；`PurgeOrphans` 删掉"不接钩子删桶"造出来的孤儿目标及其
+  基线、以及一行指向不存在目标的悬空基线，存活目标不受影响，返回 1；无可清理时返回 0。
+- 全量 `make test`：退出码 0，全部包 `ok`（受影响的 `cmd/zonevaultd`、`internal/s3`、
+  `internal/s3api`、`internal/s3sync`、`internal/httpapi`、`internal/webui` 均实跑，
+  `internal/httpapi` 113.7s、`internal/s3sync` 111.9s）。
+- `npm --prefix web-ui run lint`：无新增告警（`S3BucketsPage.tsx` 里那条
+  `set-state-in-effect` 在 `main` 上就有，只是行号下移）；`make build` 通过，
+  `internal/webui/dist` 产物随之更新。
+- 真实构建产物的前端验证：静态托管 `internal/webui/dist`（SPA 回退），用
+  `Page.addScriptToEvaluateOnNewDocument` mock `fetch`，CDP 真实鼠标事件驱动 `/s3-buckets`：
+  有同步目标的桶点"解绑"后 150ms 处于检查中、"确认解绑"禁用、`elementFromPoint` 确认弹窗在最
+  上层，查询返回后出现同步目标提示并解禁；确认后发出 `DELETE /api/v1/s3/buckets/b1`，弹窗关闭，
+  成功提示带上同步目标，列表剩一行；没有同步目标的桶不出提示；查询返回 500 时出现通用提示且
+  可以确认；先打开 A 桶（慢查询 900ms）→ 取消 → 立刻打开 B 桶，1.3s 后 B 桶弹窗没有被 A 桶的
+  迟到结果污染。四处截图与原型一致；没有未 mock 的请求。**这只证明前端渲染与状态处理**，端到端
+  由上面的 Go 测试（真实 MySQL）和用户黑盒验收覆盖。
+
+**未做的验证，如实记录：** 没有用生产 `config.json` 启动 `zonevaultd` 做真实服务端验证。
+自验证时没有实例在运行，按 AGENTS.md §6 原本可以启动；但新二进制启动即执行 `PurgeOrphans`，
+可能在生产库上删除不是本次验证创建的孤儿同步目标——§6 要求这类删除先获得用户对确切操作的
+明确批准；而且正常登录需要用户的账号凭据。因此 §6 验收标准 4（部署后首次启动的清理计数）和
+端到端的解绑级联，都留给用户黑盒验收。

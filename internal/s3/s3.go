@@ -11,6 +11,7 @@
 package s3
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	"github.com/google/uuid"
 
 	"zonevault/internal/files"
 )
@@ -86,6 +88,13 @@ type Service struct {
 	// MultipartPartsTable 默认是 "s3_multipart_parts"(切片
 	// 39-s3-multipart-upload.md §5.2)。
 	MultipartPartsTable string
+
+	// OnDeleteBucket 在删除 buckets 行的同一个事务里被调用,用来连带删除依附
+	// 在这个桶上的数据(docs/slices/50-bucket-unbind-sync-cascade.md §5:同步
+	// 目标及其基线)。返回错误时整个事务回滚,桶也不会被删除。本包不能依赖
+	// internal/s3sync(方向相反会成环),由 cmd/zonevaultd 在组装层接上,和
+	// files.Service.BucketRootFileIDs 同一个做法;为 nil 时跳过。
+	OnDeleteBucket func(ctx context.Context, tx *sql.Tx, bucketID uuid.UUID) error
 
 	// Now 默认是 time.Now。
 	Now func() time.Time

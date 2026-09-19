@@ -437,7 +437,7 @@ S3 桶双向同步目标配置(切片 [36-s3-bucket-sync](slices/36-s3-bucket-sy
 | :--- | :--- | :--- |
 | `id` | `BINARY(16) NOT NULL` | 主键(UUIDv7) |
 | `owner_id` | `BINARY(16) NOT NULL` | 对应 `users.id`,应用层维护,无外键约束 |
-| `bucket_id` | `BINARY(16) NOT NULL` | 对应 `buckets.id`,应用层维护,无外键约束 |
+| `bucket_id` | `BINARY(16) NOT NULL` | 对应 `buckets.id`,应用层维护,无外键约束;删除桶(Web 解绑或原生 S3 `DeleteBucket`)时在同一个事务里连带删除这一行及其基线,`zonevaultd` 启动时清理 `bucket_id` 已不存在的行(切片 [50-bucket-unbind-sync-cascade](slices/50-bucket-unbind-sync-cascade.md)) |
 | `endpoint` | `VARCHAR(255) NOT NULL` | 外部 S3 端点,含协议前缀 |
 | `remote_bucket` | `VARCHAR(63) NOT NULL` | 外部桶名称 |
 | `region` | `VARCHAR(64) NOT NULL DEFAULT 'us-east-1'` | SigV4 签名区域,留空按 `us-east-1` 处理 |
@@ -476,7 +476,9 @@ S3 桶双向同步目标配置(切片 [36-s3-bucket-sync](slices/36-s3-bucket-sy
 主键 `(id)`,唯一索引 `uq_s3_sync_baseline_target_key (target_id, object_key_hash)`,
 索引 `idx_s3_sync_baseline_target_id (target_id)`(删除同步目标时按这个索引批量清理
 基线行,`DELETE /api/v1/s3-sync/targets/{id}` 在同一个事务里一次性删掉目标行和全部
-基线行)。不新增冲突历史表:冲突副本本身是写进 `files` 树的真实文件(按
+基线行;删除桶时连带删除同步目标也是同一个做法)。`zonevaultd` 启动时还会删除 `target_id`
+已经没有对应同步目标的悬空行(切片 [50-bucket-unbind-sync-cascade](slices/50-bucket-unbind-sync-cascade.md)
+§5)。不新增冲突历史表:冲突副本本身是写进 `files` 树的真实文件(按
 `<name>.conflict-remote-<时间戳>.<ext>` 命名),在"全部文件"或 S3 客户端里直接可见,
 不需要专门的表去追踪历史冲突记录。
 

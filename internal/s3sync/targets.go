@@ -322,3 +322,109 @@ func (s *Service) Delete(ctx context.Context, ownerID, id uuid.UUID) *Error {
 	}
 	return nil
 }
+
+// DeleteForBucketTx 在调用方的事务里删除这个桶的同步目标及其全部基线行
+// (docs/slices/50-bucket-unbind-sync-cascade.md §5)。cmd/zonevaultd 把它接到
+// s3.Service.OnDeleteBucket:Web 解绑和原生 S3 DeleteBucket 删除 buckets 行时
+// 在同一个事务里调用,一起提交或一起回滚。uq_s3_sync_targets_bucket_id 保证
+// 至多一个目标;没有目标时什么也不做。
+func (s *Service) DeleteForBucketTx(ctx context.Context, tx *sql.Tx, bucketID uuid.UUID) error {
+	cfg, err := s.resolve()
+	if err != nil {
+		return err
+	}
+	var targetID uuid.UUID
+	err = tx.QueryRowContext(ctx, fmt.Sprintf(
+		"SELECT id FROM `%s` WHERE bucket_id = ?", cfg.targetsTable), bucketID[:]).Scan(&targetID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("s3sync: find target for bucket: %w", err)
+	}
+	return deleteTargetRows(ctx, tx, cfg, targetID)
+}
+
+// PurgeOrphans 删除已经没有对应桶的同步目标(连同基线行),再删除已经没有对应
+// 目标的基线行,返回删掉的同步目标个数(docs/slices/50-bucket-unbind-sync-cascade.md
+// §5)。cmd/zonevaultd 在启动时、开始监听之前调用一次:切片 50 之前解绑桶不会
+// 连带删除同步目标,生产库里可能留有这样的孤儿;之后解绑恰逢同步进行中,
+// commitRun 的 upsert 仍可能把基线行写回一个已删除的 target_id。启动时还没有
+// 任何 Run 在跑,两步都不会和同步竞争。
+//
+// 桶 id 集合向 internal/s3 要,不在这里联表查 buckets——本包不知道那张表的
+// 表名和列名;同步目标数量很少,在 Go 里比对足够。
+func (s *Service) PurgeOrphans(ctx context.Context) (int, error) {
+	cfg, err := s.resolve()
+	if err != nil {
+		return 0, err
+	}
+	if s.S3 == nil {
+		return 0, errors.New("s3sync: S3 service not configured")
+	}
+	bucketIDs, err := s.S3.BucketIDs(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf("SELECT id, bucket_id FROM `%s`", cfg.targetsTable))
+	if err != nil {
+		return 0, fmt.Errorf("s3sync: list targets for orphan check: %w", err)
+	}
+	var orphans []uuid.UUID
+	for rows.Next() {
+		var id, bucketID uuid.UUID
+		if serr := rows.Scan(&id, &bucketID); serr != nil {
+			rows.Close()
+			return 0, fmt.Errorf("s3sync: scan target for orphan check: %w", serr)
+		}
+		if _, ok := bucketIDs[bucketID]; !ok {
+			orphans = append(orphans, id)
+		}
+	}
+	rows.Close()
+	if rerr := rows.Err(); rerr != nil {
+		return 0, fmt.Errorf("s3sync: iterate targets for orphan check: %w", rerr)
+	}
+
+	removed := 0
+	for _, id := range orphans {
+		if derr := s.deleteTargetInTx(ctx, cfg, id); derr != nil {
+			return removed, derr
+		}
+		removed++
+	}
+
+	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
+		"DELETE FROM `%s` WHERE target_id NOT IN (SELECT id FROM `%s`)", cfg.baselineTable, cfg.targetsTable)); err != nil {
+		return removed, fmt.Errorf("s3sync: purge dangling baseline entries: %w", err)
+	}
+	return removed, nil
+}
+
+// deleteTargetInTx 在自己开的事务里删除一个同步目标及其基线行。
+func (s *Service) deleteTargetInTx(ctx context.Context, cfg *resolved, targetID uuid.UUID) error {
+	tx, err := cfg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := deleteTargetRows(ctx, tx, cfg, targetID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// deleteTargetRows 删除一个同步目标的基线行和目标行本身,不校验归属——调用方
+// 是系统级的级联与清理,不是某个用户发起的删除(那条路径是上面的 Delete)。
+func deleteTargetRows(ctx context.Context, tx *sql.Tx, cfg *resolved, targetID uuid.UUID) error {
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+		"DELETE FROM `%s` WHERE target_id = ?", cfg.baselineTable), targetID[:]); err != nil {
+		return fmt.Errorf("s3sync: delete baseline entries: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+		"DELETE FROM `%s` WHERE id = ?", cfg.targetsTable), targetID[:]); err != nil {
+		return fmt.Errorf("s3sync: delete target: %w", err)
+	}
+	return nil
+}
