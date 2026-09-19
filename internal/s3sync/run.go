@@ -443,13 +443,13 @@ type decideCtx struct {
 type planKind int
 
 const (
-	planRefreshBaseline   planKind = iota // 内容一致,或两侧相对基线都没变但仍不同(遗留冲突)——不传输,只刷新基线
-	planUpload                            // 本地覆盖远端(含本地独有新增)
-	planDownload                          // 远端覆盖本地(含远端独有新增),Overwrite 区分是否覆盖已有本地文件
-	planConflict                          // 真冲突(§1.4.3):下载远端到冲突副本 key,两侧原内容都不动
-	planDeleteLocal                       // 远端删除,镜像删除本地
-	planDeleteRemote                      // 本地删除,镜像删除远端
-	planDeleteBaselineOnly                // 两侧都没有,只是基线里的陈旧记录
+	planRefreshBaseline    planKind = iota // 内容一致,或两侧相对基线都没变但仍不同(遗留冲突)——不传输,只刷新基线
+	planUpload                             // 本地覆盖远端(含本地独有新增)
+	planDownload                           // 远端覆盖本地(含远端独有新增),Overwrite 区分是否覆盖已有本地文件
+	planConflict                           // 真冲突(§1.4.3):下载远端到冲突副本 key,两侧原内容都不动
+	planDeleteLocal                        // 远端删除,镜像删除本地
+	planDeleteRemote                       // 本地删除,镜像删除远端
+	planDeleteBaselineOnly                 // 两侧都没有,只是基线里的陈旧记录
 )
 
 // planAction 是 decideKey 的返回值,不含任何 I/O,可以被 Run 的执行分支和
