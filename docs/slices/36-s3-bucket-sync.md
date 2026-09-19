@@ -366,3 +366,5 @@ HM-SMR 设备 + 复用 `internal/s3api` 当"假外部 S3"服务器）。**尚未
 
 对应测试更名为 `TestRunUnreachableEndpointMakesNoDataChanges`，"基线 0 行"的断言原样保留，
 只放开 `last_sync_at` 那一条。
+
+**对应提交。** `185d9e5`（与切片 37 §7 修复记录同一提交），已合并 `main`（`fc73705`）。
