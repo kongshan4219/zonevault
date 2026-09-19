@@ -1,6 +1,6 @@
 # 切片 50：解绑存储桶时联动删除同步目标
 
-状态：可行性已确认；原型待用户确认。
+状态：可行性、原型已确认；字段与状态、接口、数据待用户确认。
 分支：`feature/slice-50-bucket-unbind-sync-cascade`
 
 ## 1. 可行性
@@ -88,3 +88,78 @@
 弹窗是最上层），820ms 落到"有同步目标"提示并解禁按钮，确认后弹窗关闭、成功提示带上同步目标、
 列表剩两行；对没有同步目标的桶，查询结束后不出现提示。自验证中发现并修正了一处原型自身的间距
 问题（弹窗末尾常驻的隐藏节点让 `p:last-child` 失效、底部多出 14px 空白）。
+
+**用户确认（2026-09-19）：** 原型没问题，包括"复用已有的 `GET /api/v1/s3-sync/targets`、不新增
+接口"这一点。
+
+## 3. 字段与状态
+
+**前端（`web-ui/src/pages/front/S3BucketsPage.tsx`）** 新增一个状态：
+
+| 状态 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `unbindSync` | `{ kind: "checking" } \| { kind: "none" } \| { kind: "has-target"; label: string } \| { kind: "unknown" }` | 解绑弹窗里同步目标的查询结果。`label` 是 `"<桶名> ↔ <外部桶名>"`，和同步页 `targetLabel` 同一格式 |
+
+- 打开解绑弹窗时置 `checking`，调用 `listS3SyncTargets()`，按 `bucketId` 找目标：找到 →
+  `has-target`，找不到 → `none`，请求失败 → `unknown`；`NOT_AUTHENTICATED` 走页面既有的
+  `onLoggedOut()`。和现有的文件数查询并行发出，互不等待。
+- 用一个 ref 记住这次查询属于哪个桶，结果回来时弹窗已关闭或已换成别的桶就丢弃，避免把上一个桶的
+  结果显示到下一个桶的弹窗里。
+- "确认解绑"在 `unbindSubmitting` 或 `unbindSync.kind === "checking"` 时禁用。
+- 解绑成功的页面提示：`has-target` 时为"已解绑存储桶 "X"，同步目标 "X ↔ Y" 已一并删除；目录和
+  其中的文件仍然保留。"，其它情况沿用现有文案。
+
+**后端**：不新增任何持久状态。桶被删除时，它的同步目标和基线行随之删除；启动时的清理只删已经
+没有对应桶的目标、已经没有对应目标的基线行。
+
+## 4. 接口
+
+不新增接口，不改任何请求和响应的形状，只改两个删除接口的行为：
+
+- **`DELETE /api/v1/s3/buckets/{id}`**（[HTTP_API.md](../HTTP_API.md) §14.6，Web 解绑）：在删除
+  `buckets` 行的**同一个事务**里删除该桶的同步目标（唯一索引保证至多一个）及其全部基线行。成功
+  仍是 `204`，错误码表不变：级联删除失败时整个事务回滚，按既有 `500 INTERNAL_ERROR` 返回，桶也
+  不会被解绑，不会出现"桶没了、同步目标还在"的中间态。
+- **原生 S3 `DELETE /{bucket}`**（HTTP_API.md §15）：同样在同一个事务里级联，响应不变（`204` /
+  `BucketNotEmpty` / `NoSuchBucket` / `InternalError`）。
+- **`GET /api/v1/s3-sync/targets`**（HTTP_API.md §17.1）：前端解绑弹窗复用，不改。
+
+## 5. 数据
+
+不新增表、列或索引，不写迁移。用到的都是切片 36 建表时已有的索引：
+`uq_s3_sync_targets_bucket_id`、`idx_s3_sync_baseline_target_id`。
+
+**级联（同一事务）。** `internal/s3` 不能依赖 `internal/s3sync`，`s3.Service` 新增一个函数值字段
+`OnDeleteBucket func(ctx context.Context, tx *sql.Tx, bucketID uuid.UUID) error`；`DeleteBucket` 和
+`DeleteBucketRequireEmpty` 的删除改为在事务里执行——删 `buckets` 行 → 调用钩子 → 提交。字段为
+`nil` 时跳过（`internal/s3` 自己的测试不接 `s3sync`）。`cmd/zonevaultd/main.go` 把它接到新增的
+`s3sync.Service.DeleteForBucketTx`：按 `bucket_id` 查出目标 id，在同一个 `tx` 里先删基线行、再删
+目标行。两个服务在生产环境共用同一个 `*sql.DB`，同一个事务可以跨两个包的表。
+
+**启动清理。** `cmd/zonevaultd` 在 `ResetAllMultipartUploads` 之后、开始监听之前调用新增的
+`s3sync.Service.PurgeOrphans`，失败即中止启动（和紧挨着的 `ResetAllMultipartUploads` 同一个做法）：
+
+1. 通过 `s3.Service` 新增的 `BucketIDs`（系统级全部桶 id，和已有的 `BucketRootFileIDs` 同一写法）
+   拿到桶 id 集合，读出全部同步目标的 `(id, bucket_id)`，`bucket_id` 不在集合里的逐个按 id 删除
+   目标及其基线。不直接写一条联表 `DELETE`：`s3sync` 不知道 `buckets` 的表名和列名，保持模块
+   边界；同步目标数量很少，在 Go 里比对足够。
+2. 再删 `target_id` 已经没有对应目标的基线行（两张都是 `s3sync` 自己的表，一条 `DELETE … WHERE
+   target_id NOT IN (SELECT id FROM …)`）。
+3. 删到了行时，启动输出一行 `removed N orphaned s3 sync target(s)`，方便部署后确认；没有就不输出。
+
+**已知竞态（不处理，如实记录）。** 解绑时该目标恰好有一次同步在跑：`Run` 结束时 `commitRun` 的
+`INSERT … ON DUPLICATE KEY UPDATE` 会把基线行写回一个已不存在的 `target_id`（在同步页删除一个
+正在同步的目标，现在就已经是这样）。这些行不可见、不参与任何判断，下次启动由第 2 步删掉。解绑与
+"为同一个桶新建同步目标"并发交错也可能留下一个孤儿目标，同样由启动清理兜底。拦截"同步进行中不
+许解绑"需要新增一个错误态，原型里没有，不在本切片范围。
+
+## 6. 验收标准
+
+1. 有同步目标的桶：Web 解绑弹窗先短暂显示"正在检查…"，随后出现同步目标提示；确认解绑后页面
+   提示带上被删除的同步目标，"S3 同步"页里那一行消失；本地目录、目录里的文件、外部桶里的文件
+   都不受影响。
+2. 没有同步目标的桶：解绑弹窗和成功提示与之前一致。
+3. 用 S3 客户端删除一个配了同步目标的空桶：成功后"S3 同步"页里那一行消失。
+4. 部署新版本后首次启动：若生产库里有孤儿同步目标，启动输出一行清理计数；"S3 同步"页不再有桶名
+   空白的行，也不再收到对应的同步失败消息。
+5. 重新绑定同名桶并重新添加同步目标：第一次同步按首次同步处理（只互相补齐，不删除任何内容）。
