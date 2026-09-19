@@ -1,6 +1,6 @@
 # 切片 50：解绑存储桶时联动删除同步目标
 
-状态：实现完成，待用户黑盒验收。
+状态：验收通过，已合并 `main`（`e9f1b5b`）。
 分支：`feature/slice-50-bucket-unbind-sync-cascade`
 
 ## 1. 可行性
