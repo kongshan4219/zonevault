@@ -445,7 +445,7 @@ S3 桶双向同步目标配置(切片 [36-s3-bucket-sync](slices/36-s3-bucket-sy
 | `schedule_interval_minutes` | `INT UNSIGNED NOT NULL DEFAULT 120` | 定时间隔(分钟),30~10080 由应用层校验;`schedule_enabled=0` 时不参与任何判断 |
 | `access_key_id` | `VARCHAR(128) NOT NULL` | 外部访问密钥 ID(外部服务格式不定,放宽到 128) |
 | `secret_access_key` | `VARCHAR(256) NOT NULL` | 外部密钥,**明文存储**——对齐 `s3_credentials`(§3.11)已确认的先例;差异在于这张表泄露会连带暴露用户的外部云账号访问权限,风险量级更高于 `s3_credentials`(泄露只能打到 ZoneVault 自己),用户在两者间仍选择明文(HTTP_API.md §17 记录的取舍),数据库自身的访问权限保护因此比以前更重要 |
-| `last_sync_at` | `DATETIME(3) NULL` | 上次执行完成时间;`NULL` = 从未执行过,同时是"点立即同步走首次同步(零删除并集)路径"的判断依据,也是定时同步到期判断的依据(§17.10) |
+| `last_sync_at` | `DATETIME(3) NULL` | 上次执行时间——成功由 `commitRun` 写入,失败(含连接/认证/桶已解绑等前置失败)由 `markRunFailed` 写入(切片 [37 §7 修复记录](slices/37-s3-scheduled-sync.md));`NULL` = 从未执行过,同时是"点立即同步走首次同步(零删除并集)路径"的判断依据,也是定时同步到期判断的依据(§17.10) |
 | `last_sync_failed` | `TINYINT(1) NOT NULL DEFAULT 0` | 上次执行是否存在失败项 |
 | `created_at` | `DATETIME(3) NOT NULL` | UTC |
 

@@ -152,3 +152,46 @@ func TestScanOnceNotifiesOnFailure(t *testing.T) {
 		t.Fatalf("items[0].Detail = %q, want %q", items[0].Detail, "backup-nas ↔ whatever")
 	}
 }
+
+// TestScanOnceFailureRecordsAttemptAndStopsRetryingEveryScan 是
+// docs/slices/37-s3-scheduled-sync.md §3.2 的回归测试:"不会对一个持续失败的
+// 目标(比如密钥已经过期)无限高频重试、反复打外部端点或本地资源"。前置失败
+// (端点不可达、密钥失效、桶已解绑)走不到 commitRun,如果失败路径不落库,
+// last_sync_at 就永远是 NULL,isDue 每一轮 60 秒扫描都判定到期,于是每 60 秒
+// 重试一次、推一条消息。这里用同一把固定时钟连扫两轮:第二轮必须因为"还没到
+// 下一个 interval"被跳过。
+func TestScanOnceFailureRecordsAttemptAndStopsRetryingEveryScan(t *testing.T) {
+	env := newSyncTestEnv(t, testEpoch)
+	bucket := env.newLocalBucket(t, "backup-nas")
+	target, ferr := env.svc.Create(context.Background(), env.ownerID, CreateTargetInput{
+		BucketID: bucket.ID, Endpoint: "http://127.0.0.1:1", RemoteBucket: "whatever",
+		ScheduleEnabled: true, ScheduleIntervalMinutes: 30,
+		AccessKeyID: "AKID", SecretAccessKey: "secret",
+	})
+	if ferr != nil {
+		t.Fatalf("Create: %v", ferr)
+	}
+
+	env.svc.scanOnce(context.Background())
+	env.svc.scanOnce(context.Background())
+
+	items, _, err := env.messages.List(context.Background(), env.ownerID)
+	if err != nil {
+		t.Fatalf("messages.List: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("len(items) = %d, want 1 (第二轮扫描时距上次尝试还不到 interval,不该重试)", len(items))
+	}
+
+	cfg := mustResolve(t, env.svc)
+	reloaded, ferr := env.svc.getOwnedTarget(context.Background(), cfg, env.ownerID, target.ID)
+	if ferr != nil {
+		t.Fatalf("getOwnedTarget: %v", ferr)
+	}
+	if reloaded.LastSyncAt == nil {
+		t.Fatalf("reloaded.LastSyncAt = nil, want 失败的这次尝试也要落库,否则 isDue 每轮都判定到期")
+	}
+	if !reloaded.LastSyncFailed {
+		t.Fatalf("reloaded.LastSyncFailed = false, want true(§3.2:失败时列表页“上次失败”标签置位)")
+	}
+}
