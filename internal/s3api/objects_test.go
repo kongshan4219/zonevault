@@ -481,6 +481,103 @@ func TestHandlePutObjectRejectsOversizedObject(t *testing.T) {
 	}
 }
 
+// TestHandlePutObjectAcceptsZeroByteObject 覆盖 0 字节对象的完整往返:
+// 空文件是 S3 生态里的常规对象(rclone/restic 的占位文件、.nojekyll 一类),
+// 真实 S3 照收不误,本端点也必须收得下(2026-09-20 修复记录,见
+// docs/slices/26-s3-object-read-write.md §8)。
+func TestHandlePutObjectAcceptsZeroByteObject(t *testing.T) {
+	env := newObjectTestEnv(t, handlerTestEpoch)
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
+	root := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", root.ID); err != nil {
+		t.Fatalf("CreateBucket: %v", err)
+	}
+
+	// 空内容的 md5,S3 客户端会拿它和自己算的比对。
+	const emptyMD5 = `"d41d8cd98f00b204e9800998ecf8427e"`
+
+	putReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "PUT", "http://s3.example.internal/backup-nas/site/.nojekyll", []byte{})
+	putRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d, body = %s", putRec.Code, putRec.Body.String())
+	}
+	if etag := putRec.Header().Get("ETag"); etag != emptyMD5 {
+		t.Errorf("PUT ETag = %q, want %s", etag, emptyMD5)
+	}
+
+	env.drainQueue(t)
+
+	getReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "GET", "http://s3.example.internal/backup-nas/site/.nojekyll", nil)
+	getRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET status = %d, body = %s", getRec.Code, getRec.Body.String())
+	}
+	if getRec.Body.Len() != 0 {
+		t.Errorf("GET body length = %d, want 0", getRec.Body.Len())
+	}
+	if getRec.Header().Get("Content-Length") != "0" {
+		t.Errorf("GET Content-Length = %q, want \"0\"", getRec.Header().Get("Content-Length"))
+	}
+	if getRec.Header().Get("ETag") != emptyMD5 {
+		t.Errorf("GET ETag = %q, want %s", getRec.Header().Get("ETag"), emptyMD5)
+	}
+
+	headReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "HEAD", "http://s3.example.internal/backup-nas/site/.nojekyll", nil)
+	headRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(headRec, headReq)
+	if headRec.Code != http.StatusOK {
+		t.Fatalf("HEAD status = %d", headRec.Code)
+	}
+	if headRec.Header().Get("Content-Length") != "0" {
+		t.Errorf("HEAD Content-Length = %q, want \"0\"", headRec.Header().Get("Content-Length"))
+	}
+
+	listReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "GET", "http://s3.example.internal/backup-nas?list-type=2", nil)
+	listRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(listRec, listReq)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("ListObjectsV2 status = %d, body = %s", listRec.Code, listRec.Body.String())
+	}
+	var listResp listBucketResult
+	if err := xml.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("unmarshal ListObjectsV2 response: %v, body = %s", err, listRec.Body.String())
+	}
+	if len(listResp.Contents) != 1 || listResp.Contents[0].Key != "site/.nojekyll" ||
+		listResp.Contents[0].Size != 0 || listResp.Contents[0].ETag != emptyMD5 {
+		t.Errorf("ListObjectsV2 Contents = %+v, want a single 0 字节条目 site/.nojekyll", listResp.Contents)
+	}
+}
+
+// TestHandlePutObjectWithoutContentLengthReturnsInvalidArgument 守住 0 字节
+// 修复的边界:Go 用 -1 表示"请求真的没给出长度"(例如 Transfer-Encoding:
+// chunked 且没有 x-amz-decoded-content-length),这种请求没法做大小上限预检,
+// 仍然要按 400 InvalidArgument 拒收,不能跟着 Content-Length: 0 一起放行。
+func TestHandlePutObjectWithoutContentLengthReturnsInvalidArgument(t *testing.T) {
+	env := newObjectTestEnv(t, handlerTestEpoch)
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
+	root := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", root.ID); err != nil {
+		t.Fatalf("CreateBucket: %v", err)
+	}
+
+	r := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "PUT", "http://s3.example.internal/backup-nas/a.txt", []byte("x"))
+	r.ContentLength = -1
+	rec := httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, r)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var xerr xmlError
+	if err := xml.Unmarshal(rec.Body.Bytes(), &xerr); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if xerr.Code != "InvalidArgument" {
+		t.Errorf("Code = %q, want InvalidArgument", xerr.Code)
+	}
+}
+
 func TestHandlePutObjectToUnknownBucketReturnsNoSuchBucket(t *testing.T) {
 	env := newObjectTestEnv(t, handlerTestEpoch)
 	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)

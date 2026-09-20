@@ -98,16 +98,15 @@ func TestRunDownloadFailureNamesCacheQuota(t *testing.T) {
 // 本包此前没有任何空对象同步用例,这里补上——远端出现 0 字节对象(不少工具
 // 会用它占位目录)不能因为这次改动变成同步失败。
 //
-// 预置这个对象绕开了 putRemoteObject(走真实 S3 PutObject):假外部端点就是
-// ZoneVault 自己的 internal/s3api,而它现在会拒收 0 字节 PutObject
-// (declaredObjectSize 把 Content-Length: 0 当成"没带这个头",返回 400
-// InvalidArgument)。那是切片 26 遗留的独立缺陷,不是本切片引入的,也不影响
-// 这里要验证的拉取路径——真实外部 S3/MinIO 存得下空对象,所以这里直接把
-// 空文件写进远端那套技术栈的文件树,再让同步去拉。
+// 写这个用例时本来要绕开 putRemoteObject 预置:假外部端点就是 ZoneVault 自己
+// 的 internal/s3api,当时它会拒收 0 字节 PutObject。那是切片 26 遗留的独立
+// 缺陷,已在 2026-09-20 的 fix 分支修掉(见
+// docs/slices/26-s3-object-read-write.md §8),所以这里恢复成和本包其它用例
+// 一样走真实 PutObject 预置,顺带覆盖"空对象推得上去也拉得回来"。
 func TestRunDownloadsEmptyObject(t *testing.T) {
 	env := newSyncTestEnv(t, testEpoch)
 	bucket := env.newLocalBucket(t, "backup-nas")
-	env.putRemoteFileDirect(t, "placeholder", []byte{})
+	env.putRemoteObject(t, "placeholder", []byte{})
 	target := env.createTarget(t, bucket.ID)
 
 	result, ferr := env.runSync(t, target.ID)

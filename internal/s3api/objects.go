@@ -53,15 +53,20 @@ func splitObjectKey(key string) ([]string, bool) {
 // declaredObjectSize 从请求头取出客户端声明的真实负载大小(docs/slices/
 // 26-s3-object-read-write.md §4.2):aws-chunked 编码时 Content-Length 是
 // 编码后(含分块框架开销)的长度,真实大小在 X-Amz-Decoded-Content-Length
-// 里;其它两种 payload 形态 Content-Length 就是真实大小。ok=false 表示两个
-// 头都没有,调用方按客户端请求格式错误处理。
+// 里;其它两种 payload 形态 Content-Length 就是真实大小。ok=false 表示请求
+// 根本没给出长度,调用方按客户端请求格式错误处理。
+//
+// 判缺失用 r.ContentLength < 0 而不是 == 0:net/http 用 -1 表示"这个请求没
+// 有声明长度"(例如 Transfer-Encoding: chunked),用 0 表示客户端确实声明了
+// Content-Length: 0。把 0 也当成缺失会让所有空对象被拒收(2026-09-20 修复
+// 记录,见 docs/slices/26-s3-object-read-write.md §8)。
 func declaredObjectSize(r *http.Request) (uint64, bool) {
 	if v := r.Header.Get("X-Amz-Decoded-Content-Length"); v != "" {
 		if n, err := strconv.ParseUint(v, 10, 64); err == nil {
 			return n, true
 		}
 	}
-	if r.ContentLength > 0 {
+	if r.ContentLength >= 0 {
 		return uint64(r.ContentLength), true
 	}
 	return 0, false
