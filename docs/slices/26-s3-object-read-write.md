@@ -1,6 +1,6 @@
 # 切片 26：S3 对象读写
 
-状态：验收通过，已合并 `main`（`68ea311`）。
+状态：验收通过，已合并 `main`（`68ea311`）；2026-09-20 的 0 字节对象修复（§8）待用户验收。
 
 分支：`feature/slice-26-s3-object-read-write`。
 
@@ -459,3 +459,60 @@ table` 等正常阶段，只是排队久；带 `-timeout=1800s` 重跑后三个�
 `HeadObject`/`DeleteObject` 和真实 `aws-cli`/`rclone`/`restic` 客户端的互操作性当时还没
 走过黑盒验收。本切片随后已按第 6 节验收标准完成黑盒验收并合并 `main`（见文档顶部状态行），
 此处按原样保留作实现阶段的记录，不代表当前状态。
+
+## 8. 修复记录
+
+### 2026-09-20：`PutObject`/`UploadPart` 收不下 0 字节对象
+
+**原因。** `internal/s3api/objects.go` 的 `declaredObjectSize` 用 `r.ContentLength > 0`
+判断"客户端有没有给出负载大小"，把 `Content-Length: 0` 和"根本没带这个头"混为一谈。
+Go 的 `http.Request` 用 `-1` 表示缺失、用 `0` 表示客户端确实声明了 `Content-Length: 0`，
+所以任何 0 字节对象都在 §4.2 处理顺序的第三步（§1.4 决策 2 的大小上限预检）之前被判成
+`400 InvalidArgument: Missing Content-Length`，根本到不了暂存和入队。
+
+影响面是两个端点，因为 `handleUploadPart` 复用同一个 helper：
+
+- `PUT /{bucket}/{key}`（本切片 §4.2）：0 字节对象在 S3 生态里是常规存在（`.nojekyll`、
+  `rclone`/`restic` 的占位文件、`aws s3 cp` 一个空文件），真实 S3/MinIO 照收不误。
+- `PUT /{bucket}/{key}?partNumber=N&uploadId=X`（[切片 39 §1.5](39-s3-multipart-upload.md)）：
+  该节明确写了"本切片**不做**最小分段校验，客户端传多小的分段都接受"，空分段同样被这个
+  判断挡在门外，没有达到已确认的标准。
+
+`aws-chunked` 形态的空对象不受影响：那条路径的真实大小取自
+`X-Amz-Decoded-Content-Length: 0`，走的是 helper 里更靠前的分支。
+
+**发现经过。** [切片 51](51-sync-large-object-pull.md) §5 写空对象同步用例时撞上：那个
+用例的"假外部 S3"就是 ZoneVault 自己的 `internal/s3api`，通过 `aws-sdk-go-v2` 预置一个
+0 字节远端对象时被自己的端点拒收。当时按 AGENTS.md §4 判定为切片 26 遗留的独立缺陷，
+挂靠本切片、单独走 `fix/` 分支，用例改用直写文件树的 helper 绕开协议入口。
+
+**改动。** `internal/s3api/objects.go` `declaredObjectSize` 的判据从 `r.ContentLength > 0`
+改成 `r.ContentLength >= 0`，并在注释里写清 `-1`/`0` 的语义区别。缺失长度
+（`Transfer-Encoding: chunked` 且没有 `x-amz-decoded-content-length`）仍然返回
+`400 InvalidArgument`——那种请求没法做 §1.4 决策 2 的大小上限预检，这道门禁本身是对的，错的只是
+把 0 也算进"缺失"。其余逻辑一律不动：`Reserve(0)`、`StageFile`（`limit+1` 的
+`io.LimitReader`）、`CommitStaged`、`InsertTask`、以及
+`zonewrite.ConsumeOne` 里[切片 16 §6](16-defer-file-commit.md) 已经修过的"0 字节内容不
+分配 zone 空间、直接记一行 0 段账本"路径，对 0 字节输入本来就都是正确的。
+
+**新增测试。**
+
+- `internal/s3api/objects_test.go`：`TestHandlePutObjectAcceptsZeroByteObject`
+  （空对象 `PUT` → `200` + 空内容 md5 `d41d8cd98f00b204e9800998ecf8427e` 的 `ETag` →
+  排空队列 → `GET`/`HEAD` 返回 `Content-Length: 0` 和同一个 `ETag` → `ListObjectsV2`
+  的 `Size` 为 0）、`TestHandlePutObjectWithoutContentLengthReturnsInvalidArgument`
+  （`ContentLength = -1` 仍然 `400 InvalidArgument`，守住这次修复的边界，防止以后被
+  "顺手放行"）。修复前第一个用例实测复现 `400 InvalidArgument: Missing Content-Length.`。
+- `internal/s3api/multipart_test.go`：`TestMultipartUploadAcceptsEmptyPart`（空分段
+  `UploadPart` → `200`，`Complete` 拼出 0 字节对象，`GET` 回 0 字节和空内容 md5）。
+- `internal/s3sync/objectsize_test.go`：`TestRunDownloadsEmptyObject` 改回用
+  `putRemoteObject`（真实 `aws-sdk-go-v2` 客户端走完整 `PutObject` 协议入口）预置远端
+  空对象，不再绕过协议层；随之删掉只为绕过而存在的 `putRemoteFileDirect` helper。这个
+  用例现在同时覆盖"空对象推得上去"和"推上去之后拉得回来"，是这次修复最接近真实客户端的
+  一条证据——预置用的是独立第三方 SDK，不是被测代码自己。
+
+**验证。** 上述四个用例先单独跑通，再跑 `make test` 全量门禁；均真连 `config.json` 配置的
+MySQL、`zvtest_` 前缀隔离，设备侧是合成 HM-SMR 设备。没有操作过真实 HM-SMR/ZBD 设备、
+生产配置、活动服务或正式业务表。
+
+**对应提交。** `65a3ecb`（分支 `fix/slice-26-zero-byte-putobject`），待用户验收后合并 `main`。

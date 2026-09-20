@@ -362,3 +362,49 @@ func TestUploadPartRejectsInvalidPartNumber(t *testing.T) {
 		}
 	}
 }
+
+// TestMultipartUploadAcceptsEmptyPart 覆盖分段路径上的 0 字节边界:
+// docs/slices/39-s3-multipart-upload.md §1.5 明确"客户端传多小的分段都
+// 接受",所以空分段必须收得下,拼出来的对象也就是 0 字节。UploadPart 和
+// PutObject 共用 declaredObjectSize,这个用例和
+// TestHandlePutObjectAcceptsZeroByteObject 一起守住那次修复
+// (2026-09-20,见 docs/slices/26-s3-object-read-write.md §8)。
+func TestMultipartUploadAcceptsEmptyPart(t *testing.T) {
+	env := newObjectTestEnv(t, handlerTestEpoch)
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
+	root := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", root.ID); err != nil {
+		t.Fatalf("CreateBucket: %v", err)
+	}
+
+	const emptyMD5 = `"d41d8cd98f00b204e9800998ecf8427e"`
+	uploadID := mustInitiateMultipartUpload(t, env, accessKeyID, secret, "backup-nas", "empty.bin")
+	etag := mustUploadPart(t, env, accessKeyID, secret, "backup-nas", "empty.bin", uploadID, 1, []byte{})
+	if etag != emptyMD5 {
+		t.Errorf("UploadPart ETag = %q, want %s", etag, emptyMD5)
+	}
+
+	body := completeMultipartUploadBody(completeMultipartUploadPart{PartNumber: 1, ETag: etag})
+	completeReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "POST",
+		"http://s3.example.internal/backup-nas/empty.bin?uploadId="+uploadID, body)
+	completeRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(completeRec, completeReq)
+	if completeRec.Code != http.StatusOK {
+		t.Fatalf("CompleteMultipartUpload status = %d, body = %s", completeRec.Code, completeRec.Body.String())
+	}
+
+	env.drainQueue(t)
+
+	getReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "GET", "http://s3.example.internal/backup-nas/empty.bin", nil)
+	getRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET status = %d, body = %s", getRec.Code, getRec.Body.String())
+	}
+	if getRec.Body.Len() != 0 {
+		t.Errorf("GET body length = %d, want 0", getRec.Body.Len())
+	}
+	if getRec.Header().Get("ETag") != emptyMD5 {
+		t.Errorf("GET ETag = %q, want %s", getRec.Header().Get("ETag"), emptyMD5)
+	}
+}
