@@ -6,6 +6,7 @@ package s3api
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"log"
 	"net/http"
@@ -284,12 +285,62 @@ func (h *handler) handleHeadObject(w http.ResponseWriter, r *http.Request) {
 	serveObjectContent(w, r, node, loc, bucketName, key)
 }
 
+// rangeErrorWriter 把 net/http.ServeContent 自己吐的 416 纯文本响应体换成
+// S3 标准 XML 错误信封(2026-09-20 修复记录,见 docs/slices/28-range-reads.md
+// §8)。ServeContent 内部走的是标准库 http.Error,不认识本端点的 XML 约定;
+// 而 Range 解析按切片 28 决策全部交给标准库,不在调用前自己再解析一遍,
+// 所以只能在这一层拦住 416 这一个状态码,其余状态码和响应体原样透传。
+type rangeErrorWriter struct {
+	http.ResponseWriter
+	req *http.Request
+	// replaced 为 true 之后,ServeContent 紧接着用 http.Error 写的那行纯文本
+	// 要丢掉——XML 信封已经由 WriteHeader 写完了。
+	replaced bool
+}
+
+func (w *rangeErrorWriter) WriteHeader(status int) {
+	if status != http.StatusRequestedRangeNotSatisfiable {
+		w.ResponseWriter.WriteHeader(status)
+		return
+	}
+	w.replaced = true
+	// ServeContent 在调用 http.Error 之前已经设好 Content-Range: bytes */<size>,
+	// 416 必须带着它(RFC 9110 §14.4),这里只换掉描述响应体的头和响应体本身。
+	// 不设 Content-Length,和 writeXML 写其它错误信封时的行为一致。
+	w.Header().Set("Content-Type", "application/xml")
+	w.Header().Del("Content-Length")
+	w.ResponseWriter.WriteHeader(status)
+	if w.req.Method == http.MethodHead {
+		// 和 writeXMLError 同一个约定:HEAD 只回状态码和响应头,不写 body。
+		return
+	}
+	w.ResponseWriter.Write([]byte(xmlHeader))
+	xml.NewEncoder(w.ResponseWriter).Encode(xmlError{
+		Code:     "InvalidRange",
+		Message:  "The requested range is not satisfiable.",
+		Resource: w.req.URL.Path,
+	})
+}
+
+func (w *rangeErrorWriter) Write(p []byte) (int, error) {
+	if w.replaced {
+		return len(p), nil
+	}
+	return w.ResponseWriter.Write(p)
+}
+
 // serveObjectContent 是 GetObject/HeadObject 共用的成功路径尾巴(docs/slices/
 // 28-range-reads.md §3.2):签名读取的 Content-Type 为 application/octet-stream；
 // 切片 31 的匿名读取会预设按文件名识别的类型。ETag 只有 md5 非空
 // 才带(历史内容没有 md5)。Content-Length/Last-Modified/Accept-Ranges/
-// Content-Range/状态码(200/206/304/412/416)全部交给 ServeContent 决定。
+// Content-Range/状态码(200/206/304/412/416)全部交给 ServeContent 决定,
+// 只有 416 的响应体由 rangeErrorWriter 换成 XML 信封。
 func serveObjectContent(w http.ResponseWriter, r *http.Request, node files.Node, loc zonewrite.ContentLocation, bucketName, key string) {
+	// 只在请求真的带了 Range 时才包一层:没有 Range 就不可能出现 416,普通
+	// 下载路径保持原样,不因为多一层包装丢掉底层 ResponseWriter 的可选接口。
+	if r.Header.Get("Range") != "" {
+		w = &rangeErrorWriter{ResponseWriter: w, req: r}
+	}
 	if w.Header().Get("Content-Type") == "" {
 		w.Header().Set("Content-Type", "application/octet-stream")
 	}

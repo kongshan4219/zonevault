@@ -1,6 +1,6 @@
 # 切片 28：Range 部分读取
 
-状态：验收通过。
+状态：验收通过；2026-09-20 的 S3 `416` XML 错误信封修复（§8）待用户验收。
 
 分支：`feature/slice-28-range-reads`。
 
@@ -279,3 +279,51 @@ Range 支持(测试脚本里对应的部分,因为 `WEB_USERNAME`/`WEB_PASSWORD`
 `rclone mount` 随机读、真实播放器拖动进度条这些场景还没有做过黑盒验收——`internal/httpapi`
 的自动化测试已经覆盖了这部分(见上方自验证记录),但和 S3 那一半不同,没有再额外做一轮
 真实服务器黑盒验证。
+
+## 8. 修复记录
+
+### 2026-09-20：S3 `416` 响应体换成标准 XML 错误信封
+
+**原因。** §7 如实记录过、当时你知情并选择不在本切片修的那条：S3
+`GetObject`/`HeadObject` 越界 Range 的 `416` 响应体是纯文本。根因是
+`net/http.ServeContent` 内部走标准库自己的 `http.Error`，它不知道 `internal/s3api`
+的 XML 错误信封约定；而本切片的决策又是"Range 解析全部交给标准库，不自己解析一遍"，
+所以 ServeContent 这条错误路径漏在了 `writeXMLError` 之外。状态码 `416` 和
+`Content-Range: bytes */<total>` 一直都是对的，不一致的只有响应体格式。
+
+影响面是 S3 端点的三个入口（都共用 `serveObjectContent`）：签名的 `GetObject`/
+`HeadObject`，以及切片 31 的匿名桶公开读。
+
+**改动。** `internal/s3api/objects.go` 新增 `rangeErrorWriter`，包一层
+`http.ResponseWriter`，只拦 `WriteHeader(416)` 这一个状态码：把 `Content-Type` 换成
+`application/xml`、写出 `<Error><Code>InvalidRange</Code>…</Error>`，并丢掉 ServeContent
+紧接着写的那行纯文本；`Content-Range` 原样保留（RFC 9110 §14.4 要求 `416` 带上它）。
+`HEAD` 和 `writeXMLError` 同一个约定，只回状态码和响应头、不写 body。其余状态码
+（`200`/`206`/`304`/`412`）一律原样透传，Range 解析仍然一行都不自己写。
+
+两处刻意的收窄：
+
+- **只在请求真的带了 `Range` 头时才包这一层**。没有 `Range` 就不可能出现 `416`，普通
+  下载路径保持零包装，不会因为多一层 `ResponseWriter` 丢掉底层实现的可选接口。
+- **不动 §7.5 的 Web 下载和 §16 的分享链接**。这两条路由是给浏览器用的下载入口，没有
+  S3 协议错误信封的约定要守，`416` 维持标准库纯文本；[HTTP_API.md](../HTTP_API.md)
+  §7.5/§16 原本写着"和 §15 是同一个标准库行为"，本次同批改成写明两边的取舍不同。
+  [切片 29 §6](29-public-file-links.md) 里"和切片 28 s3api 端点已知的同一个遗留问题"
+  那句记录的是当时的事实，按 AGENTS.md §3 不改写已验收切片正文，以本节为准。
+
+`s3StatusForCode` 补上 `InvalidRange → 416`，这样这个错误码走 `writeXMLError` 也能得到
+正确状态码，不留下一个"用了就是 500"的陷阱。
+
+**新增测试。** `internal/s3api/objects_test.go` 的
+`TestHandleGetObjectOutOfRangeReturnsXMLError`：越界 GET 返回 `416` +
+`Content-Type: application/xml` + 可解析的 `InvalidRange` 信封 + `Resource` 是对象路径 +
+`Content-Range: bytes */<size>` 仍在；HEAD 同样 `416` 且无响应体；未越界的
+`bytes=3-7` 仍然是 `206` + 精确字节，确认这一层没有误伤正常 Range。
+`internal/s3api/public_test.go` 的 `TestPublicObjectAccess` 补上匿名读取路径的同一组
+断言（XML 信封 + 既有的 `Cache-Control: no-cache` 约束 + HEAD 416）。
+
+**验证。** 相关用例先单独跑通，再跑 `make test` 全量门禁；真连 `config.json` 配置的
+MySQL、`zvtest_` 前缀隔离，设备侧是合成 HM-SMR 设备。没有操作过真实 HM-SMR/ZBD 设备、
+生产配置、活动服务或正式业务表。
+
+**对应提交。** 见本节所属 `fix/slice-28-range-416-xml-error` 分支。

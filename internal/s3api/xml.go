@@ -47,6 +47,8 @@ func s3StatusForCode(code string) int {
 		return http.StatusConflict
 	case "InvalidBucketName", "InvalidArgument", "EntityTooLarge", "InvalidPart", "InvalidPartOrder":
 		return http.StatusBadRequest
+	case "InvalidRange":
+		return http.StatusRequestedRangeNotSatisfiable
 	case "NotImplemented":
 		return http.StatusNotImplemented
 	case "ServiceUnavailable":

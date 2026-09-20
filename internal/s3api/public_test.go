@@ -2,6 +2,7 @@ package s3api
 
 import (
 	"context"
+	"encoding/xml"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -58,9 +59,17 @@ func TestPublicObjectAccess(t *testing.T) {
 		t.Fatal("缺少 ETag")
 	}
 	request("GET", target, map[string]string{"If-None-Match": etag}, 304)
-	if rec := request("GET", target, map[string]string{"Range": "bytes=99-100"}, 416); rec.Header().Get("Cache-Control") != "no-cache" {
+	oob := request("GET", target, map[string]string{"Range": "bytes=99-100"}, 416)
+	if oob.Header().Get("Cache-Control") != "no-cache" {
 		t.Fatal("Range 错误响应遗漏缓存验证约束")
 	}
+	// 匿名读取和签名读取共用 serveObjectContent,416 的 XML 信封在这条路径上
+	// 同样生效(2026-09-20 修复,见 docs/slices/28-range-reads.md §8)。
+	var oobErr xmlError
+	if err := xml.Unmarshal(oob.Body.Bytes(), &oobErr); err != nil || oobErr.Code != "InvalidRange" {
+		t.Fatalf("匿名 416 响应体不是 InvalidRange XML 信封: err=%v body=%q", err, oob.Body.String())
+	}
+	request("HEAD", target, map[string]string{"Range": "bytes=99-100"}, 416)
 	// 合法签名仍使用原来的所有者权限和二进制读取契约。
 	ownerRec := httptest.NewRecorder()
 	env.handler.ServeHTTP(ownerRec, env.signedObjectRequest(t, access, secret, handlerTestEpoch, "GET", target, nil))

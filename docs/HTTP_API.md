@@ -1432,7 +1432,9 @@ ServeContent 处理，可能为 `206/304/412/416`。HEAD 无响应体，不承�
 使用相同状态码。
 
 设备不可用返回 `503 ServiceUnavailable`，查询失败或内容元数据异常返回 `500 InternalError`。
-GET 错误使用 S3 XML，416 延续既有 ServeContent 文本错误；所有 HEAD 错误仅状态码、无响应体。
+GET 错误使用 S3 XML，`416` 同样是 S3 XML 错误信封（`<Code>InvalidRange</Code>`，并按
+RFC 9110 §14.4 保留 `Content-Range: bytes */<total>`，切片 28 §8 的修复，签名读取和
+匿名读取共用同一条路径）；所有 HEAD 错误仅状态码、无响应体。
 匿名响应包括错误响应均设置 `Cache-Control: no-cache`，回源先校验权限，再判断条件请求，
 关闭后即使携带旧 ETag 也不能得到 304。无法撤回已下载或被外部缓存保留的副本。
 
@@ -1484,9 +1486,10 @@ filename*=UTF-8''<真实文件名>`(**不是** `attachment`——图床场景要
 `net/http.ServeContent`,见切片 [28-range-reads](slices/28-range-reads.md)):带
 `Range`/`If-Range`/`If-Match`/`If-None-Match`/`If-Modified-Since`/
 `If-Unmodified-Since` 时可能返回 `206`/`304`/`412`/`416`,响应始终带
-`Accept-Ranges: bytes`。`416` 响应体是标准库纯文本 `Content-Range: bytes */<total>`,
-和 §15 `GetObject` 的已知遗留问题(§7.5 的实现记录)是同一个标准库行为,不是本切
-片新引入的缺口。
+`Accept-Ranges: bytes`。`416` 响应体是标准库纯文本(响应头仍带
+`Content-Range: bytes */<total>`)——这条路由和 §7.5 的 Web 下载一样,是给浏览器用的
+下载链接,没有 S3 协议错误信封的约定要遵守,所以维持标准库行为。§15 的 `GetObject`
+原本是同一个标准库行为,但它要守 S3 协议一致性,已在切片 28 §8 改成 XML 信封。
 
 ### 16.2 目标解析到文件夹:目录清单 JSON(切片 34 新增)
 
