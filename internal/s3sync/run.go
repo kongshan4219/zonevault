@@ -623,8 +623,11 @@ func (s *Service) downloadToLocal(ctx context.Context, dc decideCtx, remoteKey, 
 		return "", &Error{Code: CodeInternal, Err: errors.New("远端未返回内容长度")}
 	}
 	declaredSize := uint64(*out.ContentLength)
-	if declaredSize > dc.cfg.maxObjectSize {
-		return "", &Error{Code: CodeInternal, Err: fmt.Errorf("对象大小 %d 超出上限 %d", declaredSize, dc.cfg.maxObjectSize)}
+	// maxObjectSize 为 0 表示没有配置独立上限,这时唯一的边界是下面的缓存
+	// 配额预占(docs/slices/51-sync-large-object-pull.md §1 决策 2)。
+	if dc.cfg.maxObjectSize > 0 && declaredSize > dc.cfg.maxObjectSize {
+		return "", &Error{Code: CodeInternal, Err: fmt.Errorf("对象 %s 超出配置的同步上限 %s",
+			formatBytes(declaredSize), formatBytes(dc.cfg.maxObjectSize))}
 	}
 
 	if _, ferr := s.Files.EnsureFolderPath(ctx, dc.ownerID, &dc.bucketRootID, segments[:len(segments)-1]); ferr != nil {
@@ -633,12 +636,18 @@ func (s *Service) downloadToLocal(ctx context.Context, dc decideCtx, remoteKey, 
 
 	release, ok := s.UploadCache.Reserve(declaredSize)
 	if !ok {
-		return "", &Error{Code: CodeInternal, Err: errors.New("上传缓存空间不足")}
+		// 预占失败有两种成因:对象本身就比缓存总配额大(调大配额才可能成功),
+		// 或者当前被其它在途上传占着(等一会儿重试就行)。把剩余和总量都写进
+		// 原因里,用户在同步结果弹窗上就能自己分辨是哪一种。
+		return "", &Error{Code: CodeInternal, Err: fmt.Errorf("对象 %s 放不进上传缓存（剩余 %s / 共 %s），稍后重试或调大 upload_cache.max_bytes",
+			formatBytes(declaredSize), formatBytes(s.UploadCache.Remaining()), formatBytes(s.UploadCache.MaxBytes))}
 	}
 	var actualSize uint64
 	defer func() { release(actualSize) }()
 
-	tmpPath, sha256Hex, md5Hex, size, err := s.UploadCache.StageFile(out.Body, dc.cfg.maxObjectSize)
+	// limit 传本次声明大小,不是全局上限:预占的就是这个数,远端声明小、实际
+	// 大时应该立刻命中 ErrSizeExceeded,而不是一路写到全局上限才发现。
+	tmpPath, sha256Hex, md5Hex, size, err := s.UploadCache.StageFile(out.Body, declaredSize)
 	if err != nil {
 		if errors.Is(err, uploadcache.ErrSizeExceeded) {
 			return "", &Error{Code: CodeInternal, Err: fmt.Errorf("对象实际大小超出声明值")}

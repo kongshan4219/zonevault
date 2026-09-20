@@ -212,6 +212,37 @@ func (env *syncTestEnv) putRemoteObject(t *testing.T, key string, content []byte
 	return etag
 }
 
+// putRemoteFileDirect 把 content 直接写进 remote 那套技术栈的桶根目录下,
+// 走 remote 自己的 uploadcache/zonewrite 落地流水线,不经过 S3 PutObject
+// 协议入口。只在"这个对象没法通过 PutObject 预置"时使用(目前只有 0 字节
+// 对象,见 objectsize_test.go 的说明),其余场景一律用 putRemoteObject,
+// 那条路径覆盖面更真实。
+func (env *syncTestEnv) putRemoteFileDirect(t *testing.T, name string, content []byte) {
+	t.Helper()
+	ctx := context.Background()
+	root, ok := env.remote.files.FindChild(ctx, env.ownerID, nil, "remote-root")
+	if !ok {
+		t.Fatalf("remote root folder not found")
+	}
+	tmpPath, sha256Hex, _, size, err := env.remote.uploadCache.StageFile(bytes.NewReader(content), uint64(len(content)))
+	if err != nil {
+		t.Fatalf("StageFile(remote %s): %v", name, err)
+	}
+	if _, err := env.remote.uploadCache.CommitStaged(tmpPath, sha256Hex, env.ownerID); err != nil {
+		t.Fatalf("CommitStaged(remote %s): %v", name, err)
+	}
+	rootPath, ferr := env.remote.files.FullPath(ctx, env.ownerID, root.ID)
+	if ferr != nil {
+		t.Fatalf("FullPath(remote root): %v", ferr)
+	}
+	if err := env.remote.uploadCache.InsertTask(ctx, uploadcache.Task{
+		UserID: env.ownerID, SHA256: sha256Hex, Path: rootPath + "/" + name, SizeBytes: size, Overwrite: true,
+	}); err != nil {
+		t.Fatalf("InsertTask(remote %s): %v", name, err)
+	}
+	env.remote.drain(t)
+}
+
 // runSync 是 env.svc.Run 的包装:Run() 内部通过真实 PutObject 把本地新增/
 // 修改的内容推到 remote 这个"假外部 S3"时,同样要经过它自己的异步落地
 // 才能被下一次 ListObjectsV2/GetObject 看到——每次 Run 之后立即 drain

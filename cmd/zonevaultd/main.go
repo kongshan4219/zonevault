@@ -178,7 +178,11 @@ func serve(cfg *config.Config, out io.Writer) error {
 	// docs/slices/36-s3-bucket-sync.md:S3 桶双向同步,ZoneVault 反过来作为
 	// S3 客户端连接外部端点,复用同一套 Files/UploadCache/ZoneWrite/S3
 	// 依赖,不新增监听端口,挂在下面同一个 /api/v1/ mux 上。
-	s3SyncService := &s3sync.Service{DB: db, Files: filesService, UploadCache: uploadCache, ZoneWrite: zoneWrite, S3: s3Service, Messages: messagesService}
+	// MaxObjectBytes 为 0(config.json 没写 s3.sync_max_object_bytes)即不设
+	// 独立上限,拉取能不能成功由上传缓存配额决定
+	// (docs/slices/51-sync-large-object-pull.md §2)。
+	s3SyncService := &s3sync.Service{DB: db, Files: filesService, UploadCache: uploadCache, ZoneWrite: zoneWrite, S3: s3Service, Messages: messagesService,
+		MaxObjectBytes: uint64(cfg.S3.SyncMaxObjectBytes)}
 	// docs/slices/50-bucket-unbind-sync-cascade.md §5:删除桶(Web 解绑、原生
 	// S3 DeleteBucket)时在同一个事务里连带删除这个桶的同步目标和基线;和上面
 	// filesService.BucketRootFileIDs 一样在组装层用函数值接上,internal/s3 不

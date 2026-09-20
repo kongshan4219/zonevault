@@ -57,6 +57,35 @@ func TestLoadReadsMySQLSectionAndIgnoresUnknownKeys(t *testing.T) {
 	}
 }
 
+// TestLoadS3SyncMaxObjectBytes 覆盖 docs/slices/51-sync-large-object-pull.md §2:
+// 桶同步的拉取上限是可选的,不写这个键就是 0(不设独立上限),写了按和
+// upload_cache.max_bytes 一样的 ByteSize 口径解析。
+func TestLoadS3SyncMaxObjectBytes(t *testing.T) {
+	base := `"listen_addr":":28282","mysql":{"host":"h","port":3306,"user":"u","database":"d"},"upload_cache":{"dir":"/tmp/cache","max_bytes":1}`
+
+	cfg, err := Load(writeConfig(t, `{`+base+`,"s3":{"listen_addr":"0.0.0.0:29000","sync_max_object_bytes":"8G"}}`))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.S3.SyncMaxObjectBytes != 8<<30 {
+		t.Errorf("SyncMaxObjectBytes = %d, want %d", cfg.S3.SyncMaxObjectBytes, uint64(8<<30))
+	}
+
+	// 整段不写,以及写了 s3 段但不写这个键,都应该是 0。
+	for name, body := range map[string]string{
+		"s3 段缺失":     `{` + base + `}`,
+		"s3 段里没有这个键": `{` + base + `,"s3":{"listen_addr":"0.0.0.0:29000"}}`,
+	} {
+		cfg, err := Load(writeConfig(t, body))
+		if err != nil {
+			t.Fatalf("Load(%s): %v", name, err)
+		}
+		if cfg.S3.SyncMaxObjectBytes != 0 {
+			t.Errorf("Load(%s): SyncMaxObjectBytes = %d, want 0", name, cfg.S3.SyncMaxObjectBytes)
+		}
+	}
+}
+
 func TestLoadUploadCacheMaxBytesAcceptsUnitSuffixes(t *testing.T) {
 	base := `"listen_addr":":28282","mysql":{"host":"h","port":3306,"user":"u","database":"d"}`
 	cases := map[string]struct {
