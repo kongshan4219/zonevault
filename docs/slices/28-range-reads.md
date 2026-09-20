@@ -326,4 +326,4 @@ Range 支持(测试脚本里对应的部分,因为 `WEB_USERNAME`/`WEB_PASSWORD`
 MySQL、`zvtest_` 前缀隔离，设备侧是合成 HM-SMR 设备。没有操作过真实 HM-SMR/ZBD 设备、
 生产配置、活动服务或正式业务表。
 
-**对应提交。** 见本节所属 `fix/slice-28-range-416-xml-error` 分支。
+**对应提交。** `094102c`（分支 `fix/slice-28-range-416-xml-error`），待用户验收后合并 `main`。
