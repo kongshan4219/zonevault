@@ -613,9 +613,9 @@ type ContentLocation struct {
 	Segments    []Segment
 	TotalLength uint64
 	// MD5Hex 是这份内容的 MD5(小写十六进制,docs/slices/
-	// 26-s3-object-read-write.md §1.5/§3.5),只给 S3 协议的 ETag 展示用;
-	// 历史内容(升级前写入)这一列是 NULL,取空字符串,调用方据此判断要不要
-	// 带 ETag 头。
+	// 26-s3-object-read-write.md §1.5/§3.5),供 S3 端点和 Web 下载/分享链接
+	// (docs/slices/52-web-download-etag.md)共同用作 ETag;历史内容(升级前
+	// 写入)这一列是 NULL,取空字符串,调用方据此判断要不要带 ETag 头。
 	MD5Hex string
 }
 
