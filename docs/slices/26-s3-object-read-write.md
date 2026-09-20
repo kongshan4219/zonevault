@@ -1,6 +1,6 @@
 # 切片 26：S3 对象读写
 
-状态：验收通过，已合并 `main`（`68ea311`）；2026-09-20 的 0 字节对象修复（§8）待用户验收。
+状态：验收通过，已合并 `main`（`68ea311`）；2026-09-20 的 0 字节对象修复（§8）验收通过，已合并 `main`（`a0cfc3f`）。
 
 分支：`feature/slice-26-s3-object-read-write`。
 
@@ -515,4 +515,18 @@ Go 的 `http.Request` 用 `-1` 表示缺失、用 `0` 表示客户端确实声�
 MySQL、`zvtest_` 前缀隔离，设备侧是合成 HM-SMR 设备。没有操作过真实 HM-SMR/ZBD 设备、
 生产配置、活动服务或正式业务表。
 
-**对应提交。** `65a3ecb`（分支 `fix/slice-26-zero-byte-putobject`），待用户验收后合并 `main`。
+**黑盒验收（2026-09-20，用户执行）。** 用真实 `aws-cli`（独立第三方客户端）对着跑在生产
+`config.json` 上的 `zonevaultd` 走了一遍：`put-object` 一个空文件返回 `200` +
+`ETag "d41d8cd98f00b204e9800998ecf8427e"`；轮询 2 秒后 `head-object` 返回
+`ContentLength: 0` 和同一个 `ETag`；`get-object` 取回 0 字节；`aws s3 cp` 这条高层命令
+传空文件同样成功；`list-objects-v2` 里 `Size` 为 0。修复达成。
+
+**顺带确认的一条既有行为（非缺陷，记录留档）。** 验收脚本在 `aws s3 cp` 之后立刻对同一个
+key 发 `DeleteObject` 清理，收到 `204` 但实际什么都没删掉：那一刻对象还在 §1.4 决策 1 的
+读己之写窗口里，`resolveObject` 解析不到它，于是走了 §4.5 "key 不存在按 S3 规范静默返回
+`204`" 这条幂等规则，对象随后照常落地并留在桶里。这是异步写入模型的直接推论，不是本次修复
+引入的，也不是缺陷；已在 [HTTP_API.md](../HTTP_API.md) §15 的"对象写入模型"里补一句说明，
+提示"上传后立刻删除"要等 `HeadObject` 返回 `200` 之后再删。
+
+**对应提交。** `65a3ecb`（分支 `fix/slice-26-zero-byte-putobject`），已合并 `main`
+（`a0cfc3f`）。
