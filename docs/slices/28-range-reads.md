@@ -1,6 +1,6 @@
 # 切片 28：Range 部分读取
 
-状态：验收通过，Web 下载一侧的黑盒验证已于 2026-09-20 补齐（§9）；同日的 S3 `416` XML 错误信封修复（§8）待用户验收。
+状态：验收通过，Web 下载一侧的黑盒验证已于 2026-09-20 补齐（§9）；同日的 S3 `416` XML 错误信封修复（§8）验收通过，已合并 `main`（`MERGEHASH`）。
 
 分支：`feature/slice-28-range-reads`。
 
@@ -326,7 +326,30 @@ Range 支持(测试脚本里对应的部分,因为 `WEB_USERNAME`/`WEB_PASSWORD`
 MySQL、`zvtest_` 前缀隔离，设备侧是合成 HM-SMR 设备。没有操作过真实 HM-SMR/ZBD 设备、
 生产配置、活动服务或正式业务表。
 
-**对应提交。** `094102c`（分支 `fix/slice-28-range-416-xml-error`），待用户验收后合并 `main`。
+**黑盒验收（2026-09-20，用户执行）。** 对着跑在生产 `config.json` 上的 `zonevaultd`，
+用真实 `aws-cli` 和 `curl --aws-sigv4`（两个独立的第三方客户端）对一个已有对象发越界
+Range，四项证据齐全：`aws-cli` 把响应解析成 `An error occurred (InvalidRange)`（修复前
+是解析不了的纯文本）；原始响应头是 `HTTP/1.1 416 Requested Range Not Satisfiable` +
+`Content-Range: bytes */206220` + `Content-Type: application/xml`；响应体是
+`<Error><Code>InvalidRange</Code>…<Resource>/ttt/…</Resource></Error>`；`bytes=0-9` 仍是
+`206`，正常 Range 没被误伤。`botocore --debug` 的独立取证与 `curl` 完全一致。
+
+两条实际响应里可以看到、但代码没有显式设置的头，记录留档：`Content-Length: 185` 是
+`net/http` 在 handler 返回后自动补的（整个 XML 体都还在缓冲区里），和其它 XML 错误信封
+一样；`X-Content-Type-Options: nosniff` 是 `http.Error` 留下的，`rangeErrorWriter` 没有
+删它——对一个 XML 错误体是无害且略微更稳妥的，所以维持原样，代价是 `416` 比其它 S3 错误
+响应多这一个头。
+
+**发现的一处文档空白（同批修，不属于本修复）。** 写验证脚本时第一版用
+`aws s3 presign` 取 URL 再交给 `curl`，被端点以
+`403 SignatureDoesNotMatch: Query authentication is not supported.` 挡下——端点只认
+`Authorization` 头签名，不支持预签名 URL。这是 `internal/s3api/handlers.go`
+`hasQueryAuthentication` 一直以来的行为、切片 31 §1 也确认过，但
+[HTTP_API.md](../HTTP_API.md) §15 只写了头签名那一条，没说查询串签名会被拒。已补上
+（提交 `6450480`），并指向桶级匿名公开读和 §16 分享链接两个可用替代。
+
+**对应提交。** `094102c`（分支 `fix/slice-28-range-416-xml-error`），已合并 `main`
+（`MERGEHASH`）。
 
 ## 9. 补充验证记录
 
