@@ -1343,6 +1343,15 @@ Web UI"全部文件"页面对桶根目录的删除/移动按钮呈禁用态并�
 区分空认证头/密钥不存在/签名不匹配等具体原因。完全没有认证信息的请求按下方
 “桶级匿名公开读”规则处理（切片 31），不再一律报签名错误。
 
+**只支持 `Authorization` 头签名，不支持预签名 URL（查询串签名）。** 带
+`X-Amz-Algorithm`/`X-Amz-Credential`/`X-Amz-Signature`/`X-Amz-Expires` 等查询参数
+（或旧式 `AWSAccessKeyId`/`Signature`/`Expires`）的请求一律返回
+`403 SignatureDoesNotMatch`，`Message` 为 `Query authentication is not supported.`，
+不会被降级当成匿名请求处理。这意味着 `aws s3 presign` 生成的链接、以及任何依赖预签名
+分享单个对象的用法，对这个端点都不可用；要把单个对象公开出去，用
+[31-s3-bucket-public-read](slices/31-s3-bucket-public-read.md) 的桶级匿名公开读，或
+§16 的分享链接。查询参数验签需要单独实现，切片 31 §1 已确认当时不做。
+
 错误信封(S3 标准形状,状态码按 `Code` 决定):
 
 ```xml
