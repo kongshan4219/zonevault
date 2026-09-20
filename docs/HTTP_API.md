@@ -553,6 +553,13 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 `net/http.ServeContent` 提供的行为,不是 ZoneVault 自定义扩展;不带这些头的请求行为不变。
 `HEAD` 请求同样受支持(只返回响应头,不传输响应体)。
 
+**这个接口不下发 `ETag` 响应头**(§15 的 S3 `GetObject` 会下发,两边不一样),所以按
+实体标签比较的那两个条件头没有实际可比对的值,行为退化成:`If-Match: "<任意值>"` 恒
+不匹配、恒返回 `412`;`If-None-Match: "<任意值>"` 恒不匹配、恒正常返回 `200`,永远拿
+不到 `304`(`*` 是标准库特判的例外:`If-Match: *` 返回 `200`、`If-None-Match: *` 返回
+`304`)。真正可用的是按日期比较的 `If-Range`/`If-Modified-Since`/`If-Unmodified-Since`,
+它们的比较基准是 `Last-Modified`。浏览器和播放器的缓存/续播都走日期这条,不受影响。
+
 **预览**(查询参数 `?disposition=inline`,切片 [35-file-preview](slices/35-file-preview.md)):
 不带这个参数,或值不是 `inline`,行为和上面完全一致(向后兼容)。`disposition=inline`
 时,按真实文件名后缀查一张服务端白名单:
@@ -1482,11 +1489,12 @@ filename*=UTF-8''<真实文件名>`(**不是** `attachment`——图床场景要
 者上传的任意脚本,存在越权调用同源接口的风险。修复后改成和 §7.5 预览
 共用同一张白名单,不再无差别 inline。
 
-支持标准 HTTP Range/条件请求,行为和 §7.5/§15 的 `GetObject` 完全一致(同样复用
+支持标准 HTTP Range/条件请求,行为和 §7.5 的 Web 下载完全一致(同样复用
 `net/http.ServeContent`,见切片 [28-range-reads](slices/28-range-reads.md)):带
 `Range`/`If-Range`/`If-Match`/`If-None-Match`/`If-Modified-Since`/
 `If-Unmodified-Since` 时可能返回 `206`/`304`/`412`/`416`,响应始终带
-`Accept-Ranges: bytes`。`416` 响应体是标准库纯文本(响应头仍带
+`Accept-Ranges: bytes`。和 §7.5 一样**不下发 `ETag`**,实体标签条件头因此按 §7.5
+写明的方式退化;§15 的 S3 `GetObject` 会下发 `ETag`,那一侧不退化。`416` 响应体是标准库纯文本(响应头仍带
 `Content-Range: bytes */<total>`)——这条路由和 §7.5 的 Web 下载一样,是给浏览器用的
 下载链接,没有 S3 协议错误信封的约定要遵守,所以维持标准库行为。§15 的 `GetObject`
 原本是同一个标准库行为,但它要守 S3 协议一致性,已在切片 28 §8 改成 XML 信封。

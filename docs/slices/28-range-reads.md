@@ -1,6 +1,6 @@
 # 切片 28：Range 部分读取
 
-状态：验收通过；2026-09-20 的 S3 `416` XML 错误信封修复（§8）待用户验收。
+状态：验收通过，Web 下载一侧的黑盒验证已于 2026-09-20 补齐（§9）；同日的 S3 `416` XML 错误信封修复（§8）待用户验收。
 
 分支：`feature/slice-28-range-reads`。
 
@@ -327,3 +327,41 @@ MySQL、`zvtest_` 前缀隔离，设备侧是合成 HM-SMR 设备。没有操作
 生产配置、活动服务或正式业务表。
 
 **对应提交。** `094102c`（分支 `fix/slice-28-range-416-xml-error`），待用户验收后合并 `main`。
+
+## 9. 补充验证记录
+
+### 2026-09-20：Web 下载一侧的黑盒验证补齐
+
+§7 末尾"未验证"那段记录过一个缺口：当时的验收脚本只跑通了 S3
+`GetObject`/`HeadObject` 一半（9/9），Web `GET /api/v1/files/{id}/content` 的 Range
+支持因为脚本里 `WEB_USERNAME`/`WEB_PASSWORD` 没填被跳过，一直没有做过真实服务器黑盒
+验证。本次补齐。
+
+**做法。** 新写一个只依赖 `requests` 的自包含脚本（独立第三方库，不复用被测代码），
+由用户填地址和账号后对着跑在生产 `config.json` 上的 `zonevaultd` 执行。脚本自己上传一个
+1 MiB 的临时文件（取名 `.mp4`，顺带覆盖切片 35 `?disposition=inline` 的预览路径——
+播放器拖进度条走的就是 inline + Range 这条组合），跑完自行删除。
+
+**结果：18/18 全部通过**（2026-09-20，用户执行）。覆盖：不带 Range 的 `200` + 完整内容 +
+`Accept-Ranges: bytes`；单段 `bytes=3-7`、开放式 `bytes=N-`、后缀 `bytes=-512`；多段
+Range 的 `multipart/byteranges` 逐段字节比对；越界 `416` + `Content-Range: bytes */<total>`；
+`If-Range` 命中（`206`）与未命中（退化成 `200` 完整内容）；`If-Modified-Since` 等于
+`Last-Modified` 得到 `304` 且无响应体；`If-Unmodified-Since` 早于 `Last-Modified` 得到
+`412`；`HEAD` 与 `HEAD` + `Range` 都不写响应体；`?disposition=inline` + `Range` 返回
+`206` + `video/mp4` + `inline`；最后 20 次随机 Range 读逐段字节级比对全部正确（模拟播放器
+拖进度条和 `rclone mount` 的随机访问）。
+
+**顺带确认的一条既有事实（非缺陷，已回写文档）。** Web 下载**不下发 `ETag` 响应头**
+（`internal/httpapi/file_handlers.go` 和 `public_handlers.go` 都没有设，而 §15 的 S3
+`GetObject` 会设 `zone_contents.md5`）。用一个只依赖标准库的探针实测确认了没有 `ETag` 时
+`net/http.ServeContent` 的判定：`If-Match: "<任意值>"` 恒 `412`、`If-None-Match: "<任意值>"`
+恒 `200`（永远拿不到 `304`），只有 `*` 是标准库特判的例外。所以
+[HTTP_API.md](../HTTP_API.md) §7.5/§16 原本"同时支持 `If-Match`/`If-None-Match`"的笼统说法
+会误导调用方，本次同批改成写明这两个头的退化行为、以及真正可用的是按 `Last-Modified`
+比较的 `If-Range`/`If-Modified-Since`/`If-Unmodified-Since`。给 Web 下载补 `ETag` 会改变
+已确认的接口行为，按 AGENTS.md §4 须新开切片，不在本次范围。
+
+**仍未覆盖。** `rclone mount` 随机读和真实播放器拖进度条这两个场景仍然没有用对应的真实
+客户端跑过——本次是用脚本按同样的访问形态（随机 Range + inline 预览）模拟的，能证明服务端
+这一侧的字节和状态码正确，不能替代那两个客户端自己的端到端行为。没有操作过真实
+HM-SMR/ZBD 设备。
