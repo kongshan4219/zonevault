@@ -515,4 +515,4 @@ Go 的 `http.Request` 用 `-1` 表示缺失、用 `0` 表示客户端确实声�
 MySQL、`zvtest_` 前缀隔离，设备侧是合成 HM-SMR 设备。没有操作过真实 HM-SMR/ZBD 设备、
 生产配置、活动服务或正式业务表。
 
-**对应提交。** 见本节所属 `fix/slice-26-zero-byte-putobject` 分支。
+**对应提交。** `65a3ecb`（分支 `fix/slice-26-zero-byte-putobject`），待用户验收后合并 `main`。
