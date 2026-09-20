@@ -1,6 +1,6 @@
 # 切片 28：Range 部分读取
 
-状态：验收通过。
+状态：验收通过，Web 下载一侧的黑盒验证已于 2026-09-20 补齐（§9）；同日的 S3 `416` XML 错误信封修复（§8）验收通过，已合并 `main`（`MERGEHASH`）。
 
 分支：`feature/slice-28-range-reads`。
 
@@ -279,3 +279,112 @@ Range 支持(测试脚本里对应的部分,因为 `WEB_USERNAME`/`WEB_PASSWORD`
 `rclone mount` 随机读、真实播放器拖动进度条这些场景还没有做过黑盒验收——`internal/httpapi`
 的自动化测试已经覆盖了这部分(见上方自验证记录),但和 S3 那一半不同,没有再额外做一轮
 真实服务器黑盒验证。
+
+## 8. 修复记录
+
+### 2026-09-20：S3 `416` 响应体换成标准 XML 错误信封
+
+**原因。** §7 如实记录过、当时你知情并选择不在本切片修的那条：S3
+`GetObject`/`HeadObject` 越界 Range 的 `416` 响应体是纯文本。根因是
+`net/http.ServeContent` 内部走标准库自己的 `http.Error`，它不知道 `internal/s3api`
+的 XML 错误信封约定；而本切片的决策又是"Range 解析全部交给标准库，不自己解析一遍"，
+所以 ServeContent 这条错误路径漏在了 `writeXMLError` 之外。状态码 `416` 和
+`Content-Range: bytes */<total>` 一直都是对的，不一致的只有响应体格式。
+
+影响面是 S3 端点的三个入口（都共用 `serveObjectContent`）：签名的 `GetObject`/
+`HeadObject`，以及切片 31 的匿名桶公开读。
+
+**改动。** `internal/s3api/objects.go` 新增 `rangeErrorWriter`，包一层
+`http.ResponseWriter`，只拦 `WriteHeader(416)` 这一个状态码：把 `Content-Type` 换成
+`application/xml`、写出 `<Error><Code>InvalidRange</Code>…</Error>`，并丢掉 ServeContent
+紧接着写的那行纯文本；`Content-Range` 原样保留（RFC 9110 §14.4 要求 `416` 带上它）。
+`HEAD` 和 `writeXMLError` 同一个约定，只回状态码和响应头、不写 body。其余状态码
+（`200`/`206`/`304`/`412`）一律原样透传，Range 解析仍然一行都不自己写。
+
+两处刻意的收窄：
+
+- **只在请求真的带了 `Range` 头时才包这一层**。没有 `Range` 就不可能出现 `416`，普通
+  下载路径保持零包装，不会因为多一层 `ResponseWriter` 丢掉底层实现的可选接口。
+- **不动 §7.5 的 Web 下载和 §16 的分享链接**。这两条路由是给浏览器用的下载入口，没有
+  S3 协议错误信封的约定要守，`416` 维持标准库纯文本；[HTTP_API.md](../HTTP_API.md)
+  §7.5/§16 原本写着"和 §15 是同一个标准库行为"，本次同批改成写明两边的取舍不同。
+  [切片 29 §6](29-public-file-links.md) 里"和切片 28 s3api 端点已知的同一个遗留问题"
+  那句记录的是当时的事实，按 AGENTS.md §3 不改写已验收切片正文，以本节为准。
+
+`s3StatusForCode` 补上 `InvalidRange → 416`，这样这个错误码走 `writeXMLError` 也能得到
+正确状态码，不留下一个"用了就是 500"的陷阱。
+
+**新增测试。** `internal/s3api/objects_test.go` 的
+`TestHandleGetObjectOutOfRangeReturnsXMLError`：越界 GET 返回 `416` +
+`Content-Type: application/xml` + 可解析的 `InvalidRange` 信封 + `Resource` 是对象路径 +
+`Content-Range: bytes */<size>` 仍在；HEAD 同样 `416` 且无响应体；未越界的
+`bytes=3-7` 仍然是 `206` + 精确字节，确认这一层没有误伤正常 Range。
+`internal/s3api/public_test.go` 的 `TestPublicObjectAccess` 补上匿名读取路径的同一组
+断言（XML 信封 + 既有的 `Cache-Control: no-cache` 约束 + HEAD 416）。
+
+**验证。** 相关用例先单独跑通，再跑 `make test` 全量门禁；真连 `config.json` 配置的
+MySQL、`zvtest_` 前缀隔离，设备侧是合成 HM-SMR 设备。没有操作过真实 HM-SMR/ZBD 设备、
+生产配置、活动服务或正式业务表。
+
+**黑盒验收（2026-09-20，用户执行）。** 对着跑在生产 `config.json` 上的 `zonevaultd`，
+用真实 `aws-cli` 和 `curl --aws-sigv4`（两个独立的第三方客户端）对一个已有对象发越界
+Range，四项证据齐全：`aws-cli` 把响应解析成 `An error occurred (InvalidRange)`（修复前
+是解析不了的纯文本）；原始响应头是 `HTTP/1.1 416 Requested Range Not Satisfiable` +
+`Content-Range: bytes */206220` + `Content-Type: application/xml`；响应体是
+`<Error><Code>InvalidRange</Code>…<Resource>/ttt/…</Resource></Error>`；`bytes=0-9` 仍是
+`206`，正常 Range 没被误伤。`botocore --debug` 的独立取证与 `curl` 完全一致。
+
+两条实际响应里可以看到、但代码没有显式设置的头，记录留档：`Content-Length: 185` 是
+`net/http` 在 handler 返回后自动补的（整个 XML 体都还在缓冲区里），和其它 XML 错误信封
+一样；`X-Content-Type-Options: nosniff` 是 `http.Error` 留下的，`rangeErrorWriter` 没有
+删它——对一个 XML 错误体是无害且略微更稳妥的，所以维持原样，代价是 `416` 比其它 S3 错误
+响应多这一个头。
+
+**发现的一处文档空白（同批修，不属于本修复）。** 写验证脚本时第一版用
+`aws s3 presign` 取 URL 再交给 `curl`，被端点以
+`403 SignatureDoesNotMatch: Query authentication is not supported.` 挡下——端点只认
+`Authorization` 头签名，不支持预签名 URL。这是 `internal/s3api/handlers.go`
+`hasQueryAuthentication` 一直以来的行为、切片 31 §1 也确认过，但
+[HTTP_API.md](../HTTP_API.md) §15 只写了头签名那一条，没说查询串签名会被拒。已补上
+（提交 `6450480`），并指向桶级匿名公开读和 §16 分享链接两个可用替代。
+
+**对应提交。** `094102c`（分支 `fix/slice-28-range-416-xml-error`），已合并 `main`
+（`MERGEHASH`）。
+
+## 9. 补充验证记录
+
+### 2026-09-20：Web 下载一侧的黑盒验证补齐
+
+§7 末尾"未验证"那段记录过一个缺口：当时的验收脚本只跑通了 S3
+`GetObject`/`HeadObject` 一半（9/9），Web `GET /api/v1/files/{id}/content` 的 Range
+支持因为脚本里 `WEB_USERNAME`/`WEB_PASSWORD` 没填被跳过，一直没有做过真实服务器黑盒
+验证。本次补齐。
+
+**做法。** 新写一个只依赖 `requests` 的自包含脚本（独立第三方库，不复用被测代码），
+由用户填地址和账号后对着跑在生产 `config.json` 上的 `zonevaultd` 执行。脚本自己上传一个
+1 MiB 的临时文件（取名 `.mp4`，顺带覆盖切片 35 `?disposition=inline` 的预览路径——
+播放器拖进度条走的就是 inline + Range 这条组合），跑完自行删除。
+
+**结果：18/18 全部通过**（2026-09-20，用户执行）。覆盖：不带 Range 的 `200` + 完整内容 +
+`Accept-Ranges: bytes`；单段 `bytes=3-7`、开放式 `bytes=N-`、后缀 `bytes=-512`；多段
+Range 的 `multipart/byteranges` 逐段字节比对；越界 `416` + `Content-Range: bytes */<total>`；
+`If-Range` 命中（`206`）与未命中（退化成 `200` 完整内容）；`If-Modified-Since` 等于
+`Last-Modified` 得到 `304` 且无响应体；`If-Unmodified-Since` 早于 `Last-Modified` 得到
+`412`；`HEAD` 与 `HEAD` + `Range` 都不写响应体；`?disposition=inline` + `Range` 返回
+`206` + `video/mp4` + `inline`；最后 20 次随机 Range 读逐段字节级比对全部正确（模拟播放器
+拖进度条和 `rclone mount` 的随机访问）。
+
+**顺带确认的一条既有事实（非缺陷，已回写文档）。** Web 下载**不下发 `ETag` 响应头**
+（`internal/httpapi/file_handlers.go` 和 `public_handlers.go` 都没有设，而 §15 的 S3
+`GetObject` 会设 `zone_contents.md5`）。用一个只依赖标准库的探针实测确认了没有 `ETag` 时
+`net/http.ServeContent` 的判定：`If-Match: "<任意值>"` 恒 `412`、`If-None-Match: "<任意值>"`
+恒 `200`（永远拿不到 `304`），只有 `*` 是标准库特判的例外。所以
+[HTTP_API.md](../HTTP_API.md) §7.5/§16 原本"同时支持 `If-Match`/`If-None-Match`"的笼统说法
+会误导调用方，本次同批改成写明这两个头的退化行为、以及真正可用的是按 `Last-Modified`
+比较的 `If-Range`/`If-Modified-Since`/`If-Unmodified-Since`。给 Web 下载补 `ETag` 会改变
+已确认的接口行为，按 AGENTS.md §4 须新开切片，不在本次范围。
+
+**仍未覆盖。** `rclone mount` 随机读和真实播放器拖进度条这两个场景仍然没有用对应的真实
+客户端跑过——本次是用脚本按同样的访问形态（随机 Range + inline 预览）模拟的，能证明服务端
+这一侧的字节和状态码正确，不能替代那两个客户端自己的端到端行为。没有操作过真实
+HM-SMR/ZBD 设备。

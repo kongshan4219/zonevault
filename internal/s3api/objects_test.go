@@ -365,6 +365,77 @@ func TestHandleGetObjectSupportsRange(t *testing.T) {
 	}
 }
 
+// TestHandleGetObjectOutOfRangeReturnsXMLError 覆盖 416 的响应体格式:
+// net/http.ServeContent 自己吐的是标准库 http.Error 的纯文本,和本端点其它
+// 错误路径的 S3 XML 信封不一致(切片 28 §7 当时如实记录、选择不修的已知
+// 问题)。2026-09-20 的 fix 分支用 rangeErrorWriter 换成 XML,同时保留
+// 416 必须带的 Content-Range: bytes */<size>(RFC 9110 §14.4)。
+func TestHandleGetObjectOutOfRangeReturnsXMLError(t *testing.T) {
+	env := newObjectTestEnv(t, handlerTestEpoch)
+	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)
+	root := mustHandlerFolder(t, env.files, testOwnerID, nil, "备份")
+	if _, err := env.s3.CreateBucket(context.Background(), testOwnerID, "backup-nas", root.ID); err != nil {
+		t.Fatalf("CreateBucket: %v", err)
+	}
+
+	content := []byte("0123456789abcdefghij")
+	putReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "PUT", "http://s3.example.internal/backup-nas/range.txt", content)
+	putRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d, body = %s", putRec.Code, putRec.Body.String())
+	}
+	env.drainQueue(t)
+
+	getReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "GET", "http://s3.example.internal/backup-nas/range.txt", nil)
+	getReq.Header.Set("Range", "bytes=999999-")
+	getRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Fatalf("status = %d, want 416, body = %s", getRec.Code, getRec.Body.String())
+	}
+	if ct := getRec.Header().Get("Content-Type"); ct != "application/xml" {
+		t.Errorf("Content-Type = %q, want application/xml", ct)
+	}
+	if want := fmt.Sprintf("bytes */%d", len(content)); getRec.Header().Get("Content-Range") != want {
+		t.Errorf("Content-Range = %q, want %q（416 必须保留它）", getRec.Header().Get("Content-Range"), want)
+	}
+	var xerr xmlError
+	if err := xml.Unmarshal(getRec.Body.Bytes(), &xerr); err != nil {
+		t.Fatalf("416 响应体不是 S3 XML 错误信封: %v, body = %q", err, getRec.Body.String())
+	}
+	if xerr.Code != "InvalidRange" {
+		t.Errorf("Code = %q, want InvalidRange", xerr.Code)
+	}
+	if xerr.Resource != "/backup-nas/range.txt" {
+		t.Errorf("Resource = %q, want the object path", xerr.Resource)
+	}
+
+	// HEAD 越界:状态码和 Content-Range 一致,但和其它 HEAD 错误一样不写 body。
+	headReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "HEAD", "http://s3.example.internal/backup-nas/range.txt", nil)
+	headReq.Header.Set("Range", "bytes=999999-")
+	headRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(headRec, headReq)
+	if headRec.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Fatalf("HEAD status = %d, want 416", headRec.Code)
+	}
+	if want := fmt.Sprintf("bytes */%d", len(content)); headRec.Header().Get("Content-Range") != want {
+		t.Errorf("HEAD Content-Range = %q, want %q", headRec.Header().Get("Content-Range"), want)
+	}
+	if headRec.Body.Len() != 0 {
+		t.Errorf("HEAD body length = %d, want 0", headRec.Body.Len())
+	}
+
+	// 未越界的 Range 不受这一层影响:仍然是 206 + 精确字节,响应体不是 XML。
+	okReq := env.signedObjectRequest(t, accessKeyID, secret, handlerTestEpoch, "GET", "http://s3.example.internal/backup-nas/range.txt", nil)
+	okReq.Header.Set("Range", "bytes=3-7")
+	okRec := httptest.NewRecorder()
+	env.handler.ServeHTTP(okRec, okReq)
+	if okRec.Code != http.StatusPartialContent || okRec.Body.String() != string(content[3:8]) {
+		t.Errorf("正常 Range 被误伤: status = %d, body = %q", okRec.Code, okRec.Body.String())
+	}
+}
+
 func TestHandlePutObjectOverwritesExistingKey(t *testing.T) {
 	env := newObjectTestEnv(t, handlerTestEpoch)
 	accessKeyID, secret := mustCreateCredential(t, env.testHandlerEnv, testOwnerID)

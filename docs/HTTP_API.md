@@ -553,6 +553,13 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 `net/http.ServeContent` 提供的行为,不是 ZoneVault 自定义扩展;不带这些头的请求行为不变。
 `HEAD` 请求同样受支持(只返回响应头,不传输响应体)。
 
+**这个接口不下发 `ETag` 响应头**(§15 的 S3 `GetObject` 会下发,两边不一样),所以按
+实体标签比较的那两个条件头没有实际可比对的值,行为退化成:`If-Match: "<任意值>"` 恒
+不匹配、恒返回 `412`;`If-None-Match: "<任意值>"` 恒不匹配、恒正常返回 `200`,永远拿
+不到 `304`(`*` 是标准库特判的例外:`If-Match: *` 返回 `200`、`If-None-Match: *` 返回
+`304`)。真正可用的是按日期比较的 `If-Range`/`If-Modified-Since`/`If-Unmodified-Since`,
+它们的比较基准是 `Last-Modified`。浏览器和播放器的缓存/续播都走日期这条,不受影响。
+
 **预览**(查询参数 `?disposition=inline`,切片 [35-file-preview](slices/35-file-preview.md)):
 不带这个参数,或值不是 `inline`,行为和上面完全一致(向后兼容)。`disposition=inline`
 时,按真实文件名后缀查一张服务端白名单:
@@ -1336,6 +1343,15 @@ Web UI"全部文件"页面对桶根目录的删除/移动按钮呈禁用态并�
 区分空认证头/密钥不存在/签名不匹配等具体原因。完全没有认证信息的请求按下方
 “桶级匿名公开读”规则处理（切片 31），不再一律报签名错误。
 
+**只支持 `Authorization` 头签名，不支持预签名 URL（查询串签名）。** 带
+`X-Amz-Algorithm`/`X-Amz-Credential`/`X-Amz-Signature`/`X-Amz-Expires` 等查询参数
+（或旧式 `AWSAccessKeyId`/`Signature`/`Expires`）的请求一律返回
+`403 SignatureDoesNotMatch`，`Message` 为 `Query authentication is not supported.`，
+不会被降级当成匿名请求处理。这意味着 `aws s3 presign` 生成的链接、以及任何依赖预签名
+分享单个对象的用法，对这个端点都不可用；要把单个对象公开出去，用
+[31-s3-bucket-public-read](slices/31-s3-bucket-public-read.md) 的桶级匿名公开读，或
+§16 的分享链接。查询参数验签需要单独实现，切片 31 §1 已确认当时不做。
+
 错误信封(S3 标准形状,状态码按 `Code` 决定):
 
 ```xml
@@ -1432,7 +1448,9 @@ ServeContent 处理，可能为 `206/304/412/416`。HEAD 无响应体，不承�
 使用相同状态码。
 
 设备不可用返回 `503 ServiceUnavailable`，查询失败或内容元数据异常返回 `500 InternalError`。
-GET 错误使用 S3 XML，416 延续既有 ServeContent 文本错误；所有 HEAD 错误仅状态码、无响应体。
+GET 错误使用 S3 XML，`416` 同样是 S3 XML 错误信封（`<Code>InvalidRange</Code>`，并按
+RFC 9110 §14.4 保留 `Content-Range: bytes */<total>`，切片 28 §8 的修复，签名读取和
+匿名读取共用同一条路径）；所有 HEAD 错误仅状态码、无响应体。
 匿名响应包括错误响应均设置 `Cache-Control: no-cache`，回源先校验权限，再判断条件请求，
 关闭后即使携带旧 ETag 也不能得到 304。无法撤回已下载或被外部缓存保留的副本。
 
@@ -1480,13 +1498,15 @@ filename*=UTF-8''<真实文件名>`(**不是** `attachment`——图床场景要
 者上传的任意脚本,存在越权调用同源接口的风险。修复后改成和 §7.5 预览
 共用同一张白名单,不再无差别 inline。
 
-支持标准 HTTP Range/条件请求,行为和 §7.5/§15 的 `GetObject` 完全一致(同样复用
+支持标准 HTTP Range/条件请求,行为和 §7.5 的 Web 下载完全一致(同样复用
 `net/http.ServeContent`,见切片 [28-range-reads](slices/28-range-reads.md)):带
 `Range`/`If-Range`/`If-Match`/`If-None-Match`/`If-Modified-Since`/
 `If-Unmodified-Since` 时可能返回 `206`/`304`/`412`/`416`,响应始终带
-`Accept-Ranges: bytes`。`416` 响应体是标准库纯文本 `Content-Range: bytes */<total>`,
-和 §15 `GetObject` 的已知遗留问题(§7.5 的实现记录)是同一个标准库行为,不是本切
-片新引入的缺口。
+`Accept-Ranges: bytes`。和 §7.5 一样**不下发 `ETag`**,实体标签条件头因此按 §7.5
+写明的方式退化;§15 的 S3 `GetObject` 会下发 `ETag`,那一侧不退化。`416` 响应体是标准库纯文本(响应头仍带
+`Content-Range: bytes */<total>`)——这条路由和 §7.5 的 Web 下载一样,是给浏览器用的
+下载链接,没有 S3 协议错误信封的约定要遵守,所以维持标准库行为。§15 的 `GetObject`
+原本是同一个标准库行为,但它要守 S3 协议一致性,已在切片 28 §8 改成 XML 信封。
 
 ### 16.2 目标解析到文件夹:目录清单 JSON(切片 34 新增)
 
