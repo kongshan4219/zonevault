@@ -40,6 +40,13 @@ type S3Config struct {
 	// ——本节点整体是可选的(ListenAddr 为空即不启用协议层),不应该在没启用时
 	// 也要求配置这个字段。
 	MaxObjectBytes ByteSize `json:"max_object_bytes"`
+
+	// SyncMaxObjectBytes 是桶同步从外部桶拉取单个对象的显式上限
+	// (docs/slices/51-sync-large-object-pull.md §2)。0(未配置)表示不设
+	// 独立上限,能不能拉取完全由 upload_cache.max_bytes 决定——拉取路径在
+	// 下载前要按对象声明大小预占整份缓存配额。这个字段和 ListenAddr 无关:
+	// 桶同步不要求启用 S3 协议监听器,不启用时它照样生效。
+	SyncMaxObjectBytes ByteSize `json:"sync_max_object_bytes"`
 }
 
 // UploadCacheConfig 描述切片 09 上传缓存目录:上传的字节先落在这里,由后续

@@ -192,6 +192,19 @@ func (s *Service) Reserve(size uint64) (release func(actualSize uint64), ok bool
 	}, true
 }
 
+// Remaining 返回当前还能预占的字节数(MaxBytes 减去已占用),只读,给调用方
+// 组织"放不下"这类错误文案用(docs/slices/51-sync-large-object-pull.md §2)。
+// 返回值是一个瞬时快照:拿到之后别的上传随时可能占走这部分配额,所以它只能
+// 用来解释已经发生的失败,不能替代 Reserve 做准入判断。
+func (s *Service) Remaining() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.usedBytes >= s.MaxBytes {
+		return 0
+	}
+	return s.MaxBytes - s.usedBytes
+}
+
 // StageFile 把 r 的内容流式写进缓存目录里的一个临时文件,同时计算 sha256 和
 // md5(md5 只给 docs/slices/26-s3-object-read-write.md §1.5/§3.5 的 S3 ETag
 // 立即展示用,不参与去重/校验判断——Web 端调用方可以直接忽略这个返回值)。

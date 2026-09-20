@@ -69,19 +69,9 @@ var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 const defaultTargetsTable = "s3_sync_targets"
 const defaultBaselineTable = "s3_sync_baseline_entries"
 
-// defaultMaxObjectBytes 是同步单个对象(上传到远端或从远端下载)允许的最大
-// 字节数,未显式配置时的默认值。docs/slices/36-s3-bucket-sync.md §1.6 说明
-// "从外部 S3 拉取大对象写回本地 zone"仍然受限于切片 27(分段/断点续传写入
-// 本地)尚未实现——本地这一侧的落盘复用 uploadcache.StageFile/入队路径,
-// 和 internal/s3api 的 PutObject 是同一条链路、同一个上限来源,这里选用
-// 完全相同的默认值(对齐真实 S3 单次 PutObject 官方上限),不是本切片的
-// 设计决策,只是复用既有阈值,避免另起一个不一致的数字。上传到远端这一侧
-// 不受这个值限制——那是 manager.Uploader 自动分块上传的范围。
-const defaultMaxObjectBytes = 5 << 30 // 5 GiB
-
 // Service 持有本包读写要用到的依赖。DB/Files/UploadCache/ZoneWrite/S3
-// 必须显式设置;TargetsTable/BaselineTable/Now/MaxObjectBytes 未设置时取
-// 默认值,测试用 zvtest_ 前缀表。
+// 必须显式设置;TargetsTable/BaselineTable/Now 未设置时取默认值,
+// MaxObjectBytes 未设置即不设独立上限,测试用 zvtest_ 前缀表。
 type Service struct {
 	DB          *sql.DB
 	Files       *files.Service
@@ -101,7 +91,12 @@ type Service struct {
 	// Now 默认是 time.Now。
 	Now func() time.Time
 
-	// MaxObjectBytes 默认是 defaultMaxObjectBytes。
+	// MaxObjectBytes 是从外部桶拉取单个对象的显式上限(config.json 的
+	// s3.sync_max_object_bytes)。0 表示不设独立上限:能不能拉取完全由上传
+	// 缓存配额决定,因为 downloadToLocal 在下载前要按对象声明大小预占整份
+	// 配额(docs/slices/51-sync-large-object-pull.md §1 决策 2)。
+	// 推送到远端那一侧不受这个值约束——那是 manager.Uploader 自动分段上传
+	// 的范围。
 	MaxObjectBytes uint64
 
 	// running/runningTargets 是 docs/slices/36-s3-bucket-sync.md §3.2 确认
@@ -117,6 +112,7 @@ type resolved struct {
 	targetsTable  string
 	baselineTable string
 	now           func() time.Time
+	// maxObjectSize 为 0 表示不设独立上限,见 Service.MaxObjectBytes。
 	maxObjectSize uint64
 }
 
@@ -143,11 +139,8 @@ func (s *Service) resolve() (*resolved, error) {
 	if now == nil {
 		now = time.Now
 	}
-	maxObjectSize := s.MaxObjectBytes
-	if maxObjectSize == 0 {
-		maxObjectSize = defaultMaxObjectBytes
-	}
-	return &resolved{db: s.DB, targetsTable: targetsTable, baselineTable: baselineTable, now: now, maxObjectSize: maxObjectSize}, nil
+	// maxObjectSize 原样透传:0 就是"不设独立上限",不再兜底成某个默认值。
+	return &resolved{db: s.DB, targetsTable: targetsTable, baselineTable: baselineTable, now: now, maxObjectSize: s.MaxObjectBytes}, nil
 }
 
 func isDuplicateKeyErr(err error) bool {
@@ -201,4 +194,23 @@ type RunResult struct {
 	DeletedRemote int             `json:"deletedRemote"`
 	Conflicts     []ConflictEntry `json:"conflicts"`
 	Failed        []FailedEntry   `json:"failed"`
+}
+
+// formatBytes 把字节数写成人能直接读的样子,只用在同步失败原因文案里
+// (docs/slices/51-sync-large-object-pull.md §2)。按 1024 进制,保留一位
+// 小数,不足 1 KiB 时直接写字节数——运维在 config.json 里写的也是
+// "20G" 这种 1024 进制口径,两边对得上。
+func formatBytes(n uint64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	value := float64(n)
+	for _, suffix := range []string{"KiB", "MiB", "GiB", "TiB", "PiB"} {
+		value /= unit
+		if value < unit {
+			return fmt.Sprintf("%.1f %s", value, suffix)
+		}
+	}
+	return fmt.Sprintf("%.1f EiB", value/unit)
 }
