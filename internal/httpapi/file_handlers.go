@@ -574,6 +574,16 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`%s; filename="download"; filename*=UTF-8''%s`, disposition, url.PathEscape(node.Name)))
+	// ETag 是内容 md5 的强校验器,和 S3 端点(internal/s3api/objects.go 的
+	// serveObjectContent)取同一个值、同一条"md5 为空(历史内容)就不设头"的
+	// 规则,让同一份内容从两个入口拿到的实体标签一致(docs/slices/
+	// 52-web-download-etag.md §1 决策 1)。设了它之后 ServeContent 才能真的
+	// 处理 If-None-Match/If-Match,以及实体标签形式的 If-Range。预览
+	// (?disposition=inline)和下载共用这一个值:两者是不同的 URL,缓存与条件
+	// 请求都按完整 URL 键控(同文档决策 2)。
+	if loc.MD5Hex != "" {
+		w.Header().Set("ETag", `"`+loc.MD5Hex+`"`)
+	}
 	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
 	defer func() {
 		if cerr := segReader.Close(); cerr != nil {

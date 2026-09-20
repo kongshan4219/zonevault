@@ -553,12 +553,20 @@ filename*=UTF-8''<真实文件名>`(RFC 5987,正确携带中文文件名),`Conte
 `net/http.ServeContent` 提供的行为,不是 ZoneVault 自定义扩展;不带这些头的请求行为不变。
 `HEAD` 请求同样受支持(只返回响应头,不传输响应体)。
 
-**这个接口不下发 `ETag` 响应头**(§15 的 S3 `GetObject` 会下发,两边不一样),所以按
-实体标签比较的那两个条件头没有实际可比对的值,行为退化成:`If-Match: "<任意值>"` 恒
-不匹配、恒返回 `412`;`If-None-Match: "<任意值>"` 恒不匹配、恒正常返回 `200`,永远拿
-不到 `304`(`*` 是标准库特判的例外:`If-Match: *` 返回 `200`、`If-None-Match: *` 返回
-`304`)。真正可用的是按日期比较的 `If-Range`/`If-Modified-Since`/`If-Unmodified-Since`,
-它们的比较基准是 `Last-Modified`。浏览器和播放器的缓存/续播都走日期这条,不受影响。
+**这个接口下发 `ETag` 响应头**(切片 [52-web-download-etag](slices/52-web-download-etag.md)):
+值是内容 md5 的小写十六进制、双引号包裹的强校验器(不带 `W/` 前缀),和 §15 的 S3
+`GetObject` 取同一个值——同一份内容从两个入口拿到的 `ETag` 一致。因此实体标签条件头可以
+正常使用:`If-None-Match` 命中返回 `304`(无响应体)、未命中返回 `200` 完整内容;
+`If-Match` 命中正常返回、未命中返回 `412`;实体标签形式的 `If-Range` 命中返回 `206`、
+未命中退化成 `200` 完整内容。`*` 仍按标准库特判(`If-Match: *` 返回 `200`、
+`If-None-Match: *` 返回 `304`)。按日期比较的 `If-Modified-Since`/`If-Unmodified-Since`
+以 `Last-Modified` 为基准,行为不变。预览(`?disposition=inline`,见下)和下载返回**同一个**
+`ETag` 值:两者是不同的 URL,缓存与条件请求都按完整 URL 键控。
+
+**唯一的例外是升级前写入的历史内容**(`zone_contents.md5` 为 NULL):这部分内容不带 `ETag`
+响应头,实体标签条件头按切片 [28 §9](slices/28-range-reads.md) 实测的方式退化——
+`If-Match: "<任意值>"` 恒返回 `412`,`If-None-Match: "<任意值>"` 恒返回 `200`、永远拿不到
+`304`。§15 的 `GetObject` 对这类内容同样不带 `ETag`,两边仍然一致。
 
 **预览**(查询参数 `?disposition=inline`,切片 [35-file-preview](slices/35-file-preview.md)):
 不带这个参数,或值不是 `inline`,行为和上面完全一致(向后兼容)。`disposition=inline`
@@ -1502,8 +1510,9 @@ filename*=UTF-8''<真实文件名>`(**不是** `attachment`——图床场景要
 `net/http.ServeContent`,见切片 [28-range-reads](slices/28-range-reads.md)):带
 `Range`/`If-Range`/`If-Match`/`If-None-Match`/`If-Modified-Since`/
 `If-Unmodified-Since` 时可能返回 `206`/`304`/`412`/`416`,响应始终带
-`Accept-Ranges: bytes`。和 §7.5 一样**不下发 `ETag`**,实体标签条件头因此按 §7.5
-写明的方式退化;§15 的 S3 `GetObject` 会下发 `ETag`,那一侧不退化。`416` 响应体是标准库纯文本(响应头仍带
+`Accept-Ranges: bytes`。和 §7.5 一样**下发 `ETag`**(内容 md5 的强校验器,切片
+[52-web-download-etag](slices/52-web-download-etag.md)),实体标签条件头的行为、以及历史
+内容没有 md5 时不带 `ETag` 的例外,都与 §7.5 写明的完全一致。`416` 响应体是标准库纯文本(响应头仍带
 `Content-Range: bytes */<total>`)——这条路由和 §7.5 的 Web 下载一样,是给浏览器用的
 下载链接,没有 S3 协议错误信封的约定要遵守,所以维持标准库行为。§15 的 `GetObject`
 原本是同一个标准库行为,但它要守 S3 协议一致性,已在切片 28 §8 改成 XML 信封。

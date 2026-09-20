@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -1089,6 +1090,99 @@ func TestDownloadFileWithoutRangeHeaderReturnsFullContent(t *testing.T) {
 	}
 }
 
+// TestDownloadFileSendsETagMatchingContentMD5 覆盖 docs/slices/
+// 52-web-download-etag.md §4.1：认证下载和 ?disposition=inline 预览都下发
+// ETag,值是内容真实 md5 的强校验器(双引号包裹、不带 W/ 前缀),两个变体
+// 共用同一个值(同文档 §1 决策 2)——和 S3 端点 serveObjectContent 取自
+// 同一个 zone_contents.md5 列。
+func TestDownloadFileSendsETagMatchingContentMD5(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	content := "这是真实的文件内容，不是占位文字。"
+	doMultipartUpload(t, s, cookie, "", "架构图.png", content)
+	drainQueue(t, s)
+	node := mustFindFileByName(t, s, cookie, "架构图.png")
+
+	sum := md5.Sum([]byte(content))
+	want := `"` + hex.EncodeToString(sum[:]) + `"`
+
+	rec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content", cookie, "", node.ID.String())
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("ETag"); got != want {
+		t.Errorf("download ETag = %q, want %q (内容 md5 的强校验器)", got, want)
+	}
+
+	inlineRec := doAdminRequest(t, s, s.handleDownloadFile, "GET", "/api/v1/files/{id}/content?disposition=inline", cookie, "", node.ID.String())
+	if inlineRec.Code != 200 {
+		t.Fatalf("inline status = %d, body = %s", inlineRec.Code, inlineRec.Body.String())
+	}
+	if got := inlineRec.Header().Get("ETag"); got != want {
+		t.Errorf("preview ETag = %q, want %q (预览和下载共用同一个值)", got, want)
+	}
+}
+
+// TestDownloadFileConditionalRequestsUseETag 覆盖 §4.2/§4.3：补上 ETag 之后
+// 实体标签条件头不再退化——切片 28 §9 实测过的"If-None-Match 永远拿不到
+// 304、If-Match 恒 412"这两条必须反过来。
+func TestDownloadFileConditionalRequestsUseETag(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	content := "0123456789abcdefghij"
+	doMultipartUpload(t, s, cookie, "", "etag.txt", content)
+	drainQueue(t, s)
+	node := mustFindFileByName(t, s, cookie, "etag.txt")
+
+	etag := doRangeDownloadRequest(t, s, cookie, node.ID, nil).Header().Get("ETag")
+	if etag == "" {
+		t.Fatalf("ETag 为空,后面的条件请求断言没有意义")
+	}
+	const other = `"00000000000000000000000000000000"`
+
+	rec := doRangeDownloadRequest(t, s, cookie, node.ID, map[string]string{"If-None-Match": etag})
+	if rec.Code != http.StatusNotModified {
+		t.Errorf("If-None-Match 命中: status = %d, want 304", rec.Code)
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("If-None-Match 命中: body = %q, want 空(304 不带响应体)", rec.Body.String())
+	}
+
+	rec = doRangeDownloadRequest(t, s, cookie, node.ID, map[string]string{"If-None-Match": other})
+	if rec.Code != 200 || rec.Body.String() != content {
+		t.Errorf("If-None-Match 未命中: status = %d, body = %q, want 200 + 完整内容", rec.Code, rec.Body.String())
+	}
+
+	rec = doRangeDownloadRequest(t, s, cookie, node.ID, map[string]string{"If-Match": etag})
+	if rec.Code != 200 || rec.Body.String() != content {
+		t.Errorf("If-Match 命中: status = %d, body = %q, want 200 + 完整内容", rec.Code, rec.Body.String())
+	}
+
+	rec = doRangeDownloadRequest(t, s, cookie, node.ID, map[string]string{"If-Match": other})
+	if rec.Code != http.StatusPreconditionFailed {
+		t.Errorf("If-Match 未命中: status = %d, want 412", rec.Code)
+	}
+
+	rec = doRangeDownloadRequest(t, s, cookie, node.ID, map[string]string{"If-Range": etag, "Range": "bytes=3-7"})
+	if rec.Code != http.StatusPartialContent {
+		t.Errorf("If-Range 命中: status = %d, want 206", rec.Code)
+	}
+	if rec.Body.String() != content[3:8] {
+		t.Errorf("If-Range 命中: body = %q, want %q", rec.Body.String(), content[3:8])
+	}
+
+	rec = doRangeDownloadRequest(t, s, cookie, node.ID, map[string]string{"If-Range": other, "Range": "bytes=3-7"})
+	if rec.Code != 200 || rec.Body.String() != content {
+		t.Errorf("If-Range 未命中: status = %d, body = %q, want 退化成 200 + 完整内容", rec.Code, rec.Body.String())
+	}
+}
+
 func TestDownloadRejectsFolder(t *testing.T) {
 	db, prefix := newFixture(t)
 	insertUser(t, db, prefix, "member", "correct horse")
@@ -1324,6 +1418,46 @@ func TestSetShareThenPublicContentReturnsRealContentWithoutAuth(t *testing.T) {
 	disposition := contentRec.Header().Get("Content-Disposition")
 	if !strings.HasPrefix(disposition, "inline;") {
 		t.Errorf("Content-Disposition = %q, want an inline (not attachment) disposition", disposition)
+	}
+}
+
+// TestPublicSharedContentSendsETag 覆盖 §4.1/§4.2 的分享链接一侧:图床/外链
+// 场景重复访问最多,补上 ETag 之后浏览器再访问能拿到 304、不用重传整份内容。
+func TestPublicSharedContentSendsETag(t *testing.T) {
+	db, prefix := newFixture(t)
+	insertUser(t, db, prefix, "member", "correct horse")
+	s := newFileTestServer(t, db, prefix, epoch)
+	cookie := loginAndGetCookie(t, s, "member", "correct horse")
+
+	content := "这是分享出去的图片字节。"
+	doMultipartUpload(t, s, cookie, "", "分享图.png", content)
+	drainQueue(t, s)
+	node := mustFindFileByName(t, s, cookie, "分享图.png")
+
+	setRec := doAdminRequest(t, s, s.handleSetShare, "POST", "/api/v1/files/{id}/share", cookie, "", node.ID.String())
+	if setRec.Code != 200 {
+		t.Fatalf("handleSetShare status = %d, body = %s", setRec.Code, setRec.Body.String())
+	}
+	shareURL := decodeFileNode(t, setRec).Share.URL
+	token := shareURL[strings.LastIndex(shareURL, "/")+1:]
+
+	sum := md5.Sum([]byte(content))
+	want := `"` + hex.EncodeToString(sum[:]) + `"`
+
+	rec := doPublicSharedRequest(t, s, token, "", nil)
+	if rec.Code != 200 {
+		t.Fatalf("public content status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("ETag"); got != want {
+		t.Fatalf("public content ETag = %q, want %q", got, want)
+	}
+
+	rec = doPublicSharedRequest(t, s, token, "", map[string]string{"If-None-Match": want})
+	if rec.Code != http.StatusNotModified {
+		t.Errorf("If-None-Match 命中: status = %d, want 304", rec.Code)
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("If-None-Match 命中: body = %q, want 空", rec.Body.String())
 	}
 }
 

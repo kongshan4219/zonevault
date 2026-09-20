@@ -146,6 +146,12 @@ func (s *Server) writeSharedFileContent(w http.ResponseWriter, r *http.Request, 
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`%s; filename*=UTF-8''%s`, disposition, url.PathEscape(node.Name)))
+	// ETag 的取值与"md5 为空就不设头"的规则和 docs/HTTP_API.md §7.5 的 Web
+	// 下载、S3 端点完全一致,理由见 docs/slices/52-web-download-etag.md §1
+	// 决策 1。分享链接是图床/外链场景,重复访问最多,拿到 304 的收益也最大。
+	if loc.MD5Hex != "" {
+		w.Header().Set("ETag", `"`+loc.MD5Hex+`"`)
+	}
 
 	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
 	defer func() {
