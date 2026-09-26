@@ -12,8 +12,22 @@
           "subtitle": "切片 31：开启、关闭、链接用法和错误重试"
         }
       ]
+    },
+    "我的文件 · 打包下载": {
+      "versions": [
+        {
+          "path": "pages/front/all-files.html",
+          "createdAt": "2026-09-26T10:04:10.116Z",
+          "status": "needs-review",
+          "subtitle": "切片 53：目录、多选、准备、浏览器交接与启动失败；原型待确认",
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          }
+        }
+      ]
     }
   },
   "createdAt": "2026-09-06T15:51:26.451Z",
-  "updatedAt": "2026-09-06T16:00:12.803Z"
+  "updatedAt": "2026-09-26T10:04:10.116Z"
 }

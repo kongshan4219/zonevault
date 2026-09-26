@@ -55,6 +55,7 @@
 - [42 · 文件列表搜索 / 排序 / 类型筛选](42-file-list-search-sort-filter.md)
 - [43 · 全局跨目录搜索](43-global-file-search.md)
 - [52 · Web 下载补 `ETag`](52-web-download-etag.md)
+- [53 · Web 目录与多选文件打包下载](53-web-archive-download.md)
 
 ## S3 协议与同步
 

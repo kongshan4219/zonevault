@@ -8,6 +8,10 @@
 - [字体来源](font-notices.md)：原型随包字体说明。
 - [切片目录](../slices/README.md)：当前功能状态和设计依据。
 
+当前待确认：[切片 53 · 打包下载](../slices/53-web-archive-download.md)，
+[打开交互原型](../../designs/zonevault/pages/front/index.html?scenario=archive-browse)。
+使用现有文件页，顶部场景条覆盖目录、多选、空态、准备、交接和启动失败；均为模拟反馈。
+
 ## 本地查看
 
 在仓库根目录运行：

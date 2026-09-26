@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>文件管理 · 我的文件 · ZoneVault 原型</title>
+    <!-- 切片 53 在既有文件页原地补充打包下载；视觉复用共享 token 与弹窗。
+         本页全部数据和下载反馈均为模拟，设计依据见 docs/slices/53-web-archive-download.md。 -->
     <link rel="stylesheet" href="../../styles.css" />
     <style>
       /* 本页专属样式：只是 "/" 的内容区，侧栏/用户区域这套外壳已经搬到
@@ -1143,6 +1145,7 @@
         .upload-panel { left: 14px; right: 14px; width: auto; }
       }
     </style>
+    <link rel="stylesheet" href="archive-download.css" />
   </head>
   <body>
     <div class="page-wrap">
@@ -1174,7 +1177,7 @@
                 <polyline points="7 10 12 15 17 10"></polyline>
                 <path d="M5 19h14"></path>
               </svg>
-              下载
+              打包下载
             </button>
             <button type="button" class="btn btn-secondary" id="batchMoveBtn">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1621,7 +1624,40 @@
     </div>
     </div>
 
+    <!-- 下载交接弹窗不展示传输百分比或完成状态，实际下载进度归浏览器。 -->
+    <div class="dialog-mask" id="archiveDownloadDialog">
+      <div class="dialog-panel" role="dialog" aria-modal="true" aria-labelledby="archiveDownloadTitle" aria-describedby="archiveDownloadDescription" data-screen-label="切片 53 · 打包下载">
+        <div class="dialog-head">
+          <h2 class="dialog-title" id="archiveDownloadTitle">正在准备下载</h2>
+          <button type="button" class="dialog-close" id="archiveDownloadClose" aria-label="取消准备下载">×</button>
+        </div>
+        <div class="dialog-body">
+          <div class="archive-summary">
+            <div class="archive-badge" aria-hidden="true">ZIP</div>
+            <div class="archive-summary-text">
+              <div class="archive-name" id="archiveDownloadName"></div>
+              <div class="archive-caption" id="archiveDownloadCaption"></div>
+            </div>
+          </div>
+          <ul class="archive-items" id="archiveDownloadItems" aria-label="打包的项目"></ul>
+          <p class="archive-empty-note" id="archiveDownloadEmpty" hidden></p>
+          <div class="archive-status" id="archiveDownloadStatus" role="status" aria-live="polite" aria-atomic="true">
+            <span class="archive-status-mark" id="archiveDownloadMark" aria-hidden="true"></span>
+            <div>
+              <div class="archive-status-title" id="archiveDownloadStatusTitle"></div>
+              <p id="archiveDownloadDescription"></p>
+            </div>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <button type="button" class="btn btn-secondary" id="archiveDownloadSecondary">取消准备</button>
+          <button type="button" class="btn btn-primary" id="archiveDownloadPrimary" hidden>知道了</button>
+        </div>
+      </div>
+    </div>
+
     <script src="../../js/prototype-kit.js"></script>
+    <script src="../../js/archive-download.js"></script>
     <script>
       (function () {
         // ---- 演示数据：内存里的一棵目录树，纯前端模拟，不代表真实接口返回结构 ----
@@ -2059,7 +2095,7 @@
               var ops =
                 '<div class="row-ops">' +
                 (previewKind ? '<button type="button" class="op-btn" data-open-preview="' + node.id + '">预览</button>' : "") +
-                (isFolder ? "" : '<button type="button" class="op-btn" data-download="' + node.id + '">下载</button>') +
+                '<button type="button" class="op-btn" data-download="' + node.id + '">' + (isFolder ? "打包下载" : "下载") + '</button>' +
                 '<button type="button" class="' + (node.isShared ? "op-btn is-shared" : "op-btn") + '" data-open-share="' + node.id + '">' + (node.isShared ? "已分享" : "分享") + "</button>" +
                 '<button type="button" class="op-btn" data-open-move="' + node.id + '">重命名/移动</button>' +
                 '<button type="button" class="op-btn danger" data-open-delete="' + node.id + '">删除</button>' +
@@ -2092,7 +2128,7 @@
               var ops =
                 '<div class="row-ops">' +
                 (previewKind ? '<button type="button" class="op-btn" data-open-preview="' + node.id + '">预览</button>' : "") +
-                (isFolder ? "" : '<button type="button" class="op-btn" data-download="' + node.id + '">下载</button>') +
+                '<button type="button" class="op-btn" data-download="' + node.id + '">' + (isFolder ? "打包下载" : "下载") + '</button>' +
                 '<button type="button" class="' + (node.isShared ? "op-btn is-shared" : "op-btn") + '" data-open-share="' + node.id + '">' + (node.isShared ? "已分享" : "分享") + "</button>" +
                 '<button type="button" class="op-btn" data-open-move="' + node.id + '">重命名</button>' +
                 '<button type="button" class="op-btn danger" data-open-delete="' + node.id + '">删除</button>' +
@@ -2196,10 +2232,9 @@
             selectAllCheckboxEl.checked = allVisibleSelected;
             selectAllCheckboxEl.indeterminate = visibleSelectedCount > 0 && !allVisibleSelected;
           }
-          // 下载：本轮始终禁用，不论选中的是文件还是文件夹——批量下载的真实执行
-          // 留到后续和"目录下载"一起设计的切片（docs/slices/22-batch-file-operations.md §2）。
-          batchDownloadBtn.disabled = true;
-          batchDownloadBtn.title = "批量下载功能开发中，请使用每行的下载按钮";
+          // 切片 53 待确认原型：当前选中项统一下载为 ZIP，目录包含完整子树。
+          batchDownloadBtn.disabled = false;
+          batchDownloadBtn.title = "将选中项打包为一个 ZIP，保留文件夹层级";
         }
 
         function selectionChipsHtml() {
@@ -2286,6 +2321,7 @@
         // ---- 弹窗开关 ----
         function openDialog(id) { document.getElementById(id).classList.add("is-open"); }
         function closeAllDialogs() {
+          if (archiveDownload) archiveDownload.close();
           ["newFolderDialog", "moveDialog", "deleteDialog", "shareDialog", "previewDialog", "batchMoveDialog", "batchDeleteDialog", "changePasswordDialog"].forEach(function (id) {
             document.getElementById(id).classList.remove("is-open");
           });
@@ -2296,6 +2332,17 @@
           if (!kind) { alertSlot.innerHTML = ""; return; }
           alertSlot.innerHTML = '<div class="alert ' + kind + '"><span class="dot"></span><div>' + html + "</div></div>";
         }
+
+        // ---- 切片 53：目录与多选使用同一个下载反馈，不创建另一路由 ----
+        var archiveDownload = createArchiveDownloadPrototype({
+          escape: escapeHtml,
+          icon: function (type) { return svg(type === "folder" ? folderIconPath : fileIconPath); },
+          refresh: function () { selectedIds.clear(); renderDir(); },
+          login: function () { window.top.location.href = new URL("../login.html", location.href).href; },
+        });
+        batchDownloadBtn.addEventListener("click", function () {
+          archiveDownload.start(Array.from(selectedIds).map(function (id) { return tree[id]; }).filter(Boolean));
+        });
 
         // ---- 新建文件夹 ----
         newFolderBtn.addEventListener("click", function () {
@@ -3244,6 +3291,7 @@
           var download = e.target.closest && e.target.closest("[data-download]");
           if (download) {
             var node = tree[download.getAttribute("data-download")];
+            if (node.type === "folder") { archiveDownload.start([node]); return; }
             renderAlert("success", "已开始下载 “" + escapeHtml(node.name) + "”（原型演示，不会真的下载文件）。");
             window.setTimeout(function () { renderAlert(null, ""); }, 3000);
             return;
@@ -3917,8 +3965,35 @@
         ];
 
         // 支持 ?scenario=<key> 直接定位到某个场景，方便验收时逐个截图核对。
+        function archiveScene(ids, nextPhase, errorKind) {
+          resetAll();
+          viewMode = "list";
+          viewListBtn.classList.add("is-active"); viewListBtn.setAttribute("aria-pressed", "true");
+          viewGridBtn.classList.remove("is-active"); viewGridBtn.setAttribute("aria-pressed", "false");
+          navigateTo("root");
+          ids.forEach(function (id) { selectedIds.add(id); });
+          renderDir();
+          if (nextPhase) archiveDownload.show(ids.map(function (id) { return tree[id]; }), nextPhase, errorKind);
+        }
+        var archiveScenarios = [
+          { key: "archive-browse", label: "目录入口", apply: function () { archiveScene([]); } },
+          { key: "archive-select", label: "混合多选", apply: function () { archiveScene(["projdocs", "f-deploy"]); } },
+          { key: "archive-files", label: "仅选文件", apply: function () { archiveScene(["f-deploy", "f-devlist"]); } },
+          { key: "archive-grid", label: "网格入口", apply: function () { archiveScene([]); viewGridBtn.click(); } },
+          { key: "archive-preparing", label: "准备中", apply: function () { archiveScene(["projdocs"], "preparing"); } },
+          { key: "archive-handed-off", label: "交给浏览器", apply: function () { archiveScene(["projdocs", "f-deploy"], "handed-off"); } },
+          { key: "archive-empty", label: "空文件夹", apply: function () { archiveScene(["backup"], "handed-off"); } },
+          { key: "archive-no-items", label: "空列表", apply: function () { archiveScene([]); navigateTo("backup"); } },
+          { key: "archive-device-error", label: "设备不可用", apply: function () { archiveScene(["projdocs", "f-deploy"], "error", "device"); } },
+          { key: "archive-missing", label: "项目变动", apply: function () { archiveScene(["projdocs", "f-deploy"], "error", "missing"); } },
+          { key: "archive-network-error", label: "连接失败", apply: function () { archiveScene(["projdocs"], "error", "network"); } },
+          { key: "archive-session-expired", label: "登录过期", apply: function () { archiveScene(["projdocs"], "error", "session"); } },
+        ];
         var initialScenario = new URLSearchParams(location.search).get("scenario") || "root";
-        initScenarioBar(document.getElementById("scenarios"), scenarios, initialScenario);
+        // 专项入口只展示当前切片的场景，原入口仍保留全部既有场景。
+        var isArchiveReview = initialScenario.indexOf("archive-") === 0;
+        if (isArchiveReview) document.querySelector(".proto-label").textContent = "切片 53 · 原型模拟，不会下载文件";
+        initScenarioBar(document.getElementById("scenarios"), isArchiveReview ? archiveScenarios : scenarios.concat(archiveScenarios), initialScenario);
       })();
     </script>
   </body>
