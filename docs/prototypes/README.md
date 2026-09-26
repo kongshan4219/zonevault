@@ -11,7 +11,7 @@
 当前已确认原型：[切片 53 · 打包下载](../slices/53-web-archive-download.md)，
 [打开交互原型](../../designs/zonevault/pages/front/index.html?scenario=archive-browse)。
 使用现有文件页，顶部场景条覆盖目录、多选、空态、准备、交接和启动失败；均为模拟反馈，
-产品功能尚未实现。
+原型不实际下载 ZIP；产品实现及验收状态以切片入口为准。
 
 ## 本地查看
 

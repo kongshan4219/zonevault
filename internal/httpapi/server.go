@@ -99,6 +99,7 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	// 比 "upload" 更长的字面量路径,和上面 "scan"/"probe" 共存的道理一致。
 	mux.HandleFunc("POST /api/v1/files/upload/commit", s.handleUploadCommit)
 	mux.HandleFunc("GET /api/v1/files/{id}/content", s.handleDownloadFile)
+	mux.HandleFunc("POST /api/v1/files/archive", s.handleArchiveFiles)
 	mux.HandleFunc("POST /api/v1/files/{id}/move", s.handleMoveFile)
 	// docs/slices/33-file-share-links.md §4.1/§4.2:"{id}/share" 同样是比
 	// "{id}" 更长的字面量路径,共存道理不变。替代切片 29 的 "{id}/public"。

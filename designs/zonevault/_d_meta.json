@@ -19,7 +19,7 @@
           "path": "pages/front/all-files.html",
           "createdAt": "2026-09-26T10:04:10.116Z",
           "status": "approved",
-          "subtitle": "切片 53：目录、多选、准备、浏览器交接与启动失败；原型已确认，尚未实现",
+          "subtitle": "切片 53：目录、多选、准备、浏览器交接与启动失败；已确认原型，产品验收状态见切片文档",
           "viewport": {
             "width": 1440,
             "height": 900
@@ -29,5 +29,5 @@
     }
   },
   "createdAt": "2026-09-06T15:51:26.451Z",
-  "updatedAt": "2026-09-26T10:18:16.600Z"
+  "updatedAt": "2026-09-26T11:19:28.403Z"
 }

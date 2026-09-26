@@ -59,6 +59,12 @@ func (s *Service) RunShallowGC(ctx context.Context, onProgress func(done, total 
 	}
 	defer s.endGC()
 
+	release, err := s.contentReads.acquire(ctx, true)
+	if err != nil {
+		return ShallowGCResult{}, err
+	}
+	defer release()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

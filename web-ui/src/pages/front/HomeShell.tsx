@@ -31,6 +31,8 @@ import { listS3Buckets } from "../../api/s3";
 import type { AuthOutletContext } from "../../App";
 import FrontSidebar from "./FrontSidebar";
 import { useUpload, type DirUploadNode, type UploadItem } from "./useUpload";
+import { useArchiveDownload } from "./useArchiveDownload";
+import ArchiveDownloadDialog from "./ArchiveDownloadDialog";
 
 // 真实实现,对应 docs/slices/08-file-browser.md 确认过的设计和
 // designs/zonevault/pages/front/all-files.html 原型:目录导航、列表/网格视图、
@@ -545,6 +547,11 @@ export default function HomeShell() {
   // 存 id，随时对着当前 items 解出名称/类型，不需要单独的快照结构。
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const selectedItems = items.filter((it) => selectedIds.has(it.id));
+  const archive = useArchiveDownload({
+    onRefresh: () => { setSelectedIds(new Set()); load(currentFolderId); },
+    onLogin: () => { onLoggedOut(); },
+    onError: (text) => setPageAlert({ kind: "danger", text }),
+  });
   const selectionHasBucketRoot = selectedItems.some((it) => bucketRoots.has(it.id));
   // 批量删除按钮专用:除了选中项自己是桶根,选中的文件夹子孙里有桶根也要
   // 挡住(和单条删除按钮的 isDeleteBlockedByBucket 同一条规则)。批量移动
@@ -1224,13 +1231,13 @@ export default function HomeShell() {
               <button type="button" className="selection-link" onClick={toggleSelectAll}>
                 {selectedIds.size === items.length ? "取消全选" : "全选"}
               </button>
-              <button type="button" className="btn btn-secondary" disabled title="批量下载功能开发中，请使用每行的下载按钮">
+              <button type="button" className="btn btn-secondary" onClick={() => void archive.start(selectedItems, currentFolderId)}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M12 3v12"></path>
                   <polyline points="7 10 12 15 17 10"></polyline>
                   <path d="M5 19h14"></path>
                 </svg>
-                下载
+                打包下载
               </button>
               <button
                 type="button"
@@ -1590,6 +1597,9 @@ export default function HomeShell() {
                                 下载
                               </button>
                             )}
+                            {it.type === "folder" && (
+                              <button type="button" className="op-btn" onClick={() => void archive.start([it], currentFolderId)}>打包下载</button>
+                            )}
                             <button
                               type="button"
                               className={"op-btn" + (it.share ? " is-shared" : "")}
@@ -1664,6 +1674,9 @@ export default function HomeShell() {
                       <button type="button" className="op-btn" onClick={() => handleDownload(it)}>
                         下载
                       </button>
+                    )}
+                    {it.type === "folder" && (
+                      <button type="button" className="op-btn" onClick={() => void archive.start([it], currentFolderId)}>打包下载</button>
                     )}
                     <button
                       type="button"
@@ -1813,6 +1826,8 @@ export default function HomeShell() {
           </div>
         </div>
       )}
+
+      {archive.state && <ArchiveDownloadDialog state={archive.state} onClose={archive.close} onAction={archive.act} />}
 
       {newFolderOpen && (
         <div

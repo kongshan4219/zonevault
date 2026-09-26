@@ -64,6 +64,9 @@ type Service struct {
 	// mu 是决策 7 的全局写锁:ConsumeOne 整个方法(查重判断 + 可能的真实
 	// 写入 + 收尾)都在这把锁里,任意时刻最多一次真实 zone 写入在进行。
 	mu sync.Mutex
+	// contentReads 保护切片 53 的打包读取；GC 先获取独占保护再获取 mu，
+	// 避免等待慢速读取期间把正常上传消费也堵在 mu 后面。
+	contentReads contentReadGuard
 
 	// gcRunning 是 docs/slices/45-gc-execution-progress.md 补充确认的"禁止
 	// 重复发起 GC"标记,故意和上面的 mu 分开:必须在 RunShallowGC/RunDeepGC
@@ -694,12 +697,42 @@ func WriteContent(w io.Writer, loc ContentLocation) error {
 }
 
 func copySegment(w io.Writer, mountPoint string, seg Segment) error {
+	return copySegmentContext(context.Background(), w, mountPoint, seg)
+}
+
+// WriteContentContext 顺序拷贝已定位的分段，检查取消并把物理短读直接作为错误。
+// 调用方负责持有读取保护；不能用会在提前 EOF 时重新打开同一位置的读取循环。
+func WriteContentContext(ctx context.Context, w io.Writer, loc ContentLocation) error {
+	for _, seg := range loc.Segments {
+		if err := copySegmentContext(ctx, w, loc.MountPoint, seg); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+type contentContextReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r contentContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}
+
+func copySegmentContext(ctx context.Context, w io.Writer, mountPoint string, seg Segment) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	src, err := storage.NewZoneFS(mountPoint).OpenSection(seg.Zone, seg.Offset, seg.Length)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
-	if _, err := io.CopyN(w, src, int64(seg.Length)); err != nil {
+	if _, err := io.CopyN(w, contentContextReader{ctx: ctx, Reader: src}, int64(seg.Length)); err != nil {
 		return fmt.Errorf("read zone %d: %w", seg.Zone, err)
 	}
 	return nil

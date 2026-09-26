@@ -92,6 +92,12 @@ func (s *Service) RunDeepGC(ctx context.Context, thresholdPercent, count int, on
 	}
 	defer s.endGC()
 
+	release, err := s.contentReads.acquire(ctx, true)
+	if err != nil {
+		return DeepGCResult{}, err
+	}
+	defer release()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

@@ -9,7 +9,7 @@
 
 鉴权是 `requireAuthenticated`:只要求 `zv_session` 会话有效,不要求 `is_admin`——是
 ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 的"请求体大小上限 4096 字节"
-不适用于 §7.3 的上传接口(它是 `multipart/form-data`,不是 JSON)。每个接口都可能返回
+不适用于 §7.3 的上传接口（`multipart/form-data`）和 §7.18 的打包下载（1 MiB 表单体）。每个接口都可能返回
 下面这两条鉴权失败,以下各节不再重复列出:
 
 | HTTP 状态 | `error.code` | 触发条件 |
@@ -37,5 +37,6 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 - [7.15 `DELETE /api/v1/files/{id}/share`(取消分享,替代切片 29 的](07-files/15.md)
 - [7.16 `GET /api/v1/files/search`(全局跨目录搜索,切片](07-files/16.md)
 - [7.17 `GET /api/v1/files/stats`(当前用户的存储用量统计,切片](07-files/17.md)
+- [7.18 `POST /api/v1/files/archive`（目录与多选文件打包下载）](07-files/18.md)
 
 [返回 HTTP API 目录](../HTTP_API.md)
