@@ -138,7 +138,7 @@ func TestZoneUsageInvalidDataForPartiallyDeadZone(t *testing.T) {
 
 // TestZoneUsageInvalidDataExcludesTrashedFiles 验证"彻底删除"的判定复用
 // internal/files.ContentIDsInUse() 既有的"回收站里的文件仍算存活引用"语义
-// (docs/slices/23-recycle-bin-trashed-files-redesign.md §5,
+// (docs/slices/23-recycle-bin.md §5,
 // docs/slices/32-zone-invalid-data-visibility.md §1):只进回收站、还没被
 // PurgeDeleted 的文件,对应内容不能被算成"无效数据"。
 func TestZoneUsageInvalidDataExcludesTrashedFiles(t *testing.T) {

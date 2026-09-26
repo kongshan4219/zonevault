@@ -33,10 +33,10 @@ import FrontSidebar from "./FrontSidebar";
 import { useUpload, type DirUploadNode, type UploadItem } from "./useUpload";
 
 // 真实实现,对应 docs/slices/08-file-browser.md 确认过的设计和
-// designs/zonevault/pages/file-browser.html 原型:目录导航、列表/网格视图、
-// 新建文件夹、上传、下载、重命名/移动、删除。后端是占位实现(内存目录树,
-// 不接触真实 zonefs 读写,见该文档 §3),这里的交互和状态管理已经是真实的
-// HTTP 往返,不是原型里的纯客户端模拟。
+// designs/zonevault/pages/front/all-files.html 原型:目录导航、列表/网格视图、
+// 新建文件夹、上传、下载、重命名/移动、删除。文件元数据由后端持久化，
+// 上传经缓存和后台 zone 写入完成后发布文件节点，下载读取真实内容；
+// 当前发布边界见 docs/slices/16-defer-file-commit.md。
 
 type LoadState = "loading" | "loaded" | "error";
 type ViewMode = "list" | "grid";

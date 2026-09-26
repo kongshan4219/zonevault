@@ -1846,7 +1846,7 @@
         // globalSearchResults 在用户名下全部节点里按名称子串匹配（大小写不
         // 敏感），不限于当前目录——和 applyFilterAndSort（目录内搜索/排序/
         // 筛选）是两套独立逻辑，这里不做类型筛选/排序方式的选择，固定按名称
-        // 升序（docs/slices/43-global-search.md §1）。
+        // 升序（docs/slices/43-global-file-search.md §1）。
         function globalSearchResults(query) {
           var q = query.trim().toLowerCase();
           if (!q) return [];
@@ -3291,7 +3291,7 @@
           if (pagerNext && !pagerNext.disabled) { currentPage += 1; selectedIds.clear(); renderDir(); window.scrollTo(0, 0); return; }
 
           // 全局搜索结果：文件夹直接进入；文件没有"内部"可进，跳转到它所在的
-          // 父目录（docs/slices/43-global-search.md §2）。点完收起面板、清空
+          // 父目录（docs/slices/43-global-file-search.md §2）。点完收起面板、清空
           // 关键字——搜索是"带我去那儿"，不是留一个持续生效的筛选态。
           var globalResult = e.target.closest && e.target.closest("[data-global-search-result]");
           if (globalResult) {

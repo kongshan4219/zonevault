@@ -1,9 +1,10 @@
 # 切片 21：目录上传
 
-状态：验收通过，合并入 main。
-分支：`feature/slice-21-directory-upload`
+状态：验收通过，已合并 `main`。
 
-## 1. 可行性
+浏览器目录上传按相对路径创建目录并复用单文件上传流程。
+
+## 1. 设计依据
 
 **解决的问题。** 现有"上传"只能挑选若干个平铺的文件（`web-ui/src/pages/front/useUpload.ts`
 的 `startUploads(files)`，`<input type="file" multiple>`），选不了一整棵目录树。真实场景里
@@ -28,35 +29,12 @@
 - 上传前对整个目录做大小/文件数预校验或限制——服务端现有的 `CACHE_BUSY` 准入控制已经兜
   底，前端不重复设限。
 - 拖拽整个目录到页面上传——浏览器 `DataTransferItem`/`FileSystemEntry` 读取目录树的方式
-  和 `<input webkitdirectory>` 不同，需要额外适配；本轮只做文件选择器入口，拖拽留到有明确
+  和 `<input webkitdirectory>` 不同，需要额外适配；本切片只做文件选择器入口，拖拽留到有明确
   需求时再评估。
-
-**结论：做。**
 
 ## 2. 原型
 
-沿用切片 02 确认的侧栏外壳（`designs/zonevault/pages/front/index.html`）和切片 08 起的文
-件列表容器（`designs/zonevault/pages/front/all-files.html`），本轮改动：
-
-- 侧栏"上传"按钮改为悬浮下拉菜单（`#uploadMenu`/`#uploadDropdown`），"上传文件"
-  `#uploadFileItem` 触发既有的 `zvTriggerUpload`，新增"上传目录" `#uploadDirItem` 触发新
-  增的 `zvTriggerDirectoryUpload`。
-- `all-files.html` 新增隐藏的 `<input type="file" id="uploadDirInput" webkitdirectory
-  multiple>`，选中目录后在上传浮层里渲染成一棵树：目录节点可点击行（`data-dir-row`）钻
-  取查看下一层，浮层顶部出现"返回上一级"（`#uploadPanelBackBtn`/`#uploadPanelBackName`），
-  和现有面包屑手感一致；文件节点复用现有单文件上传行的视觉（进度、状态、重试按钮）。
-- 根目录名冲突：整个上传项在浮层里显示为一行错误态，文案"该目录下已存在同名文件或文件
-  夹"，不展开任何子节点（`all-files.html:1462/1867` 等处的 demo 数据 `errNode`/`failed`）。
-
-已用原生 CDP（`cdp-test.mjs`，Node 内置 WebSocket/fetch，无外部依赖）做过真实鼠标交互验
-证，非模拟事件：
-
-- 悬浮 `#uploadMenu` → 下拉菜单 `display` 从 `none` 变为可见；点击"上传目录"只触发
-  `zvTriggerDirectoryUpload`，不会误触发 `zvTriggerUpload`。
-- 点击"子部门"目录行 → 浮层钻取进去，返回按钮文案变成"子部门"；点击返回 → 回到上一层，
-  文案变回"季度总结"，且只显示当前层的行。
-
-2026-09-02 已确认，进入字段与状态/接口/数据设计。
+设计入口：[交互原型](../../designs/zonevault/pages/front/index.html)。原型与真实实现的关系、正常/空/错误态约定见[原型说明](../prototypes/README.md)。
 
 ## 3. 字段与状态
 
@@ -95,27 +73,10 @@ interface DirUploadNode {
 
 ## 4. 接口
 
-**不新增接口。** 现有 `POST /api/v1/files/folders`（§7.2）和整套单文件上传流程
-（`POST /upload` §7.3、`POST /upload/commit` §7.4、`GET /files` 落地轮询）已经够用，前端
-对应的 `createFolder`/`uploadFile`/`uploadLanded`（`web-ui/src/api/files.ts:46/156/151`）
-也都已存在。目录上传是纯前端编排：
-
-1. 选中目录后，`FileList` 里每个 `File` 自带 `webkitRelativePath`（如
-   `"季度总结/子部门/报告.docx"`）。前端从所有路径里提取出全部唯一目录路径（含根），按
-   路径深度从浅到深依次调用 `POST /folders`，用一个 `path -> id` 的 Map 缓存已解析出的每
-   一级真实 `id`，避免同一目录被重复创建；根目录那次调用的 `parentId` 是当前正在浏览的
-   目录。
-2. 根目录那次调用 `409 DUPLICATE_NAME` → 整棵树转入 §3 的根节点错误态，不再对这棵树下任
-   何内容发起任何请求。
-3. 非根目录创建 `409`（正常操作下不可达，见 §1 决策 2）→ 只把这一个子树标记为错误，继续
-   处理其它已解析出 `parentId` 的分支。
-4. 每个文件在其所属目录的 `id` 解析出来后，直接喂给 `useUpload` 现成的上传管线（本质就是
-   `uploadFile` 加落地轮询，`useUpload.ts:67-114`），新增一个简单的并发池控制同一时刻最多
-   3~4 个文件在传（只改调用方一次性 kick off 几个 `runUpload`，不改 `useUpload` 内部逻
-   辑）。
+当前接口契约：[7. 文件管理接口(`/api/v1/files/*`)](../http-api/07-files.md)。
 
 ## 5. 数据
 
-**不新增/不修改任何表或字段，也不新增/修改任何 Go 后端代码。** 纯前端编排，服务端视角看
-到的仍然是若干次 `POST /folders` + `POST /upload` 调用，和用户手动一级一级建目录、再逐个
-挑文件上传产生的请求序列没有区别。
+当前表结构：[`files`](../schema/files.md)、[`upload_tasks`](../schema/upload_tasks.md)。迁移约定见[结构变更](../schema/changes.md)。
+
+[当前接口](../HTTP_API.md) · [当前表结构](../SCHEMA.md) · [返回切片目录](README.md)
