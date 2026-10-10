@@ -29,6 +29,7 @@
 - [3.15 `s3_sync_baseline_entries`](schema/s3_sync_baseline_entries.md)
 - [3.16 `s3_multipart_uploads`](schema/s3_multipart_uploads.md)
 - [3.17 `s3_multipart_parts`](schema/s3_multipart_parts.md)
+- [3.18 `s3_sync_publications`](schema/s3_sync_publications.md)
 
 ## 4. 启动时的校验
 

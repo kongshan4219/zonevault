@@ -44,6 +44,10 @@ var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 // 队列表。"哪个设备可写、挂在哪"问 Devices,"这份内容还有没有活文件引用"问
 // Files——这两件事各自的表长什么样是那两个包的秘密,不在这里复制一份。
 type Service struct {
+	// PublishTask 在启动时装配；返回 handled=true 表示已按任务回执发布或拒绝。
+	// 普通任务返回 false，仍走既有发布路径。
+	PublishTask func(context.Context, uuid.UUID, uuid.UUID, *uuid.UUID, string, int64, uuid.UUID) (bool, *files.Error)
+
 	DB *database.DB
 
 	UploadTasksTable         string // 默认 "upload_tasks"
@@ -508,10 +512,16 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 	// (Overwrite 恒为 false)继续走 CreateFile 撞同名报错。
 	parentID, name, ferr := s.Files.ResolvePath(ctx, task.UserID, task.Path)
 	if ferr == nil {
-		if task.Overwrite {
-			_, ferr = s.Files.PutFile(ctx, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
-		} else {
-			_, ferr = s.Files.CreateFile(ctx, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
+		handled := false
+		if s.PublishTask != nil {
+			handled, ferr = s.PublishTask(ctx, task.ID, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
+		}
+		if !handled && ferr == nil {
+			if task.Overwrite {
+				_, ferr = s.Files.PutFile(ctx, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
+			} else {
+				_, ferr = s.Files.CreateFile(ctx, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
+			}
 		}
 	}
 	if ferr != nil {

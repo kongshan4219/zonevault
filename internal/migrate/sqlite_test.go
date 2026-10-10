@@ -33,7 +33,7 @@ func TestSQLiteBaselineCreatesCurrentSchemaAndAdmin(t *testing.T) {
 		t.Fatal("admin seed does not match existing login contract")
 	}
 	var tables int
-	if err := db.QueryRowContext(testCtx(t), "SELECT count(*) FROM sqlite_schema WHERE type='table'").Scan(&tables); err != nil || tables != 17 {
+	if err := db.QueryRowContext(testCtx(t), "SELECT count(*) FROM sqlite_schema WHERE type='table'").Scan(&tables); err != nil || tables != 18 {
 		t.Fatalf("tables: %d %v", tables, err)
 	}
 	if _, err := runner.Run(testCtx(t)); err != nil {
