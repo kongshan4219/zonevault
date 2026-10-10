@@ -5,7 +5,7 @@ import (
 	"sync"
 )
 
-// contentReadGuard 让打包中的单文件读取与 GC 互斥。等待支持取消，已等待的
+// contentReadGuard 让内容定位与实际读取和 GC 互斥。等待支持取消，已等待的
 // GC 优先于后来读取；正常上传不获取此锁。零值可用，所有状态由 mu 保护。
 type contentReadGuard struct {
 	mu      sync.Mutex

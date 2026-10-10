@@ -185,14 +185,8 @@ func (s *Service) RunDeepGC(ctx context.Context, thresholdPercent, count int, on
 			return fail(i, fmt.Errorf("check zone %d emptied: %w", zone, err))
 		}
 		if !empty {
-			// 理论上不会发生:migrateZoneSegments 成功即代表这个 zone 涉及的
-			// 全部段都已经切换到新位置,留在原地的只可能是迁移过程中新落进
-			// 来的段——但决策 2 已经排除了 partial/idle zone 被正常写入路径
-			// 选中的可能,只是多一层防御,不当错误处理。
-			if onProgress != nil {
-				onProgress(i+1, n)
-			}
-			continue
+			// 已持有写锁且目标排除了源；仍有引用说明迁移未完成，不能冒充成功。
+			return fail(i, fmt.Errorf("zone %d still has segments after migration", zone))
 		}
 		if err := resetZone(mountPoint, zone); err != nil {
 			return fail(i, &ZoneResetError{Zone: zone, Err: err})
@@ -363,7 +357,7 @@ func (cfg *resolved) migrateZoneSegments(ctx context.Context, deviceRowID uuid.U
 // 写入新位置 → 原子 UPDATE 这一行的 (zone, offset)。读写都走
 // storage.ZoneFS,对齐补零、O_DIRECT 这些细节不在本包重复一遍。
 func (cfg *resolved) migrateOneSegment(ctx context.Context, mountPoint string, oldZone uint64, seg zoneSegmentRow, zoneSizeBytes uint64) error {
-	newSeg, err := allocateContiguousSegment(mountPoint, seg.Length, zoneSizeBytes)
+	newSeg, err := allocateContiguousSegment(mountPoint, seg.Length, zoneSizeBytes, oldZone)
 	if err != nil {
 		return fmt.Errorf("zonewrite: allocate migration target for segment %s: %w", seg.ID, err)
 	}

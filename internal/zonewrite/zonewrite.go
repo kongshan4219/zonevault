@@ -65,7 +65,7 @@ type Service struct {
 	// mu 是决策 7 的全局写锁:ConsumeOne 整个方法(查重判断 + 可能的真实
 	// 写入 + 收尾)都在这把锁里,任意时刻最多一次真实 zone 写入在进行。
 	mu sync.Mutex
-	// contentReads 保护切片 53 的打包读取；GC 先获取独占保护再获取 mu，
+	// contentReads 保护内容定位与读取；GC 先获取独占保护再获取 mu，
 	// 避免等待慢速读取期间把正常上传消费也堵在 mu 后面。
 	contentReads contentReadGuard
 

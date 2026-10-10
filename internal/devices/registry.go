@@ -69,7 +69,7 @@ func (s *Service) ListDevices(ctx context.Context) ([]RegisteredDevice, *Error) 
 		return nil, &Error{Code: CodeInternal, Err: err}
 	}
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT %s FROM `%s` ORDER BY registered_at ASC, id ASC", deviceColumns, cfg.devicesTable))
+		"SELECT %s FROM `%s` WHERE registered = 1 ORDER BY registered_at ASC, id ASC", deviceColumns, cfg.devicesTable))
 	if err != nil {
 		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("list devices: %w", err)}
 	}
@@ -106,7 +106,7 @@ type DeviceDetail struct {
 
 func (cfg *resolved) lookupDevice(ctx context.Context, id uuid.UUID) (RegisteredDevice, *Error) {
 	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT %s FROM `%s` WHERE id = ?", deviceColumns, cfg.devicesTable), id[:])
+		"SELECT %s FROM `%s` WHERE id = ? AND registered = 1", deviceColumns, cfg.devicesTable), id[:])
 	d, err := scanDeviceRow(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RegisteredDevice{}, &Error{Code: CodeDeviceNotFound}
@@ -161,7 +161,7 @@ func (s *Service) ActiveWritable(ctx context.Context) (WritableDevice, bool, *Er
 	}
 
 	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf(
-		"SELECT id, device_id, device_path, zone_size_bytes FROM `%s`", cfg.devicesTable))
+		"SELECT id, device_id, device_path, zone_size_bytes FROM `%s` WHERE registered = 1", cfg.devicesTable))
 	if err != nil {
 		return WritableDevice{}, false, &Error{Code: CodeInternal, Err: fmt.Errorf("list devices: %w", err)}
 	}
@@ -215,7 +215,7 @@ func (s *Service) MountPointOf(ctx context.Context, id uuid.UUID) (mountPoint st
 	}
 	var deviceID, devicePath string
 	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT device_id, device_path FROM `%s` WHERE id = ?", cfg.devicesTable), id[:])
+		"SELECT device_id, device_path FROM `%s` WHERE id = ? AND registered = 1", cfg.devicesTable), id[:])
 	if err := row.Scan(&deviceID, &devicePath); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", false, nil
@@ -268,21 +268,35 @@ func (s *Service) RegisterDevice(ctx context.Context, p RegisterParams) (*Regist
 		return nil, &Error{Code: CodeDeviceIdentityMismatch}
 	}
 
+	tx, err := cfg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, &Error{Code: CodeInternal, Err: err}
+	}
+	defer tx.Rollback()
 	now := cfg.now()
 	id := idgen.New()
-	_, err = cfg.db.ExecContext(ctx, fmt.Sprintf(
+	err = tx.QueryRowContext(ctx, fmt.Sprintf(
 		"INSERT INTO `%s` (id, device_id, device_path, serial, model, vendor,"+
 			" capacity_bytes, zone_size_bytes, nr_zones, max_open_zones, logical_block_size, registered_at)"+
-			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", cfg.devicesTable),
+			" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"+
+			" ON CONFLICT(device_id) DO UPDATE SET registered=1, device_path=excluded.device_path,"+
+			" serial=excluded.serial, model=excluded.model, vendor=excluded.vendor,"+
+			" capacity_bytes=excluded.capacity_bytes, zone_size_bytes=excluded.zone_size_bytes,"+
+			" nr_zones=excluded.nr_zones, max_open_zones=excluded.max_open_zones,"+
+			" logical_block_size=excluded.logical_block_size, registered_at=excluded.registered_at"+
+			" WHERE registered=0 RETURNING id", cfg.devicesTable),
 		id[:], probe.DeviceID, devicePath, nullString(probe.Serial), nullString(probe.Model), nullString(probe.Vendor),
-		probe.CapacityBytes, probe.ZoneSizeBytes, probe.NrZones, probe.MaxOpenZones, probe.LogicalBlockSize, now)
+		probe.CapacityBytes, probe.ZoneSizeBytes, probe.NrZones, probe.MaxOpenZones, probe.LogicalBlockSize, now).Scan(&id)
 	if err != nil {
-		if isDuplicateKeyErr(err) {
+		if errors.Is(err, sql.ErrNoRows) || isDuplicateKeyErr(err) {
 			return nil, &Error{Code: CodeDeviceAlreadyRegistered}
 		}
 		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("insert device: %w", err)}
 	}
 
+	if err := tx.Commit(); err != nil {
+		return nil, &Error{Code: CodeInternal, Err: err}
+	}
 	status := cfg.storage.CheckDeviceStatus(probe.DeviceID, devicePath).Status
 	return &RegisteredDevice{
 		ID:               id,
@@ -308,16 +322,16 @@ func nonEmptyPtr(s string) *string {
 	return &s
 }
 
-// UnregisterDevice 实现 §4 DELETE .../devices/{id} 和 3.7 节:物理删除,
-// 不做软删除。
+// UnregisterDevice 隐藏登记并停止新内容定位，保留 UUID 与硬件身份关联。
+// 已经开始的写入仍能安全关联此身份；同一硬件重新登记后恢复可读。
 func (s *Service) UnregisterDevice(ctx context.Context, id uuid.UUID) *Error {
 	cfg, err := s.resolve()
 	if err != nil {
 		return &Error{Code: CodeInternal, Err: err}
 	}
-	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.devicesTable), id[:])
+	res, err := cfg.db.ExecContext(ctx, fmt.Sprintf("UPDATE `%s` SET registered = 0 WHERE id = ? AND registered = 1", cfg.devicesTable), id[:])
 	if err != nil {
-		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete device: %w", err)}
+		return &Error{Code: CodeInternal, Err: fmt.Errorf("unregister device: %w", err)}
 	}
 	return checkRowsAffected(res)
 }
