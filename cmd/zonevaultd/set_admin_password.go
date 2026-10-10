@@ -70,8 +70,8 @@ func runSetAdminPassword(args []string, stdin io.Reader, out io.Writer) error {
 // must_change_password。usersTable 在生产环境默认是 "users";测试会把它指向
 // 带 zvtest_ 前缀的表(AGENTS.md §6)。
 func updateAdminPassword(ctx context.Context, db *database.DB, usersTable, password string) error {
-	password = strings.TrimSpace(password)
-	if password == "" {
+	// 仅用裁剪判断纯空白，保存与登录始终使用原始密码字节；保留 CLI 的空白拒绝策略。
+	if strings.TrimSpace(password) == "" {
 		return errors.New("密码不能为空")
 	}
 	if !identifierPattern.MatchString(usersTable) {

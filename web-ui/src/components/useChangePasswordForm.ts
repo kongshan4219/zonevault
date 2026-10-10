@@ -39,7 +39,7 @@ export function useChangePasswordForm(onSuccess: () => void) {
 
   // 就绪态只要求三个字段非空,新旧密码是否一致、新密码长度是否达标都放到
   // 提交之后校验,不提前禁用(§3,延续 HomeShell 弹窗的校验时机)。
-  const canSubmit = currentPassword.trim() !== "" && newPassword !== "" && confirmPassword !== "" && !submitting;
+  const canSubmit = currentPassword !== "" && newPassword !== "" && confirmPassword !== "" && !submitting;
 
   function reset() {
     setCurrentPasswordRaw("");

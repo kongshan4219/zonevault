@@ -1,7 +1,9 @@
 # 5. 后台管理接口(`/api/v1/admin/*`)
 
-目标权限检查与启停、角色、重置密码、解锁更新在同一 IMMEDIATE 写事务内完成；并发角色提升
-不能被旧授权结果覆盖。保护规则及错误码不变，详见[切片 05](../slices/05-super-admin-protection.md)。
+创建用户、启停、角色、重置密码、解锁在同一 IMMEDIATE 写事务内复核发起者当前角色、
+ACTIVE 状态和强制改密标志，再检查目标权限并写入。发起者在会话查询后被撤权、停用或要求改密，
+分别沿用 `403 FORBIDDEN`、`403 ACCOUNT_DISABLED`、`403 PASSWORD_RESET_REQUIRED`；已不存在时
+返回 `401 NOT_AUTHENTICATED`。并发角色提升不能被旧授权结果覆盖。保护规则及错误码不变，详见[切片 05](../slices/05-super-admin-protection.md)。
 
 
 切片 [04-admin-console](../slices/04-admin-console.md)。这组接口在 §1 的会话校验之外,额外要求

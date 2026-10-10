@@ -696,6 +696,12 @@ func (s *Server) handleRunDeepGC(w http.ResponseWriter, r *http.Request) {
 
 func mapAdminError(e *auth.AdminError) (status int, message string) {
 	switch e.Code {
+	case auth.CodeNotAuthenticated, auth.CodeAccountDisabled:
+		return mapSessionError(&auth.LoginError{Code: e.Code})
+	case auth.CodeForbidden:
+		return http.StatusForbidden, "没有权限执行此操作"
+	case auth.CodePasswordResetRequired:
+		return http.StatusForbidden, "该账号需要先修改密码后才能继续"
 	case auth.CodeInvalidRequest:
 		return http.StatusBadRequest, "用户名不能为空，密码至少 8 位"
 	case auth.CodeUsernameTaken:
