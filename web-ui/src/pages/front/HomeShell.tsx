@@ -151,14 +151,17 @@ function FolderPicker({
   const [loadState, setLoadState] = useState<LoadState>("loading");
 
   useEffect(() => {
+    let active = true;
     setLoadState("loading");
     listFiles(folderId)
       .then((res) => {
+        if (!active) return;
         setFolders(res.items.filter((it) => it.type === "folder"));
         setLoadState("loaded");
       })
-      .catch(() => setLoadState("error"));
+      .catch(() => { if (active) setLoadState("error"); });
     onChange(folderId);
+    return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folderId]);
 
@@ -566,17 +569,38 @@ export default function HomeShell() {
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchDeleteSubmitting, setBatchDeleteSubmitting] = useState(false);
 
-  // load 本身不碰 selectedIds——docs/slices/22-batch-file-operations.md §3.2
-  // 要求"切目录/翻页/切每页条数/切分页模式"清空选中,但"单条目操作成功"只应该
-  // 从选中集合里摘掉那一项,不能整体清空,而两类调用都会走到这个函数,所以清空
-  // 逻辑放在各自的调用处(下面的 currentFolderId 副作用、handleTogglePaged、
-  // handlePageSizeChange),不放在这里。
+  // 每次替换数据批次即撤销旧请求及旧确认目标的资格；追加只属于当前批次。
+  const listRequestRef = useRef(0);
+  const appendRequestRef = useRef<number | null>(null);
+  const folderRef = useRef(currentFolderId);
+  folderRef.current = currentFolderId;
+  const actionLocks = useRef(new Set<string>());
+  const [batchTargets, setBatchTargets] = useState<FileNode[]>([]);
+
+  function invalidateList() {
+    listRequestRef.current += 1;
+    appendRequestRef.current = null;
+    setLoadingMore(false);
+    setItems([]);
+    setSelectedIds(new Set());
+    setLoadState("loading");
+    setBatchMoveOpen(false);
+    setBatchDeleteOpen(false);
+    setMoveTarget(null);
+    setDeleteTarget(null);
+    closeShareDialog();
+  }
+
   function load(
     folderId: string | null,
     opts?: { pageSize?: number; search?: string; typeFilter?: FileTypeFilter; sortBy?: FileSortBy; sortDir?: FileSortDir },
   ) {
+    // 上传等异步回调可能保留旧目录闭包，不能让它重新发起旧目录加载。
+    if (folderId !== folderRef.current) return;
+    if (searchDebounceRef.current !== null) window.clearTimeout(searchDebounceRef.current);
+    invalidateList();
+    const request = listRequestRef.current;
     const size = opts?.pageSize ?? pageSize;
-    setLoadState("loading");
     setPage(1);
     listFiles(folderId, 1, size, {
       search: opts?.search ?? searchQuery,
@@ -585,43 +609,52 @@ export default function HomeShell() {
       sortDir: opts?.sortDir ?? sortDir,
     })
       .then((res) => {
+        if (request !== listRequestRef.current) return;
         setItems(res.items);
+        setSelectedIds(new Set());
         setTotal(res.total);
         setLoadState("loaded");
       })
-      .catch(() => setLoadState("error"));
+      .catch(() => { if (request === listRequestRef.current) setLoadState("error"); });
   }
 
-  // loadMore 同时服务"无限滚动自动触发"和"加载更多"兜底按钮两条路径,
-  // 自带 paged/loadingMore/已加载完毕 三重保护,调用方不用重复判断。
   function loadMore() {
-    if (paged || loadingMore) return;
-    if (items.length >= total) return;
+    if (paged || loadState !== "loaded" || appendRequestRef.current !== null || items.length >= total) return;
+    const request = listRequestRef.current;
+    appendRequestRef.current = request;
     const nextPage = page + 1;
     setLoadingMore(true);
     listFiles(currentFolderId, nextPage, pageSize, { search: searchQuery, typeFilter, sortBy, sortDir })
       .then((res) => {
+        if (request !== listRequestRef.current) return;
         setItems((prev) => [...prev, ...res.items]);
         setTotal(res.total);
         setPage(nextPage);
       })
-      .catch(() => setPageAlert({ kind: "danger", text: "加载更多失败，请重试。" }))
-      .finally(() => setLoadingMore(false));
+      .catch(() => {
+        if (request === listRequestRef.current) setPageAlert({ kind: "danger", text: "加载更多失败，请重试。" });
+      })
+      .finally(() => {
+        if (request !== listRequestRef.current) return;
+        appendRequestRef.current = null;
+        setLoadingMore(false);
+      });
   }
 
   function goToPage(target: number) {
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const clamped = Math.max(1, Math.min(target, totalPages));
-    setLoadState("loading");
-    setSelectedIds(new Set());
+    invalidateList();
+    const request = listRequestRef.current;
     listFiles(currentFolderId, clamped, pageSize, { search: searchQuery, typeFilter, sortBy, sortDir })
       .then((res) => {
+        if (request !== listRequestRef.current) return;
         setItems(res.items);
         setTotal(res.total);
         setPage(clamped);
         setLoadState("loaded");
       })
-      .catch(() => setLoadState("error"));
+      .catch(() => { if (request === listRequestRef.current) setLoadState("error"); });
   }
 
   function handleTogglePaged() {
@@ -641,6 +674,7 @@ export default function HomeShell() {
   // 类型筛选/排序是离散的一次选择,和 handlePageSizeChange 一样不需要去抖。
   function handleSearchInput(e: React.ChangeEvent<HTMLInputElement>) {
     const next = e.target.value;
+    invalidateList();
     setSearchQuery(next);
     if (searchDebounceRef.current !== null) window.clearTimeout(searchDebounceRef.current);
     searchDebounceRef.current = window.setTimeout(() => {
@@ -762,6 +796,13 @@ export default function HomeShell() {
   // 拿到祖先 id 链的接口,§4 的 path 只是给面板展示用的名字串;跳转落点始终
   // 正确,只是深层嵌套时中间层级的面包屑不可点击回退,可以接受。
   function openGlobalSearchResult(r: GlobalSearchResult) {
+    const destination = r.type === "folder" ? r.id : r.parentId;
+    if (destination === currentFolderId) {
+      setSearchQuery("");
+      setTypeFilter("all");
+      load(currentFolderId, { search: "", typeFilter: "all" });
+    }
+    else invalidateList();
     if (r.type === "folder") {
       setBreadcrumb([{ id: r.id, name: r.name, parentId: r.parentId }]);
     } else if (r.parentId === null) {
@@ -811,7 +852,12 @@ export default function HomeShell() {
       if (nearBottom) loadMoreRef.current();
     }
     window.addEventListener("scroll", onScroll);
-    return () => window.removeEventListener("scroll", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      listRequestRef.current += 1;
+      shareSessionRef.current += 1;
+      if (searchDebounceRef.current !== null) window.clearTimeout(searchDebounceRef.current);
+    };
   }, []);
 
   async function handleLogout() {
@@ -828,14 +874,19 @@ export default function HomeShell() {
   }
 
   function goToRoot() {
+    if (currentFolderId === null) { load(null); return; }
+    invalidateList();
     setBreadcrumb([]);
   }
 
   function goToBreadcrumbIndex(index: number) {
+    if (breadcrumb[index]?.id === currentFolderId) { load(currentFolderId); return; }
+    invalidateList();
     setBreadcrumb((b) => b.slice(0, index + 1));
   }
 
   function openFolder(node: FileNode) {
+    invalidateList();
     setBreadcrumb((b) => [...b, { id: node.id, name: node.name, parentId: currentFolderId }]);
   }
 
@@ -880,22 +931,21 @@ export default function HomeShell() {
       setMoveError("名称不能为空");
       return;
     }
+    if (actionLocks.current.has("handleConfirmMove")) return;
+    const request = listRequestRef.current;
+    actionLocks.current.add("handleConfirmMove");
     setMoveSubmitting(true);
     setMoveError(null);
     try {
       await moveFile(moveTarget.id, { name: moveName, parentId: moveTargetFolderId });
-      const movedId = moveTarget.id;
+      if (request !== listRequestRef.current) return;
       setMoveTarget(null);
-      setSelectedIds((prev) => {
-        if (!prev.has(movedId)) return prev;
-        const next = new Set(prev);
-        next.delete(movedId);
-        return next;
-      });
       load(currentFolderId);
     } catch (err) {
+      if (request !== listRequestRef.current) return;
       setMoveError(errorMessage(err));
     } finally {
+      actionLocks.current.delete("handleConfirmMove");
       setMoveSubmitting(false);
     }
   }
@@ -967,23 +1017,21 @@ export default function HomeShell() {
   // ---- 删除 ----
 
   async function handleConfirmDelete() {
-    if (!deleteTarget) return;
+    if (!deleteTarget || actionLocks.current.has("handleConfirmDelete")) return;
+    const request = listRequestRef.current;
+    actionLocks.current.add("handleConfirmDelete");
     setDeleteSubmitting(true);
     try {
       await deleteFile(deleteTarget.id);
-      const deletedId = deleteTarget.id;
+      if (request !== listRequestRef.current) return;
       setDeleteTarget(null);
-      setSelectedIds((prev) => {
-        if (!prev.has(deletedId)) return prev;
-        const next = new Set(prev);
-        next.delete(deletedId);
-        return next;
-      });
       load(currentFolderId);
     } catch (err) {
+      if (request !== listRequestRef.current) return;
       setDeleteTarget(null);
       setPageAlert({ kind: "danger", text: errorMessage(err) });
     } finally {
+      actionLocks.current.delete("handleConfirmDelete");
       setDeleteSubmitting(false);
     }
   }
@@ -996,7 +1044,14 @@ export default function HomeShell() {
     setItems((prev) => prev.map((it) => (it.id === id ? { ...it, share } : it)));
   }
 
+  const shareSessionRef = useRef(0);
+  function closeShareDialog() {
+    shareSessionRef.current += 1;
+    setShareTarget(null);
+  }
+
   function openShareDialog(node: FileNode) {
+    shareSessionRef.current += 1;
     setShareTarget(node);
     setSharePhase(node.share ? "shared" : "confirm");
     setShareError(null);
@@ -1009,7 +1064,11 @@ export default function HomeShell() {
   // 一个具体的 expiresAt(docs/slices/33-file-share-links.md §4.1)。
   function computeExpiresAt(choice: ShareExpiryChoice, customValue: string): string | undefined {
     if (choice === "forever") return undefined;
-    if (choice === "custom") return customValue ? new Date(customValue).toISOString() : undefined;
+    if (choice === "custom") {
+      const timestamp = customValue ? new Date(customValue).getTime() : NaN;
+      if (!Number.isFinite(timestamp) || timestamp <= Date.now()) throw new ApiError("INVALID_EXPIRY", "请选择有效且晚于当前时间的自定义到期时间");
+      return new Date(timestamp).toISOString();
+    }
     const offsetMs = { "1h": 3600_000, "1d": 86400_000, "7d": 7 * 86400_000, "30d": 30 * 86400_000 }[choice];
     return new Date(Date.now() + offsetMs).toISOString();
   }
@@ -1031,46 +1090,70 @@ export default function HomeShell() {
 
   async function handleGenerateShare() {
     if (!shareTarget) return;
+    const session = shareSessionRef.current;
+    const lock = `share:${session}`;
+    if (actionLocks.current.has(lock)) return;
+    actionLocks.current.add(lock);
     setSharePhase("generating");
     setShareError(null);
     try {
       const updated = await setFileShare(shareTarget.id, computeExpiresAt(shareExpiryChoice, shareExpiryCustom));
+      if (session !== shareSessionRef.current) return;
       updateItemShareState(updated.id, updated.share);
       setShareTarget(updated);
       setSharePhase("shared");
     } catch (err) {
+      if (session !== shareSessionRef.current) return;
       setShareError(errorMessage(err));
       setSharePhase("confirm");
+    } finally {
+      actionLocks.current.delete(lock);
     }
   }
 
   // "重新生成"只换 token,沿用当前有效期原样传回,不重新弹出选择(§2)。
   async function handleRegenerateShare() {
     if (!shareTarget?.share) return;
+    const session = shareSessionRef.current;
+    const lock = `share:${session}`;
+    if (actionLocks.current.has(lock)) return;
+    actionLocks.current.add(lock);
     setSharePhase("regenerating");
     setShareError(null);
     try {
       const updated = await setFileShare(shareTarget.id, shareTarget.share.expiresAt ?? undefined);
+      if (session !== shareSessionRef.current) return;
       updateItemShareState(updated.id, updated.share);
       setShareTarget(updated);
       setSharePhase("shared");
     } catch (err) {
+      if (session !== shareSessionRef.current) return;
       setShareError(errorMessage(err));
       setSharePhase("shared");
+    } finally {
+      actionLocks.current.delete(lock);
     }
   }
 
   async function handleRevokeShare() {
     if (!shareTarget) return;
+    const session = shareSessionRef.current;
+    const lock = `share:${session}`;
+    if (actionLocks.current.has(lock)) return;
+    actionLocks.current.add(lock);
     setSharePhase("revoking");
     setShareError(null);
     try {
       await unsetFileShare(shareTarget.id);
+      if (session !== shareSessionRef.current) return;
       updateItemShareState(shareTarget.id, null);
       setShareTarget(null);
     } catch (err) {
+      if (session !== shareSessionRef.current) return;
       setShareError(errorMessage(err));
       setSharePhase("shared");
+    } finally {
+      actionLocks.current.delete(lock);
     }
   }
 
@@ -1106,37 +1189,51 @@ export default function HomeShell() {
   }
 
   function openBatchMoveDialog() {
+    if (!selectedItems.length) return;
+    setBatchTargets(selectedItems);
     setBatchMoveTargetFolderId(currentFolderId);
     setBatchMoveError(null);
     setBatchMoveOpen(true);
   }
 
   async function handleConfirmBatchMove() {
+    if (!batchTargets.length || !batchMoveOpen || actionLocks.current.has("handleConfirmBatchMove")) return;
+    const request = listRequestRef.current;
+    actionLocks.current.add("handleConfirmBatchMove");
     setBatchMoveSubmitting(true);
     setBatchMoveError(null);
     try {
-      await batchMoveFiles({ ids: Array.from(selectedIds), parentId: batchMoveTargetFolderId });
+      await batchMoveFiles({ ids: batchTargets.map((it) => it.id), parentId: batchMoveTargetFolderId });
+      if (request !== listRequestRef.current) return;
       setBatchMoveOpen(false);
       setSelectedIds(new Set());
       load(currentFolderId);
     } catch (err) {
+      if (request !== listRequestRef.current) return;
       setBatchMoveError(errorMessage(err));
     } finally {
+      actionLocks.current.delete("handleConfirmBatchMove");
       setBatchMoveSubmitting(false);
     }
   }
 
   async function handleConfirmBatchDelete() {
+    if (!batchTargets.length || !batchDeleteOpen || actionLocks.current.has("handleConfirmBatchDelete")) return;
+    const request = listRequestRef.current;
+    actionLocks.current.add("handleConfirmBatchDelete");
     setBatchDeleteSubmitting(true);
     try {
-      await batchDeleteFiles(Array.from(selectedIds));
+      await batchDeleteFiles(batchTargets.map((it) => it.id));
+      if (request !== listRequestRef.current) return;
       setBatchDeleteOpen(false);
       setSelectedIds(new Set());
       load(currentFolderId);
     } catch (err) {
+      if (request !== listRequestRef.current) return;
       setBatchDeleteOpen(false);
       setPageAlert({ kind: "danger", text: errorMessage(err) });
     } finally {
+      actionLocks.current.delete("handleConfirmBatchDelete");
       setBatchDeleteSubmitting(false);
     }
   }
@@ -1258,7 +1355,7 @@ export default function HomeShell() {
                 className="btn btn-danger"
                 disabled={selectionBlocksDelete}
                 title={selectionBlocksDelete ? "选中项包含存储桶绑定的目录，请先解绑后再删除" : undefined}
-                onClick={() => setBatchDeleteOpen(true)}
+                onClick={() => { if (selectedItems.length) { setBatchTargets(selectedItems); setBatchDeleteOpen(true); } }}
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <polyline points="4 7 20 7"></polyline>
@@ -2007,7 +2104,7 @@ export default function HomeShell() {
                 className="dialog-close"
                 aria-label="关闭"
                 disabled={sharePhase === "generating" || sharePhase === "regenerating" || sharePhase === "revoking"}
-                onClick={() => setShareTarget(null)}
+                onClick={closeShareDialog}
               >
                 ×
               </button>
@@ -2097,7 +2194,7 @@ export default function HomeShell() {
             <div className="dialog-foot">
               {(sharePhase === "confirm" || sharePhase === "generating") && (
                 <>
-                  <button type="button" className="btn btn-secondary" disabled={sharePhase === "generating"} onClick={() => setShareTarget(null)}>
+                  <button type="button" className="btn btn-secondary" disabled={sharePhase === "generating"} onClick={closeShareDialog}>
                     取消
                   </button>
                   <button type="button" className="btn btn-primary" disabled={sharePhase === "generating"} onClick={handleGenerateShare}>
@@ -2148,7 +2245,7 @@ export default function HomeShell() {
                     type="button"
                     className="btn btn-secondary"
                     disabled={sharePhase === "regenerating" || sharePhase === "revoking"}
-                    onClick={() => setShareTarget(null)}
+                    onClick={closeShareDialog}
                   >
                     关闭
                   </button>
@@ -2272,10 +2369,10 @@ export default function HomeShell() {
             </div>
             <div className="dialog-body">
               <p>
-                将选中的 <b>{selectedItems.length}</b> 项移动到：
+                将选中的 <b>{batchTargets.length}</b> 项移动到：
               </p>
               <div className="selection-chip-list">
-                {selectedItems.map((it) => (
+                {batchTargets.map((it) => (
                   <span key={it.id} className="selection-chip">
                     {it.type === "folder" ? <FolderIcon /> : <FileIcon />}
                     {it.name}
@@ -2328,17 +2425,17 @@ export default function HomeShell() {
             </div>
             <div className="dialog-body">
               <p>
-                确定要删除选中的 <b>{selectedItems.length}</b> 项吗？
+                确定要删除选中的 <b>{batchTargets.length}</b> 项吗？
               </p>
               <div className="selection-chip-list">
-                {selectedItems.map((it) => (
+                {batchTargets.map((it) => (
                   <span key={it.id} className="selection-chip">
                     {it.type === "folder" ? <FolderIcon /> : <FileIcon />}
                     {it.name}
                   </span>
                 ))}
               </div>
-              {selectedItems.some((it) => it.type === "folder") && (
+              {batchTargets.some((it) => it.type === "folder") && (
                 <p style={{ color: "var(--danger)" }}>其中包含非空文件夹，里面的所有文件和子文件夹都会一并移入回收站。</p>
               )}
               <p style={{ color: "var(--text-muted)", fontSize: 12.5 }}>删除后会移入回收站，可在回收站找回或彻底删除。</p>
