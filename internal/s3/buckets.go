@@ -302,7 +302,7 @@ func (s *Service) ListBuckets(ctx context.Context, ownerID uuid.UUID) ([]BucketV
 	return items, nil
 }
 
-// SetPublicRead 设置当前用户桶的公开读状态；行锁串行化设置与解绑，重复设置也成功。
+// SetPublicRead 设置当前用户桶的公开读状态；IMMEDIATE 写事务串行化设置与解绑，重复设置也成功。
 func (s *Service) SetPublicRead(ctx context.Context, ownerID, id uuid.UUID, enabled bool) *Error {
 	cfg, err := s.resolve()
 	if err != nil {
@@ -314,7 +314,7 @@ func (s *Service) SetPublicRead(ctx context.Context, ownerID, id uuid.UUID, enab
 	}
 	defer tx.Rollback()
 	var current bool
-	err = tx.QueryRowContext(ctx, fmt.Sprintf("SELECT public_read FROM `%s` WHERE id = ? AND owner_id = ? FOR UPDATE", cfg.bucketsTable), id[:], ownerID[:]).Scan(&current)
+	err = tx.QueryRowContext(ctx, fmt.Sprintf("SELECT public_read FROM `%s` WHERE id = ? AND owner_id = ?", cfg.bucketsTable), id[:], ownerID[:]).Scan(&current)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &Error{Code: CodeNotFound}
 	}

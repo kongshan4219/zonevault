@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
+	"zonevault/internal/database"
 	"zonevault/internal/idgen"
 )
 
@@ -29,10 +29,6 @@ const (
 	// 一次性随机密码的长度和字符集(§4.6)。
 	generatedPasswordLength  = 16
 	generatedPasswordCharset = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-
-	// mysqlErrDuplicateEntry 是 MySQL 唯一键冲突的错误码,用来把
-	// uq_users_username 冲突映射成 CodeUsernameTaken。
-	mysqlErrDuplicateEntry = 1062
 
 	defaultPageSize = 20
 	maxPageSize     = 100
@@ -119,8 +115,8 @@ func (s *Service) ListUsers(ctx context.Context, p ListUsersParams) (*ListUsersR
 	now := cfg.now()
 	statusClause, statusArgs := statusFilterClause(p.Status, now)
 	scopeClause, scopeArgs := viewerScopeClause(p.ViewerIsSuperAdmin, p.ViewerUserID)
-	where := "(? = '' OR username LIKE CONCAT('%', ?, '%')) AND (" + statusClause + ") AND (" + scopeClause + ")"
-	whereArgs := append([]any{p.Query, p.Query}, statusArgs...)
+	where := "(? = '' OR username GLOB ?) AND (" + statusClause + ") AND (" + scopeClause + ")"
+	whereArgs := append([]any{p.Query, usernameGlob(p.Query)}, statusArgs...)
 	whereArgs = append(whereArgs, scopeArgs...)
 
 	var total int
@@ -461,11 +457,10 @@ func checkRowsAffected(res sql.Result) *AdminError {
 	return nil
 }
 
-// isDuplicateKeyErr 判断这个 MySQL 错误是不是唯一键冲突(1062),用来把
+// isDuplicateKeyErr 判断 SQLite 错误是不是主键或唯一键冲突,用来把
 // uq_users_username 冲突映射成 CodeUsernameTaken,而不是笼统的 CodeInternal。
 func isDuplicateKeyErr(err error) bool {
-	var mysqlErr *mysql.MySQLError
-	return errors.As(err, &mysqlErr) && mysqlErr.Number == mysqlErrDuplicateEntry
+	return database.IsDuplicateKey(err)
 }
 
 // generateRandomPassword 生成 §4.6 描述的一次性随机密码:
@@ -487,4 +482,39 @@ func generateRandomPassword() (string, error) {
 		}
 	}
 	return string(out), nil
+}
+
+// usernameGlob 保留 LIKE 的 %/_/反斜线转义规则，比较仍大小写敏感。
+func usernameGlob(query string) string {
+	var b strings.Builder
+	b.WriteByte('*')
+	escaped := false
+	for _, r := range query {
+		if !escaped && r == '\\' {
+			escaped = true
+			continue
+		}
+		if !escaped && r == '%' {
+			b.WriteByte('*')
+			continue
+		}
+		if !escaped && r == '_' {
+			b.WriteByte('?')
+			continue
+		}
+		switch r {
+		case '*', '?', '[':
+			b.WriteByte('[')
+			b.WriteRune(r)
+			b.WriteByte(']')
+		default:
+			b.WriteRune(r)
+		}
+		escaped = false
+	}
+	if escaped {
+		b.WriteByte('\\')
+	}
+	b.WriteByte('*')
+	return b.String()
 }

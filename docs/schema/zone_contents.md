@@ -1,23 +1,19 @@
 # 3.7 `zone_contents`
 
-跨用户共享的内容账本:一份内容(按 `sha256`+`size_bytes` 去重)对应一行,写在哪些
-zone/偏移见 §3.8。由 `0007_zone_contents.up.sql` 创建(切片
-[10-zone-write](../slices/10-zone-write.md))。`0020_zone_contents_add_md5.up.sql`
-加了 `md5` 列(切片 [26-s3-object-read-write](../slices/26-s3-object-read-write.md)):
-`internal/zonewrite` 真实写入时和 `sha256` 一起流式累积算出,给 S3 协议和 Web 下载/分享
-链接(切片 [52-web-download-etag](../slices/52-web-download-etag.md))共同用作 `ETag`,
-不参与 `uq_zone_contents_sha_size` 的去重判断。`0025_zone_contents_ids_to_uuid.up.sql`
-把 `id`/`device_id` 换成 UUID(§1 通用约定)。
+跨用户共享的内容账本，以 SHA-256 与大小去重。`pending` 记录写入前计划，`committed` 表示已确认落地；MD5 用于 S3/Web ETag，允许历史未知值为 NULL。
+
+由 SQLite 基线 [`0006_zone_contents.up.sql`](../../internal/migrate/sqlite/sql/0006_zone_contents.up.sql) 创建。
+通用类型与约束见[通用约定](conventions.md)，切换边界见[切片 54](../slices/54-sqlite-metadata.md)。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `id` | `BINARY(16) NOT NULL` | 内容账本主键(UUIDv7),`files.content_id` 引用它 |
-| `sha256` | `CHAR(64) NOT NULL` | 内容哈希,小写十六进制 |
-| `md5` | `CHAR(32) NULL` | 内容的 MD5,小写十六进制,供 S3 与 Web 下载/分享链接的 `ETag` 使用;升级前已存在的行是 `NULL`,此时 `ListObjectsV2` 输出空字符串、`GetObject` 与 Web 下载不带 `ETag` 响应头,不是遗漏 |
-| `size_bytes` | `BIGINT UNSIGNED NOT NULL` | 内容真实字节数 |
-| `device_id` | `BINARY(16) NOT NULL` | 写在哪块已登记设备上(UUID),对应 `devices.id`,应用层维护,无外键约束 |
-| `status` | `VARCHAR(16) NOT NULL DEFAULT 'pending'` | `pending`(写入前占位,可能是崩溃/失败残留)或 `committed`(已确认写入成功)(`CHECK` 约束) |
-| `created_at` | `DATETIME(3) NOT NULL` | 行创建(即开始写入)时间(UTC) |
+| `id` | `BLOB NOT NULL CHECK (length(id) = 16)` | 内容账本主键(UUIDv7),`files.content_id` 引用它 |
+| `sha256` | `TEXT COLLATE BINARY NOT NULL CHECK (length(sha256) <= 64)` | 内容哈希,小写十六进制 |
+| `md5` | `TEXT COLLATE BINARY NULL CHECK (length(md5) <= 32)` | 内容的 MD5,小写十六进制,供 S3 与 Web 下载/分享链接的 `ETag` 使用;升级前已存在的行是 `NULL`,此时 `ListObjectsV2` 输出空字符串、`GetObject` 与 Web 下载不带 `ETag` 响应头,不是遗漏 |
+| `size_bytes` | `INTEGER NOT NULL CHECK (size_bytes >= 0)` | 内容真实字节数 |
+| `device_id` | `BLOB NOT NULL CHECK (length(device_id) = 16)` | 写在哪块已登记设备上(UUID),对应 `devices.id`,应用层维护,无外键约束 |
+| `status` | `TEXT COLLATE BINARY NOT NULL DEFAULT 'pending' CHECK (length(status) <= 16 AND status IN ('pending', 'committed'))` | `pending`(写入前占位,可能是崩溃/失败残留)或 `committed`(已确认写入成功)(`CHECK` 约束) |
+| `created_at` | `INTEGER NOT NULL` | 行创建(即开始写入)时间(UTC) |
 
 主键 `(id)`,唯一键 `uq_zone_contents_sha_size (sha256, size_bytes)`。
 

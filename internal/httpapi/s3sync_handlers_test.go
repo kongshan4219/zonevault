@@ -13,7 +13,6 @@
 package httpapi
 
 import (
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -23,15 +22,16 @@ import (
 
 	"github.com/google/uuid"
 
-	"zonevault/internal/migrate"
+	"zonevault/internal/database"
 	"zonevault/internal/s3"
 	"zonevault/internal/s3sync"
+	"zonevault/internal/testdb"
 )
 
 // newS3SyncTestServer 在 newS3TestServer 的基础上再接一个 s3sync.Service,
 // 指向本包共用的 s3_sync_* 两张表。s3sync.Run() 需要的 UploadCache/
 // ZoneWrite 依赖这里留空——本文件不测试 Run() 的真实传输(见文件头注释)。
-func newS3SyncTestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *Server {
+func newS3SyncTestServer(t *testing.T, db *database.DB, prefix string, now time.Time) *Server {
 	t.Helper()
 	// 表统一在 createHTTPAPITables 里建,整包只建一次;这里只做接线。
 	s := newS3TestServer(t, db, prefix, now)
@@ -43,40 +43,9 @@ func newS3SyncTestServer(t *testing.T, db *sql.DB, prefix string, now time.Time)
 	return s
 }
 
-// setupS3SyncTables 建出 s3_sync_targets/s3_sync_baseline_entries 两张表,
-// 重放它们在生产环境经历过的迁移序列(0036/0037 建表 → 0038 加 region →
-// 0039 加 schedule)。
-func setupS3SyncTables(t *testing.T, db *sql.DB, prefix string) {
+func setupS3SyncTables(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
-	applyS3SyncMigration(t, db, "s3_sync_targets", "s3_sync_targets", prefix)
-	applyS3SyncMigration(t, db, "s3_sync_targets_add_region", "s3_sync_targets", prefix)
-	applyS3SyncMigration(t, db, "s3_sync_targets_add_schedule", "s3_sync_targets", prefix)
-	applyS3SyncMigration(t, db, "s3_sync_baseline_entries", "s3_sync_baseline_entries", prefix)
-}
-
-// applyS3SyncMigration 和 setupFilesTable 用的是同一个思路(按迁移名 + 表名
-// 重放一条迁移 DDL),独立命名避免和包里其它同类 helper 撞名。
-func applyS3SyncMigration(t *testing.T, db *sql.DB, migrationName, table, prefix string) {
-	t.Helper()
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	for _, cand := range source {
-		if cand.Name != migrationName {
-			continue
-		}
-		ddl := strings.ReplaceAll(stripBackfill(cand.SQL), "`"+table+"`", "`"+prefix+table+"`")
-		if !strings.Contains(ddl, "`"+prefix+table+"`") {
-			t.Fatalf("could not point the %s migration at %s%s", migrationName, prefix, table)
-		}
-		ddl = checkConstraintNamePattern.ReplaceAllString(ddl, "`"+prefix+"$1`")
-		if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
-			t.Fatalf("apply %s migration against %s%s: %v", migrationName, prefix, table, err)
-		}
-		return
-	}
-	t.Fatalf("embedded migration %q not found", migrationName)
+	testdb.Create(t, db, prefix, "s3_sync_targets", "s3_sync_baseline_entries")
 }
 
 func mustCreateBucketForSync(t *testing.T, s *Server, ownerID uuid.UUID, name string) s3.Bucket {

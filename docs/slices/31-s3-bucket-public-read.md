@@ -20,7 +20,7 @@ key 推导。对应现状见 [HTTP_API.md §15、§16](../HTTP_API.md)。
 采用桶级公开读，复用现有独立 S3 监听器的 `/{bucket}/{key}` 对象路径。Web UI
 负责管理桶的公开读状态；默认关闭，开启后允许匿名 GET/HEAD 读取桶内对象，上传、
 删除及桶/对象列表操作仍需鉴权。不新增管理入口、监听器、运行时或网络依赖，沿用
-Go、React + TypeScript、MySQL 8.4 技术栈，符合项目边界。
+Go、React + TypeScript、SQLite 技术栈，符合项目边界。
 
 示例：桶 `images`、key `2026/09/cat.jpg`，客户端可生成
 `https://s3.example.com/images/2026/09/cat.jpg`。示例域名须替换为部署的 S3 外部地址，

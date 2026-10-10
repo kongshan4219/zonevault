@@ -6,23 +6,20 @@
 package httpapi
 
 import (
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"zonevault/internal/database"
 	"zonevault/internal/messages"
+	"zonevault/internal/testdb"
 )
 
-// setupFailureMessagesTable 建出 failure_messages 表,重放它在生产环境经历过
-// 的迁移序列(0016 建表 → 0030 换 UUID 主键 → 0040 加 kind/detail)。
-func setupFailureMessagesTable(t *testing.T, db *sql.DB, prefix string) {
+func setupFailureMessagesTable(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
-	applyPrefixedMigration(t, db, prefix, "failure_messages", "failure_messages")
-	applyPrefixedMigration(t, db, prefix, "failure_messages_ids_to_uuid", "failure_messages")
-	applyPrefixedMigration(t, db, prefix, "failure_messages_add_kind", "failure_messages")
+	testdb.Create(t, db, prefix, "failure_messages")
 }
 
 // newMessageTestServer 返回一个带真实 Auth+Messages 的 Server;表统一在

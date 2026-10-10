@@ -9,21 +9,21 @@ import (
 	"strings"
 	"testing"
 
+	"zonevault/internal/config"
+	"zonevault/internal/database"
 	"zonevault/internal/uploadcache"
 )
 
-// writeUnreachableConfig 写一份 MySQL 指向 127.0.0.1:1(必然连不上)的配置,
-// 返回配置路径和其中的缓存目录。这组测试不连任何数据库:如果单实例锁排在连库
-// 之后,拿到的就会是连接错误而不是锁冲突。
+// writeUnreachableConfig 指向尚不存在的 SQLite 文件，验证锁和只读检查先于建库。
 func writeUnreachableConfig(t *testing.T) (configPath, cacheDir string) {
 	t.Helper()
 	root := t.TempDir()
 	cacheDir = filepath.Join(root, "cache")
 	body := fmt.Sprintf(`{
   "listen_addr": "127.0.0.1:0",
-  "mysql": {"host": "127.0.0.1", "port": 1, "user": "zvtest", "password": "x", "database": "zvtest", "tls": "false"},
+  "sqlite": {"path": %q},
   "upload_cache": {"dir": %q, "max_bytes": 1048576}
-}`, cacheDir)
+}`, filepath.Join(root, "metadata.db"), cacheDir)
 	configPath = filepath.Join(root, "config.json")
 	if err := os.WriteFile(configPath, []byte(body), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
@@ -56,9 +56,35 @@ func TestRunCheckDoesNotTakeInstanceLock(t *testing.T) {
 	// -check 只读,不参与互斥:锁被占着时照常走到连库这一步,这里连不上。
 	err = run([]string{"-config", configPath, "-check"}, strings.NewReader(""), io.Discard)
 	if err == nil {
-		t.Fatal("run -check against an unreachable MySQL succeeded")
+		t.Fatal("run -check against a missing SQLite file succeeded")
 	}
 	if errors.Is(err, uploadcache.ErrInstanceLocked) {
 		t.Fatalf("run -check = %v, it must not take the instance lock", err)
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(cfg.SQLite.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("-check created database: %v", err)
+	}
+}
+
+func TestRunRefusesSharedDatabaseBeforeInitialization(t *testing.T) {
+	configPath, _ := writeUnreachableConfig(t)
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := database.AcquireInstanceLock(cfg.SQLite.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	if err := run([]string{"-config", configPath}, strings.NewReader(""), io.Discard); !errors.Is(err, uploadcache.ErrInstanceLocked) {
+		t.Fatalf("database instance lock: %v", err)
+	}
+	if _, err := os.Stat(cfg.SQLite.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("locked run created database: %v", err)
 	}
 }

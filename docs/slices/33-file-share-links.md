@@ -81,6 +81,9 @@
 
 ## 5. 数据
 
+SQLite 当前结构由[切片 54](54-sqlite-metadata.md)建立基线；下列旧 SQL 定位仅供历史追溯，
+运行时迁移见[结构变更](../schema/changes.md)。
+
 当前表结构：[`file_shares`](../schema/file_shares.md)。迁移约定见[结构变更](../schema/changes.md)。
 
 原章节编号对应的内容统一在以上契约中维护：

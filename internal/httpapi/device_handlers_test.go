@@ -18,10 +18,10 @@ import (
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
 	"zonevault/internal/messages"
-	"zonevault/internal/migrate"
 	"zonevault/internal/s3"
 	"zonevault/internal/s3sync"
 	"zonevault/internal/storage"
+	"zonevault/internal/testdb"
 	"zonevault/internal/uploadcache"
 	"zonevault/internal/zonewrite"
 )
@@ -31,48 +31,7 @@ import (
 // zvtest_<pid>_devices 表。
 func setupDevicesTable(t *testing.T, prefix string) {
 	t.Helper()
-	db := testDB(t)
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	var m migrate.Migration
-	var found bool
-	for _, cand := range source {
-		if cand.Name == "devices" {
-			m, found = cand, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("embedded migration %q not found", "devices")
-	}
-	ddl := strings.ReplaceAll(m.SQL, "`devices`", "`"+prefix+"devices`")
-	if !strings.Contains(ddl, "`"+prefix+"devices`") {
-		t.Fatalf("could not point the devices migration at %sdevices", prefix)
-	}
-	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
-		t.Fatalf("apply devices migration against %sdevices: %v", prefix, err)
-	}
-
-	var idsToUUID migrate.Migration
-	var idsToUUIDFound bool
-	for _, cand := range source {
-		if cand.Name == "devices_ids_to_uuid" {
-			idsToUUID, idsToUUIDFound = cand, true
-			break
-		}
-	}
-	if !idsToUUIDFound {
-		t.Fatalf("embedded migration %q not found", "devices_ids_to_uuid")
-	}
-	idsToUUIDDDL := strings.ReplaceAll(stripBackfill(idsToUUID.SQL), "`devices`", "`"+prefix+"devices`")
-	if _, err := db.ExecContext(testCtx(t), idsToUUIDDDL); err != nil {
-		t.Fatalf("apply devices_ids_to_uuid migration against %sdevices: %v", prefix, err)
-	}
-	if _, err := db.ExecContext(testCtx(t), "ALTER TABLE `"+prefix+"devices` DROP COLUMN `id_old`"); err != nil {
-		t.Fatalf("drop id_old from %sdevices: %v", prefix, err)
-	}
+	testdb.Create(t, testDB(t), prefix, "devices")
 }
 
 // newDeviceFixture 和 newFixture 拿到的是同一套共用表——devices 表在
@@ -101,10 +60,6 @@ func newDeviceTestServer(prefix string, sc *storage.Scanner) *Server {
 		},
 	}
 }
-
-// ---- 合成 sysfs/mounts 树的 helper,和 internal/storage、internal/devices
-// 测试同一个思路,这里再独立写一份最小实现(AGENTS.md §6 附近的注释解释过
-// 这类 fixture helper 故意按包各自重复,不跨包共用未导出符号)。----
 
 type fakeDevice struct {
 	name         string

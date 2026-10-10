@@ -2,7 +2,7 @@
 
 切片 [08-file-browser](../slices/08-file-browser.md)/[09-upload-cache](../slices/09-upload-cache.md)/
 [10-zone-write](../slices/10-zone-write.md)/[16-defer-file-commit](../slices/16-defer-file-commit.md)。
-目录树落在 MySQL `files` 表(节点表,`id` 跨重启稳定),不是进程内存重建;上传接口收到字节后
+目录树落在 SQLite `files` 表(节点表,`id` 跨重启稳定),不是进程内存重建;上传接口收到字节后
 先落本地磁盘缓存目录(按内容+用户隔离命名)、只插一行 `upload_tasks` 排队,真正的 `files`
 节点要等后台 worker 把字节写完 zone(或命中跨用户去重)之后才会创建——创建时内容已经确定,
 不存在"还在写入中"的中间态,下载只要能查到节点就一定能读到真实字节。

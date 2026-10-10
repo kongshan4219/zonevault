@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zonevault/internal/database"
 	"zonevault/internal/idgen"
 )
 
@@ -25,7 +26,7 @@ var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 // 同一个注入风格。DB 必须显式设置;Table 未设置时取默认值,测试用 zvtest_
 // 前缀表。
 type Service struct {
-	DB *sql.DB
+	DB *database.DB
 
 	Table string // 默认 "failure_messages"
 
@@ -55,7 +56,7 @@ type Message struct {
 }
 
 type resolved struct {
-	db    *sql.DB
+	db    *database.DB
 	table string
 	now   func() time.Time
 }

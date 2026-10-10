@@ -2,12 +2,13 @@ package s3
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
+
+	"zonevault/internal/database"
 )
 
 // docs/slices/50-bucket-unbind-sync-cascade.md §4/§5:两条删桶入口都在同一个
@@ -24,7 +25,7 @@ type hookRecorder struct {
 	bucketsTable string
 }
 
-func (h *hookRecorder) hook(ctx context.Context, tx *sql.Tx, bucketID uuid.UUID) error {
+func (h *hookRecorder) hook(ctx context.Context, tx *database.Tx, bucketID uuid.UUID) error {
 	h.calls = append(h.calls, bucketID)
 	if err := tx.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM `%s` WHERE id = ?", h.bucketsTable), bucketID[:]).Scan(&h.rowsSeenInTx); err != nil {
 		return err

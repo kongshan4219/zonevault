@@ -1,23 +1,24 @@
 # 3.4 `devices`
 
-已登记的存储设备身份记录。由 `0005_devices.up.sql` 创建(切片
-[06-device-discovery](../slices/06-device-discovery.md)),
-`0024_devices_ids_to_uuid.up.sql` 把 `id` 换成 UUID(§1 通用约定)。
+已登记的存储设备身份记录。运行时按身份重新探测设备，不把挂载状态写入此表，见切片 [06](../slices/06-device-discovery.md)。
+
+由 SQLite 基线 [`0004_devices.up.sql`](../../internal/migrate/sqlite/sql/0004_devices.up.sql) 创建。
+通用类型与约束见[通用约定](conventions.md)，切换边界见[切片 54](../slices/54-sqlite-metadata.md)。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `id` | `BINARY(16) NOT NULL` | 主键(UUIDv7) |
-| `device_id` | `VARCHAR(255) NOT NULL` | 稳定身份锚点:优先取 sysfs `wwid` 原始值(SCSI/ATA 在 `device/wwid`,NVMe 在顶层 `wwid`,格式因总线而异,不做归一化),取不到时回退设备序列号;登记后不再变化 |
-| `device_path` | `VARCHAR(255) NOT NULL` | 登记时刻探测到的路径(如 `/dev/sda`)。这一列只是登记时的初始值:Web 端展示时,设备还能定位到就展示实时探测出的当前路径(可能因插拔顺序变化而和这一列不同),只有设备彻底找不到时才回退展示这一列 |
-| `serial` | `VARCHAR(255) NULL` | 序列号,探测不到时为 `NULL` |
-| `model` | `VARCHAR(255) NULL` | 型号,探测不到时为 `NULL` |
-| `vendor` | `VARCHAR(255) NULL` | 厂商,探测不到时为 `NULL` |
-| `capacity_bytes` | `BIGINT UNSIGNED NOT NULL` | 容量(字节),来自 `size` × 512 |
-| `zone_size_bytes` | `BIGINT UNSIGNED NOT NULL` | Zone 大小(字节),来自 `chunk_sectors` × 512 |
-| `nr_zones` | `INT UNSIGNED NOT NULL` | Zone 数量,探测自 sysfs 的设备原始总数(conventional + sequential);比 `<mountPoint>/seq/` 实际暴露的文件数通常多 1——`mkzonefs` 默认排除设备容量不是 zone 大小整数倍时末尾那个不完整的 runt zone,不生成对应文件(切片 [14-zone-usage](../slices/14-zone-usage.md) §3.2 真机验收确认) |
-| `max_open_zones` | `INT UNSIGNED NOT NULL` | 最大同时打开 Zone 数 |
-| `logical_block_size` | `INT UNSIGNED NOT NULL` | 逻辑块大小(字节) |
-| `registered_at` | `DATETIME(3) NOT NULL` | 登记时间(UTC) |
+| `id` | `BLOB NOT NULL CHECK (length(id) = 16)` | 主键(UUIDv7) |
+| `device_id` | `TEXT COLLATE BINARY NOT NULL CHECK (length(device_id) <= 255)` | 稳定身份锚点:优先取 sysfs `wwid` 原始值(SCSI/ATA 在 `device/wwid`,NVMe 在顶层 `wwid`,格式因总线而异,不做归一化),取不到时回退设备序列号;登记后不再变化 |
+| `device_path` | `TEXT COLLATE BINARY NOT NULL CHECK (length(device_path) <= 255)` | 登记时刻探测到的路径(如 `/dev/sda`)。这一列只是登记时的初始值:Web 端展示时,设备还能定位到就展示实时探测出的当前路径(可能因插拔顺序变化而和这一列不同),只有设备彻底找不到时才回退展示这一列 |
+| `serial` | `TEXT COLLATE BINARY NULL CHECK (length(serial) <= 255)` | 序列号,探测不到时为 `NULL` |
+| `model` | `TEXT COLLATE BINARY NULL CHECK (length(model) <= 255)` | 型号,探测不到时为 `NULL` |
+| `vendor` | `TEXT COLLATE BINARY NULL CHECK (length(vendor) <= 255)` | 厂商,探测不到时为 `NULL` |
+| `capacity_bytes` | `INTEGER NOT NULL CHECK (capacity_bytes >= 0)` | 容量(字节),来自 `size` × 512 |
+| `zone_size_bytes` | `INTEGER NOT NULL CHECK (zone_size_bytes >= 0)` | Zone 大小(字节),来自 `chunk_sectors` × 512 |
+| `nr_zones` | `INTEGER NOT NULL CHECK (nr_zones >= 0)` | Zone 数量,探测自 sysfs 的设备原始总数(conventional + sequential);比 `<mountPoint>/seq/` 实际暴露的文件数通常多 1——`mkzonefs` 默认排除设备容量不是 zone 大小整数倍时末尾那个不完整的 runt zone,不生成对应文件(切片 [14-zone-usage](../slices/14-zone-usage.md) §3.2 真机验收确认) |
+| `max_open_zones` | `INTEGER NOT NULL CHECK (max_open_zones >= 0)` | 最大同时打开 Zone 数 |
+| `logical_block_size` | `INTEGER NOT NULL CHECK (logical_block_size >= 0)` | 逻辑块大小(字节) |
+| `registered_at` | `INTEGER NOT NULL` | 登记时间(UTC) |
 
 主键 `(id)`,唯一键 `uq_devices_device_id (device_id)`(判重按 `device_id`,不按路径——
 同一块盘换了盘符不应该能重复登记)。

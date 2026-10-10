@@ -1,23 +1,12 @@
-// 这套 DB fixture 工具是特意从 internal/uploadcache/uploadcache_test.go 复制
-// 过来的(AGENTS.md §6:各包 fixture 刻意不共用):只连一次 config.json 里的
-// MySQL,整包共用一套 zvtest_<pid>_ 前缀的表,建表只做一次,测试之间用
-// DELETE 清行(切片 48)。本文件的测试聚焦 httpapi 集成测试没有覆盖到的部分:Reconcile 的
-// 崩溃回滚/孤儿清理,以及"唯一可写设备"的 0 个/多个边界。dedup、pending 状态
-// 写穿透这些端到端行为已经在 internal/httpapi/file_handlers_test.go 里通过
-// 真实 HTTP 请求 + drainQueue 验证过,这里不重复。
 package zonewrite
 
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,75 +14,36 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 
-	"zonevault/internal/config"
+	"zonevault/internal/database"
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
-	"zonevault/internal/migrate"
 	"zonevault/internal/storage"
+	"zonevault/internal/testdb"
 	"zonevault/internal/uploadcache"
 )
 
 var (
 	testDBOnce   sync.Once
-	testDBHandle *sql.DB
-	testDBSkip   string
-	testDBErr    error
+	testDBHandle *database.DB
+
+	testDBErr error
 )
 
-// 切片 48(docs/slices/48-test-fixture-speedup.md):整包共用一套 zvtest_ 表。
-// 远程 MySQL 一条 CREATE/ALTER TABLE 要 0.2–1.2s,一条 DELETE 只要 1ms,逐个
-// 测试建表再删表曾经占掉本包九成以上的耗时。共用是安全的:本仓库没有任何
-// t.Parallel(),包内测试严格串行。
 var (
-	// sharedPrefix 一个包一套;pid 保证并发跑的其它包不会撞上。
+	// sharedPrefix 标识本包 fixture；每次运行已有独立数据库文件。
 	sharedPrefix = fmt.Sprintf("zvtest_%d_", os.Getpid())
-	// sharedTables 存的是带前缀的完整表名,在第一次建表之后从
-	// information_schema 回读填上。不手写清单:手写的迟早会和建表流程对不
-	// 上,漏登记的表不会被清空,它的行会漏进下一个测试,这种污染极难排查。
 	sharedTables []string
 	// sharedReady 只在串行的测试之间读写,不需要加锁;建表失败时保持 false,
 	// 下一个测试会重试,不会拿到建了一半的表。
 	sharedReady bool
 )
 
-func testDB(t *testing.T) *sql.DB {
+func testDB(t *testing.T) *database.DB {
 	t.Helper()
-	testDBOnce.Do(func() {
-		path := os.Getenv("ZONEVAULT_TEST_CONFIG")
-		if path == "" {
-			path = filepath.Join("..", "..", "config.json")
-		}
-		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-			testDBSkip = fmt.Sprintf("%s not found; set ZONEVAULT_TEST_CONFIG to run the zonewrite tests", path)
-			return
-		}
-		cfg, err := config.Load(path)
-		if err != nil {
-			testDBErr = err
-			return
-		}
-		db, err := sql.Open("mysql", cfg.MySQL.DSN(true))
-		if err != nil {
-			testDBErr = fmt.Errorf("open mysql: %w", err)
-			return
-		}
-		db.SetMaxOpenConns(8)
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := db.PingContext(ctx); err != nil {
-			db.Close()
-			testDBErr = fmt.Errorf("connect to %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
-			return
-		}
-		testDBHandle = db
-	})
-	switch {
-	case testDBSkip != "":
-		t.Skip(testDBSkip)
-	case testDBErr != nil:
+	testDBOnce.Do(func() { testDBHandle, cleanupDB, testDBErr = testdb.Open() })
+	if testDBErr != nil {
 		t.Fatal(testDBErr)
 	}
 	return testDBHandle
@@ -106,62 +56,6 @@ func testCtx(t *testing.T) context.Context {
 	return ctx
 }
 
-func applyMigration(t *testing.T, db *sql.DB, prefix, migrationName, tableName string) {
-	t.Helper()
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	var m migrate.Migration
-	var found bool
-	for _, cand := range source {
-		if cand.Name == migrationName {
-			m, found = cand, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("embedded migration %q not found", migrationName)
-	}
-	ddl := stripBackfill(m.SQL)
-	ddl = strings.ReplaceAll(ddl, "`"+tableName+"`", "`"+prefix+tableName+"`")
-	if !strings.Contains(ddl, "`"+prefix+tableName+"`") {
-		t.Fatalf("could not point the %s migration at %s%s", migrationName, prefix, tableName)
-	}
-	// CHECK 约束的名字是整个 schema 级别唯一的,不是表级别的(和
-	// internal/httpapi/auth_handlers_test.go 对 chk_users_state 的处理是
-	// 同一个原因),用正则统一处理这个表定义/后续 ALTER 里出现的全部 chk_*
-	// 约束名——不锚定在 "CONSTRAINT " 关键字之后,因为 DROP CHECK 语法
-	// (docs/slices/16-defer-file-commit.md 的 0011 迁移)引用约束名时不带
-	// 这个关键字。
-	ddl = checkConstraintNamePattern.ReplaceAllString(ddl, "`"+prefix+"$1`")
-	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
-		t.Fatalf("apply %s migration against %s%s: %v", migrationName, prefix, tableName, err)
-	}
-}
-
-var checkConstraintNamePattern = regexp.MustCompile("`(chk_[a-zA-Z0-9_]+)`")
-
-// backfillBlockPattern 匹配 UUID 迁移里 "-- BEGIN BACKFILL ... -- END BACKFILL"
-// 之间的跨表回填语句:对一张全新的空 fixture 表没有意义,而且可能引用当前
-// fixture 根本没建出来的其它表,重放前必须去掉。
-var backfillBlockPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n?`)
-
-func stripBackfill(sql string) string {
-	return backfillBlockPattern.ReplaceAllString(sql, "")
-}
-
-// dropIDOld 手写 0033(drop_legacy_integer_ids)对单张表的效果:那份迁移把
-// users/devices/zone_contents/files 四张表的 DROP COLUMN 挤在一个文件里,不能
-// 整份重放(会指向其它没加前缀的真表)。不这样做的话 id_old 会留着 NOT NULL
-// 且没有默认值,后续 INSERT 会报 Error 1364。
-func dropIDOld(t *testing.T, db *sql.DB, prefix, table string) {
-	t.Helper()
-	if _, err := db.ExecContext(testCtx(t), "ALTER TABLE `"+prefix+table+"` DROP COLUMN `id_old`"); err != nil {
-		t.Fatalf("drop id_old from %s%s: %v", prefix, table, err)
-	}
-}
-
 // testOwnerID/testOwnerID2 是本包测试里代表"当前用户"的固定 id——原来的整数
 // 版本里字面量 1/2 就是这个角色,换成 UUID 之后包级变量能让全文件的调用点
 // 保持同一个可读的名字,而不是到处散落 uuid.New() 调用。
@@ -172,7 +66,7 @@ var testOwnerID2 = uuid.New()
 // target_file_id)/zone_contents/zone_content_segments),返回一个已经接好
 // 依赖、指向合成设备的 Service,以及可以直接操作各表的 DB 句柄+前缀。
 type fixture struct {
-	db     *sql.DB
+	db     *database.DB
 	prefix string
 	svc    *Service
 	files  *files.Service
@@ -188,35 +82,21 @@ type fixture struct {
 
 var epoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// TestMain 在整包跑完之后统一删表——建表只发生一次,删表也只发生一次。
+// TestMain 在整包跑完之后关闭并删除本包的独立 SQLite fixture。
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if testDBHandle != nil {
-		dropSharedTables(testDBHandle)
-		testDBHandle.Close()
+	if cleanupDB != nil {
+		cleanupDB()
 	}
 	os.Exit(code)
 }
 
-// dropSharedTables 不接 *testing.T:TestMain 里没有 T,而且这是尽力而为的
-// 收尾,失败不该改变已经跑完的测试结果,只往 stderr 打一行。
-func dropSharedTables(db *sql.DB) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	for _, name := range sharedTables {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS `"+name+"`"); err != nil {
-			fmt.Fprintf(os.Stderr, "drop %s: %v\n", name, err)
-		}
-	}
-}
-
 // ensureSharedTables 第一次调用时建表,之后每次调用只清空行。清行放在 setup
 // 而不是 teardown:上一个测试无论怎么失败或 panic,下一个测试拿到的都是空表。
-func ensureSharedTables(t *testing.T, db *sql.DB) {
+func ensureSharedTables(t *testing.T, db *database.DB) {
 	t.Helper()
 	if !sharedReady {
-		// 同一个 pid 上一次跑剩下的表(比如上次跑到一半被 Ctrl-C 打断)先
-		// 清掉,否则 CREATE TABLE 会撞名。
+		// 清掉本次建表失败可能留下的部分结构，再完整建立 fixture。
 		dropPrefixed(t, db, sharedPrefix)
 		createZoneWriteTables(t, db, sharedPrefix)
 		// 建完之后回读一遍,sharedTables 就是"实际建出来的全部表",不依赖
@@ -228,7 +108,7 @@ func ensureSharedTables(t *testing.T, db *sql.DB) {
 	truncateSharedTables(t, db)
 }
 
-func truncateSharedTables(t *testing.T, db *sql.DB) {
+func truncateSharedTables(t *testing.T, db *database.DB) {
 	t.Helper()
 	ctx := testCtx(t)
 	for _, name := range sharedTables {
@@ -240,10 +120,10 @@ func truncateSharedTables(t *testing.T, db *sql.DB) {
 
 // listPrefixed 列出当前库里所有以 prefix 开头的表。用 Go 过滤而不是 SQL 的
 // LIKE:'_' 是 LIKE 的通配符,而这些前缀里全是下划线。
-func listPrefixed(t *testing.T, db *sql.DB, prefix string) []string {
+func listPrefixed(t *testing.T, db *database.DB, prefix string) []string {
 	t.Helper()
 	rows, err := db.QueryContext(testCtx(t),
-		"SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
+		"SELECT name FROM sqlite_schema WHERE type = 'table'")
 	if err != nil {
 		t.Fatalf("list tables: %v", err)
 	}
@@ -265,9 +145,8 @@ func listPrefixed(t *testing.T, db *sql.DB, prefix string) []string {
 	return found
 }
 
-// dropPrefixed 删掉所有以 prefix 开头的表,只在建表之前清理上一次跑的残留时
-// 用得到。
-func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
+// dropPrefixed 清理本次 fixture 的指定前缀，供建表失败后的重新初始化使用。
+func dropPrefixed(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
 	ctx := testCtx(t)
 	for _, name := range listPrefixed(t, db, prefix) {
@@ -279,61 +158,9 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
 
 // createZoneWriteTables 建出本包 fixture 要用的全部表,顺序就是这些表在生产
 // 环境经历过的迁移顺序。
-func createZoneWriteTables(t *testing.T, db *sql.DB, prefix string) {
+func createZoneWriteTables(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
-	applyMigration(t, db, prefix, "devices", "devices")
-	applyMigration(t, db, prefix, "devices_ids_to_uuid", "devices")
-	applyMigration(t, db, prefix, "files", "files")
-	applyMigration(t, db, prefix, "files_drop_status", "files")
-	// docs/slices/23-recycle-bin.md §5:0013 加 deleted_at/active_name(第一版
-	// 软删除设计),0015 又把这两列撤掉换成回收站第二版设计(独立的
-	// trashed_files 表)。两条都按前缀重放一遍,保证 fixture 表经历和正式表
-	// 完全一样的 DDL 序列。
-	applyMigration(t, db, prefix, "files_add_deleted_at", "files")
-	applyMigration(t, db, prefix, "files_drop_soft_delete", "files")
-	applyMigration(t, db, prefix, "files_add_is_public", "files")
-	applyMigration(t, db, prefix, "files_ids_to_uuid", "files")
-	applyMigration(t, db, prefix, "trashed_files", "trashed_files")
-	applyMigration(t, db, prefix, "trashed_files_ids_to_uuid", "trashed_files")
-	applyMigration(t, db, prefix, "upload_tasks", "upload_tasks")
-	applyMigration(t, db, prefix, "upload_tasks_add_target_file_id", "upload_tasks")
-	applyMigration(t, db, prefix, "upload_tasks_drop_target_file_id", "upload_tasks")
-	applyMigration(t, db, prefix, "upload_tasks_add_overwrite", "upload_tasks")
-	applyMigration(t, db, prefix, "upload_tasks_ids_to_uuid", "upload_tasks")
-	applyMigration(t, db, prefix, "zone_contents", "zone_contents")
-	applyMigration(t, db, prefix, "zone_content_segments", "zone_content_segments")
-	applyMigration(t, db, prefix, "zone_contents_add_md5", "zone_contents")
-	applyMigration(t, db, prefix, "zone_contents_ids_to_uuid", "zone_contents")
-	applyMigration(t, db, prefix, "zone_content_segments_ids_to_uuid", "zone_content_segments")
-	// devices/files/zone_contents 是 0033(drop_legacy_integer_ids)清理的
-	// id_old 归档列所属的四张表里的三张(第四张 users 本包不涉及)。
-	dropIDOld(t, db, prefix, "devices")
-	dropIDOld(t, db, prefix, "files")
-	dropIDOld(t, db, prefix, "zone_contents")
-
-	// docs/slices/33-file-share-links.md §5:0035 建 file_shares 表 + 收尾
-	// 迁移存量 is_public 数据/删列,同时触达 files/file_shares 两张表,
-	// applyMigration 只按一个表名做替换不够用,单独处理。
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	var shareLinks migrate.Migration
-	var shareLinksFound bool
-	for _, cand := range source {
-		if cand.Name == "files_share_links" {
-			shareLinks, shareLinksFound = cand, true
-			break
-		}
-	}
-	if !shareLinksFound {
-		t.Fatalf("embedded migration %q not found", "files_share_links")
-	}
-	shareLinksDDL := strings.ReplaceAll(shareLinks.SQL, "`files`", "`"+prefix+"files`")
-	shareLinksDDL = strings.ReplaceAll(shareLinksDDL, "`file_shares`", "`"+prefix+"file_shares`")
-	if _, err := db.ExecContext(testCtx(t), shareLinksDDL); err != nil {
-		t.Fatalf("apply files_share_links migration against %sfile_shares: %v", prefix, err)
-	}
+	testdb.Create(t, db, prefix, "devices", "upload_tasks", "zone_contents", "zone_content_segments", "files", "trashed_files", "file_shares")
 }
 
 // newFixture 返回一套指向本包共用表的依赖,表里保证是空的;上传缓存目录和
@@ -460,7 +287,7 @@ func newRegisterableDevice(t *testing.T, nrSeqZones int) (scanner *storage.Scann
 	return &storage.Scanner{SysBlockRoot: root, ProcMountsPath: mountsPath}, deviceID, "/dev/sda", mountPoint
 }
 
-func insertDevice(t *testing.T, db *sql.DB, prefix, deviceID, devicePath string, now time.Time) uuid.UUID {
+func insertDevice(t *testing.T, db *database.DB, prefix, deviceID, devicePath string, now time.Time) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	_, err := db.ExecContext(testCtx(t), fmt.Sprintf(
@@ -512,3 +339,5 @@ func sha256Sum(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
+
+var cleanupDB func()

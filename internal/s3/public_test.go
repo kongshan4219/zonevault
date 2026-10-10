@@ -3,7 +3,6 @@ package s3
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -11,25 +10,17 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestPublicReadMigrationDefaultsExistingBuckets(t *testing.T) {
-	// 这个测试会改表结构(删掉 public_read 再重放 0034),必须独占一套表,
-	// 不能用整包共用的那套——见 newIsolatedTestService。
-	s := newIsolatedTestService(t, time.Now())
-	ctx := context.Background()
+func TestPublicReadDefaultsInSQLiteBaseline(t *testing.T) {
+	s := newTestService(t, time.Now())
 	owner := uuid.New()
-	root := mustFolder(t, s.Files, owner, nil, "历史目录")
-	b, err := s.CreateBucket(ctx, owner, "legacy-images", root.ID)
-	if err != nil {
-		t.Fatal(err)
+	root := mustFolder(t, s.Files, owner, nil, "图片")
+	b, err := s.CreateBucket(context.Background(), owner, "images", root.ID)
+	if err != nil || b.PublicRead {
+		t.Fatalf("default public read: %+v %v", b, err)
 	}
-	// 仅在本测试前缀表内还原迁移前形态，再验证已有行的默认值。
-	if _, err := s.DB.ExecContext(ctx, fmt.Sprintf("ALTER TABLE `%s` DROP COLUMN public_read", s.BucketsTable)); err != nil {
-		t.Fatal(err)
-	}
-	applyMigration(t, s.DB, "buckets_add_public_read", "buckets", strings.TrimSuffix(s.BucketsTable, "buckets"))
-	got, found, readErr := s.GetBucketByName(ctx, b.Name)
-	if readErr != nil || !found || got.PublicRead || got.ID != b.ID || got.RootFileID != b.RootFileID || got.OwnerID != owner {
-		t.Fatalf("迁移改变既有数据: %+v %v", got, readErr)
+	var enabled bool
+	if err := s.DB.QueryRowContext(context.Background(), fmt.Sprintf("SELECT public_read FROM `%s` WHERE id = ?", s.BucketsTable), b.ID[:]).Scan(&enabled); err != nil || enabled {
+		t.Fatalf("persisted public read: %v %v", enabled, err)
 	}
 }
 

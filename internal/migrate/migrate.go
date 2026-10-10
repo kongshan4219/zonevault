@@ -8,21 +8,12 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"zonevault/internal/database"
 )
 
-const (
-	// DefaultTableName 是记账表的名字,版本 0000 负责创建它。
-	DefaultTableName = "schema_migrations"
-
-	// lockName 是用来串行化并发启动的 MySQL 咨询锁名。
-	// 两个实例同时启动时,不能都去执行同一个文件。
-	lockName = "zonevault:schema"
-
-	defaultLockTimeout = 30 * time.Second
-
-	// maxErrorText 限制写入 schema_migrations.error_text 的长度上限。
-	maxErrorText = 2000
-)
+// DefaultTableName 是版本校验的记账表。
+const DefaultTableName = "schema_migrations"
 
 // State 是单条迁移记录的生命周期状态。
 type State string
@@ -70,100 +61,104 @@ type Status struct {
 
 // Runner 负责把 Source 和数据库里记录的状态做比对。
 type Runner struct {
-	DB     *sql.DB
+	DB     *database.DB
 	Source []Migration
 
 	// TableName 默认取 DefaultTableName。测试会把它指向自己专用的前缀表,
 	// 这样就不会碰到真正的记账数据。
 	TableName string
-
-	// LockTimeout 默认取 defaultLockTimeout。
-	LockTimeout time.Duration
 }
 
-// Check 用 Source 校验已记录的 schema,报告哪些还没执行,过程中不写入任何内容。
-// 即便数据库从未初始化过,调用它也是安全的。
+// queryer 让检查使用只读快照，迁移使用同一写事务。
+type queryer interface {
+	QueryContext(context.Context, string, ...any) (*database.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *database.Row
+}
+
+// Check 只读校验，在一致的快照内读取表和版本，不创建记账表。
 func (r *Runner) Check(ctx context.Context) (*Status, error) {
 	table, err := r.prepare()
 	if err != nil {
 		return nil, err
 	}
-	status := &Status{}
-	err = r.withLock(ctx, func(ctx context.Context, conn *sql.Conn) error {
-		exists, err := tableExists(ctx, conn, table)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			status.Pending = append([]Migration(nil), r.Source...)
-			return nil
-		}
-		status.Initialized = true
-		applied, err := r.loadApplied(ctx, conn, table)
-		if err != nil {
-			return err
-		}
-		pending, err := r.verify(applied)
-		if err != nil {
-			return err
-		}
-		status.Applied, status.Pending = applied, pending
-		if n := len(applied); n > 0 {
-			status.Current = applied[n-1].Version
-		}
-		return nil
-	})
+	tx, err := r.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
+	}
+	defer tx.Rollback()
+	return r.inspect(ctx, tx, table)
+}
+
+func (r *Runner) inspect(ctx context.Context, q queryer, table string) (*Status, error) {
+	exists, err := tableExists(ctx, q, table)
+	if err != nil {
+		return nil, err
+	}
+	status := &Status{Initialized: exists}
+	if exists {
+		status.Applied, err = r.loadApplied(ctx, q, table)
+		if err != nil {
+			return nil, err
+		}
+	}
+	status.Pending, err = r.verify(status.Applied)
+	if err != nil {
+		return nil, err
+	}
+	if len(status.Applied) > 0 {
+		status.Current = status.Applied[len(status.Applied)-1].Version
 	}
 	return status, nil
 }
 
-// Run 校验已记录的 schema,并按版本顺序把缺的都执行掉。任何一步校验失败都会在
-// 执行第一条语句之前就中止。
+// Run 在一个 IMMEDIATE 事务内校验并执行整批迁移。失败时 DDL 和记账一起回滚，
+// 不留下 RUNNING/FAILED 行，也不会在半完成的 schema 上继续启动。
 func (r *Runner) Run(ctx context.Context) (*Status, error) {
 	table, err := r.prepare()
 	if err != nil {
 		return nil, err
 	}
-	status := &Status{Initialized: true}
-	err = r.withLock(ctx, func(ctx context.Context, conn *sql.Conn) error {
-		existed, err := tableExists(ctx, conn, table)
-		if err != nil {
-			return err
+	tx, err := r.DB.BeginTx(ctx, nil)
+	if err != nil {
+		if database.IsBusy(err) {
+			return nil, fmt.Errorf("%w: %v", ErrLockTimeout, err)
 		}
-		status.Bootstrapped = !existed
-		if err := r.bootstrap(ctx, conn, table); err != nil {
-			return err
-		}
-		applied, err := r.loadApplied(ctx, conn, table)
-		if err != nil {
-			return err
-		}
-		pending, err := r.verify(applied)
-		if err != nil {
-			return err
-		}
-		for _, m := range pending {
-			if err := r.apply(ctx, conn, table, m); err != nil {
-				return err
-			}
-			status.Migrated = append(status.Migrated, m)
-		}
-		if applied, err = r.loadApplied(ctx, conn, table); err != nil {
-			return err
-		}
-		status.Applied = applied
-		status.Current = applied[len(applied)-1].Version
-		return nil
-	})
+		return nil, err
+	}
+	defer tx.Rollback()
+	status, err := r.inspect(ctx, tx, table)
 	if err != nil {
 		return nil, err
 	}
+	status.Bootstrapped = !status.Initialized
+	for _, m := range status.Pending {
+		started := time.Now().UTC()
+		if _, err := tx.ExecContext(ctx, m.SQL); err != nil {
+			return nil, fmt.Errorf("apply %s: %w", m.FileName, err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO `"+table+"` (version, name, checksum, state, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?)",
+			m.Version, m.Name, m.Checksum, StateSucceeded, started, time.Now().UTC()); err != nil {
+			return nil, fmt.Errorf("record %s: %w", m.FileName, err)
+		}
+		// 自举仍单独通过 Bootstrapped 表达，保持 CLI 摘要的统计语义。
+		if m.Version != 0 {
+			status.Migrated = append(status.Migrated, m)
+		}
+	}
+	status.Applied, err = r.loadApplied(ctx, tx, table)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit schema: %w", err)
+	}
+	status.Initialized = true
+	status.Pending = nil
+	status.Current = status.Applied[len(status.Applied)-1].Version
 	return status, nil
 }
 
-// prepare 校验 Runner 本身是否合法,并返回记账表的表名。
 func (r *Runner) prepare() (string, error) {
 	if r.DB == nil {
 		return "", errors.New("migrate: no database handle")
@@ -190,57 +185,7 @@ func (r *Runner) prepare() (string, error) {
 	return table, nil
 }
 
-// withLock 在持有咨询锁的专用连接上执行 fn。MySQL 的咨询锁是连接级别的,所以
-// 加锁和释放锁必须用同一个 *sql.Conn,不能走连接池。
-func (r *Runner) withLock(ctx context.Context, fn func(context.Context, *sql.Conn) error) error {
-	conn, err := r.DB.Conn(ctx)
-	if err != nil {
-		return fmt.Errorf("acquire connection: %w", err)
-	}
-	defer conn.Close()
-
-	timeout := r.LockTimeout
-	if timeout <= 0 {
-		timeout = defaultLockTimeout
-	}
-	seconds := int(timeout.Seconds())
-	if seconds < 1 {
-		seconds = 1
-	}
-
-	var acquired sql.NullInt64
-	if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, ?)", lockName, seconds).Scan(&acquired); err != nil {
-		return fmt.Errorf("acquire schema lock: %w", err)
-	}
-	if !acquired.Valid || acquired.Int64 != 1 {
-		return fmt.Errorf("%w after %s; another instance is migrating", ErrLockTimeout, timeout)
-	}
-	defer func() {
-		// 尽力而为即可。关闭连接本来就会释放锁,这里只是让连接能回到池里复用。
-		var released sql.NullInt64
-		_ = conn.QueryRowContext(context.WithoutCancel(ctx), "SELECT RELEASE_LOCK(?)", lockName).Scan(&released)
-	}()
-	return fn(ctx, conn)
-}
-
-// bootstrap 无条件执行版本 0000。它会在记账表不存在时创建它,并确保这张表把
-// 自己的创建过程也记录下来,这样版本 0 就不会成为校验和链条里的盲区。
-func (r *Runner) bootstrap(ctx context.Context, conn *sql.Conn, table string) error {
-	first := r.Source[0]
-	if _, err := conn.ExecContext(ctx, first.SQL); err != nil {
-		return fmt.Errorf("create bookkeeping table %s: %w", table, err)
-	}
-	_, err := conn.ExecContext(ctx,
-		"INSERT IGNORE INTO `"+table+"` (version, name, checksum, state, started_at, finished_at)"+
-			" VALUES (0, ?, ?, ?, NOW(3), NOW(3))",
-		first.Name, first.Checksum, StateSucceeded)
-	if err != nil {
-		return fmt.Errorf("record %s: %w", first.FileName, err)
-	}
-	return nil
-}
-
-func (r *Runner) loadApplied(ctx context.Context, conn *sql.Conn, table string) ([]AppliedRecord, error) {
+func (r *Runner) loadApplied(ctx context.Context, conn queryer, table string) ([]AppliedRecord, error) {
 	rows, err := conn.QueryContext(ctx,
 		"SELECT version, name, checksum, state, COALESCE(error_text, ''), started_at, finished_at"+
 			" FROM `"+table+"` ORDER BY version")
@@ -271,8 +216,6 @@ func (r *Runner) loadApplied(ctx context.Context, conn *sql.Conn, table string) 
 	return out, nil
 }
 
-// verify 就是那句"数据库现在的状态是不是还和我们要发布的 SQL 一致"的检查。
-// 它返回还需要执行的迁移列表。
 func (r *Runner) verify(applied []AppliedRecord) ([]Migration, error) {
 	bySource := make(map[uint64]Migration, len(r.Source))
 	for _, m := range r.Source {
@@ -291,7 +234,7 @@ func (r *Runner) verify(applied []AppliedRecord) ([]Migration, error) {
 			if rec.ErrorText != "" {
 				detail = ": " + rec.ErrorText
 			}
-			return nil, fmt.Errorf("%w: %04d_%s is %s%s; MySQL cannot roll back DDL, so repair the schema by hand and delete that row before starting again",
+			return nil, fmt.Errorf("%w: %04d_%s is %s%s; unexpected non-atomic migration record, inspect the database before starting again",
 				ErrDirty, rec.Version, rec.Name, rec.State, detail)
 		}
 		m, ok := bySource[rec.Version]
@@ -316,53 +259,15 @@ func (r *Runner) verify(applied []AppliedRecord) ([]Migration, error) {
 	return pending, nil
 }
 
-// apply 在真正执行之前先把这次尝试记下来,因为 MySQL 的 DDL 是隐式提交的:
-// 语句执行到一半挂掉也没有事务可以回滚,FAILED 这一行就是留给修复者的唯一线索。
-func (r *Runner) apply(ctx context.Context, conn *sql.Conn, table string, m Migration) error {
-	_, err := conn.ExecContext(ctx,
-		"INSERT INTO `"+table+"` (version, name, checksum, state, started_at) VALUES (?, ?, ?, ?, NOW(3))",
-		m.Version, m.Name, m.Checksum, StateRunning)
-	if err != nil {
-		return fmt.Errorf("record start of %s: %w", m.FileName, err)
-	}
-
-	if _, execErr := conn.ExecContext(ctx, m.SQL); execErr != nil {
-		text := execErr.Error()
-		if len(text) > maxErrorText {
-			text = strings.ToValidUTF8(text[:maxErrorText], "")
-		}
-		_, markErr := conn.ExecContext(context.WithoutCancel(ctx),
-			"UPDATE `"+table+"` SET state = ?, error_text = ?, finished_at = NOW(3) WHERE version = ?",
-			StateFailed, text, m.Version)
-		if markErr != nil {
-			return fmt.Errorf("apply %s: %v (recording the failure also failed: %w)", m.FileName, execErr, markErr)
-		}
-		return fmt.Errorf("apply %s: %w", m.FileName, execErr)
-	}
-
-	_, err = conn.ExecContext(ctx,
-		"UPDATE `"+table+"` SET state = ?, finished_at = NOW(3) WHERE version = ?",
-		StateSucceeded, m.Version)
-	if err != nil {
-		return fmt.Errorf("record completion of %s: %w", m.FileName, err)
-	}
-	return nil
-}
-
-func tableExists(ctx context.Context, conn *sql.Conn, table string) (bool, error) {
+func tableExists(ctx context.Context, q queryer, table string) (bool, error) {
 	var n int
-	err := conn.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
-		table).Scan(&n)
-	if err != nil {
-		return false, fmt.Errorf("look up %s: %w", table, err)
-	}
-	return n > 0, nil
+	err := q.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = ?", table).Scan(&n)
+	return n != 0, err
 }
 
-func shortSum(sum string) string {
-	if len(sum) > 12 {
-		return sum[:12]
+func shortSum(s string) string {
+	if len(s) > 12 {
+		return s[:12]
 	}
-	return sum
+	return s
 }

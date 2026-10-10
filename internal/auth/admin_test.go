@@ -1,18 +1,19 @@
 package auth
 
 import (
-	"database/sql"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
+
+	"zonevault/internal/database"
 )
 
 // readUserFields 读取本文件测试需要核对的额外列;auth_test.go 的 userRow 只
 // 覆盖登录流程关心的那几列,这里另开一个查询而不是改那个共享 helper。
-func readUserFields(t *testing.T, db *sql.DB, prefix, username string) (isAdmin bool, state string, mustChange bool, passwordHash string) {
+func readUserFields(t *testing.T, db *database.DB, prefix, username string) (isAdmin bool, state string, mustChange bool, passwordHash string) {
 	t.Helper()
 	err := db.QueryRowContext(testCtx(t), fmt.Sprintf(
 		"SELECT is_admin, state, must_change_password, password_hash FROM `%susers` WHERE username = ?", prefix),
@@ -24,7 +25,7 @@ func readUserFields(t *testing.T, db *sql.DB, prefix, username string) (isAdmin 
 	return isAdmin, state, mustChange, passwordHash
 }
 
-func idOf(t *testing.T, db *sql.DB, prefix, username string) uuid.UUID {
+func idOf(t *testing.T, db *database.DB, prefix, username string) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
 	err := db.QueryRowContext(testCtx(t), fmt.Sprintf(

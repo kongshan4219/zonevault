@@ -3,99 +3,45 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	"zonevault/internal/auth"
-	"zonevault/internal/config"
+	"zonevault/internal/database"
 	"zonevault/internal/messages"
-	"zonevault/internal/migrate"
+	"zonevault/internal/testdb"
 )
-
-var backfillBlockPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n?`)
-
-func stripBackfill(sql string) string {
-	return backfillBlockPattern.ReplaceAllString(sql, "")
-}
-
-// 和 internal/auth/auth_test.go、internal/migrate/migrate_test.go 用的是同一套
-// 工具:只连一次 config.json 里的 MySQL,整包共用一套 zvtest_<pid>_ 前缀的
-// 表,建表只做一次,测试之间用 DELETE 清行(切片 48)。见 AGENTS.md §6。
 
 var (
 	testDBOnce   sync.Once
-	testDBHandle *sql.DB
-	testDBSkip   string
-	testDBErr    error
+	testDBHandle *database.DB
+
+	testDBErr error
 )
 
-// 切片 48(docs/slices/48-test-fixture-speedup.md):整包共用一套 zvtest_ 表。
-// 远程 MySQL 一条 CREATE/ALTER TABLE 要 0.2–1.2s,一条 DELETE 只要 1ms,逐个
-// 测试建表再删表曾经占掉本包九成以上的耗时。共用是安全的:本仓库没有任何
-// t.Parallel(),包内测试严格串行。
 var (
-	// sharedPrefix 一个包一套;pid 保证并发跑的其它包不会撞上。
+	// sharedPrefix 标识本包 fixture；每次运行已有独立数据库文件。
 	sharedPrefix = fmt.Sprintf("zvtest_%d_", os.Getpid())
-	// sharedTables 存的是带前缀的完整表名,在第一次建表之后从
-	// information_schema 回读填上。不手写清单:手写的迟早会和建表流程对不
-	// 上,漏登记的表不会被清空,它的行会漏进下一个测试,这种污染极难排查。
 	sharedTables []string
 	// sharedReady 只在串行的测试之间读写,不需要加锁;建表失败时保持 false,
 	// 下一个测试会重试,不会拿到建了一半的表。
 	sharedReady bool
 )
 
-func testDB(t *testing.T) *sql.DB {
+func testDB(t *testing.T) *database.DB {
 	t.Helper()
-	testDBOnce.Do(func() {
-		path := os.Getenv("ZONEVAULT_TEST_CONFIG")
-		if path == "" {
-			path = filepath.Join("..", "..", "config.json")
-		}
-		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-			testDBSkip = fmt.Sprintf("%s not found; set ZONEVAULT_TEST_CONFIG to run the httpapi tests", path)
-			return
-		}
-		cfg, err := config.Load(path)
-		if err != nil {
-			testDBErr = err
-			return
-		}
-		db, err := sql.Open("mysql", cfg.MySQL.DSN(true))
-		if err != nil {
-			testDBErr = fmt.Errorf("open mysql: %w", err)
-			return
-		}
-		db.SetMaxOpenConns(8)
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := db.PingContext(ctx); err != nil {
-			db.Close()
-			testDBErr = fmt.Errorf("connect to %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
-			return
-		}
-		testDBHandle = db
-	})
-	switch {
-	case testDBSkip != "":
-		t.Skip(testDBSkip)
-	case testDBErr != nil:
+	testDBOnce.Do(func() { testDBHandle, cleanupDB, testDBErr = testdb.Open() })
+	if testDBErr != nil {
 		t.Fatal(testDBErr)
 	}
 	return testDBHandle
@@ -108,35 +54,21 @@ func testCtx(t *testing.T) context.Context {
 	return ctx
 }
 
-// TestMain 在整包跑完之后统一删表——建表只发生一次,删表也只发生一次。
+// TestMain 在整包跑完之后关闭并删除本包的独立 SQLite fixture。
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if testDBHandle != nil {
-		dropSharedTables(testDBHandle)
-		testDBHandle.Close()
+	if cleanupDB != nil {
+		cleanupDB()
 	}
 	os.Exit(code)
 }
 
-// dropSharedTables 不接 *testing.T:TestMain 里没有 T,而且这是尽力而为的
-// 收尾,失败不该改变已经跑完的测试结果,只往 stderr 打一行。
-func dropSharedTables(db *sql.DB) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	for _, name := range sharedTables {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS `"+name+"`"); err != nil {
-			fmt.Fprintf(os.Stderr, "drop %s: %v\n", name, err)
-		}
-	}
-}
-
 // ensureSharedTables 第一次调用时建表,之后每次调用只清空行。清行放在 setup
 // 而不是 teardown:上一个测试无论怎么失败或 panic,下一个测试拿到的都是空表。
-func ensureSharedTables(t *testing.T, db *sql.DB) {
+func ensureSharedTables(t *testing.T, db *database.DB) {
 	t.Helper()
 	if !sharedReady {
-		// 同一个 pid 上一次跑剩下的表(比如上次跑到一半被 Ctrl-C 打断)先
-		// 清掉,否则 CREATE TABLE 会撞名。
+		// 清掉本次建表失败可能留下的部分结构，再完整建立 fixture。
 		dropPrefixed(t, db, sharedPrefix)
 		createHTTPAPITables(t, db, sharedPrefix)
 		// 建完之后回读一遍,sharedTables 就是"实际建出来的全部表",不依赖
@@ -148,7 +80,7 @@ func ensureSharedTables(t *testing.T, db *sql.DB) {
 	truncateSharedTables(t, db)
 }
 
-func truncateSharedTables(t *testing.T, db *sql.DB) {
+func truncateSharedTables(t *testing.T, db *database.DB) {
 	t.Helper()
 	ctx := testCtx(t)
 	for _, name := range sharedTables {
@@ -160,10 +92,10 @@ func truncateSharedTables(t *testing.T, db *sql.DB) {
 
 // listPrefixed 列出当前库里所有以 prefix 开头的表。用 Go 过滤而不是 SQL 的
 // LIKE:'_' 是 LIKE 的通配符,而这些前缀里全是下划线。
-func listPrefixed(t *testing.T, db *sql.DB, prefix string) []string {
+func listPrefixed(t *testing.T, db *database.DB, prefix string) []string {
 	t.Helper()
 	rows, err := db.QueryContext(testCtx(t),
-		"SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
+		"SELECT name FROM sqlite_schema WHERE type = 'table'")
 	if err != nil {
 		t.Fatalf("list tables: %v", err)
 	}
@@ -185,9 +117,8 @@ func listPrefixed(t *testing.T, db *sql.DB, prefix string) []string {
 	return found
 }
 
-// dropPrefixed 删掉所有以 prefix 开头的表,只在建表之前清理上一次跑的残留时
-// 用得到。
-func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
+// dropPrefixed 清理本次 fixture 的指定前缀，供建表失败后的重新初始化使用。
+func dropPrefixed(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
 	ctx := testCtx(t)
 	for _, name := range listPrefixed(t, db, prefix) {
@@ -200,73 +131,26 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
 // createHTTPAPITables 建出本包各个 fixture 要用的表的并集,顺序就是这些表在
 // 生产环境经历过的迁移顺序。单个 newXxxTestServer 只用得到其中一部分,但整包
 // 共用一套表,建表时一次建全,多出来的几张空表对它们没有影响。
-func createHTTPAPITables(t *testing.T, db *sql.DB, prefix string) {
+func createHTTPAPITables(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
-	createUsersAndSessions(t, db, prefix)
-	setupDevicesTable(t, prefix)
-	setupUploadTasksTable(t, prefix)
-	setupFilesTable(t, prefix)
-	setupTrashedFilesTable(t, prefix)
-	setupZoneContentsTables(t, prefix)
-	setupFailureMessagesTable(t, db, prefix)
-	setupS3Tables(t, db, prefix)
-	setupS3SyncTables(t, db, prefix)
+	testdb.CreateAll(t, db, prefix)
 }
 
 // newFixture 返回本包共用的表(用真实的嵌入迁移 SQL 建出来,表结构和生产
 // 环境完全一致),表里保证是空的。
-func newFixture(t *testing.T) (*sql.DB, string) {
+func newFixture(t *testing.T) (*database.DB, string) {
 	t.Helper()
 	db := testDB(t)
 	ensureSharedTables(t, db)
 	return db, sharedPrefix
 }
 
-func createUsersAndSessions(t *testing.T, db *sql.DB, prefix string) {
+func createUsersAndSessions(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	ctx := testCtx(t)
-	// "users_add_is_admin" 是 0004 的增量 ALTER,针对的还是 users 表,所以
-	// 重命名逻辑和 "users" 用同一套(替换 `users` 反引号标识符)。
-	for _, spec := range []struct{ migrationName, table string }{
-		{"users", "users"},
-		{"users_add_is_admin", "users"},
-		{"users_ids_to_uuid", "users"},
-		{"sessions", "sessions"},
-		{"sessions_user_id_to_uuid", "sessions"},
-	} {
-		var m migrate.Migration
-		var found bool
-		for _, cand := range source {
-			if cand.Name == spec.migrationName {
-				m, found = cand, true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("embedded migration %q not found", spec.migrationName)
-		}
-		ddl := strings.ReplaceAll(stripBackfill(m.SQL), "`"+spec.table+"`", "`"+prefix+spec.table+"`")
-		if !strings.Contains(ddl, "`"+prefix+spec.table+"`") {
-			t.Fatalf("could not point the %s migration at %s%s", spec.migrationName, prefix, spec.table)
-		}
-		// CHECK 约束的名字是整个 schema 级别唯一的,不是表级别的,所以如果
-		// 不把它也重命名,第二个 fixture(或者另一个包并发跑的 fixture)
-		// 就会跟第一个撞名。
-		ddl = strings.ReplaceAll(ddl, "`chk_users_state`", "`"+prefix+"chk_users_state`")
-		if _, err := db.ExecContext(ctx, ddl); err != nil {
-			t.Fatalf("apply %s against %s%s: %v", spec.migrationName, prefix, spec.table, err)
-		}
-	}
-	if _, err := db.ExecContext(ctx, "ALTER TABLE `"+prefix+"users` DROP COLUMN `id_old`"); err != nil {
-		t.Fatalf("drop id_old from %susers: %v", prefix, err)
-	}
+	testdb.Create(t, db, prefix, "users", "sessions")
 }
 
-func insertUser(t *testing.T, db *sql.DB, prefix, username, password string, opts ...func(*userRowOpts)) {
+func insertUser(t *testing.T, db *database.DB, prefix, username, password string, opts ...func(*userRowOpts)) {
 	t.Helper()
 	o := userRowOpts{state: auth.StateActive}
 	for _, opt := range opts {
@@ -279,7 +163,7 @@ func insertUser(t *testing.T, db *sql.DB, prefix, username, password string, opt
 	id := uuid.New()
 	_, err = db.ExecContext(testCtx(t), fmt.Sprintf(
 		"INSERT INTO `%susers` (id, username, password_hash, state, must_change_password, is_admin, failed_login_count, created_at, updated_at)"+
-			" VALUES (?, ?, ?, ?, ?, ?, ?, NOW(3), NOW(3))", prefix),
+			" VALUES (?, ?, ?, ?, ?, ?, ?, CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER))", prefix),
 		id[:], username, string(hash), o.state, o.mustChange, o.isAdmin, o.failedCount)
 	if err != nil {
 		t.Fatalf("insert user %s: %v", username, err)
@@ -298,7 +182,7 @@ func withMustChange() func(*userRowOpts)        { return func(o *userRowOpts) { 
 func withAdmin() func(*userRowOpts)             { return func(o *userRowOpts) { o.isAdmin = true } }
 func withFailedCount(n uint) func(*userRowOpts) { return func(o *userRowOpts) { o.failedCount = n } }
 
-func sessionCount(t *testing.T, db *sql.DB, prefix string) int {
+func sessionCount(t *testing.T, db *database.DB, prefix string) int {
 	t.Helper()
 	var n int
 	err := db.QueryRowContext(testCtx(t), fmt.Sprintf("SELECT COUNT(*) FROM `%ssessions`", prefix)).Scan(&n)
@@ -310,7 +194,7 @@ func sessionCount(t *testing.T, db *sql.DB, prefix string) int {
 
 var epoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-func newTestServer(db *sql.DB, prefix string, now time.Time) *Server {
+func newTestServer(db *database.DB, prefix string, now time.Time) *Server {
 	return &Server{
 		Auth: &auth.Service{
 			DB:            db,
@@ -564,7 +448,7 @@ func TestHandleSessionAfterAccountDisabledIsForbidden(t *testing.T) {
 
 	// 会话建立之后才禁用——docs/slices/38-disabled-account-session-
 	// revocation.md:旧会话不应该继续有效,不需要等 12 小时自然过期。
-	if _, err := db.Exec(fmt.Sprintf("UPDATE `%s` SET state = ? WHERE username = ?", prefix+"users"), auth.StateDisabled, "admin"); err != nil {
+	if _, err := db.ExecContext(context.Background(), fmt.Sprintf("UPDATE `%s` SET state = ? WHERE username = ?", prefix+"users"), auth.StateDisabled, "admin"); err != nil {
 		t.Fatalf("disable user: %v", err)
 	}
 
@@ -588,7 +472,7 @@ func TestRequireAuthenticatedRejectsDisabledAccount(t *testing.T) {
 	loginRec := doLogin(t, s, `{"username":"admin","password":"correct horse"}`)
 	cookie := loginRec.Result().Cookies()[0]
 
-	if _, err := db.Exec(fmt.Sprintf("UPDATE `%s` SET state = ? WHERE username = ?", prefix+"users"), auth.StateDisabled, "admin"); err != nil {
+	if _, err := db.ExecContext(context.Background(), fmt.Sprintf("UPDATE `%s` SET state = ? WHERE username = ?", prefix+"users"), auth.StateDisabled, "admin"); err != nil {
 		t.Fatalf("disable user: %v", err)
 	}
 
@@ -659,3 +543,5 @@ func TestHandleLogoutWithoutCookieStillSucceeds(t *testing.T) {
 		t.Errorf("body = %q, want {}", got)
 	}
 }
+
+var cleanupDB func()

@@ -5,7 +5,7 @@
 [16-defer-file-commit](../slices/16-defer-file-commit.md) 起进一步简化:文件节点不再有
 "写入中"的中间态。
 
-- **目录树(文件夹结构、名称)** 落在 MySQL `files` 表([SCHEMA.md §3.6](../SCHEMA.md)),
+- **目录树(文件夹结构、名称)** 落在 SQLite `files` 表([SCHEMA.md §3.6](../SCHEMA.md)),
   `zonevaultd` 启动时整表读进内存,此后同步写穿透。重启或升级不再清空用户看到的
   文件/文件夹列表。
 - **上传收到的字节** 先流式落进 `upload_cache.dir`(2.1 节),这一刻只在 `upload_tasks`

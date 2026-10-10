@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/md5"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -17,7 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,13 +24,14 @@ import (
 	"github.com/google/uuid"
 
 	"zonevault/internal/auth"
+	"zonevault/internal/database"
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
 	"zonevault/internal/messages"
-	"zonevault/internal/migrate"
 	"zonevault/internal/s3"
 	"zonevault/internal/s3sync"
 	"zonevault/internal/storage"
+	"zonevault/internal/testdb"
 	"zonevault/internal/uploadcache"
 	"zonevault/internal/zonewrite"
 )
@@ -42,169 +41,29 @@ import (
 // zvtest_<pid>_upload_tasks 表。
 func setupUploadTasksTable(t *testing.T, prefix string) {
 	t.Helper()
-	db := testDB(t)
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	var m migrate.Migration
-	var found bool
-	for _, cand := range source {
-		if cand.Name == "upload_tasks" {
-			m, found = cand, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("embedded migration %q not found", "upload_tasks")
-	}
-	ddl := strings.ReplaceAll(m.SQL, "`upload_tasks`", "`"+prefix+"upload_tasks`")
-	if !strings.Contains(ddl, "`"+prefix+"upload_tasks`") {
-		t.Fatalf("could not point the upload_tasks migration at %supload_tasks", prefix)
-	}
-	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
-		t.Fatalf("apply upload_tasks migration against %supload_tasks: %v", prefix, err)
-	}
-
-	// docs/slices/10-zone-write.md §3.4 加了 target_file_id,docs/slices/
-	// 16-defer-file-commit.md §5.2 又把它删掉了——依次重放这两条独立 ALTER
-	// 迁移,保证这个包的 fixture 表形状和正式表(0006→0010→0012)完全一致。
-	for _, migrationName := range []string{"upload_tasks_add_target_file_id", "upload_tasks_drop_target_file_id", "upload_tasks_add_overwrite"} {
-		var alter migrate.Migration
-		var alterFound bool
-		for _, cand := range source {
-			if cand.Name == migrationName {
-				alter, alterFound = cand, true
-				break
-			}
-		}
-		if !alterFound {
-			t.Fatalf("embedded migration %q not found", migrationName)
-		}
-		alterDDL := strings.ReplaceAll(alter.SQL, "`upload_tasks`", "`"+prefix+"upload_tasks`")
-		if _, err := db.ExecContext(testCtx(t), alterDDL); err != nil {
-			t.Fatalf("apply %s migration against %supload_tasks: %v", migrationName, prefix, err)
-		}
-	}
-	applyPrefixedMigration(t, db, prefix, "upload_tasks_ids_to_uuid", "upload_tasks")
+	testdb.Create(t, testDB(t), prefix, "upload_tasks")
 }
 
-// applyPrefixedMigration 是 setupUploadTasksTable/setupDevicesTable 那套
-// "找到嵌入迁移、按前缀改写表名、原样执行"手法的通用版本,供本文件后面几个
-// 只用一次的表(files/zone_contents/zone_content_segments)复用,不用各写
-// 一份一模一样的样板。
-func applyPrefixedMigration(t *testing.T, db *sql.DB, prefix, migrationName, tableName string) {
-	t.Helper()
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	var m migrate.Migration
-	var found bool
-	for _, cand := range source {
-		if cand.Name == migrationName {
-			m, found = cand, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("embedded migration %q not found", migrationName)
-	}
-	ddl := strings.ReplaceAll(stripBackfill(m.SQL), "`"+tableName+"`", "`"+prefix+tableName+"`")
-	if !strings.Contains(ddl, "`"+prefix+tableName+"`") {
-		t.Fatalf("could not point the %s migration at %s%s", migrationName, prefix, tableName)
-	}
-	// CHECK 约束的名字是整个 schema 级别唯一的,不是表级别的(和
-	// auth_handlers_test.go 对 chk_users_state 的处理是同一个原因),这里
-	// 用正则统一处理这个表定义/后续 ALTER 里出现的全部 chk_* 约束名,不用
-	// 每个调用点各列一遍具体名字——不锚定在 "CONSTRAINT " 关键字之后,因为
-	// DROP CHECK 语法(docs/slices/16-defer-file-commit.md 的 0011 迁移)
-	// 引用约束名时不带这个关键字。
-	ddl = checkConstraintNamePattern.ReplaceAllString(ddl, "`"+prefix+"$1`")
-	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
-		t.Fatalf("apply %s migration against %s%s: %v", migrationName, prefix, tableName, err)
-	}
-}
-
-var checkConstraintNamePattern = regexp.MustCompile("`(chk_[a-zA-Z0-9_]+)`")
-
-// setupFilesTable 依次重放 files 表真实经历过的三次迁移(0009 建表 → 0011
-// 删 status 列(docs/slices/16-defer-file-commit.md §5.2)→ 0013 加
-// deleted_at/active_name(docs/slices/23-recycle-bin.md §4)),保证这个包的
-// fixture 表形状和正式表完全一致。
 func setupFilesTable(t *testing.T, prefix string) {
 	t.Helper()
-	db := testDB(t)
-	applyPrefixedMigration(t, db, prefix, "files", "files")
-	applyPrefixedMigration(t, db, prefix, "files_drop_status", "files")
-	// docs/slices/23-recycle-bin.md §5:0013 加 deleted_at/active_name(第一版
-	// 软删除设计),0015 又把这两列撤掉换成回收站第二版设计(独立的
-	// trashed_files 表,见 setupTrashedFilesTable)。两条都按前缀重放一遍,
-	// 保证 fixture 表经历和正式表完全一样的 DDL 序列。
-	applyPrefixedMigration(t, db, prefix, "files_add_deleted_at", "files")
-	applyPrefixedMigration(t, db, prefix, "files_drop_soft_delete", "files")
-	applyPrefixedMigration(t, db, prefix, "files_add_is_public", "files")
-	applyPrefixedMigration(t, db, prefix, "files_ids_to_uuid", "files")
-	if _, err := db.ExecContext(testCtx(t), "ALTER TABLE `"+prefix+"files` DROP COLUMN `id_old`"); err != nil {
-		t.Fatalf("drop id_old from %sfiles: %v", prefix, err)
-	}
-	setupFileSharesTable(t, prefix)
+	testdb.Create(t, testDB(t), prefix, "files", "file_shares")
 }
 
-// setupFileSharesTable 建好一张专属的 file_shares 表(docs/slices/
-// 33-file-share-links.md §5),同时重放 0035 对 files 表的收尾改动(迁移
-// 存量 is_public 数据 + 删列)。这条迁移同时触达 files/file_shares 两张表,
-// applyPrefixedMigration 只按一个表名做替换不够用,单写一份,和
-// setupFilesTable 里其它步骤一样只调用一次(newS3TestServer 复用
-// setupFilesTable,连带复用这一步,不用各自重复建)。
 func setupFileSharesTable(t *testing.T, prefix string) {
 	t.Helper()
-	db := testDB(t)
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	var m migrate.Migration
-	var found bool
-	for _, cand := range source {
-		if cand.Name == "files_share_links" {
-			m, found = cand, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("embedded migration %q not found", "files_share_links")
-	}
-	ddl := strings.ReplaceAll(m.SQL, "`files`", "`"+prefix+"files`")
-	ddl = strings.ReplaceAll(ddl, "`file_shares`", "`"+prefix+"file_shares`")
-	if !strings.Contains(ddl, "`"+prefix+"file_shares`") {
-		t.Fatalf("could not point the files_share_links migration at %sfile_shares", prefix)
-	}
-	if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
-		t.Fatalf("apply files_share_links migration against %sfile_shares: %v", prefix, err)
-	}
+	testdb.Create(t, testDB(t), prefix, "file_shares")
 }
 
 // setupTrashedFilesTable 建好一张专属的 trashed_files 表(docs/slices/
 // 23-recycle-bin.md §5 第二版设计)。
 func setupTrashedFilesTable(t *testing.T, prefix string) {
 	t.Helper()
-	db := testDB(t)
-	applyPrefixedMigration(t, db, prefix, "trashed_files", "trashed_files")
-	applyPrefixedMigration(t, db, prefix, "trashed_files_ids_to_uuid", "trashed_files")
+	testdb.Create(t, testDB(t), prefix, "trashed_files")
 }
 
 func setupZoneContentsTables(t *testing.T, prefix string) {
 	t.Helper()
-	db := testDB(t)
-	applyPrefixedMigration(t, db, prefix, "zone_contents", "zone_contents")
-	applyPrefixedMigration(t, db, prefix, "zone_content_segments", "zone_content_segments")
-	applyPrefixedMigration(t, db, prefix, "zone_contents_add_md5", "zone_contents")
-	applyPrefixedMigration(t, db, prefix, "zone_contents_ids_to_uuid", "zone_contents")
-	if _, err := db.ExecContext(testCtx(t), "ALTER TABLE `"+prefix+"zone_contents` DROP COLUMN `id_old`"); err != nil {
-		t.Fatalf("drop id_old from %szone_contents: %v", prefix, err)
-	}
-	applyPrefixedMigration(t, db, prefix, "zone_content_segments_ids_to_uuid", "zone_content_segments")
+	testdb.Create(t, testDB(t), prefix, "zone_contents", "zone_content_segments")
 }
 
 const testDeviceZoneSizeBytes = 524288 * 512 // chunk_sectors(524288) × 512,和 chunkSectors 字段保持一致
@@ -254,7 +113,7 @@ func newRegisterableDevice(t *testing.T, nrSeqZones int) (scanner *storage.Scann
 	return &storage.Scanner{SysBlockRoot: root, ProcMountsPath: mountsPath}, "naa.testdeviceid0001", "/dev/sda", mountPoint
 }
 
-func insertRegisteredDevice(t *testing.T, db *sql.DB, prefix, deviceID, devicePath string, now time.Time) uuid.UUID {
+func insertRegisteredDevice(t *testing.T, db *database.DB, prefix, deviceID, devicePath string, now time.Time) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	_, err := db.ExecContext(testCtx(t), fmt.Sprintf(
@@ -292,7 +151,7 @@ func drainQueue(t *testing.T, s *Server) {
 // 一个绑定合成 HM-SMR 设备的 zonewrite.Service——这个合成设备预先登记好、
 // 判定为 status=ok,满足决策 2"唯一可写设备"的前提,消费流程需要显式调用
 // drainQueue 才会真的跑(异步,决策 8)。
-func newFileTestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *Server {
+func newFileTestServer(t *testing.T, db *database.DB, prefix string, now time.Time) *Server {
 	t.Helper()
 	// 表统一在 createHTTPAPITables 里建,整包只建一次;这里只做接线。
 	s := newTestServer(db, prefix, now)

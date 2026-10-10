@@ -23,6 +23,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zonevault/internal/database"
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
 	"zonevault/internal/idgen"
@@ -43,7 +44,7 @@ var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 // 队列表。"哪个设备可写、挂在哪"问 Devices,"这份内容还有没有活文件引用"问
 // Files——这两件事各自的表长什么样是那两个包的秘密,不在这里复制一份。
 type Service struct {
-	DB *sql.DB
+	DB *database.DB
 
 	UploadTasksTable         string // 默认 "upload_tasks"
 	ZoneContentsTable        string // 默认 "zone_contents"
@@ -103,7 +104,7 @@ func (s *Service) endGC() {
 }
 
 type resolved struct {
-	db                       *sql.DB
+	db                       *database.DB
 	uploadTasksTable         string
 	zoneContentsTable        string
 	zoneContentSegmentsTable string

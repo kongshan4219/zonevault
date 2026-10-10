@@ -1,6 +1,6 @@
 // zonevaultd 命令是 ZoneVault 的服务端。
 //
-// 启动流程是:读取 config.json、连接 MySQL、把 schema 更新到最新(或用 -check
+// 启动流程是:读取 config.json、打开 SQLite、把 schema 更新到最新(或用 -check
 // 只校验),然后在 listen_addr 上提供 HTTP API 和内嵌的 React UI。
 // `set-admin-password` 是一个独立的一次性子命令(见 set_admin_password.go),
 // 不会启动服务。
@@ -8,7 +8,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,10 +18,9 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
-
 	"zonevault/internal/auth"
 	"zonevault/internal/config"
+	"zonevault/internal/database"
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
 	"zonevault/internal/httpapi"
@@ -74,25 +72,24 @@ func run(args []string, stdin io.Reader, out io.Writer) error {
 			return err
 		}
 		defer lock.Release()
+		dbLock, err := database.AcquireInstanceLock(cfg.SQLite.Path)
+		if err != nil {
+			return err
+		}
+		defer dbLock.Release()
 	}
 	source, err := migrate.EmbeddedSource()
 	if err != nil {
 		return err
 	}
 
-	// multiStatements 开着是因为一个迁移文件里可能不止一条语句。这个连接池
-	// 只在 schema 这一步用,serve() 打开自己的连接池之前会先把它关掉。
-	schemaDB, err := sql.Open("mysql", cfg.MySQL.DSN(true))
-	if err != nil {
-		return fmt.Errorf("open mysql: %w", err)
+	openDB := database.Open
+	if *checkOnly {
+		openDB = database.OpenReadOnly
 	}
-	schemaDB.SetMaxOpenConns(4)
-
-	pingCtx, cancelPing := context.WithTimeout(context.Background(), connectTimeout)
-	defer cancelPing()
-	if err := schemaDB.PingContext(pingCtx); err != nil {
-		schemaDB.Close()
-		return fmt.Errorf("connect to mysql %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
+	schemaDB, err := openDB(cfg.SQLite.Path)
+	if err != nil {
+		return fmt.Errorf("open sqlite: %w", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), schemaTimeout)
@@ -125,19 +122,11 @@ func run(args []string, stdin io.Reader, out io.Writer) error {
 
 // serve 打开应用侧的数据库连接池并阻塞,持续处理 HTTP 请求,直到监听失败为止。
 func serve(cfg *config.Config, out io.Writer) error {
-	// multiStatements 这里保持关闭:不像上面的迁移连接池,应用查询永远只有
-	// 一条语句。
-	db, err := sql.Open("mysql", cfg.MySQL.DSN(false))
+	db, err := database.Open(cfg.SQLite.Path)
 	if err != nil {
-		return fmt.Errorf("open mysql: %w", err)
+		return fmt.Errorf("open sqlite: %w", err)
 	}
 	defer db.Close()
-
-	pingCtx, cancel := context.WithTimeout(context.Background(), connectTimeout)
-	defer cancel()
-	if err := db.PingContext(pingCtx); err != nil {
-		return fmt.Errorf("connect to mysql %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
-	}
 
 	ui, err := webui.Handler()
 	if err != nil {

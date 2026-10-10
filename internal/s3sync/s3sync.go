@@ -14,16 +14,15 @@
 package s3sync
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"regexp"
 	"sync"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 
+	"zonevault/internal/database"
 	"zonevault/internal/files"
 	"zonevault/internal/messages"
 	"zonevault/internal/s3"
@@ -73,7 +72,7 @@ const defaultBaselineTable = "s3_sync_baseline_entries"
 // 必须显式设置;TargetsTable/BaselineTable/Now 未设置时取默认值,
 // MaxObjectBytes 未设置即不设独立上限,测试用 zvtest_ 前缀表。
 type Service struct {
-	DB          *sql.DB
+	DB          *database.DB
 	Files       *files.Service
 	UploadCache *uploadcache.Service
 	ZoneWrite   *zonewrite.Service
@@ -108,7 +107,7 @@ type Service struct {
 }
 
 type resolved struct {
-	db            *sql.DB
+	db            *database.DB
 	targetsTable  string
 	baselineTable string
 	now           func() time.Time
@@ -144,8 +143,7 @@ func (s *Service) resolve() (*resolved, error) {
 }
 
 func isDuplicateKeyErr(err error) bool {
-	var mysqlErr *mysql.MySQLError
-	return errors.As(err, &mysqlErr) && mysqlErr.Number == 1062
+	return database.IsDuplicateKey(err)
 }
 
 // Target 是 s3_sync_targets 一行的读出形态,对应 docs/slices/

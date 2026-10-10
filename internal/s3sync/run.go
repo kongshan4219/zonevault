@@ -411,7 +411,7 @@ func (s *Service) commitRun(ctx context.Context, cfg *resolved, targetID uuid.UU
 		newID := idgen.New()
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 			"INSERT INTO `%s` (id, target_id, object_key, local_md5, remote_etag, updated_at) VALUES (?, ?, ?, ?, ?, ?)"+
-				" ON DUPLICATE KEY UPDATE local_md5 = VALUES(local_md5), remote_etag = VALUES(remote_etag), updated_at = VALUES(updated_at)",
+				" ON CONFLICT(target_id, object_key) DO UPDATE SET local_md5 = excluded.local_md5, remote_etag = excluded.remote_etag, updated_at = excluded.updated_at",
 			cfg.baselineTable), newID[:], targetID[:], key, localVal, remoteVal, now); err != nil {
 			return fmt.Errorf("upsert baseline row: %w", err)
 		}

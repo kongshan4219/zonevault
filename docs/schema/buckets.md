@@ -1,23 +1,22 @@
 # 3.12 `buckets`
 
-S3 桶绑定关系(切片 [25-s3-endpoint-and-buckets](../slices/25-s3-endpoint-and-buckets.md)
-§1.3/§5.2):一个桶绑定一个**已存在**的 `files` 目录节点,桶内对象就是该目录下的 `files`
-树节点本身,不是独立的对象存储——同一份数据,S3 客户端和 Web UI 看到的是同一棵树。由
-`0018_buckets.up.sql` 创建。`0032_buckets_ids_to_uuid.up.sql` 把 `id`/`owner_id`/
-`root_file_id` 换成 UUID(§1 通用约定)。
+S3 桶与既有目录的绑定关系，两种访问入口共用同一文件树。一个目录至多绑定一个桶，公开读默认关闭。
+
+由 SQLite 基线 [`0012_buckets.up.sql`](../../internal/migrate/sqlite/sql/0012_buckets.up.sql) 创建。
+通用类型与约束见[通用约定](conventions.md)，切换边界见[切片 54](../slices/54-sqlite-metadata.md)。
 
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `id` | `BINARY(16) NOT NULL` | 主键(UUIDv7) |
-| `owner_id` | `BINARY(16) NOT NULL` | 对应 `users.id`,应用层维护,无外键约束 |
-| `name` | `VARCHAR(63) NOT NULL` | 全局唯一(原生协议是路径风格寻址,没有用户前缀),规则见 HTTP_API.md §14.5 |
-| `root_file_id` | `BINARY(16) NOT NULL` | 对应 `files.id` 且该节点 `type='folder'`,应用层维护,无外键约束 |
-| `created_at` | `DATETIME(3) NOT NULL` | UTC |
-| `public_read` | `TINYINT(1) NOT NULL DEFAULT 0` | 桶级匿名对象读取开关，0 关闭、1 开启；不影响单文件分享 |
+| `id` | `BLOB NOT NULL CHECK (length(id) = 16)` | 主键(UUIDv7) |
+| `owner_id` | `BLOB NOT NULL CHECK (length(owner_id) = 16)` | 对应 `users.id`,应用层维护,无外键约束 |
+| `name` | `TEXT COLLATE BINARY NOT NULL CHECK (length(name) <= 63)` | 全局唯一(原生协议是路径风格寻址,没有用户前缀),规则见 HTTP_API.md §14.5 |
+| `root_file_id` | `BLOB NOT NULL CHECK (length(root_file_id) = 16)` | 对应 `files.id` 且该节点 `type='folder'`,应用层维护,无外键约束 |
+| `created_at` | `INTEGER NOT NULL` | UTC |
+| `public_read` | `INTEGER NOT NULL DEFAULT 0 CHECK (public_read IN (0, 1))` | 桶级匿名对象读取开关，0 关闭、1 开启；不影响单文件分享 |
 
-`public_read` 由 `0034_buckets_add_public_read.up.sql` 添加，对应
+`public_read` 对应
 [切片 31](../slices/31-s3-bucket-public-read.md)。既有桶和新建桶均默认关闭；
-不新增索引或 CHECK，应用层只写 0/1。设置开关按桶 ID 和所有者在事务内锁定行并写入明确值，
+不新增索引；CHECK 与应用层均约束值为 0/1。设置开关按桶 ID 和所有者在 IMMEDIATE 写事务内核对归属并写入明确值，
 重复设置成功；解绑删除行，重新建桶不继承公开状态。桶查询直接读库，不缓存公开权限。
 
 主键 `(id)`,唯一索引 `uq_buckets_name (name)`、`uq_buckets_root_file_id (root_file_id)`

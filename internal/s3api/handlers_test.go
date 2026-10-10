@@ -1,99 +1,45 @@
-// 这套 DB fixture 工具是特意从 internal/s3/s3_test.go 复制过来的(AGENTS.md
-// §6:各包 fixture 刻意不共用):只连一次 config.json 里的 MySQL,整包共用一套
-// zvtest_<pid>_ 前缀的表,建表只做一次,测试之间用 DELETE 清行(切片 48)。
 package s3api
 
 import (
 	"context"
 	"encoding/xml"
-	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"database/sql"
-
-	_ "github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 
-	"zonevault/internal/config"
+	"zonevault/internal/database"
 	"zonevault/internal/files"
-	"zonevault/internal/migrate"
 	"zonevault/internal/s3"
+	"zonevault/internal/testdb"
 )
-
-var backfillBlockPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n?`)
-
-func stripBackfill(sql string) string {
-	return backfillBlockPattern.ReplaceAllString(sql, "")
-}
 
 var (
 	handlerTestDBOnce   sync.Once
-	handlerTestDBHandle *sql.DB
-	handlerTestDBSkip   string
-	handlerTestDBErr    error
+	handlerTestDBHandle *database.DB
+
+	handlerTestDBErr error
 )
 
-// 切片 48(docs/slices/48-test-fixture-speedup.md):整包共用一套 zvtest_ 表。
-// 远程 MySQL 一条 CREATE/ALTER TABLE 要 0.2–1.2s,一条 DELETE 只要 1ms,逐个
-// 测试建表再删表曾经占掉本包九成以上的耗时。共用是安全的:本仓库没有任何
-// t.Parallel(),包内测试严格串行。
 var (
-	// sharedPrefix 一个包一套;pid 保证并发跑的其它包不会撞上。
+	// sharedPrefix 标识本包 fixture；每次运行已有独立数据库文件。
 	sharedPrefix = fmt.Sprintf("zvtest_%d_", os.Getpid())
-	// sharedTables 存的是带前缀的完整表名,在第一次建表之后从
-	// information_schema 回读填上。不手写清单:手写的迟早会和建表流程对不
-	// 上,漏登记的表不会被清空,它的行会漏进下一个测试,这种污染极难排查。
 	sharedTables []string
 	// sharedReady 只在串行的测试之间读写,不需要加锁;建表失败时保持 false,
 	// 下一个测试会重试,不会拿到建了一半的表。
 	sharedReady bool
 )
 
-func handlerTestDB(t *testing.T) *sql.DB {
+func handlerTestDB(t *testing.T) *database.DB {
 	t.Helper()
-	handlerTestDBOnce.Do(func() {
-		path := os.Getenv("ZONEVAULT_TEST_CONFIG")
-		if path == "" {
-			path = filepath.Join("..", "..", "config.json")
-		}
-		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-			handlerTestDBSkip = fmt.Sprintf("%s not found; set ZONEVAULT_TEST_CONFIG to run the s3api tests", path)
-			return
-		}
-		cfg, err := config.Load(path)
-		if err != nil {
-			handlerTestDBErr = err
-			return
-		}
-		db, err := sql.Open("mysql", cfg.MySQL.DSN(true))
-		if err != nil {
-			handlerTestDBErr = fmt.Errorf("open mysql: %w", err)
-			return
-		}
-		db.SetMaxOpenConns(8)
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := db.PingContext(ctx); err != nil {
-			db.Close()
-			handlerTestDBErr = fmt.Errorf("connect to %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
-			return
-		}
-		handlerTestDBHandle = db
-	})
-	switch {
-	case handlerTestDBSkip != "":
-		t.Skip(handlerTestDBSkip)
-	case handlerTestDBErr != nil:
+	handlerTestDBOnce.Do(func() { handlerTestDBHandle, cleanupDB, handlerTestDBErr = testdb.Open() })
+	if handlerTestDBErr != nil {
 		t.Fatal(handlerTestDBErr)
 	}
 	return handlerTestDBHandle
@@ -106,136 +52,14 @@ func handlerTestCtx(t *testing.T) context.Context {
 	return ctx
 }
 
-func handlerApplyMigration(t *testing.T, db *sql.DB, name, table, prefix string) {
+func handlerCreateFilesTable(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	ctx := handlerTestCtx(t)
-	var m migrate.Migration
-	var found bool
-	for _, cand := range source {
-		if cand.Name == name {
-			m, found = cand, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("embedded migration %q not found", name)
-	}
-	ddl := strings.ReplaceAll(stripBackfill(m.SQL), "`"+table+"`", "`"+prefix+table+"`")
-	if !strings.Contains(ddl, "`"+prefix+table+"`") {
-		t.Fatalf("could not point the %s migration at %s%s", name, prefix, table)
-	}
-	// CHECK 约束名是整个 schema 级别唯一的,不是表级别的(和
-	// internal/zonewrite/zonewrite_test.go 的 checkConstraintNamePattern 同一个
-	// 处理方式)。s3_credentials/buckets/upload_tasks 都没有 CHECK 约束,这条
-	// 正则替换对它们是无操作,只有 zone_contents/trashed_files 真正需要。
-	ddl = checkConstraintNamePattern.ReplaceAllString(ddl, "`"+prefix+"$1`")
-	if _, err := db.ExecContext(ctx, ddl); err != nil {
-		t.Fatalf("apply %s migration against %s%s: %v", name, prefix, table, err)
-	}
+	testdb.Create(t, db, prefix, "files", "file_shares")
 }
 
-var checkConstraintNamePattern = regexp.MustCompile("`(chk_[a-zA-Z0-9_]+)`")
-
-func handlerCreateFilesTable(t *testing.T, db *sql.DB, prefix string) {
+func handlerApplyMultipartMigration(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	ctx := handlerTestCtx(t)
-
-	find := func(name string) migrate.Migration {
-		for _, cand := range source {
-			if cand.Name == name {
-				return cand
-			}
-		}
-		t.Fatalf("embedded migration %q not found", name)
-		return migrate.Migration{}
-	}
-
-	m := find("files")
-	ddl := strings.ReplaceAll(m.SQL, "`files`", "`"+prefix+"files`")
-	ddl = strings.ReplaceAll(ddl, "`chk_files_type`", "`"+prefix+"chk_files_type`")
-	ddl = strings.ReplaceAll(ddl, "`chk_files_status`", "`"+prefix+"chk_files_status`")
-	if _, err := db.ExecContext(ctx, ddl); err != nil {
-		t.Fatalf("apply files migration against %sfiles: %v", prefix, err)
-	}
-
-	drop := find("files_drop_status")
-	dropDDL := strings.ReplaceAll(drop.SQL, "`files`", "`"+prefix+"files`")
-	dropDDL = strings.ReplaceAll(dropDDL, "`chk_files_status`", "`"+prefix+"chk_files_status`")
-	if _, err := db.ExecContext(ctx, dropDDL); err != nil {
-		t.Fatalf("apply files_drop_status migration against %sfiles: %v", prefix, err)
-	}
-
-	addDeletedAt := find("files_add_deleted_at")
-	addDeletedAtDDL := strings.ReplaceAll(addDeletedAt.SQL, "`files`", "`"+prefix+"files`")
-	if _, err := db.ExecContext(ctx, addDeletedAtDDL); err != nil {
-		t.Fatalf("apply files_add_deleted_at migration against %sfiles: %v", prefix, err)
-	}
-
-	dropSoftDelete := find("files_drop_soft_delete")
-	dropSoftDeleteDDL := strings.ReplaceAll(dropSoftDelete.SQL, "`files`", "`"+prefix+"files`")
-	if _, err := db.ExecContext(ctx, dropSoftDeleteDDL); err != nil {
-		t.Fatalf("apply files_drop_soft_delete migration against %sfiles: %v", prefix, err)
-	}
-
-	addIsPublic := find("files_add_is_public")
-	addIsPublicDDL := strings.ReplaceAll(addIsPublic.SQL, "`files`", "`"+prefix+"files`")
-	if _, err := db.ExecContext(ctx, addIsPublicDDL); err != nil {
-		t.Fatalf("apply files_add_is_public migration against %sfiles: %v", prefix, err)
-	}
-
-	idsToUUID := find("files_ids_to_uuid")
-	idsToUUIDDDL := strings.ReplaceAll(stripBackfill(idsToUUID.SQL), "`files`", "`"+prefix+"files`")
-	if _, err := db.ExecContext(ctx, idsToUUIDDDL); err != nil {
-		t.Fatalf("apply files_ids_to_uuid migration against %sfiles: %v", prefix, err)
-	}
-	if _, err := db.ExecContext(ctx, "ALTER TABLE `"+prefix+"files` DROP COLUMN `id_old`"); err != nil {
-		t.Fatalf("drop id_old from %sfiles: %v", prefix, err)
-	}
-
-	// docs/slices/33-file-share-links.md §5:0035 建 file_shares 表 + 收尾
-	// 迁移存量 is_public 数据/删列,同时触达 files/file_shares 两张表。
-	shareLinks := find("files_share_links")
-	shareLinksDDL := strings.ReplaceAll(shareLinks.SQL, "`files`", "`"+prefix+"files`")
-	shareLinksDDL = strings.ReplaceAll(shareLinksDDL, "`file_shares`", "`"+prefix+"file_shares`")
-	if _, err := db.ExecContext(ctx, shareLinksDDL); err != nil {
-		t.Fatalf("apply files_share_links migration against %sfile_shares: %v", prefix, err)
-	}
-}
-
-// handlerApplyMultipartMigration 应用 0041_s3_multipart_uploads——单个迁移
-// 文件里建了两张表,不能复用只替换一个表名的 handlerApplyMigration,和
-// handlerCreateFilesTable 同一个"一次替换多个表名"的处理方式。
-func handlerApplyMultipartMigration(t *testing.T, db *sql.DB, prefix string) {
-	t.Helper()
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	ctx := handlerTestCtx(t)
-	var m migrate.Migration
-	var found bool
-	for _, cand := range source {
-		if cand.Name == "s3_multipart_uploads" {
-			m, found = cand, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("embedded migration %q not found", "s3_multipart_uploads")
-	}
-	ddl := strings.ReplaceAll(m.SQL, "`s3_multipart_uploads`", "`"+prefix+"s3_multipart_uploads`")
-	ddl = strings.ReplaceAll(ddl, "`s3_multipart_parts`", "`"+prefix+"s3_multipart_parts`")
-	if _, err := db.ExecContext(ctx, ddl); err != nil {
-		t.Fatalf("apply s3_multipart_uploads migration against %s: %v", prefix, err)
-	}
+	testdb.Create(t, db, prefix, "s3_multipart_uploads", "s3_multipart_parts")
 }
 
 var handlerTestEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -249,35 +73,21 @@ type testHandlerEnv struct {
 	handler http.Handler
 }
 
-// TestMain 在整包跑完之后统一删表——建表只发生一次,删表也只发生一次。
+// TestMain 在整包跑完之后关闭并删除本包的独立 SQLite fixture。
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if handlerTestDBHandle != nil {
-		dropSharedTables(handlerTestDBHandle)
-		handlerTestDBHandle.Close()
+	if cleanupDB != nil {
+		cleanupDB()
 	}
 	os.Exit(code)
 }
 
-// dropSharedTables 不接 *testing.T:TestMain 里没有 T,而且这是尽力而为的
-// 收尾,失败不该改变已经跑完的测试结果,只往 stderr 打一行。
-func dropSharedTables(db *sql.DB) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	for _, name := range sharedTables {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS `"+name+"`"); err != nil {
-			fmt.Fprintf(os.Stderr, "drop %s: %v\n", name, err)
-		}
-	}
-}
-
 // ensureSharedTables 第一次调用时建表,之后每次调用只清空行。清行放在 setup
 // 而不是 teardown:上一个测试无论怎么失败或 panic,下一个测试拿到的都是空表。
-func ensureSharedTables(t *testing.T, db *sql.DB) {
+func ensureSharedTables(t *testing.T, db *database.DB) {
 	t.Helper()
 	if !sharedReady {
-		// 同一个 pid 上一次跑剩下的表(比如上次跑到一半被 Ctrl-C 打断)先
-		// 清掉,否则 CREATE TABLE 会撞名。
+		// 清掉本次建表失败可能留下的部分结构，再完整建立 fixture。
 		dropPrefixed(t, db, sharedPrefix)
 		createS3APITables(t, db, sharedPrefix)
 		// 建完之后回读一遍,sharedTables 就是"实际建出来的全部表",不依赖
@@ -289,7 +99,7 @@ func ensureSharedTables(t *testing.T, db *sql.DB) {
 	truncateSharedTables(t, db)
 }
 
-func truncateSharedTables(t *testing.T, db *sql.DB) {
+func truncateSharedTables(t *testing.T, db *database.DB) {
 	t.Helper()
 	ctx := handlerTestCtx(t)
 	for _, name := range sharedTables {
@@ -301,10 +111,10 @@ func truncateSharedTables(t *testing.T, db *sql.DB) {
 
 // listPrefixed 列出当前库里所有以 prefix 开头的表。用 Go 过滤而不是 SQL 的
 // LIKE:'_' 是 LIKE 的通配符,而这些前缀里全是下划线。
-func listPrefixed(t *testing.T, db *sql.DB, prefix string) []string {
+func listPrefixed(t *testing.T, db *database.DB, prefix string) []string {
 	t.Helper()
 	rows, err := db.QueryContext(handlerTestCtx(t),
-		"SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
+		"SELECT name FROM sqlite_schema WHERE type = 'table'")
 	if err != nil {
 		t.Fatalf("list tables: %v", err)
 	}
@@ -326,9 +136,8 @@ func listPrefixed(t *testing.T, db *sql.DB, prefix string) []string {
 	return found
 }
 
-// dropPrefixed 删掉所有以 prefix 开头的表,只在建表之前清理上一次跑的残留时
-// 用得到。
-func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
+// dropPrefixed 清理本次 fixture 的指定前缀，供建表失败后的重新初始化使用。
+func dropPrefixed(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
 	ctx := handlerTestCtx(t)
 	for _, name := range listPrefixed(t, db, prefix) {
@@ -341,35 +150,9 @@ func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
 // createS3APITables 建出本包两个 fixture 要用的表的并集,顺序就是这些表在
 // 生产环境经历过的迁移顺序。newTestHandlerEnv 只用得到前半部分,但整包共用
 // 一套表,建表时一次建全,多出来的几张空表对它没有影响。
-func createS3APITables(t *testing.T, db *sql.DB, prefix string) {
+func createS3APITables(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
-	handlerApplyMigration(t, db, "s3_credentials", "s3_credentials", prefix)
-	handlerApplyMigration(t, db, "s3_credentials_ids_to_uuid", "s3_credentials", prefix)
-	handlerApplyMigration(t, db, "buckets", "buckets", prefix)
-	handlerApplyMigration(t, db, "buckets_ids_to_uuid", "buckets", prefix)
-	handlerApplyMigration(t, db, "buckets_add_public_read", "buckets", prefix)
-	handlerCreateFilesTable(t, db, prefix)
-	handlerApplyMultipartMigration(t, db, prefix)
-	handlerApplyMigration(t, db, "trashed_files", "trashed_files", prefix)
-	handlerApplyMigration(t, db, "trashed_files_ids_to_uuid", "trashed_files", prefix)
-	handlerApplyMigration(t, db, "upload_tasks", "upload_tasks", prefix)
-	handlerApplyMigration(t, db, "upload_tasks_add_target_file_id", "upload_tasks", prefix)
-	handlerApplyMigration(t, db, "upload_tasks_drop_target_file_id", "upload_tasks", prefix)
-	handlerApplyMigration(t, db, "upload_tasks_add_overwrite", "upload_tasks", prefix)
-	handlerApplyMigration(t, db, "upload_tasks_ids_to_uuid", "upload_tasks", prefix)
-	handlerApplyMigration(t, db, "zone_contents", "zone_contents", prefix)
-	handlerApplyMigration(t, db, "zone_content_segments", "zone_content_segments", prefix)
-	handlerApplyMigration(t, db, "zone_contents_add_md5", "zone_contents", prefix)
-	handlerApplyMigration(t, db, "zone_contents_ids_to_uuid", "zone_contents", prefix)
-	if _, err := db.ExecContext(handlerTestCtx(t), "ALTER TABLE `"+prefix+"zone_contents` DROP COLUMN `id_old`"); err != nil {
-		t.Fatalf("drop id_old from %szone_contents: %v", prefix, err)
-	}
-	handlerApplyMigration(t, db, "zone_content_segments_ids_to_uuid", "zone_content_segments", prefix)
-	handlerApplyMigration(t, db, "devices", "devices", prefix)
-	handlerApplyMigration(t, db, "devices_ids_to_uuid", "devices", prefix)
-	if _, err := db.ExecContext(handlerTestCtx(t), "ALTER TABLE `"+prefix+"devices` DROP COLUMN `id_old`"); err != nil {
-		t.Fatalf("drop id_old from %sdevices: %v", prefix, err)
-	}
+	testdb.CreateAll(t, db, prefix)
 }
 
 // newTestHandlerEnv 返回一套指向本包共用表的依赖,表里保证是空的。
@@ -746,3 +529,5 @@ func TestHandlerRejectsBadSignatureWithXMLEnvelope(t *testing.T) {
 		t.Errorf("Code = %q, want %s", xerr.Code, CodeSignatureDoesNotMatch)
 	}
 }
+
+var cleanupDB func()

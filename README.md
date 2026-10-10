@@ -1,7 +1,7 @@
 # ZoneVault
 
 Linux 上面向 Host-Managed SMR/ZBD 和 `zonefs` 的本地 Web 存储管理系统。
-Go 可执行文件内嵌 React + TypeScript 前端，使用 MySQL 8.4 保存元数据。
+Go 可执行文件内嵌 React + TypeScript 前端，使用 SQLite 保存元数据。
 
 项目说明统一在 `docs/`，从下面的入口按需阅读。
 

@@ -1,10 +1,10 @@
 // migrate 包负责创建和校验 ZoneVault 的数据库 schema。
 //
-// 每张表的建表或改表都是 sql/ 目录下一个独立的文件,命名为 NNNN_<name>.up.sql,
+// 每张表的建表或改表都是 sqlite/sql/ 目录下一个独立的文件,命名为 NNNN_<name>.up.sql,
 // 编译进二进制。数据库会记录自己跑过哪些文件以及每个文件的 SHA-256,这样启动
 // 时就能判断即将使用的 schema 是否还和这次构建里的 SQL 一致。
 //
-// 版本 0000 比较特殊:它负责创建记账表本身,所以是无条件执行、幂等的。
+// 版本 0000 负责创建记账表本身，与其它待执行版本一起在同一事务内提交。
 package migrate
 
 import (
@@ -19,7 +19,7 @@ import (
 	"strconv"
 )
 
-//go:embed sql/*.up.sql
+//go:embed sqlite/sql/*.up.sql
 var embedded embed.FS
 
 // sourceDir 是迁移文件所在的目录,不管是嵌入的 FS 还是测试传入的 fs.FS 都用
@@ -40,7 +40,11 @@ type Migration struct {
 
 // EmbeddedSource 返回编译进这个二进制的迁移集合。
 func EmbeddedSource() ([]Migration, error) {
-	return LoadFS(embedded)
+	source, err := fs.Sub(embedded, "sqlite")
+	if err != nil {
+		return nil, err
+	}
+	return LoadFS(source)
 }
 
 // LoadFS 读取 fsys 的 sql 目录下的每一个迁移文件,按版本号排序。版本号必须从

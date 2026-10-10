@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,15 +10,16 @@ import (
 
 	"github.com/google/uuid"
 
+	"zonevault/internal/database"
 	"zonevault/internal/files"
-	"zonevault/internal/migrate"
 	"zonevault/internal/s3"
+	"zonevault/internal/testdb"
 )
 
 // newS3TestServer 在 newTestServer 的基础上再接上 files.Service 和
 // s3.Service,都指向本包共用的 zvtest_ 前缀表——和 file_handlers_test.go 的
 // newFileTestServer 是同一个思路,只是多接一个 s3.Service。
-func newS3TestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *Server {
+func newS3TestServer(t *testing.T, db *database.DB, prefix string, now time.Time) *Server {
 	t.Helper()
 	// 表统一在 createHTTPAPITables 里建,整包只建一次;这里只做接线。
 	s := newTestServer(db, prefix, now)
@@ -32,41 +32,9 @@ func newS3TestServer(t *testing.T, db *sql.DB, prefix string, now time.Time) *Se
 	return s
 }
 
-// setupS3Tables 建出 s3_credentials/buckets 两张表,重放它们在生产环境经历过
-// 的迁移序列(0017/0018 建表 → 0031/0032 换 UUID 主键 → 0034 加 public_read)。
-func setupS3Tables(t *testing.T, db *sql.DB, prefix string) {
+func setupS3Tables(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	find := func(name string) migrate.Migration {
-		for _, cand := range source {
-			if cand.Name == name {
-				return cand
-			}
-		}
-		t.Fatalf("embedded migration %q not found", name)
-		return migrate.Migration{}
-	}
-	for _, table := range []string{"s3_credentials", "buckets"} {
-		m := find(table)
-		ddl := strings.ReplaceAll(m.SQL, "`"+table+"`", "`"+prefix+table+"`")
-		if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
-			t.Fatalf("apply %s migration against %s%s: %v", table, prefix, table, err)
-		}
-		idsToUUID := find(table + "_ids_to_uuid")
-		idsToUUIDDDL := strings.ReplaceAll(stripBackfill(idsToUUID.SQL), "`"+table+"`", "`"+prefix+table+"`")
-		if _, err := db.ExecContext(testCtx(t), idsToUUIDDDL); err != nil {
-			t.Fatalf("apply %s_ids_to_uuid migration against %s%s: %v", table, prefix, table, err)
-		}
-	}
-
-	publicMigration := find("buckets_add_public_read")
-	publicDDL := strings.ReplaceAll(publicMigration.SQL, "`buckets`", "`"+prefix+"buckets`")
-	if _, err := db.ExecContext(testCtx(t), publicDDL); err != nil {
-		t.Fatalf("apply public read migration: %v", err)
-	}
+	testdb.Create(t, db, prefix, "s3_credentials", "buckets", "s3_multipart_uploads", "s3_multipart_parts")
 }
 
 func TestS3EndpointsRejectMissingSession(t *testing.T) {

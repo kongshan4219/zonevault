@@ -19,6 +19,7 @@
 - [30 · 局域网 HTTP 兼容修复](30-lan-http-support.md)
 - [38 · 停用账号阻断已有会话](38-disabled-account-session-revocation.md)
 - [49 · 会话过期行清理](49-session-expiry-sweep.md)
+- [54 · SQLite 元数据库切换](54-sqlite-metadata.md)
 
 ## 设备、内容写入与回收
 

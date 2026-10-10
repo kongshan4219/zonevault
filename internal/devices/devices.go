@@ -12,8 +12,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
-
+	"zonevault/internal/database"
 	"zonevault/internal/storage"
 )
 
@@ -34,10 +33,6 @@ const (
 
 const (
 	defaultDevicesTable = "devices"
-
-	// mysqlErrDuplicateEntry 是 MySQL 唯一键冲突的错误码,用来把
-	// uq_devices_device_id 冲突映射成 CodeDeviceAlreadyRegistered。
-	mysqlErrDuplicateEntry = 1062
 )
 
 // identifierPattern 和 internal/auth 里的同名变量是同一个思路:防住拼接进
@@ -63,7 +58,7 @@ func (e *Error) Unwrap() error { return e.Err }
 // Service 实现设备发现与登记的业务逻辑,shape 对齐 auth.Service
 // (DB/表名/时钟都可注入,测试用 zvtest_ 前缀表和固定时钟)。
 type Service struct {
-	DB *sql.DB
+	DB *database.DB
 
 	// DevicesTable 默认是 "devices"。测试会把它指向 zvtest_<pid>_<n>_
 	// 前缀的表(AGENTS.md §6)。
@@ -78,7 +73,7 @@ type Service struct {
 }
 
 type resolved struct {
-	db           *sql.DB
+	db           *database.DB
 	devicesTable string
 	storage      *storage.Scanner
 	now          func() time.Time
@@ -124,8 +119,7 @@ func (cfg *resolved) isRegistered(ctx context.Context, deviceID string) (bool, *
 }
 
 func isDuplicateKeyErr(err error) bool {
-	var mysqlErr *mysql.MySQLError
-	return errors.As(err, &mysqlErr) && mysqlErr.Number == mysqlErrDuplicateEntry
+	return database.IsDuplicateKey(err)
 }
 
 func nullString(s string) sql.NullString {

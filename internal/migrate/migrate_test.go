@@ -3,86 +3,18 @@ package migrate
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
-
-	"zonevault/internal/config"
+	"zonevault/internal/database"
 )
-
-// 这些测试按 AGENTS.md §6 的要求,直接连 config.json 里配置的 MySQL。隔离靠表名
-// 前缀实现:每个 fixture 拥有自己的 zvtest_<pid>_<n>_ 前缀,并把这个前缀下的一切
-// 都删掉,所以没有任何测试会碰到真正的 schema_migrations 表或其它 ZoneVault 表。
-
-var (
-	testDBOnce   sync.Once
-	testDBHandle *sql.DB
-	testDBSkip   string
-	testDBErr    error
-	prefixSeq    atomic.Uint64
-)
-
-func TestMain(m *testing.M) {
-	code := m.Run()
-	if testDBHandle != nil {
-		testDBHandle.Close()
-	}
-	os.Exit(code)
-}
-
-func testDB(t *testing.T) *sql.DB {
-	t.Helper()
-	testDBOnce.Do(func() {
-		path := os.Getenv("ZONEVAULT_TEST_CONFIG")
-		if path == "" {
-			path = filepath.Join("..", "..", "config.json")
-		}
-		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-			testDBSkip = fmt.Sprintf("%s not found; set ZONEVAULT_TEST_CONFIG to run the schema tests", path)
-			return
-		}
-		cfg, err := config.Load(path)
-		if err != nil {
-			testDBErr = err
-			return
-		}
-		db, err := sql.Open("mysql", cfg.MySQL.DSN(true))
-		if err != nil {
-			testDBErr = fmt.Errorf("open mysql: %w", err)
-			return
-		}
-		db.SetMaxOpenConns(8)
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := db.PingContext(ctx); err != nil {
-			// 配置了但连不上的数据库算失败,绝不是跳过:
-			// 悄悄变绿的 schema 测试比标红还糟糕。
-			db.Close()
-			testDBErr = fmt.Errorf("connect to %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
-			return
-		}
-		testDBHandle = db
-	})
-	switch {
-	case testDBSkip != "":
-		t.Skip(testDBSkip)
-	case testDBErr != nil:
-		t.Fatal(testDBErr)
-	}
-	return testDBHandle
-}
 
 func testCtx(t *testing.T) context.Context {
 	t.Helper()
@@ -91,53 +23,26 @@ func testCtx(t *testing.T) context.Context {
 	return ctx
 }
 
-// newFixture 给一个测试分配它自己的表命名空间,前后都是空的。
-func newFixture(t *testing.T) (*sql.DB, string) {
+// newFixture 每例使用磁盘上的独立 SQLite 文件。
+func newFixture(t *testing.T) (*database.DB, string) {
 	t.Helper()
-	db := testDB(t)
-	prefix := fmt.Sprintf("zvtest_%d_%d_", os.Getpid(), prefixSeq.Add(1))
-	dropPrefixed(t, db, prefix)
-	t.Cleanup(func() { dropPrefixed(t, db, prefix) })
-	return db, prefix
-}
-
-// dropPrefixed 用 Go 代码过滤而不是 SQL 的 LIKE,因为 '_' 是 LIKE 的通配符,
-// 而每个前缀里都全是下划线。
-func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
-	t.Helper()
-	ctx := testCtx(t)
-	rows, err := db.QueryContext(ctx,
-		"SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
+	db, err := database.Open(filepath.Join(t.TempDir(), "metadata.db"))
 	if err != nil {
-		t.Fatalf("list tables: %v", err)
+		t.Fatal(err)
 	}
-	var doomed []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			t.Fatalf("list tables: %v", err)
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
 		}
-		if strings.HasPrefix(name, prefix) {
-			doomed = append(doomed, name)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		t.Fatalf("list tables: %v", err)
-	}
-	for _, name := range doomed {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS `"+name+"`"); err != nil {
-			t.Fatalf("drop %s: %v", name, err)
-		}
-	}
+	})
+	return db, "zvtest_migration_"
 }
 
 // bookkeepingDDL 从真实的 0000 文件推导出 fixture 用的记账表,这样测试用的就是
 // 生产环境实际用的那个表结构。
 func bookkeepingDDL(t *testing.T, table string) string {
 	t.Helper()
-	body, err := embedded.ReadFile(sourceDir + "/0000_" + DefaultTableName + ".up.sql")
+	body, err := embedded.ReadFile("sqlite/" + sourceDir + "/0000_" + DefaultTableName + ".up.sql")
 	if err != nil {
 		t.Fatalf("read the embedded bootstrap migration: %v", err)
 	}
@@ -161,9 +66,9 @@ func testSource(t *testing.T, prefix string, names ...string) []Migration {
 		files[fmt.Sprintf("%s/%04d_%s.up.sql", sourceDir, i+1, name)] = &fstest.MapFile{
 			Data: []byte(fmt.Sprintf(
 				"CREATE TABLE IF NOT EXISTS `%s%s` (\n"+
-					"  `id` INT UNSIGNED NOT NULL,\n"+
+					"  `id` INTEGER NOT NULL,\n"+
 					"  PRIMARY KEY (`id`)\n"+
-					") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;\n", prefix, name)),
+					");\n", prefix, name)),
 		}
 	}
 	source, err := LoadFS(files)
@@ -173,12 +78,11 @@ func testSource(t *testing.T, prefix string, names ...string) []Migration {
 	return source
 }
 
-func newRunner(db *sql.DB, prefix string, source []Migration) *Runner {
+func newRunner(db *database.DB, prefix string, source []Migration) *Runner {
 	return &Runner{
-		DB:          db,
-		Source:      source,
-		TableName:   prefix + DefaultTableName,
-		LockTimeout: 30 * time.Second,
+		DB:        db,
+		Source:    source,
+		TableName: prefix + DefaultTableName,
 	}
 }
 
@@ -191,11 +95,11 @@ func replaceSQL(source []Migration, version int, body string) []Migration {
 	return out
 }
 
-func tableInDB(t *testing.T, db *sql.DB, name string) bool {
+func tableInDB(t *testing.T, db *database.DB, name string) bool {
 	t.Helper()
 	var n int
 	err := db.QueryRowContext(testCtx(t),
-		"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
+		"SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = ?",
 		name).Scan(&n)
 	if err != nil {
 		t.Fatalf("look up %s: %v", name, err)
@@ -203,7 +107,7 @@ func tableInDB(t *testing.T, db *sql.DB, name string) bool {
 	return n > 0
 }
 
-func mustExist(t *testing.T, db *sql.DB, names ...string) {
+func mustExist(t *testing.T, db *database.DB, names ...string) {
 	t.Helper()
 	for _, name := range names {
 		if !tableInDB(t, db, name) {
@@ -212,7 +116,7 @@ func mustExist(t *testing.T, db *sql.DB, names ...string) {
 	}
 }
 
-func mustNotExist(t *testing.T, db *sql.DB, names ...string) {
+func mustNotExist(t *testing.T, db *database.DB, names ...string) {
 	t.Helper()
 	for _, name := range names {
 		if tableInDB(t, db, name) {
@@ -221,16 +125,11 @@ func mustNotExist(t *testing.T, db *sql.DB, names ...string) {
 	}
 }
 
-func appliedRows(t *testing.T, db *sql.DB, prefix string) []AppliedRecord {
+func appliedRows(t *testing.T, db *database.DB, prefix string) []AppliedRecord {
 	t.Helper()
 	ctx := testCtx(t)
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		t.Fatalf("acquire connection: %v", err)
-	}
-	defer conn.Close()
 	r := newRunner(db, prefix, nil)
-	records, err := r.loadApplied(ctx, conn, prefix+DefaultTableName)
+	records, err := r.loadApplied(ctx, db, prefix+DefaultTableName)
 	if err != nil {
 		t.Fatalf("read bookkeeping rows: %v", err)
 	}
@@ -330,7 +229,7 @@ func TestRunRejectsEditedMigration(t *testing.T) {
 	// 0001 已经执行过了;改动它必须让启动中止,而且要在还没被碰过的 0002
 	// 有机会执行之前就中止。
 	edited := replaceSQL(testSource(t, prefix, "alpha", "beta"), 1,
-		"CREATE TABLE IF NOT EXISTS `"+prefix+"alpha` (`id` INT UNSIGNED NOT NULL, PRIMARY KEY (`id`)) ENGINE=InnoDB;\n")
+		"CREATE TABLE IF NOT EXISTS `"+prefix+"alpha` (`id` INTEGER NOT NULL, PRIMARY KEY (`id`));\n")
 
 	_, err := newRunner(db, prefix, edited).Run(testCtx(t))
 	if !errors.Is(err, ErrChecksumMismatch) {
@@ -395,37 +294,19 @@ func TestRunRejectsVersionGap(t *testing.T) {
 	}
 }
 
-func TestRunRecordsAFailedMigration(t *testing.T) {
+func TestRunRollsBackFailedMigration(t *testing.T) {
 	db, prefix := newFixture(t)
-	broken := replaceSQL(testSource(t, prefix, "alpha", "beta"), 2,
-		"CREATE TABLE `"+prefix+"beta` (this is not valid sql);\n")
-
+	source := testSource(t, prefix, "alpha", "beta")
+	broken := replaceSQL(source, 2, "CREATE TABLE `"+prefix+"beta` (id INTEGER); INSERT INTO absent VALUES (1);")
 	_, err := newRunner(db, prefix, broken).Run(testCtx(t))
-	if err == nil {
-		t.Fatal("Run succeeded on invalid SQL, want an error")
+	if err == nil || !strings.Contains(err.Error(), "0002_beta.up.sql") {
+		t.Fatalf("failure: %v", err)
 	}
-	if !strings.Contains(err.Error(), "0002_beta.up.sql") {
-		t.Errorf("error %q does not name the failing file", err)
+	mustNotExist(t, db, prefix+DefaultTableName, prefix+"alpha", prefix+"beta")
+	if _, err := newRunner(db, prefix, source).Run(testCtx(t)); err != nil {
+		t.Fatal(err)
 	}
-
-	// MySQL 的 DDL 没法回滚,所以这一行是留下来说明哪里出问题的唯一线索。
-	rows := appliedRows(t, db, prefix)
-	if len(rows) != 3 {
-		t.Fatalf("bookkeeping has %d rows, want 3", len(rows))
-	}
-	if rows[2].State != StateFailed {
-		t.Errorf("row 0002 state = %s, want %s", rows[2].State, StateFailed)
-	}
-	if rows[2].ErrorText == "" {
-		t.Error("row 0002 recorded no error_text")
-	}
-	mustExist(t, db, prefix+"alpha")
-	mustNotExist(t, db, prefix+"beta")
-
-	// 而且下一次启动会拒绝在这片狼藉上继续。
-	if _, err := newRunner(db, prefix, broken).Run(testCtx(t)); !errors.Is(err, ErrDirty) {
-		t.Fatalf("restart error = %v, want ErrDirty", err)
-	}
+	mustExist(t, db, prefix+"alpha", prefix+"beta")
 }
 
 func TestConcurrentRunsApplyEachMigrationOnce(t *testing.T) {

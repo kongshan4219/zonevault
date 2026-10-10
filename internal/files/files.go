@@ -1,6 +1,6 @@
 // files 包实现 docs/slices/08-file-browser.md 第 3-5 节确认的文件管理交互,
 // 数据形状按 docs/slices/10-zone-write.md §3 从"纯内存树"改为"节点表 +
-// 内存镜像":每个文件夹/文件节点都持久化到 MySQL 的 files 表(parent_id 自
+// 内存镜像":每个文件夹/文件节点都持久化到 SQLite 的 files 表(parent_id 自
 // 引用,0 是根目录哨兵值),内存 map 是它的运行时镜像——每次请求实际读取的
 // 仍然是内存,增删改在同一次调用里写穿透到 DB,zonevaultd 启动时用 LoadAll
 // 把 DB 内容原样搬回内存(节点 id 跨重启稳定,不再是进程内自增)。
@@ -32,9 +32,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 
+	"zonevault/internal/database"
 	"zonevault/internal/idgen"
 )
 
@@ -72,12 +72,9 @@ const defaultSharesTable = "file_shares"
 // rootParentID 是 docs/slices/10-zone-write.md §3.2 确认的根目录哨兵值,改用
 // UUID 主键(docs/slices/29 之后的分支)后延续同一个思路:全零 UUID 永远不是
 // idgen.New() 会生成的真实值,用它代替 NULL 是为了让
-// uq_files_owner_parent_name 唯一索引能拦住根目录下的重名(MySQL 的唯一索引
+// uq_files_owner_parent_name 唯一索引能拦住根目录下的重名(SQLite 的唯一索引
 // 里 NULL 和 NULL 不相等,拦不住)。
 var rootParentID = uuid.Nil
-
-// mysqlErrDuplicateEntry 和 internal/devices 同一个数值:MySQL 唯一键冲突。
-const mysqlErrDuplicateEntry = 1062
 
 // identifierPattern 和 internal/devices/internal/auth 是同一个思路:防住
 // 拼接进 SQL 文本的表名,只有测试 fixture 会覆盖默认值。
@@ -188,7 +185,7 @@ func invalidRequest(msg string) *Error {
 // TrashTable/Now 未设置时取默认值,和 devices.Service/uploadcache.Service
 // 同一个注入风格,测试用 zvtest_ 前缀表。
 type Service struct {
-	DB *sql.DB
+	DB *database.DB
 
 	// FilesTable 默认是 "files"。测试指向 zvtest_<pid>_<n>_ 前缀表。
 	FilesTable string
@@ -220,17 +217,17 @@ type Service struct {
 }
 
 type resolved struct {
-	db          *sql.DB
+	db          *database.DB
 	filesTable  string
 	trashTable  string
 	sharesTable string
 	now         func() time.Time
 }
 
-// execer 是 *sql.DB 和 *sql.Tx 的公共子集,让写入 SQL 的辅助函数既能直接用
+// execer 是 *database.DB 和 *database.Tx 的公共子集,让写入 SQL 的辅助函数既能直接用
 // 单条语句的隐式提交(CreateFolder/CreateFile 这类一步到位的写入),也能在
 // Restore/trashOne 这类需要多条语句一起成功或者一起作废的场景里传入
-// *sql.Tx,不用为两种调用方各写一份。
+// *database.Tx,不用为两种调用方各写一份。
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
@@ -295,8 +292,7 @@ func (s *Service) ensureInit() {
 }
 
 func isDuplicateKeyErr(err error) bool {
-	var mysqlErr *mysql.MySQLError
-	return errors.As(err, &mysqlErr) && mysqlErr.Number == mysqlErrDuplicateEntry
+	return database.IsDuplicateKey(err)
 }
 
 func parentIDValue(parentID *uuid.UUID) uuid.UUID {
@@ -698,8 +694,8 @@ func loadTrashTable(ctx context.Context, cfg *resolved) (map[uuid.UUID]TrashRow,
 	return trash, nil
 }
 
-// insertFileRow 往 files 表插一行,ex 可以是 *sql.DB(独立写入)也可以是
-// *sql.Tx(和其它写入绑在同一个事务里,比如 Restore 重建目录结构)。
+// insertFileRow 往 files 表插一行,ex 可以是 *database.DB(独立写入)也可以是
+// *database.Tx(和其它写入绑在同一个事务里,比如 Restore 重建目录结构)。
 func insertFileRow(ctx context.Context, ex execer, table string, ownerID uuid.UUID, parentID *uuid.UUID, name string, typ NodeType, sizeBytes int64, contentID *uuid.UUID, when time.Time) (uuid.UUID, error) {
 	var contentVal any
 	if contentID != nil {
@@ -1376,7 +1372,7 @@ func (s *Service) SetShare(ctx context.Context, ownerID, id uuid.UUID, expiresAt
 
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
 		"INSERT INTO `%s` (file_id, token, expires_at, created_at) VALUES (?, ?, ?, ?) "+
-			"ON DUPLICATE KEY UPDATE token = VALUES(token), expires_at = VALUES(expires_at), created_at = VALUES(created_at)",
+			"ON CONFLICT(file_id) DO UPDATE SET token = excluded.token, expires_at = excluded.expires_at, created_at = excluded.created_at",
 		cfg.sharesTable),
 		id[:], token, expiresAt, s.now()); err != nil {
 		return Node{}, &Error{Code: CodeInternal, Err: fmt.Errorf("set share: %w", err)}
@@ -1493,9 +1489,8 @@ func (s *Service) Move(ctx context.Context, ownerID, id uuid.UUID, newName strin
 	}
 
 	// 不检查 RowsAffected:findOwned 已经在同一把锁内确认过这一行存在,
-	// no-op 改名(名字、父目录、modified_at 都没变时)会让 MySQL 按"值没变"
-	// 报 0 行受影响,不代表这一行不存在(TestMoveAllowsNoOpRename 覆盖了
-	// 这个场景)。
+	// no-op 改名同样成功，不能用某个驱动的更新计数表达业务存在性。
+	// TestMoveAllowsNoOpRename 覆盖该场景。
 	now := s.now()
 	newParentVal := parentIDValue(newParentID)
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(

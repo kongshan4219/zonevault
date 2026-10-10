@@ -4,6 +4,8 @@ BIN := build/zonevaultd
 # (sdb1,59.6G),缓存和测试临时文件都改落这里,不再占用内存。
 GOCACHE := /srv/cache/zonevault-go-build-cache
 GOTMPDIR := /srv/cache/zonevault-go-tmp
+TMPDIR := $(GOTMPDIR)
+export GOCACHE GOTMPDIR TMPDIR
 
 .PHONY: dev build build-ui test test-clean
 
@@ -12,8 +14,7 @@ GOTMPDIR := /srv/cache/zonevault-go-tmp
 build-ui:
 	npm --prefix web-ui run build
 
-# 本地开发:重建前端后直接 go run 启动,复用当前目录的 config.json,连的是
-# 真实 MySQL(见 AGENTS.md §6)。
+# 本地开发使用当前目录 config.json 中的 SQLite 和上传缓存（AGENTS.md §6）。
 dev: build-ui
 	go run ./cmd/zonevaultd
 
@@ -22,21 +23,12 @@ dev: build-ui
 build: build-ui
 	go build -buildvcs=false -o $(BIN) ./cmd/zonevaultd
 
-# 对应 AGENTS.md §7 的 go test 门禁,连的是 config.json 配置的真实 MySQL
-# (zvtest_ 前缀隔离,见 AGENTS.md §6)。-p 1 强制一次只跑一个包的测试
-# 二进制——多个包的测试二进制同时连这个真实 MySQL 跑并发 DDL 会互相拖慢,
-# 严重时能把某条语句拖到测试超时(chore/uuid-primary-keys 分支验收时踩过的
-# 坑,不是死锁,是资源争用),受影响的包也都没有用 t.Parallel(),包内本来
-# 就是顺序执行,-p 1 只需要管住包间并发。
-# 切片 48 之后每个包只建一次表(docs/slices/48-test-fixture-speedup.md),
-# 全量耗时从 40 分钟以上降到几分钟;-timeout 3600s 保留,建表本身仍然是
-# 真实 MySQL 的 DDL,慢的时候不该被超时截断。
+# 使用 /srv/cache 下独立 SQLite 文件及合成设备，绝不读取运行配置。
+# 保持包间串行，控制完整存储测试的磁盘和内存用量。
 test:
-	env GOCACHE=$(GOCACHE) GOTMPDIR=$(GOTMPDIR) go test -p 1 ./... -timeout 3600s
+	go test -p 1 ./... -timeout 3600s
 
-# 清掉库里所有 zvtest_ 前缀的残留测试表——测试被 Ctrl-C 打断时,建好的表
-# 来不及走 TestMain 的收尾清理就会留在库里。只删 zvtest_ 前缀表,正式业务表
-# 一行不碰(AGENTS.md §6)。不要在测试正在跑的时候执行:它会把测试正在用的
-# 表一起删掉。
+# 只清理本项目 fixture 根目录下未被使用的残留文件，不读取运行配置。
+# 仍须在没有测试运行时执行。
 test-clean:
-	env GOCACHE=$(GOCACHE) GOTMPDIR=$(GOTMPDIR) go run scripts/zvtestclean.go
+	go run scripts/zvtestclean.go

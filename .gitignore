@@ -2,6 +2,12 @@
 config.json
 *.log
 
+# SQLite 运行数据和辅助文件不入库
+*.db
+*.db-wal
+*.db-shm
+*.db.lock
+
 # Dev build output (AGENTS.md §6)
 /build/
 

@@ -4,25 +4,20 @@ package config
 import (
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/go-sql-driver/mysql"
+	"zonevault/internal/database"
 )
-
-// Collation 应用于每个连接和 ZoneVault 创建的每张表。二进制排序规则保证比较时
-// 大小写和重音敏感。
-const Collation = "utf8mb4_bin"
 
 // Config 只镜像 config.json 中已确认切片需要的那部分字段。未知字段会被忽略,
 // 这样后续切片新增自己的配置段时,不会影响已经在用的字段。
 type Config struct {
 	// CookieSecure 在 HTTPS 反向代理部署时显式开启；缺省允许开发阶段 HTTP。
 	CookieSecure bool              `json:"cookie_secure"`
-	MySQL        MySQLConfig       `json:"mysql"`
+	SQLite       SQLiteConfig      `json:"sqlite"`
 	ListenAddr   string            `json:"listen_addr"`
 	UploadCache  UploadCacheConfig `json:"upload_cache"`
 	S3           S3Config          `json:"s3"`
@@ -121,23 +116,9 @@ func parseByteSize(s string) (uint64, error) {
 	return n * unit, nil
 }
 
-// MySQLConfig 描述连接运行时元数据库所需的信息。
-type MySQLConfig struct {
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	User     string `json:"user"`
-	Password string `json:"password"`
-	Database string `json:"database"`
-	TLS      string `json:"tls"`
-}
-
-// tlsModes 是 go-sql-driver 自己就能识别的 tls= 取值,不需要额外注册 TLS 配置。
-var tlsModes = map[string]bool{
-	"":            true,
-	"false":       true,
-	"true":        true,
-	"skip-verify": true,
-	"preferred":   true,
+// SQLiteConfig 指定本地元数据库文件，路径独立于上传缓存。
+type SQLiteConfig struct {
+	Path string `json:"path"`
 }
 
 // Load 读取并校验 config.json。
@@ -146,11 +127,18 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if _, legacy := fields["mysql"]; legacy {
+		return nil, fmt.Errorf("%s: mysql config is no longer supported; configure sqlite.path and a new empty upload cache", path)
+	}
 	var cfg Config
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
-	if err := cfg.MySQL.Validate(); err != nil {
+	if err := cfg.SQLite.Validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if cfg.ListenAddr == "" {
@@ -162,41 +150,17 @@ func Load(path string) (*Config, error) {
 	if cfg.UploadCache.MaxBytes == 0 {
 		return nil, fmt.Errorf("%s: upload_cache.max_bytes must be greater than 0", path)
 	}
+	if err := database.ValidateLocation(cfg.SQLite.Path, cfg.UploadCache.Dir); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	return &cfg, nil
 }
 
-// Validate 检查 mysql 配置段是否可用。
-func (m MySQLConfig) Validate() error {
-	switch {
-	case m.Host == "":
-		return fmt.Errorf("mysql.host is empty")
-	case m.Port <= 0 || m.Port > 65535:
-		return fmt.Errorf("mysql.port %d is out of range", m.Port)
-	case m.User == "":
-		return fmt.Errorf("mysql.user is empty")
-	case m.Database == "":
-		return fmt.Errorf("mysql.database is empty")
-	case !tlsModes[m.TLS]:
-		return fmt.Errorf("mysql.tls %q is not one of false, true, skip-verify, preferred", m.TLS)
+// Validate 检查绝对文件路径，避免改变工作目录后误建空库。
+func (s SQLiteConfig) Validate() error {
+	if !filepath.IsAbs(s.Path) {
+		return fmt.Errorf("sqlite.path must be an absolute database file path")
 	}
-	return nil
-}
-
-// DSN 构造 go-sql-driver 使用的连接字符串。
-//
-// multiStatements 只对迁移连接开启,应用连接池永远不开:单个迁移文件可能包含多条
-// 语句,而业务查询不应该出现这种情况。
-func (m MySQLConfig) DSN(multiStatements bool) string {
-	c := mysql.NewConfig()
-	c.Net = "tcp"
-	c.Addr = net.JoinHostPort(m.Host, strconv.Itoa(m.Port))
-	c.User = m.User
-	c.Passwd = m.Password
-	c.DBName = m.Database
-	c.Collation = Collation
-	c.Loc = time.UTC
-	c.ParseTime = true
-	c.TLSConfig = m.TLS
-	c.MultiStatements = multiStatements
-	return c.FormatDSN()
+	_, err := database.CanonicalPath(s.Path)
+	return err
 }

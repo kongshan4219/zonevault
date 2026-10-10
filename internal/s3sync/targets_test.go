@@ -224,7 +224,7 @@ func TestDeleteTargetRemovesBaselineRows(t *testing.T) {
 	}
 
 	baselineID := uuid.New()
-	if _, err := testDB(t).ExecContext(testCtx(t), "INSERT INTO `"+svc.BaselineTable+"` (id, target_id, object_key, local_md5, remote_etag, updated_at) VALUES (?, ?, ?, ?, ?, NOW(3))",
+	if _, err := testDB(t).ExecContext(testCtx(t), "INSERT INTO `"+svc.BaselineTable+"` (id, target_id, object_key, local_md5, remote_etag, updated_at) VALUES (?, ?, ?, ?, ?, CAST(unixepoch('subsec') * 1000 AS INTEGER))",
 		baselineID[:], created.ID[:], "a.txt", "abc", "\"abc\""); err != nil {
 		t.Fatalf("seed baseline row: %v", err)
 	}

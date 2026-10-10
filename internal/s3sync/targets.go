@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zonevault/internal/database"
 	"zonevault/internal/idgen"
 )
 
@@ -328,7 +329,7 @@ func (s *Service) Delete(ctx context.Context, ownerID, id uuid.UUID) *Error {
 // s3.Service.OnDeleteBucket:Web 解绑和原生 S3 DeleteBucket 删除 buckets 行时
 // 在同一个事务里调用,一起提交或一起回滚。uq_s3_sync_targets_bucket_id 保证
 // 至多一个目标;没有目标时什么也不做。
-func (s *Service) DeleteForBucketTx(ctx context.Context, tx *sql.Tx, bucketID uuid.UUID) error {
+func (s *Service) DeleteForBucketTx(ctx context.Context, tx *database.Tx, bucketID uuid.UUID) error {
 	cfg, err := s.resolve()
 	if err != nil {
 		return err
@@ -417,7 +418,7 @@ func (s *Service) deleteTargetInTx(ctx context.Context, cfg *resolved, targetID 
 
 // deleteTargetRows 删除一个同步目标的基线行和目标行本身,不校验归属——调用方
 // 是系统级的级联与清理,不是某个用户发起的删除(那条路径是上面的 Delete)。
-func deleteTargetRows(ctx context.Context, tx *sql.Tx, cfg *resolved, targetID uuid.UUID) error {
+func deleteTargetRows(ctx context.Context, tx *database.Tx, cfg *resolved, targetID uuid.UUID) error {
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 		"DELETE FROM `%s` WHERE target_id = ?", cfg.baselineTable), targetID[:]); err != nil {
 		return fmt.Errorf("s3sync: delete baseline entries: %w", err)

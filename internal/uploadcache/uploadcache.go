@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/md5"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zonevault/internal/database"
 	"zonevault/internal/idgen"
 )
 
@@ -72,7 +72,7 @@ type Task struct {
 type Service struct {
 	Dir      string
 	MaxBytes uint64
-	DB       *sql.DB
+	DB       *database.DB
 
 	// TasksTable 默认是 "upload_tasks"。测试指向 zvtest_<pid>_<n>_ 前缀表。
 	TasksTable string
@@ -85,7 +85,7 @@ type Service struct {
 }
 
 type resolved struct {
-	db         *sql.DB
+	db         *database.DB
 	tasksTable string
 	now        func() time.Time
 }

@@ -1,88 +1,40 @@
-// 这套 DB fixture 工具是特意从 internal/uploadcache/uploadcache_test.go 复制
-// 过来的(AGENTS.md §6:各包 fixture 刻意不共用):只连一次 config.json 里的
-// MySQL,整包共用一套 zvtest_<pid>_ 前缀的表,建表只做一次,测试之间用
-// DELETE 清行(切片 48)。
 package files
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 
-	"zonevault/internal/config"
-	"zonevault/internal/migrate"
+	"zonevault/internal/database"
+	"zonevault/internal/testdb"
 )
 
 var (
 	testDBOnce   sync.Once
-	testDBHandle *sql.DB
-	testDBSkip   string
-	testDBErr    error
+	testDBHandle *database.DB
+
+	testDBErr error
 )
 
-// 切片 48(docs/slices/48-test-fixture-speedup.md):整包共用一套 zvtest_ 表。
-// 远程 MySQL 一条 CREATE/ALTER TABLE 要 0.2–1.2s,一条 DELETE 只要 1ms,逐个
-// 测试建表再删表曾经占掉本包九成以上的耗时。共用是安全的:本仓库没有任何
-// t.Parallel(),包内测试严格串行。
 var (
-	// sharedPrefix 一个包一套;pid 保证并发跑的其它包不会撞上。
+	// sharedPrefix 标识本包 fixture；每次运行已有独立数据库文件。
 	sharedPrefix = fmt.Sprintf("zvtest_%d_", os.Getpid())
-	// sharedTables 存的是带前缀的完整表名,在第一次建表之后从
-	// information_schema 回读填上。不手写清单:手写的迟早会和建表流程对不
-	// 上,漏登记的表不会被清空,它的行会漏进下一个测试,这种污染极难排查。
 	sharedTables []string
 	// sharedReady 只在串行的测试之间读写,不需要加锁;建表失败时保持 false,
 	// 下一个测试会重试,不会拿到建了一半的表。
 	sharedReady bool
 )
 
-func testDB(t *testing.T) *sql.DB {
+func testDB(t *testing.T) *database.DB {
 	t.Helper()
-	testDBOnce.Do(func() {
-		path := os.Getenv("ZONEVAULT_TEST_CONFIG")
-		if path == "" {
-			path = filepath.Join("..", "..", "config.json")
-		}
-		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-			testDBSkip = fmt.Sprintf("%s not found; set ZONEVAULT_TEST_CONFIG to run the files tests", path)
-			return
-		}
-		cfg, err := config.Load(path)
-		if err != nil {
-			testDBErr = err
-			return
-		}
-		db, err := sql.Open("mysql", cfg.MySQL.DSN(true))
-		if err != nil {
-			testDBErr = fmt.Errorf("open mysql: %w", err)
-			return
-		}
-		db.SetMaxOpenConns(8)
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := db.PingContext(ctx); err != nil {
-			db.Close()
-			testDBErr = fmt.Errorf("connect to %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
-			return
-		}
-		testDBHandle = db
-	})
-	switch {
-	case testDBSkip != "":
-		t.Skip(testDBSkip)
-	case testDBErr != nil:
+	testDBOnce.Do(func() { testDBHandle, cleanupDB, testDBErr = testdb.Open() })
+	if testDBErr != nil {
 		t.Fatal(testDBErr)
 	}
 	return testDBHandle
@@ -95,262 +47,38 @@ func testCtx(t *testing.T) context.Context {
 	return ctx
 }
 
-// backfillBlockPattern 匹配 UUID 迁移里 "-- BEGIN BACKFILL ... -- END BACKFILL"
-// 之间的跨表回填语句:对一张全新的空 fixture 表没有意义,而且可能引用当前
-// fixture 根本没建出来的其它表,重放前必须去掉。
-var backfillBlockPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFILL\n?`)
-
-func stripBackfill(sql string) string {
-	return backfillBlockPattern.ReplaceAllString(sql, "")
+func createFilesTable(t *testing.T, db *database.DB, prefix string) {
+	t.Helper()
+	testdb.Create(t, db, prefix, "files")
 }
 
-func createFilesTable(t *testing.T, db *sql.DB, prefix string) {
+func createFileSharesTable(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	ctx := testCtx(t)
-	var m migrate.Migration
-	var found bool
-	for _, cand := range source {
-		if cand.Name == "files" {
-			m, found = cand, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("embedded migration %q not found", "files")
-	}
-	ddl := strings.ReplaceAll(m.SQL, "`files`", "`"+prefix+"files`")
-	if !strings.Contains(ddl, "`"+prefix+"files`") {
-		t.Fatalf("could not point the files migration at %sfiles", prefix)
-	}
-	// CHECK 约束的名字是整个 schema 级别唯一的,不是表级别的(和
-	// internal/httpapi/auth_handlers_test.go 对 chk_users_state 的处理是
-	// 同一个原因),不重命名会和另一个前缀的 fixture 撞名。
-	ddl = strings.ReplaceAll(ddl, "`chk_files_type`", "`"+prefix+"chk_files_type`")
-	ddl = strings.ReplaceAll(ddl, "`chk_files_status`", "`"+prefix+"chk_files_status`")
-	if _, err := db.ExecContext(ctx, ddl); err != nil {
-		t.Fatalf("apply files migration against %sfiles: %v", prefix, err)
-	}
-
-	// docs/slices/16-defer-file-commit.md §5.2:0011 是紧接着的一条独立
-	// ALTER 迁移(删 status 列),同样按前缀改写表名/约束名后原样重放一遍,
-	// 保证这个包的 fixture 表形状和正式表完全一致。
-	var drop migrate.Migration
-	var dropFound bool
-	for _, cand := range source {
-		if cand.Name == "files_drop_status" {
-			drop, dropFound = cand, true
-			break
-		}
-	}
-	if !dropFound {
-		t.Fatalf("embedded migration %q not found", "files_drop_status")
-	}
-	dropDDL := strings.ReplaceAll(drop.SQL, "`files`", "`"+prefix+"files`")
-	dropDDL = strings.ReplaceAll(dropDDL, "`chk_files_status`", "`"+prefix+"chk_files_status`")
-	if _, err := db.ExecContext(ctx, dropDDL); err != nil {
-		t.Fatalf("apply files_drop_status migration against %sfiles: %v", prefix, err)
-	}
-
-	// docs/slices/23-recycle-bin.md §5:0013 加 deleted_at + active_name 生成列
-	// + 唯一键替换,0015 又把这些撤掉换成回收站第二版设计(见
-	// createTrashedFilesTable)。两条都按前缀改写后原样重放,保证 fixture
-	// 表经历和正式表完全一样的 DDL 序列,不是直接跳过去只建最终形状——这样
-	// 才能验证 0015 在一张已经跑过 0013 的表上能正常生效(和真实升级路径
-	// 一致)。
-	var addDeletedAt migrate.Migration
-	var addDeletedAtFound bool
-	for _, cand := range source {
-		if cand.Name == "files_add_deleted_at" {
-			addDeletedAt, addDeletedAtFound = cand, true
-			break
-		}
-	}
-	if !addDeletedAtFound {
-		t.Fatalf("embedded migration %q not found", "files_add_deleted_at")
-	}
-	// 唯一键名字是表级别命名空间(和 chk_files_type/chk_files_status 那种
-	// schema 级别的 CHECK 约束名不同),不需要按前缀改写。
-	addDeletedAtDDL := strings.ReplaceAll(addDeletedAt.SQL, "`files`", "`"+prefix+"files`")
-	if _, err := db.ExecContext(ctx, addDeletedAtDDL); err != nil {
-		t.Fatalf("apply files_add_deleted_at migration against %sfiles: %v", prefix, err)
-	}
-
-	var dropSoftDelete migrate.Migration
-	var dropSoftDeleteFound bool
-	for _, cand := range source {
-		if cand.Name == "files_drop_soft_delete" {
-			dropSoftDelete, dropSoftDeleteFound = cand, true
-			break
-		}
-	}
-	if !dropSoftDeleteFound {
-		t.Fatalf("embedded migration %q not found", "files_drop_soft_delete")
-	}
-	dropSoftDeleteDDL := strings.ReplaceAll(dropSoftDelete.SQL, "`files`", "`"+prefix+"files`")
-	if _, err := db.ExecContext(ctx, dropSoftDeleteDDL); err != nil {
-		t.Fatalf("apply files_drop_soft_delete migration against %sfiles: %v", prefix, err)
-	}
-
-	// docs/slices/29-public-file-links.md §5:0021 加 is_public 列,同样按前缀
-	// 改写后原样重放一遍。
-	var addIsPublic migrate.Migration
-	var addIsPublicFound bool
-	for _, cand := range source {
-		if cand.Name == "files_add_is_public" {
-			addIsPublic, addIsPublicFound = cand, true
-			break
-		}
-	}
-	if !addIsPublicFound {
-		t.Fatalf("embedded migration %q not found", "files_add_is_public")
-	}
-	addIsPublicDDL := strings.ReplaceAll(addIsPublic.SQL, "`files`", "`"+prefix+"files`")
-	if _, err := db.ExecContext(ctx, addIsPublicDDL); err != nil {
-		t.Fatalf("apply files_add_is_public migration against %sfiles: %v", prefix, err)
-	}
-
-	// 0027(files_ids_to_uuid)把 id/owner_id/parent_id/content_id 都换成
-	// UUID,剥掉跨表回填段后重放,保证 fixture 表结构和生产环境最终形态一致。
-	var idsToUUID migrate.Migration
-	var idsToUUIDFound bool
-	for _, cand := range source {
-		if cand.Name == "files_ids_to_uuid" {
-			idsToUUID, idsToUUIDFound = cand, true
-			break
-		}
-	}
-	if !idsToUUIDFound {
-		t.Fatalf("embedded migration %q not found", "files_ids_to_uuid")
-	}
-	idsToUUIDDDL := stripBackfill(idsToUUID.SQL)
-	idsToUUIDDDL = strings.ReplaceAll(idsToUUIDDDL, "`files`", "`"+prefix+"files`")
-	if _, err := db.ExecContext(ctx, idsToUUIDDDL); err != nil {
-		t.Fatalf("apply files_ids_to_uuid migration against %sfiles: %v", prefix, err)
-	}
-	// files 是 0033(drop_legacy_integer_ids)清理的四张表之一,那份迁移把
-	// 四张表的 DROP COLUMN 挤在一个文件里,不能整份重放(会指向其它没加前缀
-	// 的真表)。手写同等效果的单表语句,让 fixture 表结构追上生产环境的最终
-	// 形态——不然 id_old 会留着 NOT NULL 且没有默认值,后续 INSERT 会报
-	// Error 1364。
-	if _, err := db.ExecContext(ctx, "ALTER TABLE `"+prefix+"files` DROP COLUMN `id_old`"); err != nil {
-		t.Fatalf("drop id_old from %sfiles: %v", prefix, err)
-	}
-}
-
-// createFileSharesTable 建好一张专属的 file_shares 表(docs/slices/
-// 33-file-share-links.md §5),同时重放 0035 里对 files 表的收尾改动(迁移
-// 存量 is_public 数据 + 删列)——fixture 是空表,迁移那句 INSERT...SELECT
-// 天然是 0 行,但按前缀原样重放一遍,保证 fixture 表结构和生产环境最终形态
-// 一致(和 createFilesTable 里其它步骤同一个思路)。调用方必须已经建好
-// <prefix>files 表(含 is_public 列)。
-func createFileSharesTable(t *testing.T, db *sql.DB, prefix string) {
-	t.Helper()
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	ctx := testCtx(t)
-	var m migrate.Migration
-	var found bool
-	for _, cand := range source {
-		if cand.Name == "files_share_links" {
-			m, found = cand, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("embedded migration %q not found", "files_share_links")
-	}
-	ddl := strings.ReplaceAll(m.SQL, "`files`", "`"+prefix+"files`")
-	ddl = strings.ReplaceAll(ddl, "`file_shares`", "`"+prefix+"file_shares`")
-	if !strings.Contains(ddl, "`"+prefix+"file_shares`") {
-		t.Fatalf("could not point the files_share_links migration at %sfile_shares", prefix)
-	}
-	if _, err := db.ExecContext(ctx, ddl); err != nil {
-		t.Fatalf("apply files_share_links migration against %sfile_shares: %v", prefix, err)
-	}
+	testdb.Create(t, db, prefix, "file_shares")
 }
 
 // createTrashedFilesTable 建好一张专属的 trashed_files 表(docs/slices/
 // 23-recycle-bin.md §5 第二版设计),和 createFilesTable 同一套前缀改写思路。
-func createTrashedFilesTable(t *testing.T, db *sql.DB, prefix string) {
+func createTrashedFilesTable(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	ctx := testCtx(t)
-	var m migrate.Migration
-	var found bool
-	for _, cand := range source {
-		if cand.Name == "trashed_files" {
-			m, found = cand, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("embedded migration %q not found", "trashed_files")
-	}
-	ddl := strings.ReplaceAll(m.SQL, "`trashed_files`", "`"+prefix+"trashed_files`")
-	if !strings.Contains(ddl, "`"+prefix+"trashed_files`") {
-		t.Fatalf("could not point the trashed_files migration at %strashed_files", prefix)
-	}
-	ddl = strings.ReplaceAll(ddl, "`chk_trashed_files_entry_type`", "`"+prefix+"chk_trashed_files_entry_type`")
-	if _, err := db.ExecContext(ctx, ddl); err != nil {
-		t.Fatalf("apply trashed_files migration against %strashed_files: %v", prefix, err)
-	}
-
-	var idsToUUID migrate.Migration
-	var idsToUUIDFound bool
-	for _, cand := range source {
-		if cand.Name == "trashed_files_ids_to_uuid" {
-			idsToUUID, idsToUUIDFound = cand, true
-			break
-		}
-	}
-	if !idsToUUIDFound {
-		t.Fatalf("embedded migration %q not found", "trashed_files_ids_to_uuid")
-	}
-	idsToUUIDDDL := stripBackfill(idsToUUID.SQL)
-	idsToUUIDDDL = strings.ReplaceAll(idsToUUIDDDL, "`trashed_files`", "`"+prefix+"trashed_files`")
-	if _, err := db.ExecContext(ctx, idsToUUIDDDL); err != nil {
-		t.Fatalf("apply trashed_files_ids_to_uuid migration against %strashed_files: %v", prefix, err)
-	}
+	testdb.Create(t, db, prefix, "trashed_files")
 }
 
-// TestMain 在整包跑完之后统一删表——建表只发生一次,删表也只发生一次。
+// TestMain 在整包跑完之后关闭并删除本包的独立 SQLite fixture。
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if testDBHandle != nil {
-		dropSharedTables(testDBHandle)
-		testDBHandle.Close()
+	if cleanupDB != nil {
+		cleanupDB()
 	}
 	os.Exit(code)
 }
 
-// dropSharedTables 不接 *testing.T:TestMain 里没有 T,而且这是尽力而为的
-// 收尾,失败不该改变已经跑完的测试结果,只往 stderr 打一行。
-func dropSharedTables(db *sql.DB) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	for _, name := range sharedTables {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS `"+name+"`"); err != nil {
-			fmt.Fprintf(os.Stderr, "drop %s: %v\n", name, err)
-		}
-	}
-}
-
 // ensureSharedTables 第一次调用时建表,之后每次调用只清空行。清行放在 setup
 // 而不是 teardown:上一个测试无论怎么失败或 panic,下一个测试拿到的都是空表。
-func ensureSharedTables(t *testing.T, db *sql.DB) {
+func ensureSharedTables(t *testing.T, db *database.DB) {
 	t.Helper()
 	if !sharedReady {
-		// 同一个 pid 上一次跑剩下的表(比如上次跑到一半被 Ctrl-C 打断)先
-		// 清掉,否则 CREATE TABLE 会撞名。
+		// 清掉本次建表失败可能留下的部分结构，再完整建立 fixture。
 		dropPrefixed(t, db, sharedPrefix)
 		createFilesTable(t, db, sharedPrefix)
 		createTrashedFilesTable(t, db, sharedPrefix)
@@ -364,7 +92,7 @@ func ensureSharedTables(t *testing.T, db *sql.DB) {
 	truncateSharedTables(t, db)
 }
 
-func truncateSharedTables(t *testing.T, db *sql.DB) {
+func truncateSharedTables(t *testing.T, db *database.DB) {
 	t.Helper()
 	ctx := testCtx(t)
 	for _, name := range sharedTables {
@@ -376,10 +104,10 @@ func truncateSharedTables(t *testing.T, db *sql.DB) {
 
 // listPrefixed 列出当前库里所有以 prefix 开头的表。用 Go 过滤而不是 SQL 的
 // LIKE:'_' 是 LIKE 的通配符,而这些前缀里全是下划线。
-func listPrefixed(t *testing.T, db *sql.DB, prefix string) []string {
+func listPrefixed(t *testing.T, db *database.DB, prefix string) []string {
 	t.Helper()
 	rows, err := db.QueryContext(testCtx(t),
-		"SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
+		"SELECT name FROM sqlite_schema WHERE type = 'table'")
 	if err != nil {
 		t.Fatalf("list tables: %v", err)
 	}
@@ -401,9 +129,8 @@ func listPrefixed(t *testing.T, db *sql.DB, prefix string) []string {
 	return found
 }
 
-// dropPrefixed 删掉所有以 prefix 开头的表,只在建表之前清理上一次跑的残留时
-// 用得到。
-func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
+// dropPrefixed 清理本次 fixture 的指定前缀，供建表失败后的重新初始化使用。
+func dropPrefixed(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
 	ctx := testCtx(t)
 	for _, name := range listPrefixed(t, db, prefix) {
@@ -1252,7 +979,7 @@ func TestListChildrenSearchTypeSortPaginateTogether(t *testing.T) {
 	mustFile(t, s, testOwnerID, nil, "log-a.txt", 300)
 	mustFile(t, s, testOwnerID, nil, "log-b.txt", 100)
 	mustFile(t, s, testOwnerID, nil, "log-c.txt", 200)
-	mustFolder(t, s, testOwnerID, nil, "log-folder") // type=file 时应被排除
+	mustFolder(t, s, testOwnerID, nil, "log-folder")   // type=file 时应被排除
 	mustFile(t, s, testOwnerID, nil, "other.txt", 999) // 搜索词不匹配,应被排除
 
 	_, page1, total, ferr := s.ListChildren(context.Background(), testOwnerID, nil, ListChildrenParams{
@@ -2727,3 +2454,5 @@ func TestResolveSharedPathStaysWithinSharedSubtree(t *testing.T) {
 		t.Fatalf("ResolveSharedPath(sibling outside shared subtree) = %v, want CodeNotFound", ferr)
 	}
 }
+
+var cleanupDB func()

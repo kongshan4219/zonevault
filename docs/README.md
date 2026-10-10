@@ -9,7 +9,7 @@
 | 协议 | [HTTP API](HTTP_API.md) | 按接口组进入请求、响应、错误约定 |
 | 数据 | [数据库结构](SCHEMA.md) | 通用规则、逐表结构、迁移与校验 |
 | 功能 | [切片目录](slices/README.md) | 按领域定位当前行为与设计依据 |
-| 工程 | [工程约束](engineering/README.md) | 启动互斥、MySQL fixture、浏览器验证 |
+| 工程 | [工程约束](engineering/README.md) | 启动互斥、SQLite fixture、浏览器验证 |
 | 设计 | [原型说明](prototypes/README.md) | 本地原型、组织方式、字体来源 |
 | 维护 | [文档规则](maintenance/documentation.md)、[人工巡检](maintenance/review.md) | 同步、拆分、任务收尾与查漏 |
 

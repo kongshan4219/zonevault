@@ -32,9 +32,9 @@ make test
 
 ## 测试
 
-Go 测试连接 `config.json` 指向的 MySQL，只操作 `zvtest_` 前缀表；普通设备测试使用合成标识
-与临时目录。清理残表只能在没有测试运行时执行 `make test-clean`。
-详细隔离规则见 [MySQL fixture](engineering/mysql-fixtures.md)，UI 证据要求见
+Go 测试使用 `/srv/cache` 中独立 SQLite 文件，不读取运行配置；设备测试使用合成标识与临时
+目录。`make test-clean` 只清理带本项目标记且未持锁的残留 fixture，必须在没有测试运行时执行。
+详细隔离规则见 [SQLite fixture](engineering/sqlite-fixtures.md)，UI 证据要求见
 [浏览器验证](engineering/browser-verification.md)。
 
 改动类型对应的门禁以 [AGENTS.md §7](../AGENTS.md#7-验证门禁) 为准。文档修改同批执行

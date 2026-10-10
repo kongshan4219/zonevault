@@ -10,11 +10,13 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	"zonevault/internal/config"
+	"zonevault/internal/database"
 )
 
 // defaultUsersTable 是真实生产环境用的表名;这里做一个简单的标识符校验,防住
@@ -39,16 +41,16 @@ func runSetAdminPassword(args []string, stdin io.Reader, out io.Writer) error {
 		return err
 	}
 
-	db, err := sql.Open("mysql", cfg.MySQL.DSN(false))
+	db, err := database.OpenExisting(cfg.SQLite.Path)
 	if err != nil {
-		return fmt.Errorf("open mysql: %w", err)
+		return fmt.Errorf("open sqlite: %w", err)
 	}
 	defer db.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
-		return fmt.Errorf("connect to mysql %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
+		return fmt.Errorf("connect to sqlite: %w", err)
 	}
 
 	fmt.Fprint(out, "新密码: ")
@@ -67,7 +69,7 @@ func runSetAdminPassword(args []string, stdin io.Reader, out io.Writer) error {
 // updateAdminPassword 对 password 做哈希后写入 admin 行,并清空
 // must_change_password。usersTable 在生产环境默认是 "users";测试会把它指向
 // 带 zvtest_ 前缀的表(AGENTS.md §6)。
-func updateAdminPassword(ctx context.Context, db *sql.DB, usersTable, password string) error {
+func updateAdminPassword(ctx context.Context, db *database.DB, usersTable, password string) error {
 	password = strings.TrimSpace(password)
 	if password == "" {
 		return errors.New("密码不能为空")
@@ -91,8 +93,8 @@ func updateAdminPassword(ctx context.Context, db *sql.DB, usersTable, password s
 	}
 
 	_, err = db.ExecContext(ctx, fmt.Sprintf(
-		"UPDATE `%s` SET password_hash = ?, must_change_password = FALSE, updated_at = NOW(3) WHERE id = ?", usersTable),
-		string(hash), id[:])
+		"UPDATE `%s` SET password_hash = ?, must_change_password = FALSE, updated_at = ? WHERE id = ?", usersTable),
+		string(hash), time.Now().UTC(), id[:])
 	if err != nil {
 		return fmt.Errorf("update admin password: %w", err)
 	}

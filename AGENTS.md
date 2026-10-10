@@ -7,7 +7,7 @@
 ## 1. 项目边界
 
 - ZoneVault 是 Linux 上面向 Host-Managed SMR/ZBD 和 `zonefs` 的本地 Web 存储管理系统。
-- 后端固定使用 Go，Web UI 固定使用 React + TypeScript，运行时元数据库固定使用 MySQL 8.4。
+- 后端固定使用 Go，Web UI 固定使用 React + TypeScript，运行时元数据库固定使用 SQLite（`modernc.org/sqlite`，切片 54）。
 - 单一 Go 可执行文件嵌入 React 产物，Web UI 是日常使用和管理入口。
 - 不得引入用户未批准的替代技术栈、元数据后端、管理入口或 API 边界；新增网络依赖、运行时依赖
   或改变核心技术选型前，必须获得用户明确同意。
@@ -37,7 +37,7 @@ AI 执行规则入口。原型 HTML、字体等产物留在 `designs/zonevault/`
 | :--- | :--- |
 | [文档目录](docs/README.md) | 按任务选择文档，不复制各主题正文 |
 | [HTTP_API.md](docs/HTTP_API.md) | HTTP 契约索引，细节在 `docs/http-api/` |
-| [SCHEMA.md](docs/SCHEMA.md) | MySQL 结构索引，细节在 `docs/schema/`；变更遵守 §2 |
+| [SCHEMA.md](docs/SCHEMA.md) | SQLite 结构索引，细节在 `docs/schema/`；变更遵守 §2 |
 | [DEPLOYMENT.md](docs/DEPLOYMENT.md) | 部署索引，细节在 `docs/deployment/` |
 | [切片目录](docs/slices/README.md) | 当前范围、设计理由、维护约束与尚未关闭的验证缺口 |
 | [工程约束](docs/engineering/README.md) | 跨切片复用的架构与测试依据 |
@@ -98,14 +98,13 @@ AI 执行规则入口。原型 HTML、字体等产物留在 `designs/zonevault/`
 - 不得停止、重启、替换或重配用户启动的活动实例。
 - 不得对真实设备或数据执行写入、初始化、挂载、卸载、Reset、格式化、恢复、Truncate 或 GC；
   唯一例外是下文“AI 自验证”允许的、通过 ZoneVault 页面和接口正常使用产生的读写。
-- 数据库测试直接连接 `config.json` 配置的 MySQL，只准操作 `zvtest_` 前缀表，绝不读写正式业务表。
-  各包具体前缀与清行约束见[fixture 说明](docs/engineering/mysql-fixtures.md)。
-  测试正常结束自行删表；中断残表用 `make test-clean` 清理，禁止在测试运行时执行。其余测试使用
-  临时目录、配置、锁、日志和合成设备标识。正式表只由运行中的 `zonevaultd` 读写。
+- 数据库测试使用 `/srv/cache` 下独立 SQLite 文件及真实迁移，绝不读取 `config.json` 或正式业务库。
+  fixture 隔离、清行与清理约束见[fixture 说明](docs/engineering/sqlite-fixtures.md)。测试正常结束
+  自行删除文件库；中断残留用 `make test-clean` 清理，禁止在测试运行时执行。其它测试使用
+  临时目录、配置、锁、日志和合成设备标识。正式表只由运行中的 `zonevaultd` 和已批准的引导命令读写。
 - 开发构建输出到已忽略的 `build/`，不运行 `go install`，不覆盖已安装二进制。
 - **AI 自验证**：开发阶段且无生产服务运行时，可直接用仓库根目录生产 `config.json`（同 `make dev`）
-  启动 `zonevaultd`，通过正常使用读写正式数据库、上传缓存和已登记设备；不另建测试库、前缀表或
-  临时 Docker MySQL。部署生产前须重新确认这项授权。
+  启动 `zonevaultd`，通过正常使用读写正式数据库、上传缓存和已登记设备；不以临时数据库绕过真实环境的授权边界。部署生产前须重新确认这项授权。
   - 同一配置只运行一个实例；遇到 `another zonevaultd instance is running` 立即停下来问用户，
     不删锁文件、不停对方。结束时用 `kill -TERM` 停掉自己启动的实例；启动风险与依据见
     [单实例锁说明](docs/engineering/instance-lock.md)。
@@ -123,13 +122,13 @@ AI 执行规则入口。原型 HTML、字体等产物留在 `designs/zonevault/`
 | CLI、启动或配置 | `make test`，再执行 `make build` |
 | React 源码 | `make build`（先构建前端，再构建 Go 二进制到 `build/`） |
 | HTTP API | 相关 Handler 测试、全部 Go 测试，并同步检查 `docs/HTTP_API.md` |
-| 数据库表结构 | 对 `config.json` 配置的 MySQL 以 `zvtest_` 前缀隔离运行全量测试，并同步检查 `docs/SCHEMA.md` |
+| 数据库表结构 | 对独立 SQLite 文件库运行全量测试，并同步检查 `docs/SCHEMA.md` |
 | 纯文档 | `git diff --check`；核对路径、章节引用、入口可达性和切片/API/代码一致性，按[巡检清单](docs/maintenance/review.md)检查 |
 
 - Go 测试的 `GOCACHE`、`GOTMPDIR` 使用 [Makefile](Makefile) 中的 `/srv/cache` 路径，不用 `/tmp`。
   全量使用 `make test`（`-p 1`、`-timeout 3600s`）；单包示例：
   `env GOCACHE=/srv/cache/zonevault-go-build-cache GOTMPDIR=/srv/cache/zonevault-go-tmp go test ./internal/httpapi/`。
-  改 fixture 前必读[隔离约束与性能依据](docs/engineering/mysql-fixtures.md)。
+  改 fixture 前必读[隔离约束与性能依据](docs/engineering/sqlite-fixtures.md)。
 - UI 交付前运行真实构建产物并截图确认。可用静态服务与 mock `fetch` 验证前端，不能据此声称端到端
   上传或文件落地成功；需要真实后端时遵守第 6 节。
 - 浮层用 `document.elementFromPoint` 确认最上层元素；依赖 `mousedown` 或焦点的交互用真实鼠标

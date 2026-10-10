@@ -16,6 +16,8 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
+
+	"zonevault/internal/database"
 )
 
 // 下面这些是返回给 HTTP 层的错误码。它们是 docs/slices/01-login.md §5 里定义
@@ -113,7 +115,7 @@ type LoginResult struct {
 
 // Service 实现 docs/slices/01-login.md 里描述的登录/登出业务逻辑。
 type Service struct {
-	DB *sql.DB
+	DB *database.DB
 
 	// UsersTable 和 SessionsTable 默认是 "users" 和 "sessions"。测试会把它们
 	// 指向 zvtest_<pid>_<n>_ 前缀的表,这样就不会碰到真正的业务表
@@ -133,7 +135,7 @@ type Service struct {
 }
 
 type resolved struct {
-	db            *sql.DB
+	db            *database.DB
 	usersTable    string
 	sessionsTable string
 	now           func() time.Time
@@ -202,6 +204,29 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 		return nil, &LoginError{Code: CodeInternal, Err: err}
 	}
 
+	// bcrypt 不持有 SQLite 写事务。哈希变化时重新验证，避免凭旧密码创建会话。
+	for attempt := 0; attempt < 3; attempt++ {
+		var expectedHash string
+		err := cfg.db.QueryRowContext(ctx, fmt.Sprintf("SELECT password_hash FROM `%s` WHERE username = ?", cfg.usersTable), username).Scan(&expectedHash)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, &LoginError{Code: CodeInvalidCredentials}
+		}
+		if err != nil {
+			return nil, &LoginError{Code: CodeInternal, Err: err}
+		}
+		matches := bcrypt.CompareHashAndPassword([]byte(expectedHash), []byte(password)) == nil
+		result, loginErr := loginWithHash(ctx, cfg, username, expectedHash, matches)
+		if loginErr == nil || !errors.Is(loginErr.Err, errPasswordChanged) {
+			return result, loginErr
+		}
+	}
+	return nil, &LoginError{Code: CodeInternal, Err: errPasswordChanged}
+}
+
+var errPasswordChanged = errors.New("password changed during authentication")
+
+// loginWithHash 在短写事务内核对计算依据，并读取最新账号状态和失败次数。
+func loginWithHash(ctx context.Context, cfg *resolved, username, expectedHash string, matches bool) (*LoginResult, *LoginError) {
 	tx, err := cfg.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("begin: %w", err)}
@@ -224,7 +249,7 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 	)
 	row := tx.QueryRowContext(ctx, fmt.Sprintf(
 		"SELECT id, password_hash, state, must_change_password, is_admin, failed_login_count, locked_until"+
-			" FROM `%s` WHERE username = ? FOR UPDATE", cfg.usersTable), username)
+			" FROM `%s` WHERE username = ?", cfg.usersTable), username)
 	if err := row.Scan(&id, &passwordHash, &state, &mustChange, &isAdmin, &failedCount, &lockedUntil); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// 和密码错误返回同样的结果:不能让调用方从响应里判断出这个
@@ -232,6 +257,10 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 			return nil, &LoginError{Code: CodeInvalidCredentials}
 		}
 		return nil, &LoginError{Code: CodeInternal, Err: fmt.Errorf("look up %s: %w", username, err)}
+	}
+
+	if passwordHash != expectedHash {
+		return nil, &LoginError{Code: CodeInternal, Err: errPasswordChanged}
 	}
 
 	now := cfg.now()
@@ -250,7 +279,7 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 		}
 	}
 
-	if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(password)) != nil {
+	if !matches {
 		failedCount++
 		if failedCount >= cfg.lockThreshold {
 			until := now.Add(cfg.lockDuration)
@@ -397,7 +426,7 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 
 // SessionSweepBatchSize 是 PurgeExpiredSessions 单条 DELETE 的行数上限
 // (docs/slices/49-session-expiry-sweep.md §2)。分批删而不是一条语句删光,是
-// 为了避免首次启动时积压的大量历史行造成一次长事务、长时间持有行锁。
+// 为了避免首次启动时积压的大量历史行造成一次长事务、长时间占用写连接。
 const SessionSweepBatchSize = 1000
 
 // PurgeExpiredSessions 删除全部已过期的会话行,返回本次删掉的总行数
@@ -411,7 +440,7 @@ func (s *Service) PurgeExpiredSessions(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	query := fmt.Sprintf("DELETE FROM `%s` WHERE expires_at < ? LIMIT %d", cfg.sessionsTable, SessionSweepBatchSize)
+	query := fmt.Sprintf("DELETE FROM `%s` WHERE token_hash IN (SELECT token_hash FROM `%s` WHERE expires_at < ? ORDER BY expires_at LIMIT %d)", cfg.sessionsTable, cfg.sessionsTable, SessionSweepBatchSize)
 	var total int64
 	for {
 		res, execErr := cfg.db.ExecContext(ctx, query, cfg.now())
@@ -463,6 +492,32 @@ func (s *Service) ChangePassword(ctx context.Context, userID uuid.UUID, currentP
 		return &LoginError{Code: CodeInternal, Err: err}
 	}
 
+	// 新密码的计算同样在写事务外完成。每次提交都核对旧哈希，不能覆盖并发改密。
+	var newHash []byte
+	for attempt := 0; attempt < 3; attempt++ {
+		var expectedHash string
+		if err := cfg.db.QueryRowContext(ctx, fmt.Sprintf("SELECT password_hash FROM `%s` WHERE id = ?", cfg.usersTable), userID[:]).Scan(&expectedHash); err != nil {
+			return &LoginError{Code: CodeInternal, Err: err}
+		}
+		if bcrypt.CompareHashAndPassword([]byte(expectedHash), []byte(currentPassword)) != nil {
+			return &LoginError{Code: CodeOldPasswordIncorrect}
+		}
+		if newHash == nil {
+			newHash, err = bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+			if err != nil {
+				return &LoginError{Code: CodeInternal, Err: err}
+			}
+		}
+		changeErr := changePasswordWithHash(ctx, cfg, userID, currentToken, expectedHash, string(newHash))
+		if changeErr == nil || !errors.Is(changeErr.Err, errPasswordChanged) {
+			return changeErr
+		}
+	}
+	return &LoginError{Code: CodeInternal, Err: errPasswordChanged}
+}
+
+// changePasswordWithHash 将密码更新与其它会话撤销原子提交。
+func changePasswordWithHash(ctx context.Context, cfg *resolved, userID uuid.UUID, currentToken, expectedHash, newHash string) *LoginError {
 	tx, err := cfg.db.BeginTx(ctx, nil)
 	if err != nil {
 		return &LoginError{Code: CodeInternal, Err: fmt.Errorf("begin: %w", err)}
@@ -476,17 +531,12 @@ func (s *Service) ChangePassword(ctx context.Context, userID uuid.UUID, currentP
 
 	var passwordHash string
 	row := tx.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT password_hash FROM `%s` WHERE id = ? FOR UPDATE", cfg.usersTable), userID[:])
+		"SELECT password_hash FROM `%s` WHERE id = ?", cfg.usersTable), userID[:])
 	if err := row.Scan(&passwordHash); err != nil {
 		return &LoginError{Code: CodeInternal, Err: fmt.Errorf("look up user %s: %w", userID, err)}
 	}
-	if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(currentPassword)) != nil {
-		return &LoginError{Code: CodeOldPasswordIncorrect}
-	}
-
-	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
-	if err != nil {
-		return &LoginError{Code: CodeInternal, Err: fmt.Errorf("hash password: %w", err)}
+	if passwordHash != expectedHash {
+		return &LoginError{Code: CodeInternal, Err: errPasswordChanged}
 	}
 	now := cfg.now()
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(

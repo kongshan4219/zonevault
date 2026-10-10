@@ -1,88 +1,40 @@
-// 这套 DB fixture 工具是特意从 internal/uploadcache/uploadcache_test.go 复制
-// 过来的(AGENTS.md §6:各包 fixture 刻意不共用):只连一次 config.json 里的
-// MySQL,整包共用一套 zvtest_<pid>_ 前缀的表,建表只做一次,测试之间用
-// DELETE 清行(切片 48)。
 package messages
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
-
-	"zonevault/internal/config"
+	"zonevault/internal/database"
 	"zonevault/internal/idgen"
-	"zonevault/internal/migrate"
+	"zonevault/internal/testdb"
 )
 
 var (
 	testDBOnce   sync.Once
-	testDBHandle *sql.DB
-	testDBSkip   string
-	testDBErr    error
+	testDBHandle *database.DB
+
+	testDBErr error
 )
 
-// 切片 48(docs/slices/48-test-fixture-speedup.md):整包共用一套 zvtest_ 表。
-// 远程 MySQL 一条 CREATE/ALTER TABLE 要 0.2–1.2s,一条 DELETE 只要 1ms,逐个
-// 测试建表再删表曾经占掉本包九成以上的耗时。共用是安全的:本仓库没有任何
-// t.Parallel(),包内测试严格串行。
 var (
-	// sharedPrefix 一个包一套;pid 保证并发跑的其它包不会撞上。
+	// sharedPrefix 标识本包 fixture；每次运行已有独立数据库文件。
 	sharedPrefix = fmt.Sprintf("zvtest_%d_", os.Getpid())
-	// sharedTables 存的是带前缀的完整表名,在第一次建表之后从
-	// information_schema 回读填上。不手写清单:手写的迟早会和建表流程对不
-	// 上,漏登记的表不会被清空,它的行会漏进下一个测试,这种污染极难排查。
 	sharedTables []string
 	// sharedReady 只在串行的测试之间读写,不需要加锁;建表失败时保持 false,
 	// 下一个测试会重试,不会拿到建了一半的表。
 	sharedReady bool
 )
 
-func testDB(t *testing.T) *sql.DB {
+func testDB(t *testing.T) *database.DB {
 	t.Helper()
-	testDBOnce.Do(func() {
-		path := os.Getenv("ZONEVAULT_TEST_CONFIG")
-		if path == "" {
-			path = filepath.Join("..", "..", "config.json")
-		}
-		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-			testDBSkip = fmt.Sprintf("%s not found; set ZONEVAULT_TEST_CONFIG to run the messages tests", path)
-			return
-		}
-		cfg, err := config.Load(path)
-		if err != nil {
-			testDBErr = err
-			return
-		}
-		db, err := sql.Open("mysql", cfg.MySQL.DSN(true))
-		if err != nil {
-			testDBErr = fmt.Errorf("open mysql: %w", err)
-			return
-		}
-		db.SetMaxOpenConns(8)
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := db.PingContext(ctx); err != nil {
-			db.Close()
-			testDBErr = fmt.Errorf("connect to %s:%d/%s: %w", cfg.MySQL.Host, cfg.MySQL.Port, cfg.MySQL.Database, err)
-			return
-		}
-		testDBHandle = db
-	})
-	switch {
-	case testDBSkip != "":
-		t.Skip(testDBSkip)
-	case testDBErr != nil:
+	testDBOnce.Do(func() { testDBHandle, cleanupDB, testDBErr = testdb.Open() })
+	if testDBErr != nil {
 		t.Fatal(testDBErr)
 	}
 	return testDBHandle
@@ -105,66 +57,26 @@ var backfillPattern = regexp.MustCompile(`(?s)-- BEGIN BACKFILL.*?-- END BACKFIL
 // UUID)+0040(新增 kind/detail,path 改可空,docs/slices/
 // 37-s3-scheduled-sync.md §5.2)三个迁移建一张专属前缀的 failure_messages
 // 表,保证这个包的 fixture 表形状和正式表一致。
-func createFailureMessagesTable(t *testing.T, db *sql.DB, prefix string) {
+func createFailureMessagesTable(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
-	source, err := migrate.EmbeddedSource()
-	if err != nil {
-		t.Fatalf("load embedded migrations: %v", err)
-	}
-	for _, name := range []string{"failure_messages", "failure_messages_ids_to_uuid", "failure_messages_add_kind"} {
-		m, found := findMigration(source, name)
-		if !found {
-			t.Fatalf("embedded migration %q not found", name)
-		}
-		sqlText := backfillPattern.ReplaceAllString(m.SQL, "")
-		ddl := strings.ReplaceAll(sqlText, "`failure_messages`", "`"+prefix+"failure_messages`")
-		if !strings.Contains(ddl, "`"+prefix+"failure_messages`") {
-			t.Fatalf("could not point the %s migration at %sfailure_messages", name, prefix)
-		}
-		if _, err := db.ExecContext(testCtx(t), ddl); err != nil {
-			t.Fatalf("apply %s migration against %sfailure_messages: %v", name, prefix, err)
-		}
-	}
+	testdb.Create(t, db, prefix, "failure_messages")
 }
 
-func findMigration(source []migrate.Migration, name string) (migrate.Migration, bool) {
-	for _, m := range source {
-		if m.Name == name {
-			return m, true
-		}
-	}
-	return migrate.Migration{}, false
-}
-
-// TestMain 在整包跑完之后统一删表——建表只发生一次,删表也只发生一次。
+// TestMain 在整包跑完之后关闭并删除本包的独立 SQLite fixture。
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if testDBHandle != nil {
-		dropSharedTables(testDBHandle)
-		testDBHandle.Close()
+	if cleanupDB != nil {
+		cleanupDB()
 	}
 	os.Exit(code)
 }
 
-// dropSharedTables 不接 *testing.T:TestMain 里没有 T,而且这是尽力而为的
-// 收尾,失败不该改变已经跑完的测试结果,只往 stderr 打一行。
-func dropSharedTables(db *sql.DB) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	for _, name := range sharedTables {
-		if _, err := db.ExecContext(ctx, "DROP TABLE IF EXISTS `"+name+"`"); err != nil {
-			fmt.Fprintf(os.Stderr, "drop %s: %v\n", name, err)
-		}
-	}
-}
-
 // ensureSharedTables 第一次调用时建表,之后每次调用只清空行。清行放在 setup
 // 而不是 teardown:上一个测试无论怎么失败或 panic,下一个测试拿到的都是空表。
-func ensureSharedTables(t *testing.T, db *sql.DB) {
+func ensureSharedTables(t *testing.T, db *database.DB) {
 	t.Helper()
 	if !sharedReady {
-		// 同一个 pid 上一次跑剩下的表(比如上次跑到一半被 Ctrl-C 打断)先
-		// 清掉,否则 CREATE TABLE 会撞名。
+		// 清掉本次建表失败可能留下的部分结构，再完整建立 fixture。
 		dropPrefixed(t, db, sharedPrefix)
 		createFailureMessagesTable(t, db, sharedPrefix)
 		// 建完之后回读一遍,sharedTables 就是"实际建出来的全部表",不依赖
@@ -176,7 +88,7 @@ func ensureSharedTables(t *testing.T, db *sql.DB) {
 	truncateSharedTables(t, db)
 }
 
-func truncateSharedTables(t *testing.T, db *sql.DB) {
+func truncateSharedTables(t *testing.T, db *database.DB) {
 	t.Helper()
 	ctx := testCtx(t)
 	for _, name := range sharedTables {
@@ -188,10 +100,10 @@ func truncateSharedTables(t *testing.T, db *sql.DB) {
 
 // listPrefixed 列出当前库里所有以 prefix 开头的表。用 Go 过滤而不是 SQL 的
 // LIKE:'_' 是 LIKE 的通配符,而这些前缀里全是下划线。
-func listPrefixed(t *testing.T, db *sql.DB, prefix string) []string {
+func listPrefixed(t *testing.T, db *database.DB, prefix string) []string {
 	t.Helper()
 	rows, err := db.QueryContext(testCtx(t),
-		"SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()")
+		"SELECT name FROM sqlite_schema WHERE type = 'table'")
 	if err != nil {
 		t.Fatalf("list tables: %v", err)
 	}
@@ -213,9 +125,8 @@ func listPrefixed(t *testing.T, db *sql.DB, prefix string) []string {
 	return found
 }
 
-// dropPrefixed 删掉所有以 prefix 开头的表,只在建表之前清理上一次跑的残留时
-// 用得到。
-func dropPrefixed(t *testing.T, db *sql.DB, prefix string) {
+// dropPrefixed 清理本次 fixture 的指定前缀，供建表失败后的重新初始化使用。
+func dropPrefixed(t *testing.T, db *database.DB, prefix string) {
 	t.Helper()
 	ctx := testCtx(t)
 	for _, name := range listPrefixed(t, db, prefix) {
@@ -385,3 +296,5 @@ func TestRecordSyncFailureThenList(t *testing.T) {
 		t.Fatalf("writeMsg.Detail = %q, want empty (kind=write_failure has no detail)", writeMsg.Detail)
 	}
 }
+
+var cleanupDB func()

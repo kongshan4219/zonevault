@@ -97,7 +97,8 @@ Chrome 加载真实构建产物和模拟 HTTP 后端，已检查目录/网格/�
 受工具限制的 AI 浏览器检查为已通过。
 HTTPS 证据来自 Go 反向代理集成测试，未运行浏览器 HTTPS 验证。
 
-测试只读取生产 `config.json` 并在其配置的 MySQL 中操作 `zvtest_` 隔离表；未改动正式业务表、
+本切片验收时测试只读取生产 `config.json` 并在其配置的 MySQL 中操作 `zvtest_` 隔离表；
+当前测试隔离已由[切片 54](54-sqlite-metadata.md)改为独立 SQLite 文件。原验收未改动正式业务表、
 生产配置、真实 HM-SMR/ZBD 设备或用户启动的 ZoneVault 活动实例。
 
 [原型说明](../prototypes/README.md) · [批量操作](22-batch-file-operations.md) · [返回切片目录](README.md)

@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"zonevault/internal/auth"
+	"zonevault/internal/database"
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
 	"zonevault/internal/messages"
@@ -27,7 +28,7 @@ import (
 
 // readUserFields/idOf 是这个文件本地的小 helper;internal/auth/admin_test.go
 // 里有同名的 helper,但那是另一个包,不能跨包复用未导出的函数。
-func readUserFields(t *testing.T, db *sql.DB, prefix, username string) (isAdmin bool, state string, mustChange bool, passwordHash string) {
+func readUserFields(t *testing.T, db *database.DB, prefix, username string) (isAdmin bool, state string, mustChange bool, passwordHash string) {
 	t.Helper()
 	err := db.QueryRowContext(testCtx(t), fmt.Sprintf(
 		"SELECT is_admin, state, must_change_password, password_hash FROM `%susers` WHERE username = ?", prefix),
@@ -39,7 +40,7 @@ func readUserFields(t *testing.T, db *sql.DB, prefix, username string) (isAdmin 
 	return isAdmin, state, mustChange, passwordHash
 }
 
-func idOf(t *testing.T, db *sql.DB, prefix, username string) uuid.UUID {
+func idOf(t *testing.T, db *database.DB, prefix, username string) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
 	err := db.QueryRowContext(testCtx(t), fmt.Sprintf(
@@ -714,7 +715,7 @@ func TestHandleResetPasswordUnknownID(t *testing.T) {
 }
 
 // readLockState 读取本文件解锁测试需要核对的锁定相关列。
-func readLockState(t *testing.T, db *sql.DB, prefix, username string) (failedCount uint, lockedUntil sql.NullTime) {
+func readLockState(t *testing.T, db *database.DB, prefix, username string) (failedCount uint, lockedUntil sql.NullTime) {
 	t.Helper()
 	err := db.QueryRowContext(testCtx(t), fmt.Sprintf(
 		"SELECT failed_login_count, locked_until FROM `%susers` WHERE username = ?", prefix), username,

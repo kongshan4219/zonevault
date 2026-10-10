@@ -5,7 +5,6 @@
 package httpapi
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -13,9 +12,10 @@ import (
 	"time"
 
 	"zonevault/internal/auth"
+	"zonevault/internal/database"
 )
 
-func setLockedUntil(t *testing.T, db *sql.DB, prefix, username string, until time.Time) {
+func setLockedUntil(t *testing.T, db *database.DB, prefix, username string, until time.Time) {
 	t.Helper()
 	if _, err := db.ExecContext(testCtx(t), fmt.Sprintf(
 		"UPDATE `%susers` SET locked_until = ? WHERE username = ?", prefix), until, username); err != nil {

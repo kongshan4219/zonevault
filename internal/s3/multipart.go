@@ -84,7 +84,7 @@ func (s *Service) PutPart(ctx context.Context, uploadID uuid.UUID, partNumber in
 	}
 	now := cfg.now().UTC()
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"REPLACE INTO `%s` (upload_id, part_number, md5, size_bytes, created_at) VALUES (?, ?, ?, ?, ?)", cfg.multipartPartsTable),
+		"INSERT INTO `%s` (upload_id, part_number, md5, size_bytes, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(upload_id, part_number) DO UPDATE SET md5 = excluded.md5, size_bytes = excluded.size_bytes, created_at = excluded.created_at", cfg.multipartPartsTable),
 		uploadID[:], partNumber, md5Hex, sizeBytes, now,
 	); err != nil {
 		return fmt.Errorf("s3: put part: %w", err)

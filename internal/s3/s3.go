@@ -12,15 +12,14 @@ package s3
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"regexp"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 
+	"zonevault/internal/database"
 	"zonevault/internal/files"
 )
 
@@ -68,14 +67,10 @@ const defaultBucketsTable = "buckets"
 const defaultMultipartUploadsTable = "s3_multipart_uploads"
 const defaultMultipartPartsTable = "s3_multipart_parts"
 
-// mysqlErrDuplicateEntry 和 internal/files/internal/devices 同一个数值:
-// MySQL 唯一键冲突。
-const mysqlErrDuplicateEntry = 1062
-
 // Service 持有本包读写要用到的依赖。DB/Files 必须显式设置;
 // CredentialsTable/BucketsTable/Now 未设置时取默认值,测试用 zvtest_ 前缀表。
 type Service struct {
-	DB    *sql.DB
+	DB    *database.DB
 	Files *files.Service
 
 	// CredentialsTable 默认是 "s3_credentials"。
@@ -94,14 +89,14 @@ type Service struct {
 	// 目标及其基线)。返回错误时整个事务回滚,桶也不会被删除。本包不能依赖
 	// internal/s3sync(方向相反会成环),由 cmd/zonevaultd 在组装层接上,和
 	// files.Service.BucketRootFileIDs 同一个做法;为 nil 时跳过。
-	OnDeleteBucket func(ctx context.Context, tx *sql.Tx, bucketID uuid.UUID) error
+	OnDeleteBucket func(ctx context.Context, tx *database.Tx, bucketID uuid.UUID) error
 
 	// Now 默认是 time.Now。
 	Now func() time.Time
 }
 
 type resolved struct {
-	db                    *sql.DB
+	db                    *database.DB
 	credentialsTable      string
 	bucketsTable          string
 	multipartUploadsTable string
@@ -150,6 +145,5 @@ func (s *Service) resolve() (*resolved, error) {
 }
 
 func isDuplicateKeyErr(err error) bool {
-	var mysqlErr *mysql.MySQLError
-	return errors.As(err, &mysqlErr) && mysqlErr.Number == mysqlErrDuplicateEntry
+	return database.IsDuplicateKey(err)
 }

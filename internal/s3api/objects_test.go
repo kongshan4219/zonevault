@@ -1,13 +1,7 @@
-// 这套设备/写入流水线 fixture 工具是特意从 internal/zonewrite/zonewrite_test.go
-// 复制过来的(AGENTS.md §6:各包 fixture 刻意不共用):合成 HM-SMR 设备 + 真实
-// upload_tasks/zone_contents/zone_content_segments 表,让 PutObject/GetObject/
-// HeadObject/DeleteObject 能在真实(合成)写入流水线上端到端验证,而不是只
-// 打桩到 uploadcache/zonewrite 的边界。
 package s3api
 
 import (
 	"context"
-	"database/sql"
 	"encoding/xml"
 	"fmt"
 	"net/http"
@@ -22,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zonevault/internal/database"
 	"zonevault/internal/devices"
 	"zonevault/internal/files"
 	"zonevault/internal/s3"
@@ -118,7 +113,7 @@ func newRegisterableDevice(t *testing.T, nrSeqZones int) (scanner *storage.Scann
 	return &storage.Scanner{SysBlockRoot: root, ProcMountsPath: mountsPath}, deviceID, "/dev/sda", mountPoint
 }
 
-func insertDevice(t *testing.T, db *sql.DB, prefix, deviceID, devicePath string, now time.Time) uuid.UUID {
+func insertDevice(t *testing.T, db *database.DB, prefix, deviceID, devicePath string, now time.Time) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	_, err := db.ExecContext(handlerTestCtx(t), fmt.Sprintf(
