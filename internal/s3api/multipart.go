@@ -114,6 +114,8 @@ func (h *handler) handleInitiateMultipartUpload(w http.ResponseWriter, r *http.R
 // handleUploadPart 实现 §4.2。h.handlePutObject 在发现 uploadId 查询参数后
 // 分流到这里,不单独注册路由。
 func (h *handler) handleUploadPart(w http.ResponseWriter, r *http.Request, b s3.Bucket, key string) {
+	unlock := h.lockMultipart(r)
+	defer unlock()
 	upload, ok := h.resolveMultipartUpload(w, r, b, key)
 	if !ok {
 		return
@@ -143,13 +145,18 @@ func (h *handler) handleUploadPart(w http.ResponseWriter, r *http.Request, b s3.
 	defer func() { release(actualSize) }()
 
 	// 覆盖上传同一个分段号前先记住旧分段的大小,写入成功后再释放它占用的
-	// 配额(docs/slices/39-s3-multipart-upload.md §3.1:避免瞬间同时占用
-	// 新旧两份配额导致本可以成功的覆盖被 CACHE_BUSY 挡住;释放必须晚于新
-	// 分段落盘成功,不能提前,否则真实磁盘占用会短暂超过配额记账)。
-	oldPart, hadOldPart, _ := h.s3.GetPart(r.Context(), upload.ID, partNumber)
+	// 配额。替换期间需要容纳两份字节，释放必须晚于新分段落盘成功；读取
+	// 物理大小也覆盖此前 PutPart 元数据提交失败后留下的已计费文件。
+	oldSize := uint64(0)
+	if info, err := os.Stat(h.multipartPartPath(upload.ID, partNumber)); err == nil {
+		oldSize = uint64(info.Size())
+	} else if !os.IsNotExist(err) {
+		writeXMLError(w, r, "InternalError", "internal error")
+		return
+	}
 
 	pending := pendingAuthFromContext(r.Context())
-	size, md5Hex, serr := stagePart(pending.Reader(r), h.multipartPartPath(upload.ID, partNumber), h.maxObjectBytes)
+	size, md5Hex, serr := stagePart(pending.Reader(r), h.multipartPartPath(upload.ID, partNumber), declaredSize)
 	if serr != nil {
 		switch {
 		case errors.Is(serr, errPartTooLarge):
@@ -163,9 +170,7 @@ func (h *handler) handleUploadPart(w http.ResponseWriter, r *http.Request, b s3.
 	}
 	actualSize = size
 
-	if hadOldPart {
-		h.uploadCache.Release(oldPart.SizeBytes)
-	}
+	h.uploadCache.Release(oldSize)
 
 	if err := h.s3.PutPart(r.Context(), upload.ID, partNumber, md5Hex, size); err != nil {
 		writeXMLError(w, r, "InternalError", "internal error")
@@ -213,6 +218,8 @@ func stagePart(r io.Reader, path string, limit uint64) (size uint64, md5Hex stri
 // 和 PutObject 完全相同的 uploadcache.StageFile→CommitStaged→InsertTask
 // 三步交给既有异步管线,最后清理本次会话的暂存文件和元数据行。
 func (h *handler) handleCompleteMultipartUpload(w http.ResponseWriter, r *http.Request, b s3.Bucket, key string) {
+	unlock := h.lockMultipart(r)
+	defer unlock()
 	upload, ok := h.resolveMultipartUpload(w, r, b, key)
 	if !ok {
 		return
@@ -301,6 +308,7 @@ func (h *handler) handleCompleteMultipartUpload(w http.ResponseWriter, r *http.R
 		writeXMLError(w, r, "InternalError", "internal error")
 		return
 	}
+	defer h.uploadCache.DiscardStaged(tmpPath)
 	alreadyExisted, err := h.uploadCache.CommitStaged(tmpPath, sha256Hex, userID)
 	if err != nil {
 		writeXMLError(w, r, "InternalError", "internal error")
@@ -323,8 +331,10 @@ func (h *handler) handleCompleteMultipartUpload(w http.ResponseWriter, r *http.R
 		f.Close()
 	}
 	openFiles = nil
-	os.RemoveAll(h.multipartUploadDir(upload.ID))
-	if err := h.s3.DeleteMultipartUpload(r.Context(), upload.ID); err != nil {
+	if err := h.cleanupMultipartParts(upload.ID); err != nil {
+		// 已入队的对象仍然成功；保留会话供 Abort 重试清理，未删字节继续计费。
+		log.Printf("s3api: complete multipart cleanup: %v", err)
+	} else if err := h.s3.DeleteMultipartUpload(r.Context(), upload.ID); err != nil {
 		log.Printf("s3api: complete multipart upload %s: cleanup metadata failed: %v", upload.ID, err)
 	}
 
@@ -336,12 +346,13 @@ func (h *handler) handleCompleteMultipartUpload(w http.ResponseWriter, r *http.R
 // handleAbortMultipartUpload 实现 §4.4。h.handleDeleteObject 在发现
 // uploadId 查询参数后分流到这里,不单独注册路由。
 func (h *handler) handleAbortMultipartUpload(w http.ResponseWriter, r *http.Request, b s3.Bucket, key string) {
+	unlock := h.lockMultipart(r)
+	defer unlock()
 	upload, ok := h.resolveMultipartUpload(w, r, b, key)
 	if !ok {
 		return
 	}
-	parts, err := h.s3.ListParts(r.Context(), upload.ID)
-	if err != nil {
+	if err := h.cleanupMultipartParts(upload.ID); err != nil {
 		writeXMLError(w, r, "InternalError", "internal error")
 		return
 	}
@@ -349,11 +360,41 @@ func (h *handler) handleAbortMultipartUpload(w http.ResponseWriter, r *http.Requ
 		writeXMLError(w, r, "InternalError", "internal error")
 		return
 	}
-	os.RemoveAll(h.multipartUploadDir(upload.ID))
-	var freed uint64
-	for _, p := range parts {
-		freed += p.SizeBytes
-	}
-	h.uploadCache.Release(freed)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// lockMultipart 在会话查询之前加锁，避免完成/终止后旧请求继续写段或重复释放。
+// 必须覆盖文件、元数据与配额核销整个生命周期；最后注册的核销 defer 先执行。
+func (h *handler) lockMultipart(r *http.Request) func() {
+	id, _ := uuid.Parse(r.URL.Query().Get("uploadId"))
+	lock := &h.multipartLocks[int(id[15])%len(h.multipartLocks)]
+	lock.Lock()
+	return lock.Unlock
+}
+
+// cleanupMultipartParts 只释放本次实际删除的物理字节，包括完成列表未引用的段。
+// 调用方持有会话锁；删除失败保留占用，重复清理不存在的文件不再释放。
+func (h *handler) cleanupMultipartParts(id uuid.UUID) error {
+	dir := h.multipartUploadDir(id)
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("s3api: unexpected multipart entry %q", entry.Name())
+		}
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+			return err
+		}
+		h.uploadCache.Release(uint64(info.Size()))
+	}
+	return os.Remove(dir)
 }

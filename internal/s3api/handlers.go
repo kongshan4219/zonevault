@@ -11,6 +11,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 
@@ -74,6 +75,8 @@ func NewHandler(s3Service *s3.Service, uploadCache *uploadcache.Service, zoneWri
 }
 
 type handler struct {
+	// 同一分段会话的读写与清理串行；固定分片避免锁表随会话增长。
+	multipartLocks [64]sync.Mutex
 	s3             *s3.Service
 	uploadCache    *uploadcache.Service
 	zoneWrite      *zonewrite.Service
