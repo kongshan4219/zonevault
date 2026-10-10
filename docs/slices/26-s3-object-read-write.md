@@ -49,7 +49,14 @@ worker 按任务选择 `CreateFile` 或 `PutFile`。空内容写零段账本，�
 
 ### 3.4 验签
 
-先验证头，再流式核对 payload；规范化路径的检查须早于 ServeMux 重定向，避免签名失效。
+先验证头，再流式核对 payload；非规范路径的检查须早于 ServeMux 重定向，避免签名失效。
+签名使用 `URL.EscapedPath()` 保留有效 `RawPath`，不能再次解码 `URL.Path`，否则字面 `%61.txt`
+会与 `a.txt` 混淆。标准 SDK 签名与 Handler 共用同一有效转义路径；具体协议及官方来源见
+[签名鉴权](../http-api/15-s3-protocol.md)。
+
+路径回归矩阵覆盖普通、中文、空格、裸百分号、`%61`/`%2F`/`%25`、加号及子目录，核对 SDK
+验签、ServeMux 的 bucket/key、PUT 后实际节点及 GET/HEAD/DELETE 往返；变更 key 或有效
+RawPath 后原签名必须失败。非规范路径继续提前拒绝，已有跨所有者隔离测试保持有效。
 
 ### 3.5 MD5 持久化
 

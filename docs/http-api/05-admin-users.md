@@ -1,5 +1,9 @@
 # 5. 后台管理接口(`/api/v1/admin/*`)
 
+目标权限检查与启停、角色、重置密码、解锁更新在同一 IMMEDIATE 写事务内完成；并发角色提升
+不能被旧授权结果覆盖。保护规则及错误码不变，详见[切片 05](../slices/05-super-admin-protection.md)。
+
+
 切片 [04-admin-console](../slices/04-admin-console.md)。这组接口在 §1 的会话校验之外,额外要求
 `users.is_admin = TRUE`;用户资源用 `users.id`(UUID 字符串)定位,不用 `username`(`username`
 允许任意 Unicode,不适合塞进 URL 路径)。

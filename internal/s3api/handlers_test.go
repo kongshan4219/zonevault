@@ -174,7 +174,7 @@ func newTestHandlerEnv(t *testing.T, now time.Time) testHandlerEnv {
 		MultipartUploadsTable: prefix + "s3_multipart_uploads", MultipartPartsTable: prefix + "s3_multipart_parts",
 		Now: func() time.Time { return now },
 	}
-	return testHandlerEnv{s3: s3Svc, files: filesSvc, handler: NewHandler(s3Svc, nil, nil, 0)}
+	return testHandlerEnv{s3: s3Svc, files: filesSvc, handler: newHandler(s3Svc, nil, nil, 0, func() time.Time { return now })}
 }
 
 // signedRequest 建一个签好名的请求,用真实创建出来的凭据(access key +
