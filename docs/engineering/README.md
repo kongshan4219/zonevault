@@ -6,6 +6,7 @@
 - [SQLite 运行约束](sqlite.md)：文件位置、连接、时间转换、写事务与耐久性。
 - [单实例锁与启动顺序](instance-lock.md)：为什么端口占用不能代替启动互斥。
 - [SQLite fixture 隔离](sqlite-fixtures.md)：文件库、前缀、清行与残留目录清理边界。
+- [上传缓存所有权与故障恢复](upload-cache-ownership.md)：请求、队列与失败清理的交接和计费。
 - [浏览器验证证据](browser-verification.md)：真实构建、鼠标事件、浮层与 mock 的证明范围。
 
 修改共同机制时同步相应页面；只涉及一个切片的理由直接放在该切片，避免重复记录。

@@ -321,7 +321,7 @@ func TestMultipartCanceledPartReleasesReservation(t *testing.T) {
 	if got := env.uploadCache.Remaining(); got != 100 {
 		t.Fatal(got)
 	}
-	entries, err := os.ReadDir(filepath.Join(env.uploadCache.Dir, "multipart", id))
+	entries, err := os.ReadDir(env.uploadCache.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
