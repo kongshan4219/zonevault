@@ -5,11 +5,12 @@ import path from 'node:path';
 // 浏览器驱动由验证环境提供，不新增产品或测试运行时依赖。
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const baseline = process.env.ZV_BASELINE === '1';
+const uploadNegative = process.env.ZV_UPLOAD_NEGATIVE === '1';
 const root = path.resolve(process.env.ZV_DIST || 'internal/webui/dist');
-const out = path.resolve(`build/frontend-evidence/${baseline ? 'baseline' : 'fixed'}`);
+const out = path.resolve(`build/frontend-evidence/${uploadNegative ? 'upload-negative' : baseline ? 'baseline' : 'fixed'}`);
 await mkdir(out, { recursive: true });
 const node = (id, name = `${id}.txt`, type = 'file') => ({ id, name, type, sizeBytes: 100, modifiedAt: '2026-01-01T00:00:00Z', share: null });
-let requests = [], holds = [], hold = () => false, list = () => ({ items: [], total: 0 }), gcMode = 'disconnect', running = false, mutations = [], holdMutation = false;
+let requests = [], holds = [], hold = () => false, list = () => ({ items: [], total: 0 }), gcMode = 'disconnect', running = false, mutations = [], holdMutation = false, holdUpload = false;
 const usage = () => ({ available: true, gcInProgress: running, devicePath: 'synthetic-device', totalZones: 10, idleZones: 2, partialZones: 4, fullZones: 4, reclaimableZones: 2, reclaimableBytes: 100, invalidZones: 2, invalidBytes: 100 });
 const json = (res, data, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
 const server = http.createServer(async (req, res) => {
@@ -44,6 +45,7 @@ const server = http.createServer(async (req, res) => {
     }, 180);
     return;
   }
+  if (url.pathname === '/api/v1/files/upload/commit') { mutations.push(record); const data={name:record.body.name,parentId:record.body.parentId,sizeBytes:4}; if(holdUpload) holds.push({res,record,data}); else json(res,data); return; }
   if (req.method !== 'GET') {
     mutations.push(record);
     if (url.pathname.endsWith('/share') && req.method === 'POST') {
@@ -71,10 +73,12 @@ async function release(fail = false) { const pending = holds.splice(0); for (con
 async function shot(name) { await page.screenshot({ path: `${out}/${name}.png`, fullPage: true }); }
 async function topDialog() { assert.equal(await page.locator('.dialog-panel').evaluate(el => { const r=el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+30)); }), true); }
 async function run(name, fn) {
-  requests=[]; mutations=[]; holds=[]; hold=()=>false; holdMutation=false; running=false; gcMode='disconnect';
-  const context = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
+  if (uploadNegative && !name.startsWith("upload-query-")) return;
+  if (baseline && name.startsWith("upload-")) return;
+  requests=[]; mutations=[]; holds=[]; hold=()=>false; holdMutation=false; holdUpload=false; running=false; gcMode='disconnect';
+  const context = await browser.newContext({ viewport: { width: 1400, height: 1000 }, serviceWorkers: 'block' });
   // 白名单确保即使测试配置错误也不会连接任何业务或公开分享地址。
-  await context.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort());
+  await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   page = await context.newPage(); page.setDefaultTimeout(5000);
   let error = null;
   try { await fn(); } catch (e) { error = e.message; }
@@ -84,6 +88,32 @@ async function run(name, fn) {
   for (const h of holds) h.res.destroy();
   await context.close();
 }
+for (const variant of ['search','sort','size']) await run(`upload-query-${variant}`,async()=>{
+  hold=p=>!p.has('page');
+  const current = p => p.get('search')==='new'?'new':p.get('sortDir')==='desc'?'sorted':p.get('pageSize')==='10'?'small':'old';
+  list=p=> !p.has('page') ? {items:[node('uploaded','upload.txt')],total:1} : {items:[node('current-'+current(p),current(p)+'.txt')],total:120};
+  await page.goto(origin); await visible('old.txt');
+  await page.locator('input[type=file]:not([webkitdirectory])').setInputFiles({name:'upload.txt',mimeType:'text/plain',buffer:Buffer.from('mock')});
+  for(let i=0;i<50&&!holds.length;i++) await wait(20);
+  assert.equal(holds.length,1);
+  if(variant==='search') await page.getByLabel('搜索当前文件夹',{exact:true}).fill('new');
+  if(variant==='sort') await page.getByLabel('排序方式').selectOption('name-desc');
+  if(variant==='size') await page.getByLabel('每页条数').selectOption('10');
+  const name={search:'new',sort:'sorted',size:'small'}[variant];
+  await visible(name+'.txt'); await page.getByLabel('选择 '+name+'.txt',{exact:true}).check();
+  const before=requests.filter(r=>r.path==='/api/v1/files'&&r.query.page).length;
+  await release();
+  for(let i=0;i<50&&requests.filter(r=>r.path==='/api/v1/files'&&r.query.page).length===before;i++) await wait(20);
+  await wait(100);
+  const query=requests.filter(r=>r.path==='/api/v1/files'&&r.query.page).at(-1).query;
+  assert.equal(query.search,variant==='search'?'new':undefined);
+  assert.equal(query.sortDir,variant==='sort'?'desc':'asc');
+  assert.equal(query.pageSize,variant==='size'?'10':'50');
+  assert.equal(await page.locator('tbody .entry-name').innerText(),name+'.txt');
+  assert.equal(await page.locator('.selection-count').count(),0);
+  await row(name+'.txt').getByRole('button',{name:'删除',exact:true}).click(); await topDialog(); await button('确认删除').click(); await wait(80);
+  assert.equal(mutations.at(-1).path,'/api/v1/files/current-'+name);
+});
 const folderList = p => ({ items: p.get('parentId') ? [node(p.get('parentId')+'-file','report.txt')] : [node('A','A','folder'),node('B','B','folder')], total: p.get('parentId') ? 1 : 2 });
 await run('list-race', async () => {
   list=folderList; hold=p=>p.get('parentId')==='A';
@@ -111,6 +141,21 @@ await run('gc-network', async () => {
   assert.equal(requests.filter(r=>r.path.endsWith('/zones/usage')).length>=2,true);
 });
 if (!baseline) {
+  for (const destination of ['folder','unmount','failure']) await run(`upload-lifecycle-${destination}`,async()=>{
+    holdUpload=true;
+    list=p=>!p.has('page')?{items:[node('uploaded','upload.txt')],total:1}:p.get('parentId')?{items:[node('inside')],total:1}:{items:[node('A','A','folder'),node('root')],total:2};
+    await page.goto(origin+'/admin'); await button('返回我的文件').click(); await visible('root.txt');
+    await page.locator('input[type=file]:not([webkitdirectory])').setInputFiles({name:'upload.txt',mimeType:'text/plain',buffer:Buffer.from('mock')});
+    for(let i=0;i<50&&!holds.length;i++) await wait(20); assert.equal(holds.length,1);
+    if(destination==='folder') { await button('A').click(); await visible('inside.txt'); }
+    if(destination==='unmount') { await page.goBack(); await visible('看板'); }
+    if(destination==='failure') { await page.getByLabel('搜索当前文件夹',{exact:true}).fill('new'); await wait(400); }
+    const before=requests.filter(r=>r.path==='/api/v1/files'&&r.query.page).length;
+    await release(destination==='failure'); await wait(250);
+    assert.equal(requests.filter(r=>r.path==='/api/v1/files'&&r.query.page).length,before);
+    if(destination==='folder') assert.equal(await page.locator('tbody .entry-name').innerText(),'inside.txt');
+    if(destination==='failure') assert.equal(await page.getByLabel('搜索当前文件夹',{exact:true}).inputValue(),'new');
+  });
   for (const action of ['move','delete']) await run(`selection-refresh-${action}`,async()=>{
     list=p=> !p.has('page') ? {items:p.get('parentId')?[]:[node('dest','Archive','folder')],total:1} : {items:p.get('page')==='2'?[node('f51','file-051.txt'),node('f52','file-052.txt')]:Array.from({length:50},(_,i)=>node(`f${i+1}`,`file-${String(i+1).padStart(3,'0')}.txt`)),total:52};
     await page.goto(origin); await button('下一页').click(); await page.getByLabel('选择 file-051.txt',{exact:true}).check(); await page.getByLabel('选择 file-052.txt',{exact:true}).check();
@@ -180,4 +225,4 @@ if (!baseline) {
 }
 await writeFile(`${out}/requests-and-results.json`,JSON.stringify({scope:'真实 Chromium + 本机合成 HTTP API；不代表真实后端或设备验证',baseline,results},null,2));
 await browser.close(); await new Promise(resolve=>server.close(resolve));
-if (baseline ? results.some(r=>r.passed) : results.some(r=>!r.passed)) process.exitCode=1;
+if ((baseline || uploadNegative) ? results.some(r=>r.passed) : results.some(r=>!r.passed)) process.exitCode=1;

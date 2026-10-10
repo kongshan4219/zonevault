@@ -108,13 +108,23 @@ export function useUpload(currentFolderId: string | null, onUploadLanded: (folde
   // "现在正在看哪个目录",而不是排定时器那一刻的值;目录上传的编排(建目录、
   // 逐文件上传)全程异步、跨多次事件循环,同样需要靠 ref 读最新值。
   const currentFolderIdRef = useRef(currentFolderId);
+  const landedCallbackRef = useRef(onUploadLanded);
+  landedCallbackRef.current = onUploadLanded;
+  const mountedRef = useRef(true);
+
+  // 文件、目录创建与重试共用当前回调；卸载或已离开目标目录时不刷新。
+  function notifyUploadLanded(folderId: string | null) {
+    if (mountedRef.current && currentFolderIdRef.current === folderId) landedCallbackRef.current(folderId);
+  }
   useEffect(() => {
     currentFolderIdRef.current = currentFolderId;
   }, [currentFolderId]);
 
   useEffect(() => {
+    mountedRef.current = true;
     const timers = pollTimers.current;
     return () => {
+      mountedRef.current = false;
       timers.forEach((timer) => window.clearTimeout(timer));
       timers.clear();
     };
@@ -162,7 +172,7 @@ export function useUpload(currentFolderId: string | null, onUploadLanded: (folde
   function finishUploadPoll(key: string, targetFolderId: string | null) {
     pollTimers.current.delete(key);
     setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "done", loaded: it.total } : it)));
-    if (currentFolderIdRef.current === targetFolderId) onUploadLanded(targetFolderId);
+    notifyUploadLanded(targetFolderId);
     // 目录树文件叶子不参与这次自动移除:它的 uploadKey 还要留给所属目录节点
     // 持续查完成度,移除后聚合就永远查不到这一项的状态了。
     window.setTimeout(() => {
@@ -171,8 +181,10 @@ export function useUpload(currentFolderId: string | null, onUploadLanded: (folde
   }
 
   function pollUploadLanding(key: string, targetFolderId: string | null, name: string, attempt: number) {
+    if (!mountedRef.current) return;
     uploadLanded(targetFolderId, name)
       .then((landed) => {
+        if (!mountedRef.current) return;
         if (landed) {
           finishUploadPoll(key, targetFolderId);
           return;
@@ -185,6 +197,7 @@ export function useUpload(currentFolderId: string | null, onUploadLanded: (folde
   }
 
   function scheduleNextUploadPoll(key: string, targetFolderId: string | null, name: string, attempt: number) {
+    if (!mountedRef.current) return;
     if (attempt + 1 >= UPLOAD_POLL_MAX_ATTEMPTS) {
       pollTimers.current.delete(key);
       setUploads((u) => u.map((it) => (it.key === key ? { ...it, status: "unknown" } : it)));
@@ -279,7 +292,7 @@ export function useUpload(currentFolderId: string | null, onUploadLanded: (folde
       bumpDirUploads();
       return;
     }
-    if (currentFolderIdRef.current === parentId) onUploadLanded(parentId);
+    notifyUploadLanded(parentId);
     bumpDirUploads();
 
     node.children.filter((c) => c.type === "file").forEach((c) => {
@@ -303,7 +316,7 @@ export function useUpload(currentFolderId: string | null, onUploadLanded: (folde
 
     createFolder(targetFolderId, rootName)
       .then((created) => {
-        if (currentFolderIdRef.current === targetFolderId) onUploadLanded(targetFolderId);
+        notifyUploadLanded(targetFolderId);
         rootNode.children = buildDirChildren(files);
         bumpDirUploads();
         rootNode.children.filter((c) => c.type === "file").forEach((c) => {

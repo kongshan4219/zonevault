@@ -574,6 +574,10 @@ export default function HomeShell() {
   const appendRequestRef = useRef<number | null>(null);
   const folderRef = useRef(currentFolderId);
   folderRef.current = currentFolderId;
+  // 异步操作只请求“刷新”，不能把开始操作时捕获的查询参数带回界面。
+  const queryRef = useRef({ pageSize, searchQuery, typeFilter, sortBy, sortDir });
+  queryRef.current = { pageSize, searchQuery, typeFilter, sortBy, sortDir };
+  const listMountedRef = useRef(true);
   const actionLocks = useRef(new Set<string>());
   const [batchTargets, setBatchTargets] = useState<FileNode[]>([]);
 
@@ -596,17 +600,18 @@ export default function HomeShell() {
     opts?: { pageSize?: number; search?: string; typeFilter?: FileTypeFilter; sortBy?: FileSortBy; sortDir?: FileSortDir },
   ) {
     // 上传等异步回调可能保留旧目录闭包，不能让它重新发起旧目录加载。
-    if (folderId !== folderRef.current) return;
+    if (!listMountedRef.current || folderId !== folderRef.current) return;
+    const query = queryRef.current;
     if (searchDebounceRef.current !== null) window.clearTimeout(searchDebounceRef.current);
     invalidateList();
     const request = listRequestRef.current;
-    const size = opts?.pageSize ?? pageSize;
+    const size = opts?.pageSize ?? query.pageSize;
     setPage(1);
     listFiles(folderId, 1, size, {
-      search: opts?.search ?? searchQuery,
-      typeFilter: opts?.typeFilter ?? typeFilter,
-      sortBy: opts?.sortBy ?? sortBy,
-      sortDir: opts?.sortDir ?? sortDir,
+      search: opts?.search ?? query.searchQuery,
+      typeFilter: opts?.typeFilter ?? query.typeFilter,
+      sortBy: opts?.sortBy ?? query.sortBy,
+      sortDir: opts?.sortDir ?? query.sortDir,
     })
       .then((res) => {
         if (request !== listRequestRef.current) return;
@@ -834,6 +839,7 @@ export default function HomeShell() {
   loadMoreRef.current = loadMore;
 
   useEffect(() => {
+    listMountedRef.current = true;
     setSelectedIds(new Set());
     // 切目录重置搜索关键字/类型筛选(§3);排序偏好跨目录保留,不在这里重置。
     if (searchDebounceRef.current !== null) {
@@ -853,6 +859,7 @@ export default function HomeShell() {
     }
     window.addEventListener("scroll", onScroll);
     return () => {
+      listMountedRef.current = false;
       window.removeEventListener("scroll", onScroll);
       listRequestRef.current += 1;
       shareSessionRef.current += 1;
