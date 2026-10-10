@@ -714,8 +714,7 @@ func (s *Server) handleBatchMoveFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req batchMoveRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeBatchRequest(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求格式不正确", time.Time{})
 		return
 	}
@@ -750,8 +749,7 @@ func (s *Server) handleBatchDeleteFiles(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req batchDeleteRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeBatchRequest(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求格式不正确", time.Time{})
 		return
 	}
@@ -830,8 +828,7 @@ func (s *Server) handleRestoreFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req trashIDsRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeBatchRequest(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求格式不正确", time.Time{})
 		return
 	}
@@ -861,8 +858,7 @@ func (s *Server) handlePurgeFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req trashIDsRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeBatchRequest(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求格式不正确", time.Time{})
 		return
 	}

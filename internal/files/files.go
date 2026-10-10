@@ -932,13 +932,9 @@ func (s *Service) ListChildren(_ context.Context, ownerID uuid.UUID, parentID *u
 		page = 1
 	}
 
-	start := (page - 1) * pageSize
-	if start >= total {
+	start, end := pageBounds(total, page, pageSize)
+	if start == total {
 		return folder, []Node{}, total, nil
-	}
-	end := start + pageSize
-	if end > total {
-		end = total
 	}
 	return folder, all[start:end], total, nil
 }
@@ -1807,7 +1803,9 @@ func (s *Service) Restore(ctx context.Context, ownerID uuid.UUID, ids []uuid.UUI
 	now := s.now()
 	resolvedPaths := make(map[string]Node, len(s.nodes))
 	for _, n := range s.nodes {
-		resolvedPaths[pathKey(n.ParentID, n.Name)] = n
+		if n.OwnerID == ownerID {
+			resolvedPaths[pathKey(n.ParentID, n.Name)] = n
+		}
 	}
 	var pending []Node
 	var consumed []uuid.UUID
@@ -2061,13 +2059,22 @@ func (s *Service) ListTrash(_ context.Context, ownerID uuid.UUID, params ListTra
 		page = 1
 	}
 
-	start := (page - 1) * pageSize
-	if start >= total {
+	start, end := pageBounds(total, page, pageSize)
+	if start == total {
 		return []TrashEntry{}, total, nil
 	}
-	end := start + pageSize
-	if end > total {
-		end = total
-	}
 	return all[start:end], total, nil
+}
+
+// pageBounds 接收非负总数及正页码/页长，先判断末页再乘法，并用剩余数量限制加法。
+func pageBounds(total, page, pageSize int) (start, end int) {
+	if total == 0 || page-1 > (total-1)/pageSize {
+		return total, total
+	}
+	start = (page - 1) * pageSize
+	end = total
+	if pageSize < total-start {
+		end = start + pageSize
+	}
+	return
 }
