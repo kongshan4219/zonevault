@@ -52,3 +52,5 @@ zone 本轮不被回收。无请求体,执行仍是一次同步阻塞调用,但�
 流式模式里,通过上面终止行的 `{ "type": "error", "code": "GC_FAILED", … }` 表达。
 
 [返回HTTP API 目录](../HTTP_API.md)
+
+GC 在开始流式响应或修改存储前检查全库存活引用（活动文件、回收站、跨用户引用）。缺少账本或设备身份返回 HTTP 409 `GC_UNSAFE_CONTENT_IDENTITY`，需先人工核对历史映射；数据库校验失败返回 HTTP 500 `GC_INTEGRITY_CHECK_FAILED`。深 GC 候选查询也使用上述错误。两种失败均不清账、不迁移、不 Reset，不自动猜测或修复历史设备归属。

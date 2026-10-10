@@ -456,6 +456,13 @@ type gcRunResponse struct {
 }
 
 func mapGCError(err error) (status int, code, message string) {
+	if errors.Is(err, zonewrite.ErrGCUnsafeIdentity) {
+		return http.StatusConflict, "GC_UNSAFE_CONTENT_IDENTITY", "存活内容缺少账本或设备身份，已停止 GC；请先人工核对并修复历史映射，不要猜测设备归属"
+	}
+	if errors.Is(err, zonewrite.ErrGCIntegrityCheckFailed) {
+		return http.StatusInternalServerError, "GC_INTEGRITY_CHECK_FAILED", "无法完成内容身份完整性检查，GC 未执行，请排查数据库错误后重试"
+	}
+
 	if errors.Is(err, zonewrite.ErrNoWritableDevice) {
 		return http.StatusConflict, codeNoWritableDevice, "没有找到唯一可写设备，请检查设备登记状态"
 	}
@@ -564,7 +571,8 @@ func (s *Server) handleDeepGCCandidates(w http.ResponseWriter, r *http.Request) 
 	}
 	result, available, err := s.ZoneWrite.DeepGCCandidates(r.Context(), threshold)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "服务器内部错误，请稍后重试", time.Time{})
+		status, code, message := mapGCError(err)
+		writeError(w, status, code, message, time.Time{})
 		return
 	}
 	if !available {
@@ -661,15 +669,8 @@ func (s *Server) handleRunDeepGC(w http.ResponseWriter, r *http.Request) {
 
 	if !stream.started {
 		if err != nil {
-			if errors.Is(err, zonewrite.ErrNoWritableDevice) {
-				writeError(w, http.StatusConflict, codeNoWritableDevice, "没有找到唯一可写设备，请检查设备登记状态", time.Time{})
-				return
-			}
-			if errors.Is(err, zonewrite.ErrGCAlreadyRunning) {
-				writeError(w, http.StatusConflict, codeGCAlreadyRunning, "已经有一个 GC 在执行中，请等它完成后再试", time.Time{})
-				return
-			}
-			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "服务器内部错误，请稍后重试", time.Time{})
+			status, code, message := mapGCError(err)
+			writeError(w, status, code, message, time.Time{})
 			return
 		}
 		writeJSON(w, http.StatusOK, deepGCRunResponse{

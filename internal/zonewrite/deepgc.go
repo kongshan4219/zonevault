@@ -34,6 +34,10 @@ func (s *Service) DeepGCCandidates(ctx context.Context, thresholdPercent int) (r
 		return DeepGCCandidatesResult{}, false, err
 	}
 
+	if err := cfg.checkGCIdentityIntegrity(ctx); err != nil {
+		return DeepGCCandidatesResult{}, false, err
+	}
+
 	device, mountPoint, ok, err := cfg.findSingleActiveDevice(ctx)
 	if err != nil {
 		return DeepGCCandidatesResult{}, false, err
@@ -103,6 +107,10 @@ func (s *Service) RunDeepGC(ctx context.Context, thresholdPercent, count int, on
 
 	cfg, err := s.resolve()
 	if err != nil {
+		return DeepGCResult{}, err
+	}
+
+	if err := cfg.checkGCIdentityIntegrity(ctx); err != nil {
 		return DeepGCResult{}, err
 	}
 
