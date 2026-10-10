@@ -265,8 +265,13 @@ func TestPublishedTaskReplayDoesNotOverwriteUserEdit(t *testing.T) {
 	if _, err := cfg.db.ExecContext(context.Background(), fmt.Sprintf("CREATE TRIGGER `%s` BEFORE DELETE ON `%supload_tasks` BEGIN SELECT RAISE(ABORT,'synthetic cleanup failure'); END", trigger, env.local.prefix)); err != nil {
 		t.Fatal(err)
 	}
-	if processed, err := env.local.zoneWrite.ConsumeOne(context.Background()); err != nil || !processed {
-		t.Fatalf("publish: %v %v", processed, err)
+	t.Cleanup(func() { _, _ = cfg.db.ExecContext(context.Background(), "DROP TRIGGER IF EXISTS `"+trigger+"`") })
+	if processed, err := env.local.zoneWrite.ConsumeOne(context.Background()); err == nil || !processed {
+		t.Fatalf("publication must report cleanup failure: %v %v", processed, err)
+	}
+	var state int
+	if err := cfg.db.QueryRowContext(context.Background(), "SELECT state FROM `"+cfg.publicationsTable()+"` WHERE target_id=?", target.ID[:]).Scan(&state); err != nil || state != 1 {
+		t.Fatal("publication did not commit before cleanup failure", state, err)
 	}
 	if _, err := env.local.files.PutFile(context.Background(), env.ownerID, &bucket.RootFileID, "a", edit.SizeBytes, *edit.ContentID); err != nil {
 		t.Fatal(err)
@@ -323,5 +328,61 @@ func TestNextDownloadFailureKeepsLastPublishedBaseline(t *testing.T) {
 	r, err := env.runSync(t, target.ID)
 	if err != nil || r.Downloaded != 1 || r.Uploaded != 0 || len(r.Conflicts) != 0 {
 		t.Fatalf("lost previous publication evidence: %+v %v", r, err)
+	}
+}
+
+// 从真实同步下载入口触发回执写入失败，队列、回执、物理缓存和配额必须一起回滚。
+func TestDownloadReceiptInsertFailureRollsBackOwnership(t *testing.T) {
+	env := newSyncTestEnv(t, testEpoch)
+	bucket := env.newLocalBucket(t, "enqueue-rollback")
+	target := env.createTarget(t, bucket.ID)
+	env.putRemoteObject(t, "a", []byte("remote-bytes"))
+	cfg := mustResolve(t, env.svc)
+	table := cfg.publicationsTable()
+	trigger := table + "_reject_insert"
+	if _, err := cfg.db.ExecContext(context.Background(), fmt.Sprintf("CREATE TRIGGER `%s` AFTER INSERT ON `%s` BEGIN SELECT RAISE(FAIL,'receipt enqueue failure'); END", trigger, table)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = cfg.db.ExecContext(context.Background(), "DROP TRIGGER IF EXISTS `"+trigger+"`") })
+	before := env.local.uploadCache.Remaining()
+	result, err := env.runSync(t, target.ID)
+	if err != nil || len(result.Failed) != 1 || result.Downloaded != 0 {
+		t.Fatalf("download failure: %+v %v", result, err)
+	}
+	count, _, qerr := env.local.uploadCache.QueueStats(context.Background())
+	if qerr != nil || count != 0 {
+		t.Fatal("orphan task", count, qerr)
+	}
+	var receipts int
+	if err := cfg.db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM `"+table+"`").Scan(&receipts); err != nil || receipts != 0 {
+		t.Fatal("orphan receipt", receipts, err)
+	}
+	entries, e := os.ReadDir(env.local.uploadCache.Dir)
+	if e != nil || len(entries) != 0 {
+		t.Fatal("orphan cache", entries, e)
+	}
+	if got := env.local.uploadCache.Remaining(); got != before {
+		t.Fatal("quota leaked", got, before)
+	}
+	if data, ok := env.getRemoteObject(t, "a"); !ok || string(data) != "remote-bytes" {
+		t.Fatal("remote changed", string(data), ok)
+	}
+	if _, err := cfg.db.ExecContext(context.Background(), "DROP TRIGGER `"+trigger+"`"); err != nil {
+		t.Fatal(err)
+	}
+	result, err = env.runSync(t, target.ID)
+	if err != nil || result.Downloaded != 1 {
+		t.Fatalf("retry: %+v %v", result, err)
+	}
+	env.local.drain(t)
+	node, ok := env.local.files.FindChild(context.Background(), env.ownerID, &bucket.RootFileID, "a")
+	if !ok || node.ContentID == nil {
+		t.Fatal("retry did not publish")
+	}
+	if got := string(readLocalContent(t, env.local.zoneWrite, *node.ContentID)); got != "remote-bytes" {
+		t.Fatal(got)
+	}
+	if got := env.local.uploadCache.Remaining(); got != before {
+		t.Fatal("successful cleanup quota", got, before)
 	}
 }

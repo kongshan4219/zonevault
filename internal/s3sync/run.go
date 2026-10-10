@@ -694,9 +694,9 @@ func (s *Service) downloadToLocal(ctx context.Context, dc decideCtx, remoteKey, 
 	task := uploadcache.Task{UserID: dc.ownerID, SHA256: sha256Hex, Path: targetPath, SizeBytes: size, Overwrite: overwrite}
 	var insertErr error
 	if dc.trackPublication {
-		insertErr = s.enqueueDownload(ctx, dc, localKey, md5Hex, dc.downloadETag, task, dc.expectedLocal)
+		insertErr = s.enqueueDownload(ctx, dc, localKey, md5Hex, dc.downloadETag, task, dc.expectedLocal, upload)
 	} else {
-		insertErr = s.UploadCache.InsertTask(ctx, task)
+		insertErr = upload.Commit(ctx, task)
 	}
 	if err := insertErr; err != nil {
 		return "", &Error{Code: CodeInternal, Err: err}

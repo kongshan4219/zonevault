@@ -278,7 +278,8 @@ func (s *Service) InsertTask(ctx context.Context, t Task) error {
 	return s.InsertTaskWithReceipt(ctx, t, nil)
 }
 
-// InsertTaskWithReceipt 将任务和调用方的持久回执在同一事务内创建。
+// InsertTaskWithReceipt 将任务和调用方的持久回执在同一事务内创建，不获取缓存所有权锁。
+// 生产调用必须位于 CommitWithReceipt/EnqueueCached 的所有权锁内；receipt 仅使用传入事务执行 SQL。
 func (s *Service) InsertTaskWithReceipt(ctx context.Context, t Task, receipt func(*database.Tx, uuid.UUID) error) error {
 	cfg, err := s.resolveDB()
 	if err != nil {

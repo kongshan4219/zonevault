@@ -74,13 +74,13 @@ func (s *Service) publishTask(ctx context.Context, taskID, ownerID uuid.UUID, pa
 }
 
 // enqueueDownload 将版本前置条件、下载标识和任务绑定，不提前承诺本地发布。
-func (s *Service) enqueueDownload(ctx context.Context, dc decideCtx, key, md5, etag string, task uploadcache.Task, expected *localObject) error {
+func (s *Service) enqueueDownload(ctx context.Context, dc decideCtx, key, md5, etag string, task uploadcache.Task, expected *localObject, upload *uploadcache.Upload) error {
 	var eid, ecid any
 	if expected != nil {
 		eid = expected.nodeID[:]
 		ecid = expected.contentID[:]
 	}
-	return s.UploadCache.InsertTaskWithReceipt(ctx, task, func(tx *database.Tx, id uuid.UUID) error {
+	return upload.CommitWithReceipt(ctx, task, func(tx *database.Tx, id uuid.UUID) error {
 		_, err := tx.ExecContext(ctx, fmt.Sprintf("INSERT INTO `%s` (task_id,target_id,object_key,local_md5,remote_etag,expected_id,expected_content_id,state) VALUES (?,?,?,?,?,?,?,0) ON CONFLICT (target_id,object_key) DO UPDATE SET task_id=excluded.task_id,local_md5=excluded.local_md5,remote_etag=excluded.remote_etag,expected_id=excluded.expected_id,expected_content_id=excluded.expected_content_id,state=0", dc.cfg.publicationsTable()), id[:], dc.targetID[:], key, md5, etag, eid, ecid)
 		return err
 	})

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"zonevault/internal/database"
 )
 
 // Upload 独占请求的预留和暂存文件。请求必须 defer Close；成功入队在同一
@@ -67,7 +69,13 @@ func (u *Upload) closeLocked() {
 
 // Commit 将文件提交、入队和计费交接放在同一临界区，worker 无法在去重命中
 // 与新引用入队之间删除源文件。失败时原请求仍负责回滚或转交待清理所有权。
-func (u *Upload) Commit(ctx context.Context, task Task) (result error) {
+func (u *Upload) Commit(ctx context.Context, task Task) error {
+	return u.CommitWithReceipt(ctx, task, nil)
+}
+
+// CommitWithReceipt 在缓存所有权锁内原子入队并写入回执，然后交接物理文件和计费。
+// receipt 只能使用传入事务执行 SQL，不能调用缓存、文件树、worker 或网络服务。
+func (u *Upload) CommitWithReceipt(ctx context.Context, task Task, receipt func(*database.Tx, uuid.UUID) error) (result error) {
 	s := u.cache
 	s.filesMu.Lock()
 	defer func() {
@@ -89,7 +97,7 @@ func (u *Upload) Commit(ctx context.Context, task Task) (result error) {
 		}
 		u.path = dest
 	}
-	if err := s.InsertTask(ctx, task); err != nil {
+	if err := s.InsertTaskWithReceipt(ctx, task, receipt); err != nil {
 		if !existed {
 			// SQL 失败/取消可能使提交结果未知。先将新文件转交缓存服务并计费，
 			// 重试清理用独立查询检查所有队列引用，绝不凭请求错误删除潜在已提交引用。

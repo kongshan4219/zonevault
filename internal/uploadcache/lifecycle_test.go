@@ -356,10 +356,10 @@ func TestLifecycleRestartRecoversPendingCleanup(t *testing.T) {
 	}
 }
 
-func TestLifecycleInsertErrorWithCommittedReferenceKeepsSource(t *testing.T) {
+func TestLifecycleAfterInsertFailureRollsBackTransaction(t *testing.T) {
 	s := newFixture(t, 100)
 	task := Task{UserID: uuid.New(), SHA256: strings.Repeat("f", 64), SizeBytes: 6, Path: "/one"}
-	// SQLite AFTER 触发器的 FAIL 保留已插入行，却让语句返回错误，模拟提交结果未知。
+	// 显式事务收到 AFTER INSERT FAIL 后整体回滚；这不能模拟提交结果未知。
 	if _, err := s.DB.ExecContext(testCtx(t), "CREATE TRIGGER uncertain_insert AFTER INSERT ON "+s.TasksTable+" BEGIN SELECT RAISE(FAIL,'synthetic uncertain result'); END"); err != nil {
 		t.Fatal(err)
 	}
@@ -370,15 +370,11 @@ func TestLifecycleInsertErrorWithCommittedReferenceKeepsSource(t *testing.T) {
 	}
 	u.Close()
 	count, _, err := s.QueueStats(testCtx(t))
-	if err != nil || count != 1 {
-		t.Fatal("fixture did not retain INSERT", count, err)
+	if err != nil || count != 0 {
+		t.Fatal("failed transaction retained INSERT", count, err)
 	}
-	if !s.Exists(task.SHA256, task.UserID) {
-		t.Fatal("rollback deleted a committed task's source")
-	}
-	assertBudget(t, s, 94)
-	if err := s.FinishTask(testCtx(t), onlyTaskID(t, s), task); err != nil {
-		t.Fatal(err)
+	if s.Exists(task.SHA256, task.UserID) {
+		t.Fatal("unreferenced source retained after successful rollback cleanup")
 	}
 	assertBudget(t, s, 100)
 }

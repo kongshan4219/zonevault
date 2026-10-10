@@ -78,10 +78,10 @@ func TestDeviceRegistrationMigrationPreservesExistingIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := source[:len(source)-1]
-	if source[len(source)-1].Name != "devices_registration" {
+	if len(source) < 19 || source[18].Name != "devices_registration" {
 		t.Fatal("update upgrade fixture for new migration")
 	}
+	old := source[:18] // main 的 0000–0017，不能以末项推断旧库版本。
 	if _, err := (&Runner{DB: db, Source: old}).Run(testCtx(t)); err != nil {
 		t.Fatal(err)
 	}
