@@ -167,6 +167,7 @@ type syncContext struct {
 	remoteObjects  map[string]remoteObject
 	baseline       map[string]baselineRow
 	sortedKeys     []string
+	pendingKeys    map[string]bool
 }
 
 // gatherSyncContext 是 Run/Preview 共用的只读准备阶段:拿到目标配置、
@@ -224,10 +225,19 @@ func (s *Service) gatherSyncContext(ctx context.Context, cfg *resolved, ownerID,
 		sortedKeys = append(sortedKeys, k)
 	}
 	sort.Strings(sortedKeys)
+	// 在途写入尚不能当作已发布文件；Run 和 Preview 都跳过同一路径。
+	pendingKeys := make(map[string]bool)
+	for _, key := range sortedKeys {
+		queued, err := s.UploadCache.PathQueued(ctx, ownerID, strings.TrimSuffix(bucketRootPath, "/")+"/"+key)
+		if err != nil {
+			return nil, &Error{Code: CodeInternal, Err: err}
+		}
+		pendingKeys[key] = queued
+	}
 
 	return &syncContext{
 		target: target, bucketRootID: bucketRootID, bucketRootPath: bucketRootPath, client: client,
-		localByKey: localByKey, remoteObjects: remoteObjects, baseline: baseline, sortedKeys: sortedKeys,
+		localByKey: localByKey, remoteObjects: remoteObjects, baseline: baseline, sortedKeys: sortedKeys, pendingKeys: pendingKeys,
 	}, nil
 }
 
@@ -258,6 +268,9 @@ func (s *Service) Run(ctx context.Context, ownerID, id uuid.UUID) (RunResult, *E
 	}
 
 	for _, key := range sc.sortedKeys {
+		if sc.pendingKeys[key] {
+			continue
+		}
 		local, hasLocal := sc.localByKey[key]
 		remote, hasRemote := sc.remoteObjects[key]
 		base, hadBaseline := sc.baseline[key]
@@ -320,6 +333,9 @@ func (s *Service) Preview(ctx context.Context, ownerID, id uuid.UUID) (PreviewRe
 	result := PreviewResult{IsFirstSync: sc.target.IsFirstSync()}
 
 	for _, key := range sc.sortedKeys {
+		if sc.pendingKeys[key] {
+			continue
+		}
 		local, hasLocal := sc.localByKey[key]
 		remote, hasRemote := sc.remoteObjects[key]
 		base, hadBaseline := sc.baseline[key]
@@ -548,13 +564,17 @@ func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *
 		state.setBaseline(key, strPtr(local.md5), strPtr(etag))
 
 	case planDownload:
-		md5Hex, ferr := s.downloadToLocal(ctx, dc, key, key, action.overwrite)
+		_, ferr := s.downloadToLocal(ctx, dc, key, key, action.overwrite)
 		if ferr != nil {
 			state.fail(key, "从远端下载失败: "+ferr.Error())
 			return
 		}
 		state.result.Downloaded++
-		state.setBaseline(key, strPtr(md5Hex), strPtr(remote.etag))
+		// 入队不代表发布成功。新对象只记录远端存在，后续观察到本地
+		// 文件后才确认 localMD5；覆盖下载保留原基线，失败后仍可重试。
+		if !hadBaseline {
+			state.setBaseline(key, nil, strPtr(remote.etag))
+		}
 
 	case planDeleteLocal:
 		if ferr := s.deleteLocalObject(ctx, dc.ownerID, local.nodeID); ferr != nil {

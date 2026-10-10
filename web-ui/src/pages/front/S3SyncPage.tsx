@@ -180,6 +180,8 @@ export default function S3SyncPage() {
   const [resultData, setResultData] = useState<S3SyncRunResult | null>(null);
   const [errorTarget, setErrorTarget] = useState<S3SyncTarget | null>(null);
   const [errorMsg, setErrorMsg] = useState<string>("");
+  const [uncertainTargetIds, setUncertainTargetIds] = useState<Set<string>>(() => new Set());
+  const [errorUncertain, setErrorUncertain] = useState(false);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
@@ -399,7 +401,7 @@ export default function S3SyncPage() {
   // "同步预览"弹窗(用户已确认补上,见设计文档 §6)。
   async function handleSyncClick(t: S3SyncTarget, trigger: HTMLElement) {
     triggerRef.current = trigger;
-    if (t.lastSyncAt === null) {
+    if (t.lastSyncAt === null && !uncertainTargetIds.has(t.id)) {
       setPreviewData(null);
       setConfirmSyncTarget(t);
       return;
@@ -414,6 +416,7 @@ export default function S3SyncPage() {
       setPreviewLoadingId(null);
       if (err instanceof ApiError && err.code === "NOT_AUTHENTICATED") { onLoggedOut(); return; }
       setErrorTarget(t);
+      setErrorUncertain(uncertainTargetIds.has(t.id));
       setErrorMsg(errorMessage(err));
     }
   }
@@ -428,11 +431,20 @@ export default function S3SyncPage() {
       const result = await runS3Sync(t.id);
       setSyncingId(null);
       setItems((cur) => cur.map((x) => (x.id === t.id ? { ...x, lastSyncAt: new Date().toISOString(), lastSyncFailed: result.failed.length > 0 } : x)));
+      setUncertainTargetIds((cur) => { const next = new Set(cur); next.delete(t.id); return next; });
       setResultTarget(t);
       setResultData(result);
     } catch (err) {
       setSyncingId(null);
       if (err instanceof ApiError && err.code === "NOT_AUTHENTICATED") { onLoggedOut(); return; }
+      // 只有明确的执行前拒绝才能确定本次未开始；网络/内部错误可能发生在部分操作之后。
+      const rejectedBeforeRun = err instanceof ApiError && [
+        "INVALID_REQUEST", "BUCKET_NOT_FOUND", "TARGET_NOT_FOUND", "SYNC_ALREADY_RUNNING",
+        "UPSTREAM_UNREACHABLE", "UPSTREAM_AUTH_FAILED", "UPSTREAM_BUCKET_NOT_FOUND",
+      ].includes(err.code);
+      const uncertain = !rejectedBeforeRun || uncertainTargetIds.has(t.id);
+      if (uncertain) setUncertainTargetIds((cur) => new Set(cur).add(t.id));
+      setErrorUncertain(uncertain);
       setErrorTarget(t);
       setErrorMsg(errorMessage(err));
     }
@@ -791,12 +803,13 @@ export default function S3SyncPage() {
         <div className="dialog-mask is-open" onClick={(e) => { if (e.target === e.currentTarget) { setConfirmSyncTarget(null); setPreviewData(null); } }}>
           <div className={"dialog-panel" + (confirmSyncTarget.lastSyncAt !== null ? " dialog-wide" : "")} ref={dialogRef}>
             <div className="dialog-head">
-              <h2 className="dialog-title">{confirmSyncTarget.lastSyncAt === null ? "首次同步确认" : "同步预览"}</h2>
+              <h2 className="dialog-title">{uncertainTargetIds.has(confirmSyncTarget.id) ? "同步重试确认" : confirmSyncTarget.lastSyncAt === null ? "首次同步确认" : "同步预览"}</h2>
               <button type="button" className="dialog-close" aria-label="关闭" onClick={() => { setConfirmSyncTarget(null); setPreviewData(null); }}>×</button>
             </div>
             <div className="dialog-body">
               <p>同步目标 <span className="target-path">{targetLabel(confirmSyncTarget)}</span></p>
-              {confirmSyncTarget.lastSyncAt === null ? (
+              {uncertainTargetIds.has(confirmSyncTarget.id) && <p className="alert warning">上次同步结果无法确认，两侧可能已有部分改动。请先检查两侧实际状态；重试会重新比对并可能继续上传、下载或删除。</p>}
+              {confirmSyncTarget.lastSyncAt === null && !uncertainTargetIds.has(confirmSyncTarget.id) ? (
                 <div className="alert warning">
                   <span className="dot"></span>
                   <div>本次是<strong>首次同步</strong>：只会把两侧各自缺少的文件互相补齐，不会删除任何一边已有的内容。补齐完成后才会建立同步基线，从下一次同步起才会真正按双向镜像语义删除。</div>
@@ -911,12 +924,12 @@ export default function S3SyncPage() {
         </div>
       )}
 
-      {/* 同步未能开始：比对/连接阶段就出错，未做任何改动 */}
+      {/* 根据失败阶段区分执行前拒绝与结果无法确认。 */}
       {errorTarget && (
         <div className="dialog-mask is-open" onClick={(e) => { if (e.target === e.currentTarget) setErrorTarget(null); }}>
           <div className="dialog-panel" ref={dialogRef}>
             <div className="dialog-head">
-              <h2 className="dialog-title">同步未能开始</h2>
+              <h2 className="dialog-title">{errorUncertain ? "同步结果无法确认" : "同步未能开始"}</h2>
               <button type="button" className="dialog-close" aria-label="关闭" onClick={() => setErrorTarget(null)}>×</button>
             </div>
             <div className="dialog-body">
@@ -925,7 +938,7 @@ export default function S3SyncPage() {
                 <span className="dot"></span>
                 <div>{errorMsg}</div>
               </div>
-              <p>本次同步未做任何改动，两侧数据都未被修改。</p>
+              <p>{errorUncertain ? "两侧可能已有部分改动。请先检查两侧实际状态，再决定是否重试；已完成的操作不会自动回滚。" : "本次请求未开始执行同步。其他正在执行的同步或后台任务仍可能修改数据。"}</p>
             </div>
             <div className="dialog-foot">
               <button type="button" className="btn btn-secondary" onClick={() => setErrorTarget(null)}>取消</button>

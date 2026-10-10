@@ -242,6 +242,12 @@ func (s *Service) Create(ctx context.Context, ownerID uuid.UUID, in CreateTarget
 // Update 实现 PATCH .../targets/{id}:bucketId 不可改;secretAccessKey 留空
 // (空字符串)= 不修改已保存的值(§3.3/§4.4)。
 func (s *Service) Update(ctx context.Context, ownerID, id uuid.UUID, in UpdateTargetInput) (Target, *Error) {
+	// 编辑与执行共用目标锁，避免旧范围的执行结果写回新范围。
+	if !s.tryAcquire(id) {
+		return Target{}, &Error{Code: CodeSyncAlreadyRunning}
+	}
+	defer s.releaseRunning(id)
+
 	if ferr := validateEndpoint(in.Endpoint); ferr != nil {
 		return Target{}, ferr
 	}
@@ -272,10 +278,30 @@ func (s *Service) Update(ctx context.Context, ownerID, id uuid.UUID, in UpdateTa
 	region := resolveRegion(in.Region)
 	intervalMinutes := resolveScheduleInterval(in.ScheduleIntervalMinutes)
 
-	if _, execErr := cfg.db.ExecContext(ctx, fmt.Sprintf(
+	tx, err := cfg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Target{}, &Error{Code: CodeInternal, Err: err}
+	}
+	defer tx.Rollback()
+	scopeChanged := strings.TrimRight(existing.Endpoint, "/") != strings.TrimRight(in.Endpoint, "/") || existing.RemoteBucket != in.RemoteBucket
+	if scopeChanged {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE target_id = ?", cfg.baselineTable), id[:]); err != nil {
+			return Target{}, &Error{Code: CodeInternal, Err: err}
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE `%s` SET last_sync_at = NULL, last_sync_failed = 0 WHERE id = ?", cfg.targetsTable), id[:]); err != nil {
+			return Target{}, &Error{Code: CodeInternal, Err: err}
+		}
+		existing.LastSyncAt = nil
+		existing.LastSyncFailed = false
+	}
+	if _, execErr := tx.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET endpoint = ?, remote_bucket = ?, region = ?, schedule_enabled = ?, schedule_interval_minutes = ?, access_key_id = ?, secret_access_key = ? WHERE id = ?", cfg.targetsTable),
 		in.Endpoint, in.RemoteBucket, region, in.ScheduleEnabled, intervalMinutes, in.AccessKeyID, secret, id[:]); execErr != nil {
 		return Target{}, &Error{Code: CodeInternal, Err: fmt.Errorf("update target: %w", execErr)}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return Target{}, &Error{Code: CodeInternal, Err: err}
 	}
 
 	existing.Endpoint = in.Endpoint
