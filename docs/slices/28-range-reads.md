@@ -48,7 +48,20 @@ Seek 依据逻辑偏移选择段；跨段顺序读取不能夹带 zone 对齐填
 Web 下载、预览与分享从定位前获取 `AcquireContentRead`，持有到 `ServeContent` 返回并关闭读取器。
 锁顺序为内容保护 → 内容定位/文件树访问；不能持有文件树锁或全局写锁等待内容保护。GC 先取独占保护再取写锁。
 同步 `uploadToRemote` 同样在定位前取得共享保护，上传完成、失败或取消后关闭读取器并释放保护。
-S3 协议读取同样必须遵守此契约，其入口接入由对应模块修复完成，不能仅因读取器支持 context 就认为已有 GC 互斥。
+S3 签名 GET/HEAD 与公共 GET/HEAD 也在定位前取得保护，覆盖 `serveObjectContent` 全程并使用带 context 的读取器。
+生产读取入口均遵守同一契约；`WriteContentContext` 等低层工具不自行重入保护，调用方必须保证生命周期。
+
+| 生产入口 | 定位与读取保护 |
+| :--- | :--- |
+| Web 下载/预览 `handleDownloadFile` | 共享保护覆盖定位、Range/条件响应和 Reader 关闭 |
+| 分享 `writeSharedFileContent` | 同上 |
+| S3 签名 `handleGetObject` / `handleHeadObject` | 共享保护覆盖定位与 `serveObjectContent` |
+| S3 公共 `handlePublicObject` | GET/HEAD 共用共享保护与 context Reader |
+| 同步 `uploadToRemote` | 共享保护覆盖定位及整个 SDK 上传调用，完成/失败/取消后释放 |
+| archive `checkArchiveContent` / `writeArchiveEntry` | 检查与每个文件读取分别持有共享保护，读取时重新定位 |
+| 深 GC `migrateOneSegment` | 已在 GC 独占保护和全局写锁内，不重入共享保护 |
+
+`WriteContent` 仅保留为兼容工具，当前没有生产调用者；上传 `writeAndVerify` 读取上传缓存，并非物理 zone 内容。
 
 ### 3.3 HTTP 响应
 
@@ -68,7 +81,7 @@ Web 和 S3 均先确定内容长度、类型与校验器再交给 ServeContent�
 ## 6. 验收标准
 
 覆盖单段/开放式/后缀/多段、跨 zone 边界、空文件、越界、If-Range、HEAD 和无条件全量读取。
-新增合成回归覆盖提前 EOF、读取间取消、Web/分享定位后暂停、GC 等待与释放、源迁移及源复用负对照；未进行真实硬件验证。
+新增合成回归覆盖提前 EOF、读取间取消、Web/分享/S3 定位后暂停、同步上传暂停、GC 等待与释放、源迁移及源复用负对照；未进行真实硬件验证。
 具体状态、响应头与错误体以当前接口契约为准。
 
 
