@@ -907,7 +907,7 @@ export default function S3SyncPage() {
                 <div>
                   <div className="alert danger">
                     <span className="dot"></span>
-                    <div>{resultData.failed.length} 个对象未能同步，未改动这些文件，下次同步会重新尝试。</div>
+                    <div>{resultData.failed.length} 个对象未能同步，这些文件可能已有部分改动，请检查两侧实际状态，下次同步会重新尝试。</div>
                   </div>
                   <div className="sync-fail-list">
                     {resultData.failed.map((f) => (

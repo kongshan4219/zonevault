@@ -264,18 +264,33 @@ func (s *Service) DiscardStaged(tmpPath string) {
 // 调用这个方法之前应该已经用 PathQueued 排除了"同一个虚拟路径已经有其它
 // 任务在排队"的情况(docs/slices/16-defer-file-commit.md §3.2)。
 func (s *Service) InsertTask(ctx context.Context, t Task) error {
+	return s.InsertTaskWithReceipt(ctx, t, nil)
+}
+
+// InsertTaskWithReceipt 将任务和调用方的持久回执在同一事务内创建。
+func (s *Service) InsertTaskWithReceipt(ctx context.Context, t Task, receipt func(*database.Tx, uuid.UUID) error) error {
 	cfg, err := s.resolveDB()
 	if err != nil {
 		return err
 	}
+	tx, err := cfg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	id := idgen.New()
-	_, err = cfg.db.ExecContext(ctx, fmt.Sprintf(
+	_, err = tx.ExecContext(ctx, fmt.Sprintf(
 		"INSERT INTO `%s` (id, user_id, sha256, path, overwrite, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", cfg.tasksTable),
 		id[:], t.UserID[:], t.SHA256, t.Path, t.Overwrite, t.SizeBytes, cfg.now())
 	if err != nil {
 		return fmt.Errorf("uploadcache: insert task: %w", err)
 	}
-	return nil
+	if receipt != nil {
+		if err := receipt(tx, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // PathQueued 判断 userID 是否已经有一行 upload_tasks 排队指向同一个虚拟
@@ -392,4 +407,15 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	s.usedBytes = usedBytes
 	s.mu.Unlock()
 	return nil
+}
+
+// TaskQueued 判断持久任务是否仍在队列，用于关联回执的安全清理。
+func (s *Service) TaskQueued(ctx context.Context, id uuid.UUID) (bool, error) {
+	cfg, err := s.resolveDB()
+	if err != nil {
+		return false, err
+	}
+	var n int
+	err = cfg.db.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM `%s` WHERE id = ?", cfg.tasksTable), id[:]).Scan(&n)
+	return n > 0, err
 }

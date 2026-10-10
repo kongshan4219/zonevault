@@ -168,6 +168,7 @@ type syncContext struct {
 	baseline       map[string]baselineRow
 	sortedKeys     []string
 	pendingKeys    map[string]bool
+	publications   map[string]uuid.UUID
 }
 
 // gatherSyncContext 是 Run/Preview 共用的只读准备阶段:拿到目标配置、
@@ -189,11 +190,6 @@ func (s *Service) gatherSyncContext(ctx context.Context, cfg *resolved, ownerID,
 		return nil, &Error{Code: CodeInternal, Err: ffErr}
 	}
 
-	localObjects, ferr := s.walkLocalObjects(ctx, ownerID, bucketRootID)
-	if ferr != nil {
-		return nil, ferr
-	}
-
 	client := buildClient(target.Endpoint, target.AccessKeyID, target.SecretAccessKey, target.Region)
 	remoteObjects, ferr := s.listRemoteObjects(ctx, client, target.RemoteBucket)
 	if ferr != nil {
@@ -205,40 +201,46 @@ func (s *Service) gatherSyncContext(ctx context.Context, cfg *resolved, ownerID,
 		return nil, ferr
 	}
 
-	localByKey := make(map[string]localObject, len(localObjects))
-	for _, o := range localObjects {
-		localByKey[o.key] = o
-	}
-
-	allKeys := make(map[string]struct{}, len(localByKey)+len(remoteObjects)+len(baseline))
-	for k := range localByKey {
-		allKeys[k] = struct{}{}
-	}
+	localByKey := make(map[string]localObject)
+	allKeys := make(map[string]struct{}, len(remoteObjects)+len(baseline))
 	for k := range remoteObjects {
 		allKeys[k] = struct{}{}
 	}
 	for k := range baseline {
 		allKeys[k] = struct{}{}
 	}
+	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf("SELECT object_key FROM `%s` WHERE target_id = ?", cfg.publicationsTable()), id[:])
+	if err != nil {
+		return nil, &Error{Code: CodeInternal, Err: err}
+	}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			rows.Close()
+			return nil, &Error{Code: CodeInternal, Err: err}
+		}
+		allKeys[key] = struct{}{}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, &Error{Code: CodeInternal, Err: err}
+	}
+
 	sortedKeys := make([]string, 0, len(allKeys))
 	for k := range allKeys {
 		sortedKeys = append(sortedKeys, k)
 	}
 	sort.Strings(sortedKeys)
-	// 在途写入尚不能当作已发布文件；Run 和 Preview 都跳过同一路径。
-	pendingKeys := make(map[string]bool)
-	for _, key := range sortedKeys {
-		queued, err := s.UploadCache.PathQueued(ctx, ownerID, strings.TrimSuffix(bucketRootPath, "/")+"/"+key)
-		if err != nil {
-			return nil, &Error{Code: CodeInternal, Err: err}
-		}
-		pendingKeys[key] = queued
-	}
 
-	return &syncContext{
+	sc := &syncContext{
 		target: target, bucketRootID: bucketRootID, bucketRootPath: bucketRootPath, client: client,
-		localByKey: localByKey, remoteObjects: remoteObjects, baseline: baseline, sortedKeys: sortedKeys, pendingKeys: pendingKeys,
-	}, nil
+		localByKey: localByKey, remoteObjects: remoteObjects, baseline: baseline, sortedKeys: sortedKeys,
+		pendingKeys: make(map[string]bool), publications: make(map[string]uuid.UUID),
+	}
+	if ferr := s.refreshLocalState(ctx, cfg, sc, ownerID, id); ferr != nil {
+		return nil, ferr
+	}
+	return sc, nil
 }
 
 // Run 实现 POST .../targets/{id}/run:同步阻塞至完成,响应见 §3.4。
@@ -259,6 +261,10 @@ func (s *Service) Run(ctx context.Context, ownerID, id uuid.UUID) (RunResult, *E
 		return RunResult{}, ferr
 	}
 
+	if err := s.promotePublications(ctx, cfg, sc, id); err != nil {
+		s.markRunFailed(ctx, cfg, id)
+		return RunResult{}, &Error{Code: CodeInternal, Err: err}
+	}
 	uploader := manager.NewUploader(sc.client)
 	now := cfg.now().UTC()
 
@@ -275,7 +281,7 @@ func (s *Service) Run(ctx context.Context, ownerID, id uuid.UUID) (RunResult, *E
 		remote, hasRemote := sc.remoteObjects[key]
 		base, hadBaseline := sc.baseline[key]
 		s.decideAndExecuteKey(ctx, decideCtx{
-			ownerID: ownerID, bucketRootID: sc.bucketRootID, bucketRootPath: sc.bucketRootPath,
+			targetID: id, ownerID: ownerID, bucketRootID: sc.bucketRootID, bucketRootPath: sc.bucketRootPath,
 			remoteBucket: sc.target.RemoteBucket, client: sc.client, uploader: uploader, cfg: cfg, now: now,
 		}, state, key, hasLocal, local, hasRemote, remote, hadBaseline, base)
 	}
@@ -444,14 +450,18 @@ func (s *Service) commitRun(ctx context.Context, cfg *resolved, targetID uuid.UU
 // decideCtx 收拢 decideAndExecuteKey 需要的、每个 key 都一样的只读依赖,
 // 避免函数签名爆炸。
 type decideCtx struct {
-	ownerID        uuid.UUID
-	bucketRootID   uuid.UUID
-	bucketRootPath string
-	remoteBucket   string
-	client         *awss3.Client
-	uploader       *manager.Uploader
-	cfg            *resolved
-	now            time.Time
+	trackPublication bool
+	targetID         uuid.UUID
+	expectedLocal    *localObject
+	downloadETag     string
+	ownerID          uuid.UUID
+	bucketRootID     uuid.UUID
+	bucketRootPath   string
+	remoteBucket     string
+	client           *awss3.Client
+	uploader         *manager.Uploader
+	cfg              *resolved
+	now              time.Time
 }
 
 // planKind 是 decideKey 对一个 key 算出来的"计划动作"分类,Run(执行)和
@@ -564,17 +574,18 @@ func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *
 		state.setBaseline(key, strPtr(local.md5), strPtr(etag))
 
 	case planDownload:
+		dc.trackPublication = true
+		dc.downloadETag = remote.etag
+		if hasLocal {
+			copy := local
+			dc.expectedLocal = &copy
+		}
 		_, ferr := s.downloadToLocal(ctx, dc, key, key, action.overwrite)
 		if ferr != nil {
 			state.fail(key, "从远端下载失败: "+ferr.Error())
 			return
 		}
 		state.result.Downloaded++
-		// 入队不代表发布成功。新对象只记录远端存在，后续观察到本地
-		// 文件后才确认 localMD5；覆盖下载保留原基线，失败后仍可重试。
-		if !hadBaseline {
-			state.setBaseline(key, nil, strPtr(remote.etag))
-		}
 
 	case planDeleteLocal:
 		if ferr := s.deleteLocalObject(ctx, dc.ownerID, local.nodeID); ferr != nil {
@@ -688,9 +699,14 @@ func (s *Service) downloadToLocal(ctx context.Context, dc decideCtx, remoteKey, 
 	}
 
 	targetPath := strings.TrimSuffix(dc.bucketRootPath, "/") + "/" + localKey
-	if err := s.UploadCache.InsertTask(ctx, uploadcache.Task{
-		UserID: dc.ownerID, SHA256: sha256Hex, Path: targetPath, SizeBytes: size, Overwrite: overwrite,
-	}); err != nil {
+	task := uploadcache.Task{UserID: dc.ownerID, SHA256: sha256Hex, Path: targetPath, SizeBytes: size, Overwrite: overwrite}
+	var insertErr error
+	if dc.trackPublication {
+		insertErr = s.enqueueDownload(ctx, dc, localKey, md5Hex, dc.downloadETag, task, dc.expectedLocal)
+	} else {
+		insertErr = s.UploadCache.InsertTask(ctx, task)
+	}
+	if err := insertErr; err != nil {
 		return "", &Error{Code: CodeInternal, Err: err}
 	}
 	return md5Hex, nil

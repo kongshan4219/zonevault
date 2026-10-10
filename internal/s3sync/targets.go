@@ -285,6 +285,9 @@ func (s *Service) Update(ctx context.Context, ownerID, id uuid.UUID, in UpdateTa
 	defer tx.Rollback()
 	scopeChanged := strings.TrimRight(existing.Endpoint, "/") != strings.TrimRight(in.Endpoint, "/") || existing.RemoteBucket != in.RemoteBucket
 	if scopeChanged {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE `%s` SET state = 2 WHERE target_id = ?", cfg.publicationsTable()), id[:]); err != nil {
+			return Target{}, &Error{Code: CodeInternal, Err: err}
+		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE target_id = ?", cfg.baselineTable), id[:]); err != nil {
 			return Target{}, &Error{Code: CodeInternal, Err: err}
 		}
@@ -343,6 +346,9 @@ func (s *Service) Delete(ctx context.Context, ownerID, id uuid.UUID) *Error {
 	if _, execErr := tx.ExecContext(ctx, fmt.Sprintf(
 		"DELETE FROM `%s` WHERE target_id = ?", cfg.baselineTable), id[:]); execErr != nil {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete baseline entries: %w", execErr)}
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE `%s` SET state = 2 WHERE target_id = ?", cfg.publicationsTable()), id[:]); err != nil {
+		return &Error{Code: CodeInternal, Err: err}
 	}
 	if err := tx.Commit(); err != nil {
 		return &Error{Code: CodeInternal, Err: err}
@@ -426,7 +432,7 @@ func (s *Service) PurgeOrphans(ctx context.Context) (int, error) {
 		"DELETE FROM `%s` WHERE target_id NOT IN (SELECT id FROM `%s`)", cfg.baselineTable, cfg.targetsTable)); err != nil {
 		return removed, fmt.Errorf("s3sync: purge dangling baseline entries: %w", err)
 	}
-	return removed, nil
+	return removed, s.prunePublications(ctx, cfg)
 }
 
 // deleteTargetInTx 在自己开的事务里删除一个同步目标及其基线行。
@@ -445,6 +451,9 @@ func (s *Service) deleteTargetInTx(ctx context.Context, cfg *resolved, targetID 
 // deleteTargetRows 删除一个同步目标的基线行和目标行本身,不校验归属——调用方
 // 是系统级的级联与清理,不是某个用户发起的删除(那条路径是上面的 Delete)。
 func deleteTargetRows(ctx context.Context, tx *database.Tx, cfg *resolved, targetID uuid.UUID) error {
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE `%s` SET state = 2 WHERE target_id = ?", cfg.publicationsTable()), targetID[:]); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 		"DELETE FROM `%s` WHERE target_id = ?", cfg.baselineTable), targetID[:]); err != nil {
 		return fmt.Errorf("s3sync: delete baseline entries: %w", err)
