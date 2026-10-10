@@ -3,6 +3,7 @@ package s3api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -170,5 +171,77 @@ func TestS3ReadReleasesProtectionOnCancelAndShortRead(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestS3ReadLetsSameWaitingGCFinish(t *testing.T) {
+	for _, public := range []bool{false, true} {
+		t.Run(map[bool]string{false: "signed", true: "public"}[public], func(t *testing.T) {
+			env, req, source, want := newReadSafetyObject(t, public, "GET")
+			if _, err := env.zoneWrite.DB.ExecContext(handlerTestCtx(t), "UPDATE `"+env.zoneWrite.Devices.DevicesTable+"` SET zone_size_bytes=8192"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(source, []byte(want+strings.Repeat("o", 4096)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			rec := &pausedObjectResponse{ResponseRecorder: httptest.NewRecorder(), ready: make(chan struct{}), resume: make(chan struct{})}
+			done := make(chan struct{})
+			go func() { defer close(done); env.handler.ServeHTTP(rec, req) }()
+			var once sync.Once
+			resume := func() { once.Do(func() { close(rec.resume) }) }
+			defer func() { os.WriteFile(source, []byte(want), 0600); resume(); <-done }()
+			select {
+			case <-rec.ready:
+			case <-time.After(3 * time.Second):
+				t.Fatal("handler did not reach body")
+			}
+			ctx, cancel := context.WithTimeout(handlerTestCtx(t), 3*time.Second)
+			gcDone := make(chan error, 1)
+			go func() {
+				defer close(gcDone)
+				result, err := env.zoneWrite.RunDeepGC(ctx, 50, 1, nil)
+				if err == nil && (result.Failed || result.Reclaimed != 1) {
+					err = fmt.Errorf("GC result: %+v", result)
+				}
+				gcDone <- err
+			}()
+			defer func() { cancel(); <-gcDone }()
+			startedDeadline := time.After(3 * time.Second)
+			for !env.zoneWrite.GCInProgress() {
+				select {
+				case err := <-gcDone:
+					t.Fatalf("GC finished before protected wait: %v", err)
+				case <-startedDeadline:
+					t.Fatal("GC did not start")
+				case <-time.After(time.Millisecond):
+				}
+			}
+			select {
+			case err := <-gcDone:
+				t.Fatalf("GC finished while body paused: %v", err)
+			case <-time.After(100 * time.Millisecond):
+			}
+			resume()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("handler did not finish")
+			}
+			if rec.Code != 200 || rec.Body.String() != want {
+				t.Fatalf("protected read changed: status=%d bytes=%d", rec.Code, rec.Body.Len())
+			}
+			select {
+			case err := <-gcDone:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("same waiting GC did not continue")
+			}
+			stat, err := os.Stat(source)
+			if err != nil || stat.Size() != 0 {
+				t.Fatalf("source not reset after reader: %v", err)
+			}
+		})
 	}
 }
