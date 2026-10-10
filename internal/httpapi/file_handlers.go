@@ -356,6 +356,12 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 	var declaredSHA256 string
 	var fileName string
 	var tmpPath string
+	// 请求持有暂存文件直到提交；任何后续解析、校验或取消都必须收尾。
+	defer func() {
+		if tmpPath != "" {
+			s.UploadCache.DiscardStaged(tmpPath)
+		}
+	}()
 	foundFile := false
 
 	for {
@@ -383,6 +389,11 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 				parentID = &id
 			}
 		case "file":
+			if foundFile {
+				part.Close()
+				writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求只能包含一个 file 字段", time.Time{})
+				return
+			}
 			if !uploadcache.ValidSHA256(declaredSHA256) {
 				part.Close()
 				writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "缺少合法的 sha256 字段（必须排在 file 之前发送）", time.Time{})

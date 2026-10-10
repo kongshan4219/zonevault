@@ -367,8 +367,10 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	for _, t := range tasks {
 		name := fmt.Sprintf("%s_%s", t.sha256, t.userID)
 		if present[name] {
-			usedBytes += t.size
-			matched[name] = true
+			if !matched[name] {
+				usedBytes += t.size
+				matched[name] = true
+			}
 			continue
 		}
 		if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.tasksTable), t.id[:]); err != nil {
