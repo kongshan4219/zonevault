@@ -1,6 +1,6 @@
 # 切片 00:Schema 引导与启动校验
 
-状态：原 MySQL 行为已验收；SQLite 实现及待验收状态由[切片 54](54-sqlite-metadata.md)接替。
+状态：原 MySQL 行为已验收；当前 SQLite 实现与验收状态见[切片 54](54-sqlite-metadata.md)。
 
 按连续 SQL 文件初始化和校验 SQLite schema，已执行的文件不可改写。
 
