@@ -13,6 +13,24 @@
 使用现有文件页，顶部场景条覆盖目录、多选、空态、准备、交接和启动失败；均为模拟反馈，
 原型不实际下载 ZIP；产品实现及验收状态以切片入口为准。
 
+## 设计技能
+
+项目级安装位于 [`.agents/skills/baoyu-design/`](../../.agents/skills/baoyu-design/SKILL.md)，
+用于高保真设计、交互原型和线框图等设计工作。在以本仓库为工作目录的新 Codex 会话中可用
+`$baoyu-design` 显式调用，例如：
+
+> 使用 $baoyu-design 优化 ZoneVault 文件页原型，复用现有样式和外壳，输出到 designs/zonevault/。
+
+安装来源为 [JimLiu/baoyu-design](https://github.com/JimLiu/baoyu-design)，版本 `1.3.0`，
+固定提交 [`6530033592bf7fa58bc1a5a2a2ad278da45213a9`](https://github.com/JimLiu/baoyu-design/commit/6530033592bf7fa58bc1a5a2a2ad278da45213a9)。
+采用手动项目级安装：完整复制该提交的 `skills/baoyu-design/`，并附带上游
+[MIT 许可证](../../.agents/skills/baoyu-design/LICENSE)。未安装全局技能或修改应用运行时依赖。
+
+更新时在独立分支核对上游变更，替换技能目录与许可证，同步版本和提交号，再检查入口及资源
+完整性。技能附带 PPTX/视频等可选工具源码，其额外依赖未随本次安装；需要时另按项目依赖准入
+约定处理。使用时遵守本项目的确认流程和[原型组织约定](structure.md)，继续复用
+`designs/zonevault/`，不因技能通用模板改变已确认的目录、技术栈或交互。
+
 ## 本地查看
 
 在仓库根目录运行：
