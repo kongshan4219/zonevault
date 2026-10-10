@@ -581,6 +581,11 @@ func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *
 // 远端返回的权威 ETag(不假设它等于本地 MD5——manager.Uploader 可能悄悄
 // 选择了分段上传)。
 func (s *Service) uploadToRemote(ctx context.Context, dc decideCtx, key string, contentID uuid.UUID) (string, *Error) {
+	release, err := s.ZoneWrite.AcquireContentRead(ctx)
+	if err != nil {
+		return "", &Error{Code: CodeInternal, Err: err}
+	}
+	defer release()
 	loc, found, ok, err := s.ZoneWrite.ResolveContent(ctx, contentID)
 	if err != nil || !found {
 		return "", &Error{Code: CodeInternal, Err: fmt.Errorf("resolve content %s: %w", contentID, err)}
@@ -588,7 +593,7 @@ func (s *Service) uploadToRemote(ctx context.Context, dc decideCtx, key string, 
 	if !ok {
 		return "", &Error{Code: CodeInternal, Err: errors.New("本地内容所在设备当前不可用")}
 	}
-	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
+	segReader := zonewrite.NewSegmentReaderContext(ctx, loc.MountPoint, loc.Segments, loc.TotalLength)
 	defer segReader.Close()
 
 	out, uerr := dc.uploader.Upload(ctx, &awss3.PutObjectInput{
