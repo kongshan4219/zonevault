@@ -1,14 +1,12 @@
 // multipart.go 实现 docs/slices/39-s3-multipart-upload.md §4 的四个分段上传
 // 核心操作:InitiateMultipartUpload/UploadPart/CompleteMultipartUpload/
 // AbortMultipartUpload。会话/分段元数据存取在 internal/s3(multipart.go);
-// 分段的物理暂存(§3.1)完全由本文件管理,不经过 internal/uploadcache 按
+// 分段的最终物理路径(§3.1)按会话隔离，不使用 internal/uploadcache 按
 // sha256 内容寻址的那套去重机制——避免分段文件被 zonewrite.cleanupTask 的
 // "处理完就删缓存文件"逻辑误删(§1.5 已确认的设计取舍)。
 package s3api
 
 import (
-	"crypto/md5"
-	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -26,11 +24,6 @@ import (
 	"zonevault/internal/s3"
 	"zonevault/internal/uploadcache"
 )
-
-// errPartTooLarge 是 stagePart 专属的"客户端撒谎"信号,和
-// uploadcache.ErrSizeExceeded 同一个语义;分段不走 uploadcache.StageFile
-// (不做内容寻址去重,见包注释),需要自己的错误值。
-var errPartTooLarge = errors.New("s3api: part exceeds declared limit")
 
 // handlePostObject 实现 §4:InitiateMultipartUpload/CompleteMultipartUpload
 // 都是 POST,按查询参数分流;不认识的 POST 组合(真实 S3 还有的表单上传等,
@@ -136,30 +129,18 @@ func (h *handler) handleUploadPart(w http.ResponseWriter, r *http.Request, b s3.
 		return
 	}
 
-	release, ok := h.uploadCache.Reserve(declaredSize)
+	partUpload, ok := h.uploadCache.BeginUpload(declaredSize)
 	if !ok {
 		writeXMLError(w, r, "ServiceUnavailable", "Please reduce your request rate.")
 		return
 	}
-	var actualSize uint64
-	defer func() { release(actualSize) }()
-
-	// 覆盖上传同一个分段号前先记住旧分段的大小,写入成功后再释放它占用的
-	// 配额。替换期间需要容纳两份字节，释放必须晚于新分段落盘成功；读取
-	// 物理大小也覆盖此前 PutPart 元数据提交失败后留下的已计费文件。
-	oldSize := uint64(0)
-	if info, err := os.Stat(h.multipartPartPath(upload.ID, partNumber)); err == nil {
-		oldSize = uint64(info.Size())
-	} else if !os.IsNotExist(err) {
-		writeXMLError(w, r, "InternalError", "internal error")
-		return
-	}
+	defer partUpload.Close()
 
 	pending := pendingAuthFromContext(r.Context())
-	size, md5Hex, serr := stagePart(pending.Reader(r), h.multipartPartPath(upload.ID, partNumber), declaredSize)
+	_, md5Hex, size, serr := partUpload.Stage(pending.Reader(r), declaredSize)
 	if serr != nil {
 		switch {
-		case errors.Is(serr, errPartTooLarge):
+		case errors.Is(serr, uploadcache.ErrSizeExceeded):
 			writeXMLError(w, r, "EntityTooLarge", "Your proposed upload exceeds the maximum part size.")
 		case errors.Is(serr, ErrBodyVerificationFailed):
 			writeXMLError(w, r, "SignatureDoesNotMatch", "The request body does not match its declared signature or content hash.")
@@ -168,9 +149,10 @@ func (h *handler) handleUploadPart(w http.ResponseWriter, r *http.Request, b s3.
 		}
 		return
 	}
-	actualSize = size
-
-	h.uploadCache.Release(oldSize)
+	if err := partUpload.CommitPart(upload.ID, partNumber); err != nil {
+		writeXMLError(w, r, "InternalError", "internal error")
+		return
+	}
 
 	if err := h.s3.PutPart(r.Context(), upload.ID, partNumber, md5Hex, size); err != nil {
 		writeXMLError(w, r, "InternalError", "internal error")
@@ -181,41 +163,8 @@ func (h *handler) handleUploadPart(w http.ResponseWriter, r *http.Request, b s3.
 	w.WriteHeader(http.StatusOK)
 }
 
-// stagePart 把 r 流式写进 path 指向的最终分段文件:先写 path+".tmp",成功后
-// 原地 rename——POSIX rename 是原子操作,重新上传同一个分段号时会直接替换
-// 旧文件,不需要调用方先手动删除。limit 是硬顶,超过视为客户端撒谎。
-func stagePart(r io.Reader, path string, limit uint64) (size uint64, md5Hex string, err error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return 0, "", fmt.Errorf("s3api: create part dir: %w", err)
-	}
-	tmpPath := path + ".tmp"
-	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
-	if err != nil {
-		return 0, "", fmt.Errorf("s3api: create part temp file: %w", err)
-	}
-
-	hasher := md5.New()
-	n, copyErr := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(r, int64(limit)+1))
-	if copyErr == nil && uint64(n) > limit {
-		copyErr = errPartTooLarge
-	}
-	if closeErr := f.Close(); copyErr == nil {
-		copyErr = closeErr
-	}
-	if copyErr != nil {
-		os.Remove(tmpPath)
-		return 0, "", copyErr
-	}
-
-	if err := os.Rename(tmpPath, path); err != nil {
-		os.Remove(tmpPath)
-		return 0, "", fmt.Errorf("s3api: finalize part: %w", err)
-	}
-	return uint64(n), hex.EncodeToString(hasher.Sum(nil)), nil
-}
-
 // handleCompleteMultipartUpload 实现 §4.3:校验分段列表、按顺序拼接、复用
-// 和 PutObject 完全相同的 uploadcache.StageFile→CommitStaged→InsertTask
+// 和 PutObject 完全相同的 Upload.Stage→Upload.Commit 原子所有权交接
 // 三步交给既有异步管线,最后清理本次会话的暂存文件和元数据行。
 func (h *handler) handleCompleteMultipartUpload(w http.ResponseWriter, r *http.Request, b s3.Bucket, key string) {
 	unlock := h.lockMultipart(r)
@@ -278,13 +227,12 @@ func (h *handler) handleCompleteMultipartUpload(w http.ResponseWriter, r *http.R
 	}
 	targetPath := strings.TrimSuffix(bucketRootPath, "/") + "/" + key
 
-	release, ok := h.uploadCache.Reserve(totalSize)
+	uploadBody, ok := h.uploadCache.BeginUpload(totalSize)
 	if !ok {
 		writeXMLError(w, r, "ServiceUnavailable", "Please reduce your request rate.")
 		return
 	}
-	var actualSize uint64
-	defer func() { release(actualSize) }()
+	defer uploadBody.Close()
 
 	openFiles := make([]*os.File, 0, len(req.Parts))
 	defer func() {
@@ -303,24 +251,15 @@ func (h *handler) handleCompleteMultipartUpload(w http.ResponseWriter, r *http.R
 		readers = append(readers, f)
 	}
 
-	tmpPath, sha256Hex, md5Hex, size, err := h.uploadCache.StageFile(io.MultiReader(readers...), totalSize)
+	sha256Hex, md5Hex, size, err := uploadBody.Stage(io.MultiReader(readers...), totalSize)
 	if err != nil {
 		writeXMLError(w, r, "InternalError", "internal error")
 		return
-	}
-	defer h.uploadCache.DiscardStaged(tmpPath)
-	alreadyExisted, err := h.uploadCache.CommitStaged(tmpPath, sha256Hex, userID)
-	if err != nil {
-		writeXMLError(w, r, "InternalError", "internal error")
-		return
-	}
-	if !alreadyExisted {
-		actualSize = size
 	}
 
 	// docs/slices/26-s3-object-read-write.md §3.2:S3 路径不调用
 	// PathQueued,PutObject 语义本来就是覆盖,分段拼接完成后走同一套逻辑。
-	if err := h.uploadCache.InsertTask(r.Context(), uploadcache.Task{
+	if err := uploadBody.Commit(r.Context(), uploadcache.Task{
 		UserID: userID, SHA256: sha256Hex, Path: targetPath, SizeBytes: size, Overwrite: true,
 	}); err != nil {
 		writeXMLError(w, r, "InternalError", "internal error")

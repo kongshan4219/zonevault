@@ -338,13 +338,12 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求缺少 Content-Length", time.Time{})
 		return
 	}
-	release, ok := s.UploadCache.Reserve(uint64(r.ContentLength))
+	upload, ok := s.UploadCache.BeginUpload(uint64(r.ContentLength))
 	if !ok {
 		writeError(w, http.StatusServiceUnavailable, uploadcache.CodeCacheBusy, "系统繁忙，请稍后重试", time.Time{})
 		return
 	}
-	var actualSize uint64 // 除非落盘成功,否则保持 0——准入配额按真实占用核销(决策 3/§3.2)
-	defer func() { release(actualSize) }()
+	defer upload.Close()
 
 	reader, err := r.MultipartReader()
 	if err != nil {
@@ -355,13 +354,8 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 	var parentID *uuid.UUID
 	var declaredSHA256 string
 	var fileName string
-	var tmpPath string
-	// 请求持有暂存文件直到提交；任何后续解析、校验或取消都必须收尾。
-	defer func() {
-		if tmpPath != "" {
-			s.UploadCache.DiscardStaged(tmpPath)
-		}
-	}()
+	var stagedSize uint64
+	var stagedSHA string
 	foundFile := false
 
 	for {
@@ -400,7 +394,7 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			fileName = part.FileName()
-			tp, serverSHA256, _, _, serr := s.UploadCache.StageFile(part, uint64(r.ContentLength))
+			serverSHA256, _, size, serr := upload.Stage(part, uint64(r.ContentLength))
 			part.Close()
 			if serr != nil {
 				status := http.StatusInternalServerError
@@ -411,11 +405,10 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if serverSHA256 != declaredSHA256 {
-				s.UploadCache.DiscardStaged(tp)
 				writeError(w, http.StatusUnprocessableEntity, uploadcache.CodeChecksumMismatch, "内容校验失败，请重新上传", time.Time{})
 				return
 			}
-			tmpPath = tp
+			stagedSize, stagedSHA = size, serverSHA256
 			foundFile = true
 			continue // StageFile 已经消费并关闭了 part,跳过循环末尾的 part.Close()
 		}
@@ -433,35 +426,22 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 	// zone 之后才创建(§3.3)。
 	targetPath, ferr := s.Files.TargetAvailable(r.Context(), userID, parentID, fileName)
 	if ferr != nil {
-		s.UploadCache.DiscardStaged(tmpPath)
 		status, message := mapFilesError(ferr)
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return
 	}
 	queued, err := s.UploadCache.PathQueued(r.Context(), userID, targetPath)
 	if err != nil {
-		s.UploadCache.DiscardStaged(tmpPath)
 		writeError(w, http.StatusInternalServerError, files.CodeInternal, "服务器内部错误，请稍后重试", time.Time{})
 		return
 	}
 	if queued {
-		s.UploadCache.DiscardStaged(tmpPath)
 		writeError(w, http.StatusConflict, files.CodeDuplicateName, "该目录下已存在同名文件或文件夹", time.Time{})
 		return
 	}
 
-	alreadyExisted, err := s.UploadCache.CommitStaged(tmpPath, declaredSHA256, userID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "保存上传内容失败", time.Time{})
-		return
-	}
-	stagedSize, _ := s.UploadCache.StagedSize(declaredSHA256, userID)
-	if !alreadyExisted {
-		actualSize = stagedSize // 新的物理字节,计入准入配额;命中去重则保持 0
-	}
-
-	if err := s.UploadCache.InsertTask(r.Context(), uploadcache.Task{
-		UserID: userID, SHA256: declaredSHA256, Path: targetPath, SizeBytes: stagedSize,
+	if err := upload.Commit(r.Context(), uploadcache.Task{
+		UserID: userID, SHA256: stagedSHA, Path: targetPath, SizeBytes: stagedSize,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "记录上传任务失败", time.Time{})
 		return
@@ -516,9 +496,14 @@ func (s *Server) handleUploadCommit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, files.CodeDuplicateName, "该目录下已存在同名文件或文件夹", time.Time{})
 		return
 	}
-	if err := s.UploadCache.InsertTask(r.Context(), uploadcache.Task{
+	size, err = s.UploadCache.EnqueueCached(r.Context(), uploadcache.Task{
 		UserID: userID, SHA256: req.SHA256, Path: targetPath, SizeBytes: size,
-	}); err != nil {
+	})
+	if err != nil {
+		if errors.Is(err, uploadcache.ErrCacheMiss) {
+			writeError(w, http.StatusNotFound, uploadcache.CodeCacheMiss, "没有找到可以免传的内容", time.Time{})
+			return
+		}
 		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "记录上传任务失败", time.Time{})
 		return
 	}

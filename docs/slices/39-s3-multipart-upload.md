@@ -44,14 +44,12 @@ S3 分段暂存在磁盘，完成时拼接成一个对象后交给既有写入�
 <upload_cache.dir>/multipart/<uploadId>/<partNumber>
 ```
 
-写入时先落 `<partNumber>.tmp`,边写边算 `size`+`md5`(标准库 `crypto/md5`,不需要
-`sha256`——分段不参与内容去重),成功后原地 `rename` 成 `<partNumber>`(定稿文件名),
-失败清理 `.tmp`。磁盘配额复用 `uploadCache.Reserve`/`Release`,和普通 `PutObject`
-共享同一个 `max_bytes` 预算,不新增配额系统。
+接收时复用上传句柄，将字节流式落入缓存根目录随机 `stage-*`，成功后由 `CommitPart`
+原子替换成专属分段路径。分段不按内容去重；未提交暂存的清理、失败接管及计费统一遵循
+[缓存所有权契约](../engineering/upload-cache-ownership.md)。
 
-重新上传同一个 `partNumber`(S3 允许在 `Complete`/`Abort` 之前覆盖某个分段)时:
-先用新分段的声明大小 `Reserve`，流式读取也以该声明值为上限；新文件原子替换成功后，
-按旧物理文件大小释放旧占用。替换期间需要容纳新旧两份字节，失败不提前释放旧文件。
+重新上传同一个分段号时先预留新分段大小，读取上限不超过预留；新文件替换成功后按旧物理
+大小释放旧占用。替换期间需要容纳两份字节，元数据提交失败后的重试也按真实文件大小核销。
 
 同一会话的 UploadPart、Complete、Abort 在查询会话前取得同一互斥锁，覆盖文件、元数据
 和配额核销。Complete 入队后清理所有分段（包括完成列表未引用的段），Abort 使用相同

@@ -670,7 +670,7 @@ func (s *Service) downloadToLocal(ctx context.Context, dc decideCtx, remoteKey, 
 		return "", &Error{Code: CodeInternal, Err: ferr}
 	}
 
-	release, ok := s.UploadCache.Reserve(declaredSize)
+	upload, ok := s.UploadCache.BeginUpload(declaredSize)
 	if !ok {
 		// 预占失败有两种成因:对象本身就比缓存总配额大(调大配额才可能成功),
 		// 或者当前被其它在途上传占着(等一会儿重试就行)。把剩余和总量都写进
@@ -678,24 +678,16 @@ func (s *Service) downloadToLocal(ctx context.Context, dc decideCtx, remoteKey, 
 		return "", &Error{Code: CodeInternal, Err: fmt.Errorf("对象 %s 放不进上传缓存（剩余 %s / 共 %s），稍后重试或调大 upload_cache.max_bytes",
 			formatBytes(declaredSize), formatBytes(s.UploadCache.Remaining()), formatBytes(s.UploadCache.MaxBytes))}
 	}
-	var actualSize uint64
-	defer func() { release(actualSize) }()
+	defer upload.Close()
 
 	// limit 传本次声明大小,不是全局上限:预占的就是这个数,远端声明小、实际
 	// 大时应该立刻命中 ErrSizeExceeded,而不是一路写到全局上限才发现。
-	tmpPath, sha256Hex, md5Hex, size, err := s.UploadCache.StageFile(out.Body, declaredSize)
+	sha256Hex, md5Hex, size, err := upload.Stage(out.Body, declaredSize)
 	if err != nil {
 		if errors.Is(err, uploadcache.ErrSizeExceeded) {
 			return "", &Error{Code: CodeInternal, Err: fmt.Errorf("对象实际大小超出声明值")}
 		}
 		return "", &Error{Code: CodeInternal, Err: err}
-	}
-	alreadyExisted, err := s.UploadCache.CommitStaged(tmpPath, sha256Hex, dc.ownerID)
-	if err != nil {
-		return "", &Error{Code: CodeInternal, Err: err}
-	}
-	if !alreadyExisted {
-		actualSize = size
 	}
 
 	targetPath := strings.TrimSuffix(dc.bucketRootPath, "/") + "/" + localKey
