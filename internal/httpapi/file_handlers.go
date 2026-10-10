@@ -555,6 +555,11 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, err := s.ZoneWrite.AcquireContentRead(r.Context())
+	if err != nil {
+		return
+	}
+	defer release()
 	loc, found, avail, err := s.ZoneWrite.ResolveContent(r.Context(), *node.ContentID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, files.CodeInternal, "无法读取文件内容", time.Time{})
@@ -595,7 +600,7 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	if loc.MD5Hex != "" {
 		w.Header().Set("ETag", `"`+loc.MD5Hex+`"`)
 	}
-	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
+	segReader := zonewrite.NewSegmentReaderContext(r.Context(), loc.MountPoint, loc.Segments, loc.TotalLength)
 	defer func() {
 		if cerr := segReader.Close(); cerr != nil {
 			log.Printf("httpapi: close segment reader for file %s: %v", id, cerr)

@@ -1,8 +1,9 @@
 # 3.4 `devices`
 
-已登记的存储设备身份记录。运行时按身份重新探测设备，不把挂载状态写入此表，见切片 [06](../slices/06-device-discovery.md)。
+存储设备身份及登记状态记录。运行时按身份重新探测设备，不把挂载状态写入此表，见切片 [06](../slices/06-device-discovery.md)。
 
 由 SQLite 基线 [`0004_devices.up.sql`](../../internal/migrate/sqlite/sql/0004_devices.up.sql) 创建。
+后续迁移 [`0018_devices_registration.up.sql`](../../internal/migrate/sqlite/sql/0018_devices_registration.up.sql) 为既有行设置 `registered=1`，保留 UUID 与内容关联。
 通用类型与约束见[通用约定](conventions.md)，切换边界见[切片 54](../slices/54-sqlite-metadata.md)。
 
 | 字段 | 类型 | 说明 |
@@ -18,6 +19,7 @@
 | `nr_zones` | `INTEGER NOT NULL CHECK (nr_zones >= 0)` | Zone 数量,探测自 sysfs 的设备原始总数(conventional + sequential);比 `<mountPoint>/seq/` 实际暴露的文件数通常多 1——`mkzonefs` 默认排除设备容量不是 zone 大小整数倍时末尾那个不完整的 runt zone,不生成对应文件(切片 [14-zone-usage](../slices/14-zone-usage.md) §3.2 真机验收确认) |
 | `max_open_zones` | `INTEGER NOT NULL CHECK (max_open_zones >= 0)` | 最大同时打开 Zone 数 |
 | `logical_block_size` | `INTEGER NOT NULL CHECK (logical_block_size >= 0)` | 逻辑块大小(字节) |
+| `registered` | `INTEGER NOT NULL DEFAULT 1 CHECK (registered IN (0, 1))` | 是否登记；取消登记改为 0，保留身份行，同一硬件再次登记复用 UUID |
 | `registered_at` | `INTEGER NOT NULL` | 登记时间(UTC) |
 
 主键 `(id)`,唯一键 `uq_devices_device_id (device_id)`(判重按 `device_id`,不按路径——
@@ -26,8 +28,11 @@
 **这张表只记录设备身份,不记录挂载状态。** 挂载点、是否 zonefs、zonefs 布局是否正常、
 服务运行身份能否写入,全部由 `zonevaultd` 在每次请求时对 `/sys/class/block`、
 `/proc/mounts` 和已挂载的 zonefs 目录实时探测得出,不落库,这张表也没有 `updated_at`——
-这些字段登记后永远不会被 `UPDATE`,要变更只能取消登记(物理删除该行,不做软删除)后重新
-登记。设备的挂载与卸载由运维在操作系统层面完成,`zonevaultd` 不执行 `mount`/`umount`,
+取消登记将 `registered` 置为 0，列表、扫描判重、详情、可写设备与内容定位只考虑已登记行。
+重新登记按稳定 `device_id` 原子复用原 UUID，并刷新探测参数与登记时间；仍处于登记状态时保持重复登记错误。
+这样既有文件和回收站引用不会断链，取消登记期间已开始的写入也保留设备身份。
+升级无法重建设备行已经被旧版本物理删除后的历史关联；这类库必须先人工核对映射，不能据此迁移声称已经恢复。
+设备的挂载与卸载由运维在操作系统层面完成,`zonevaultd` 不执行 `mount`/`umount`,
 见 [DEPLOYMENT.md](../DEPLOYMENT.md)。格式化是例外:切片
 [07-device-format](../slices/07-device-format.md)起,唯一超级管理员可以在 Web 端对一台
 已登记、当前 `unmounted` 的设备触发 `zonevaultd` 执行 `mkzonefs`,但格式化本身不写这张

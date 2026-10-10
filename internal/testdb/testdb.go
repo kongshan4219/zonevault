@@ -99,7 +99,8 @@ func CleanStale(root string) (int, error) {
 var identifier = regexp.MustCompile("`([A-Za-z0-9_]+)`")
 var prefixPattern = regexp.MustCompile(`^zvtest_[a-zA-Z0-9_]+_$`)
 
-// Create 从实际嵌入 SQL 建表，索引也加前缀，因为 SQLite 的索引名属于整个库。
+// Create 从实际嵌入 SQL 建表，并应用该表后续迁移。索引也加前缀，
+// 因为 SQLite 的索引名属于整个库。
 func Create(t *testing.T, db *database.DB, prefix string, tables ...string) {
 	t.Helper()
 	if !prefixPattern.MatchString(prefix) {
@@ -112,7 +113,7 @@ func Create(t *testing.T, db *database.DB, prefix string, tables ...string) {
 	for _, table := range tables {
 		found := false
 		for _, m := range source {
-			if m.Name != table {
+			if m.Name != table && !(table == "devices" && m.Name == "devices_registration") {
 				continue
 			}
 			found = true
@@ -141,7 +142,7 @@ func CreateAll(t *testing.T, db *database.DB, prefix string) {
 		t.Fatal(err)
 	}
 	for _, m := range source {
-		if m.Name != "schema_migrations" && m.Name != "users_seed_admin" {
+		if m.Name != "schema_migrations" && m.Name != "users_seed_admin" && m.Name != "devices_registration" {
 			Create(t, db, prefix, m.Name)
 		}
 	}

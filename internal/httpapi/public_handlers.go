@@ -116,6 +116,11 @@ func (s *Server) writeSharedFileContent(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	release, err := s.ZoneWrite.AcquireContentRead(r.Context())
+	if err != nil {
+		return
+	}
+	defer release()
 	loc, found, avail, err := s.ZoneWrite.ResolveContent(r.Context(), *node.ContentID)
 	if err != nil || !found {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -153,7 +158,7 @@ func (s *Server) writeSharedFileContent(w http.ResponseWriter, r *http.Request, 
 		w.Header().Set("ETag", `"`+loc.MD5Hex+`"`)
 	}
 
-	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
+	segReader := zonewrite.NewSegmentReaderContext(r.Context(), loc.MountPoint, loc.Segments, loc.TotalLength)
 	defer func() {
 		if cerr := segReader.Close(); cerr != nil {
 			log.Printf("httpapi: close segment reader for shared file %s: %v", node.ID, cerr)

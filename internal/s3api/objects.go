@@ -238,6 +238,11 @@ func (h *handler) handleGetObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, guardErr := h.zoneWrite.AcquireContentRead(r.Context())
+	if guardErr != nil {
+		return
+	}
+	defer release()
 	loc, contentFound, avail, rerr := h.zoneWrite.ResolveContent(r.Context(), *node.ContentID)
 	if rerr != nil || !contentFound {
 		writeXMLError(w, r, "InternalError", "internal error")
@@ -272,6 +277,11 @@ func (h *handler) handleHeadObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, guardErr := h.zoneWrite.AcquireContentRead(r.Context())
+	if guardErr != nil {
+		return
+	}
+	defer release()
 	loc, contentFound, avail, rerr := h.zoneWrite.ResolveContent(r.Context(), *node.ContentID)
 	if rerr != nil || !contentFound {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -347,7 +357,7 @@ func serveObjectContent(w http.ResponseWriter, r *http.Request, node files.Node,
 	if loc.MD5Hex != "" {
 		w.Header().Set("ETag", `"`+loc.MD5Hex+`"`)
 	}
-	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
+	segReader := zonewrite.NewSegmentReaderContext(r.Context(), loc.MountPoint, loc.Segments, loc.TotalLength)
 	defer func() {
 		if cerr := segReader.Close(); cerr != nil {
 			log.Printf("s3api: close segment reader for object %s/%s: %v", bucketName, key, cerr)

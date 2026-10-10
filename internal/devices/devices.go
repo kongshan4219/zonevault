@@ -111,7 +111,7 @@ func (cfg *resolved) isRegistered(ctx context.Context, deviceID string) (bool, *
 	}
 	var n int
 	err := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT COUNT(*) FROM `%s` WHERE device_id = ?", cfg.devicesTable), deviceID).Scan(&n)
+		"SELECT COUNT(*) FROM `%s` WHERE device_id = ? AND registered = 1", cfg.devicesTable), deviceID).Scan(&n)
 	if err != nil {
 		return false, &Error{Code: CodeInternal, Err: fmt.Errorf("check registered: %w", err)}
 	}
