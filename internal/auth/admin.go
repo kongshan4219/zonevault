@@ -227,16 +227,28 @@ func (s *Service) CreateUser(ctx context.Context, actingUserID uuid.UUID, p Crea
 
 	now := cfg.now()
 	id := idgen.New()
-	_, err = cfg.db.ExecContext(ctx, fmt.Sprintf(
-		"INSERT INTO `%s` (id, username, password_hash, state, must_change_password, is_admin, failed_login_count, created_at, updated_at)"+
-			" VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)",
-		cfg.usersTable), id[:], username, string(hash), StateActive, p.MustChangePassword, p.IsAdmin, now, now)
-	if err != nil {
-		if isDuplicateKeyErr(err) {
-			return nil, &AdminError{Code: CodeUsernameTaken}
+	adminErr := adminWrite(ctx, cfg, actingUserID, func(tx *database.Tx) *AdminError {
+		if p.IsAdmin {
+			if e := s.requireSuperAdminActor(ctx, cfg, tx, actingUserID); e != nil {
+				return e
+			}
 		}
-		return nil, &AdminError{Code: CodeInternal, Err: fmt.Errorf("insert user: %w", err)}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf(
+			"INSERT INTO `%s` (id, username, password_hash, state, must_change_password, is_admin, failed_login_count, created_at, updated_at)"+
+				" VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)",
+			cfg.usersTable), id[:], username, string(hash), StateActive, p.MustChangePassword, p.IsAdmin, now, now)
+		if err != nil {
+			if isDuplicateKeyErr(err) {
+				return &AdminError{Code: CodeUsernameTaken}
+			}
+			return &AdminError{Code: CodeInternal, Err: fmt.Errorf("insert user: %w", err)}
+		}
+		return nil
+	})
+	if adminErr != nil {
+		return nil, adminErr
 	}
+
 	return &AdminUser{
 		ID:        id,
 		Username:  username,
@@ -252,12 +264,31 @@ type adminQuery interface {
 }
 
 // adminWrite 在 IMMEDIATE 事务中检查权限并写入，防止目标角色在二者之间改变。
-func adminWrite(ctx context.Context, cfg *resolved, mutate func(*database.Tx) *AdminError) *AdminError {
+func adminWrite(ctx context.Context, cfg *resolved, actingUserID uuid.UUID, mutate func(*database.Tx) *AdminError) *AdminError {
 	tx, err := cfg.db.BeginTx(ctx, nil)
 	if err != nil {
 		return &AdminError{Code: CodeInternal, Err: fmt.Errorf("begin admin mutation: %w", err)}
 	}
 	defer tx.Rollback()
+	// 会话中间件的快照可能已过时，必须在目标更新的同一事务里重新核对发起者。
+	var isAdmin, mustChange bool
+	var state string
+	err = tx.QueryRowContext(ctx, fmt.Sprintf("SELECT is_admin, state, must_change_password FROM `%s` WHERE id = ?", cfg.usersTable), actingUserID[:]).Scan(&isAdmin, &state, &mustChange)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &AdminError{Code: CodeNotAuthenticated}
+	}
+	if err != nil {
+		return &AdminError{Code: CodeInternal, Err: fmt.Errorf("lookup admin actor: %w", err)}
+	}
+	if state != StateActive {
+		return &AdminError{Code: CodeAccountDisabled}
+	}
+	if mustChange {
+		return &AdminError{Code: CodePasswordResetRequired}
+	}
+	if !isAdmin {
+		return &AdminError{Code: CodeForbidden}
+	}
 	if e := mutate(tx); e != nil {
 		return e
 	}
@@ -346,7 +377,7 @@ func (s *Service) SetUserEnabled(ctx context.Context, actingUserID, targetID uui
 	if err != nil {
 		return &AdminError{Code: CodeInternal, Err: err}
 	}
-	return adminWrite(ctx, cfg, func(tx *database.Tx) *AdminError {
+	return adminWrite(ctx, cfg, actingUserID, func(tx *database.Tx) *AdminError {
 		if targetID != actingUserID {
 			if adminErr := s.checkAdminAuthorityByID(ctx, cfg, tx, actingUserID, targetID); adminErr != nil {
 				return adminErr
@@ -382,7 +413,7 @@ func (s *Service) SetUserRole(ctx context.Context, actingUserID, targetID uuid.U
 	if err != nil {
 		return &AdminError{Code: CodeInternal, Err: err}
 	}
-	return adminWrite(ctx, cfg, func(tx *database.Tx) *AdminError {
+	return adminWrite(ctx, cfg, actingUserID, func(tx *database.Tx) *AdminError {
 		targetUsername, targetIsAdmin, adminErr := s.lookupUsernameAndAdmin(ctx, cfg, tx, targetID)
 		if adminErr != nil {
 			return adminErr
@@ -428,7 +459,7 @@ func (s *Service) ResetUserPassword(ctx context.Context, actingUserID, targetID 
 		return "", &AdminError{Code: CodeInternal, Err: fmt.Errorf("hash generated password: %w", err)}
 	}
 	// 随机数和 bcrypt 在事务外计算，权限必须在写事务内重新读取。
-	adminErr := adminWrite(ctx, cfg, func(tx *database.Tx) *AdminError {
+	adminErr := adminWrite(ctx, cfg, actingUserID, func(tx *database.Tx) *AdminError {
 		if targetID != actingUserID {
 			if adminErr := s.checkAdminAuthorityByID(ctx, cfg, tx, actingUserID, targetID); adminErr != nil {
 				return adminErr
@@ -462,7 +493,7 @@ func (s *Service) UnlockUser(ctx context.Context, actingUserID, targetID uuid.UU
 	if err != nil {
 		return &AdminError{Code: CodeInternal, Err: err}
 	}
-	return adminWrite(ctx, cfg, func(tx *database.Tx) *AdminError {
+	return adminWrite(ctx, cfg, actingUserID, func(tx *database.Tx) *AdminError {
 		if targetID != actingUserID {
 			if adminErr := s.checkAdminAuthorityByID(ctx, cfg, tx, actingUserID, targetID); adminErr != nil {
 				return adminErr

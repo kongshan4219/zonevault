@@ -177,7 +177,7 @@ func TestCreateUserSucceeds(t *testing.T) {
 	db, prefix := newFixture(t)
 	svc := newService(db, prefix, epoch)
 
-	user, adminErr := svc.CreateUser(testCtx(t), uuid.New(), CreateUserParams{
+	user, adminErr := svc.CreateUser(testCtx(t), fixtureAdminActor(t, db, prefix), CreateUserParams{
 		Username: "lucy", Password: "at-least-8-chars", IsAdmin: false, MustChangePassword: true,
 	})
 	if adminErr != nil {
@@ -200,7 +200,7 @@ func TestCreateUserRejectsDuplicateUsername(t *testing.T) {
 	insertUser(t, db, prefix, seedUser{Username: "admin", Password: "x"})
 	svc := newService(db, prefix, epoch)
 
-	_, adminErr := svc.CreateUser(testCtx(t), uuid.New(), CreateUserParams{Username: "admin", Password: "at-least-8-chars"})
+	_, adminErr := svc.CreateUser(testCtx(t), fixtureAdminActor(t, db, prefix), CreateUserParams{Username: "admin", Password: "at-least-8-chars"})
 	if adminErr == nil || adminErr.Code != CodeUsernameTaken {
 		t.Fatalf("CreateUser(duplicate) = %v, want %s", adminErr, CodeUsernameTaken)
 	}
@@ -243,7 +243,7 @@ func TestCreateUserRejectsEmptyUsernameOrShortPassword(t *testing.T) {
 		{Username: "shortpw", Password: "short"},
 	}
 	for _, tc := range cases {
-		_, adminErr := svc.CreateUser(testCtx(t), uuid.New(), tc)
+		_, adminErr := svc.CreateUser(testCtx(t), fixtureAdminActor(t, db, prefix), tc)
 		if adminErr == nil || adminErr.Code != CodeInvalidRequest {
 			t.Errorf("CreateUser(%+v) = %v, want %s", tc, adminErr, CodeInvalidRequest)
 		}
@@ -256,7 +256,7 @@ func TestSetUserEnabledDisablesAndReenables(t *testing.T) {
 	targetID := idOf(t, db, prefix, "target")
 	svc := newService(db, prefix, epoch)
 
-	if adminErr := svc.SetUserEnabled(testCtx(t), uuid.New(), targetID, false); adminErr != nil {
+	if adminErr := svc.SetUserEnabled(testCtx(t), fixtureAdminActor(t, db, prefix), targetID, false); adminErr != nil {
 		t.Fatalf("SetUserEnabled(disable): %v", adminErr)
 	}
 	_, state, _, _ := readUserFields(t, db, prefix, "target")
@@ -264,7 +264,7 @@ func TestSetUserEnabledDisablesAndReenables(t *testing.T) {
 		t.Fatalf("state = %s, want %s", state, StateDisabled)
 	}
 
-	if adminErr := svc.SetUserEnabled(testCtx(t), uuid.New(), targetID, true); adminErr != nil {
+	if adminErr := svc.SetUserEnabled(testCtx(t), fixtureAdminActor(t, db, prefix), targetID, true); adminErr != nil {
 		t.Fatalf("SetUserEnabled(enable): %v", adminErr)
 	}
 	_, state, _, _ = readUserFields(t, db, prefix, "target")
@@ -293,7 +293,7 @@ func TestSetUserEnabledUnknownIDIsNotFound(t *testing.T) {
 	db, prefix := newFixture(t)
 	svc := newService(db, prefix, epoch)
 
-	adminErr := svc.SetUserEnabled(testCtx(t), uuid.New(), uuid.New(), false)
+	adminErr := svc.SetUserEnabled(testCtx(t), fixtureAdminActor(t, db, prefix), uuid.New(), false)
 	if adminErr == nil || adminErr.Code != CodeUserNotFound {
 		t.Fatalf("SetUserEnabled(unknown id) = %v, want %s", adminErr, CodeUserNotFound)
 	}
@@ -500,7 +500,7 @@ func TestResetUserPasswordGeneratesAWorkingPasswordAndForcesChange(t *testing.T)
 	targetID := idOf(t, db, prefix, "target")
 	svc := newService(db, prefix, epoch)
 
-	password, adminErr := svc.ResetUserPassword(testCtx(t), uuid.New(), targetID)
+	password, adminErr := svc.ResetUserPassword(testCtx(t), fixtureAdminActor(t, db, prefix), targetID)
 	if adminErr != nil {
 		t.Fatalf("ResetUserPassword: %v", adminErr)
 	}
@@ -524,7 +524,7 @@ func TestResetUserPasswordUnknownIDIsNotFound(t *testing.T) {
 	db, prefix := newFixture(t)
 	svc := newService(db, prefix, epoch)
 
-	_, adminErr := svc.ResetUserPassword(testCtx(t), uuid.New(), uuid.New())
+	_, adminErr := svc.ResetUserPassword(testCtx(t), fixtureAdminActor(t, db, prefix), uuid.New())
 	if adminErr == nil || adminErr.Code != CodeUserNotFound {
 		t.Fatalf("ResetUserPassword(unknown id) = %v, want %s", adminErr, CodeUserNotFound)
 	}
@@ -604,7 +604,7 @@ func TestUnlockUserClearsLockedUntilAndFailedCount(t *testing.T) {
 	targetID := idOf(t, db, prefix, "target")
 	svc := newService(db, prefix, epoch)
 
-	if adminErr := svc.UnlockUser(testCtx(t), uuid.New(), targetID); adminErr != nil {
+	if adminErr := svc.UnlockUser(testCtx(t), fixtureAdminActor(t, db, prefix), targetID); adminErr != nil {
 		t.Fatalf("UnlockUser: %v", adminErr)
 	}
 	failedCount, gotLockedUntil, _ := userRow(t, db, prefix, targetID)
@@ -620,7 +620,7 @@ func TestUnlockUserUnknownIDIsNotFound(t *testing.T) {
 	db, prefix := newFixture(t)
 	svc := newService(db, prefix, epoch)
 
-	if adminErr := svc.UnlockUser(testCtx(t), uuid.New(), uuid.New()); adminErr == nil || adminErr.Code != CodeUserNotFound {
+	if adminErr := svc.UnlockUser(testCtx(t), fixtureAdminActor(t, db, prefix), uuid.New()); adminErr == nil || adminErr.Code != CodeUserNotFound {
 		t.Fatalf("UnlockUser(unknown id) = %v, want %s", adminErr, CodeUserNotFound)
 	}
 }
@@ -633,7 +633,7 @@ func TestUnlockUserIsIdempotentWhenNotLocked(t *testing.T) {
 	targetID := idOf(t, db, prefix, "target")
 	svc := newService(db, prefix, epoch)
 
-	if adminErr := svc.UnlockUser(testCtx(t), uuid.New(), targetID); adminErr != nil {
+	if adminErr := svc.UnlockUser(testCtx(t), fixtureAdminActor(t, db, prefix), targetID); adminErr != nil {
 		t.Fatalf("UnlockUser(already unlocked): %v", adminErr)
 	}
 	failedCount, gotLockedUntil, _ := userRow(t, db, prefix, targetID)
@@ -722,4 +722,10 @@ func TestGenerateRandomPasswordIsUnpredictable(t *testing.T) {
 		}
 		seen[p] = true
 	}
+}
+
+// fixtureAdminActor 为服务层调用提供真实的合成管理员，不能用不存在的 UUID 代替授权。
+func fixtureAdminActor(t *testing.T, db *database.DB, prefix string) uuid.UUID {
+	t.Helper()
+	return insertUser(t, db, prefix, seedUser{Username: "actor-" + uuid.NewString(), Password: "synthetic", IsAdmin: true})
 }

@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 func TestPasswordRoundTripPreservesWhitespace(t *testing.T) {
@@ -20,7 +18,7 @@ func TestPasswordRoundTripPreservesWhitespace(t *testing.T) {
 				if mode != "create" {
 					initialPassword = "initial-password"
 				}
-				user, err := svc.CreateUser(testCtx(t), uuid.Nil, CreateUserParams{Username: "roundtrip", Password: initialPassword, MustChangePassword: mode == "forced-change"})
+				user, err := svc.CreateUser(testCtx(t), fixtureAdminActor(t, db, prefix), CreateUserParams{Username: "roundtrip", Password: initialPassword, MustChangePassword: mode == "forced-change"})
 				if err != nil {
 					t.Fatal(err)
 				}

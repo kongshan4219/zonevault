@@ -44,6 +44,8 @@ Cookie 的 `Secure` 规则以[切片 30](30-lan-http-support.md)为准，账号�
 ## 7. 验收标准
 
 回归覆盖空值、账号枚举一致性、锁定边界、成功清零、Cookie 属性、登出失效和强制改密跳转。
+CLI 引导密码同样按原始字节保存；保留 CLI 自身的纯空白拒绝及历史长度策略，见
+[启动配置](../deployment/configuration.md)。回归经真实 CLI 分发、独立配置与迁移库重新登录。
 当前请求字段与错误码只在[登录接口](../http-api/02-login.md)维护。
 
 [当前接口](../HTTP_API.md) · [当前表结构](../SCHEMA.md) · [返回切片目录](README.md)

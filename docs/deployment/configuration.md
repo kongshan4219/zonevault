@@ -37,7 +37,10 @@ go run ./cmd/zonevaultd -check
 ```
 
 `-check` 不创建缺失文件，只校验 schema 是否最新，不执行迁移或启动对账。
-`set-admin-password` 也要求数据库已经初始化，不创建空库。日常管理使用 Web UI。
+`set-admin-password` 也要求数据库已经初始化，不创建空库。逐行读取仅去掉行结束符，
+保存密码时保留首尾空格/制表符，登录须输入相同字节。沿用 CLI 的历史校验：拒绝空字符串及
+纯空白，不新增 Web 的 8 字节最小长度限制；bcrypt 超过 72 字节的错误仍拒绝写入。
+日常管理使用 Web UI。
 更改已有账号和真实环境操作仍须遵守 [AGENTS.md §6](../../AGENTS.md#6-真实环境安全)。
 
 HTTP/HTTPS 与 Cookie 安全策略见[网络部署](http-https.md)。
