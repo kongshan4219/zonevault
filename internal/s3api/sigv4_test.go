@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sort"
 	"strings"
 	"testing"
@@ -72,19 +73,19 @@ func TestCanonicalQueryStringEmpty(t *testing.T) {
 // TestCanonicalURIPreservesSlashesAndSafeCharacters 复现文档给出的
 // "/amzn-s3-demo-bucket/myphoto.jpg" 例子:安全字符和 "/" 都不编码。
 func TestCanonicalURIPreservesSlashesAndSafeCharacters(t *testing.T) {
-	if got := canonicalURI("/amzn-s3-demo-bucket/myphoto.jpg"); got != "/amzn-s3-demo-bucket/myphoto.jpg" {
+	if got := canonicalURI(&url.URL{Path: "/amzn-s3-demo-bucket/myphoto.jpg"}); got != "/amzn-s3-demo-bucket/myphoto.jpg" {
 		t.Errorf("canonicalURI = %q, want unchanged", got)
 	}
 }
 
 func TestCanonicalURIEmptyPathIsRoot(t *testing.T) {
-	if got := canonicalURI(""); got != "/" {
+	if got := canonicalURI(&url.URL{Path: ""}); got != "/" {
 		t.Errorf("canonicalURI(\"\") = %q, want /", got)
 	}
 }
 
 func TestCanonicalURIEncodesSpecialCharacters(t *testing.T) {
-	if got := canonicalURI("/a b/c#d"); got != "/a%20b/c%23d" {
+	if got := canonicalURI(&url.URL{Path: "/a b/c#d"}); got != "/a%20b/c%23d" {
 		t.Errorf("canonicalURI = %q, want /a%%20b/c%%23d", got)
 	}
 }
@@ -215,7 +216,7 @@ func TestAuthenticateAcceptsUnsignedPayload(t *testing.T) {
 	signer := testSigner{accessKeyID: "AKZVTEST0001", secret: "s3cr3t", region: "us-east-1", now: time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)}
 	r := newSignedRequest(t, signer, "GET", "http://s3.example.internal/", unsignedPayload, nil)
 	credentialID, userID := uuid.New(), uuid.New()
-	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, credentialID, userID)}
+	v := &Verifier{Now: func() time.Time { return signer.now }, LookupCredential: lookupFor(signer.accessKeyID, signer.secret, credentialID, userID)}
 
 	result, authErr := v.Authenticate(r)
 	if authErr != nil {
@@ -232,7 +233,7 @@ func TestAuthenticateAcceptsDirectlyHashedPayload(t *testing.T) {
 	hash := testHashHex(body)
 	r := newSignedRequest(t, signer, "PUT", "http://s3.example.internal/mybucket", hash, nil)
 	r.Body = httpNopCloser{strings.NewReader(string(body))}
-	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
+	v := &Verifier{Now: func() time.Time { return signer.now }, LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
 
 	result, authErr := v.Authenticate(r)
 	if authErr != nil {
@@ -250,7 +251,7 @@ func TestAuthenticateRejectsTamperedDirectHashBody(t *testing.T) {
 	r := newSignedRequest(t, signer, "PUT", "http://s3.example.internal/mybucket", hash, nil)
 	// body 在签名之后被换成别的内容,声明的哈希值没变。
 	r.Body = httpNopCloser{strings.NewReader(`{"hello":"tampered"}`)}
-	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
+	v := &Verifier{Now: func() time.Time { return signer.now }, LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
 
 	if _, authErr := v.Authenticate(r); authErr == nil || authErr.Code != CodeSignatureDoesNotMatch {
 		t.Fatalf("authErr = %v, want CodeSignatureDoesNotMatch", authErr)
@@ -260,7 +261,7 @@ func TestAuthenticateRejectsTamperedDirectHashBody(t *testing.T) {
 func TestAuthenticateRejectsWrongSecret(t *testing.T) {
 	signer := testSigner{accessKeyID: "AKZVTEST0004", secret: "s3cr3t", region: "us-east-1", now: time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)}
 	r := newSignedRequest(t, signer, "GET", "http://s3.example.internal/", unsignedPayload, nil)
-	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, "wrong-secret", uuid.New(), uuid.New())}
+	v := &Verifier{Now: func() time.Time { return signer.now }, LookupCredential: lookupFor(signer.accessKeyID, "wrong-secret", uuid.New(), uuid.New())}
 
 	if _, authErr := v.Authenticate(r); authErr == nil || authErr.Code != CodeSignatureDoesNotMatch {
 		t.Fatalf("authErr = %v, want CodeSignatureDoesNotMatch", authErr)
@@ -270,7 +271,7 @@ func TestAuthenticateRejectsWrongSecret(t *testing.T) {
 func TestAuthenticateRejectsUnknownAccessKey(t *testing.T) {
 	signer := testSigner{accessKeyID: "AKZVTEST0005", secret: "s3cr3t", region: "us-east-1", now: time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)}
 	r := newSignedRequest(t, signer, "GET", "http://s3.example.internal/", unsignedPayload, nil)
-	v := &Verifier{LookupCredential: lookupFor("AKZVSOMEONEELSE", signer.secret, uuid.New(), uuid.New())}
+	v := &Verifier{Now: func() time.Time { return signer.now }, LookupCredential: lookupFor("AKZVSOMEONEELSE", signer.secret, uuid.New(), uuid.New())}
 
 	if _, authErr := v.Authenticate(r); authErr == nil || authErr.Code != CodeSignatureDoesNotMatch {
 		t.Fatalf("authErr = %v, want CodeSignatureDoesNotMatch", authErr)
@@ -281,7 +282,7 @@ func TestAuthenticateRejectsTamperedSignedHeader(t *testing.T) {
 	signer := testSigner{accessKeyID: "AKZVTEST0006", secret: "s3cr3t", region: "us-east-1", now: time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)}
 	r := newSignedRequest(t, signer, "GET", "http://s3.example.internal/", unsignedPayload, map[string]string{"X-Amz-Foo": "bar"})
 	r.Header.Set("X-Amz-Foo", "tampered")
-	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
+	v := &Verifier{Now: func() time.Time { return signer.now }, LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
 
 	if _, authErr := v.Authenticate(r); authErr == nil || authErr.Code != CodeSignatureDoesNotMatch {
 		t.Fatalf("authErr = %v, want CodeSignatureDoesNotMatch", authErr)
@@ -300,7 +301,7 @@ func TestAuthenticateRejectsMissingAmzDate(t *testing.T) {
 	signer := testSigner{accessKeyID: "AKZVTEST0007", secret: "s3cr3t", region: "us-east-1", now: time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)}
 	r := newSignedRequest(t, signer, "GET", "http://s3.example.internal/", unsignedPayload, nil)
 	r.Header.Del(amzDateHeader)
-	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
+	v := &Verifier{Now: func() time.Time { return signer.now }, LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
 	if _, authErr := v.Authenticate(r); authErr == nil || authErr.Code != CodeSignatureDoesNotMatch {
 		t.Fatalf("authErr = %v, want CodeSignatureDoesNotMatch", authErr)
 	}
@@ -343,7 +344,7 @@ func TestAuthenticateDecodesValidChunkedBody(t *testing.T) {
 	body, _ := encodeChunkedForTest([][]byte{[]byte("hello "), []byte("world")}, signer.signingKey(), signer.amzDate(), signer.scope(), seedSig)
 	r.Body = httpNopCloser{strings.NewReader(string(body))}
 
-	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
+	v := &Verifier{Now: func() time.Time { return signer.now }, LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
 	result, authErr := v.Authenticate(r)
 	if authErr != nil {
 		t.Fatalf("Authenticate: %v", authErr)
@@ -366,7 +367,7 @@ func TestAuthenticateRejectsTamperedChunkData(t *testing.T) {
 	tampered := strings.Replace(string(body), "hello world", "TAMPERED!!!!", 1)
 	r.Body = httpNopCloser{strings.NewReader(tampered)}
 
-	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
+	v := &Verifier{Now: func() time.Time { return signer.now }, LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
 	if _, authErr := v.Authenticate(r); authErr == nil || authErr.Code != CodeSignatureDoesNotMatch {
 		t.Fatalf("authErr = %v, want CodeSignatureDoesNotMatch", authErr)
 	}
@@ -389,7 +390,7 @@ func TestPendingAuthReaderPassesThroughUnsignedPayload(t *testing.T) {
 	r := newSignedRequest(t, signer, "PUT", "http://s3.example.internal/bucket/key", unsignedPayload, nil)
 	r.Body = httpNopCloser{strings.NewReader("hello world")}
 
-	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
+	v := &Verifier{Now: func() time.Time { return signer.now }, LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
 	pending, authErr := v.AuthenticateHeaders(r)
 	if authErr != nil {
 		t.Fatalf("AuthenticateHeaders: %v", authErr)
@@ -410,7 +411,7 @@ func TestPendingAuthReaderStreamsDirectlyHashedPayload(t *testing.T) {
 	r := newSignedRequest(t, signer, "PUT", "http://s3.example.internal/bucket/key", hash, nil)
 	r.Body = httpNopCloser{strings.NewReader(string(body))}
 
-	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
+	v := &Verifier{Now: func() time.Time { return signer.now }, LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
 	pending, authErr := v.AuthenticateHeaders(r)
 	if authErr != nil {
 		t.Fatalf("AuthenticateHeaders: %v", authErr)
@@ -431,7 +432,7 @@ func TestPendingAuthReaderRejectsTamperedDirectHashBody(t *testing.T) {
 	r := newSignedRequest(t, signer, "PUT", "http://s3.example.internal/bucket/key", hash, nil)
 	r.Body = httpNopCloser{strings.NewReader("tampered after signing")}
 
-	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
+	v := &Verifier{Now: func() time.Time { return signer.now }, LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
 	pending, authErr := v.AuthenticateHeaders(r)
 	if authErr != nil {
 		t.Fatalf("AuthenticateHeaders: %v", authErr)
@@ -453,7 +454,7 @@ func TestPendingAuthReaderStreamsChunkedPayload(t *testing.T) {
 	body, _ := encodeChunkedForTest([][]byte{[]byte("hello "), []byte("streamed "), []byte("world")}, signer.signingKey(), signer.amzDate(), signer.scope(), seedSig)
 	r.Body = httpNopCloser{strings.NewReader(string(body))}
 
-	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
+	v := &Verifier{Now: func() time.Time { return signer.now }, LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
 	pending, authErr := v.AuthenticateHeaders(r)
 	if authErr != nil {
 		t.Fatalf("AuthenticateHeaders: %v", authErr)
@@ -480,7 +481,7 @@ func TestPendingAuthReaderRejectsTamperedChunkedPayload(t *testing.T) {
 	tampered := strings.Replace(string(body), "hello world", "TAMPERED!!!!", 1)
 	r.Body = httpNopCloser{strings.NewReader(tampered)}
 
-	v := &Verifier{LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
+	v := &Verifier{Now: func() time.Time { return signer.now }, LookupCredential: lookupFor(signer.accessKeyID, signer.secret, uuid.New(), uuid.New())}
 	pending, authErr := v.AuthenticateHeaders(r)
 	if authErr != nil {
 		t.Fatalf("AuthenticateHeaders: %v", authErr)

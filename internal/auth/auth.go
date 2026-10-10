@@ -190,11 +190,10 @@ func (s *Service) resolve() (*resolved, error) {
 }
 
 // Login 实现 docs/slices/01-login.md §5 的 POST /api/v1/auth/login 以及 §4
-// 的锁定规则。username/password 会先去掉首尾空白;去空白后为空一律是服务端的
-// INVALID_REQUEST,不管客户端有没有先做过校验。
+// 的锁定规则。只裁剪用户名；密码与创建、改密保持一致，按原始字节比较。
+// 空字符串返回 INVALID_REQUEST，纯空白密码也保留原值。
 func (s *Service) Login(ctx context.Context, username, password string) (*LoginResult, *LoginError) {
 	username = strings.TrimSpace(username)
-	password = strings.TrimSpace(password)
 	if username == "" || password == "" {
 		return nil, &LoginError{Code: CodeInvalidRequest}
 	}

@@ -9,6 +9,9 @@
 { "username": "admin", "password": "••••••••" }
 ```
 
+密码不裁剪首尾空白，与新建用户、主动及强制改密保持同一字节语义；纯空白密码也按原值比较。
+登录不额外施加新密码长度要求，保留历史密码认证。
+
 成功响应:`200 { "isAdmin": true, "isSuperAdmin": false, "mustChangePassword": false }`
 (`isAdmin` 对应 `users.is_admin`,决定 Web 端是否展示"后台管理"入口,见
 [02-home-shell.md](../slices/02-home-shell.md);`isSuperAdmin` 是
@@ -34,14 +37,14 @@ Nginx HTTPS 部署须设为 `true`；HTTP 开发须设为 `false`。
 
 | HTTP 状态 | `error.code` | 触发条件 | `error` 附加字段 |
 | :--- | :--- | :--- | :--- |
-| 400 | `INVALID_REQUEST` | 用户名或密码去首尾空白后为空,或请求体不是合法 JSON | — |
+| 400 | `INVALID_REQUEST` | 用户名去首尾空白后为空或密码为空字符串,或请求体不是合法 JSON | — |
 | 401 | `INVALID_CREDENTIALS` | 用户名不存在,或密码不匹配(且未触发本次锁定) | — |
 | 401 | `ACCOUNT_LOCKED` | 账号处于锁定期,或本次失败恰好使连续失败次数达到 5 | `lockedUntil`(ISO 8601 UTC) |
 | 403 | `ACCOUNT_DISABLED` | 账号 `state=DISABLED` | — |
 | 500 | `INTERNAL_ERROR` | 数据库或其它服务端内部错误 | — |
 
 不存在的用户名和密码错误返回同一个 `INVALID_CREDENTIALS`,不区分,防止用户名枚举。
-`username` 按原样字节精确匹配(不做大小写折叠或 Unicode 规范化)。锁定策略、失败计数重置规则
+`username` 去首尾空白后按字节精确匹配(不做大小写折叠或 Unicode 规范化)。锁定策略、失败计数重置规则
 见 [01-login.md §4](../slices/01-login.md#4-字段与状态)。
 
 [返回HTTP API 目录](../HTTP_API.md)
