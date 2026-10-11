@@ -65,6 +65,11 @@
 | `DELETE /{bucket}/{key}?uploadId=X` | `AbortMultipartUpload`(切片 39)——放弃一次进行中的分段上传,`handleDeleteObject` 按有没有 `uploadId` 分流,详见下方"分段上传"小节 |
 | `GET /{bucket}?uploads`、`GET /{bucket}/{key}?uploadId=`(`ListMultipartUploads`/`ListParts`)及其它未识别的路径/方法组合 | 统一返回标准 `501 NotImplemented`(切片 39 §1.4 决策 3 已确认不做这两个只读列表接口) |
 
+签名 `ListParts` 请求先完成认证与桶归属检查，再按 `uploadId` 参数是否存在返回
+`501 NotImplemented`，不读取对象或分段。有效、未知、空值及裸 `?uploadId` 均如此；
+不存在或不属于当前用户的桶仍返回 `404 NoSuchBucket`，认证失败保持原有错误优先级。
+普通无 `uploadId` 的 GET、HEAD 及四个已支持的分段写操作保持不变。
+
 **对象写入模型(`PutObject`,切片 26 §1.4 决策 1)**:请求体流式落本地上传缓存(边落盘边
 算 `sha256`/`md5`)、插入 `upload_tasks` 队列任务(`overwrite=true`,见 SCHEMA.md §3.5)
 后立即对客户端

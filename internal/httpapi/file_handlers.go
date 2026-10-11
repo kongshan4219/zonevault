@@ -1,4 +1,4 @@
-// 本文件实现 docs/slices/08-file-browser.md §4 的一组文件管理占位接口,
+// 本文件实现 docs/slices/08-file-browser.md §4 起的文件管理接口,
 // 以及切片 09(docs/slices/09-upload-cache.md)在此基础上接入的真实上传
 // 缓存:/api/v1/files 及其子资源。鉴权用 requireAuthenticated——只要求会话
 // 有效,不要求 is_admin,是 ZoneVault 第一组面向任意登录用户而不是管理员的

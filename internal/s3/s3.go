@@ -1,7 +1,7 @@
 // s3 包实现 docs/slices/25-s3-endpoint-and-buckets.md 的业务逻辑层:访问密钥
 // (s3_credentials 表)和桶绑定(buckets 表)的增删查,供两处调用方共用——
 // internal/httpapi 的 JSON 管理接口(§4.1)和独立监听器上的原生 S3 协议
-// 端点(§4.2,后续实现)。
+// 端点(§4.2,由 internal/s3api 实现)。
 //
 // 本包依赖 internal/files 做目录归属/类型校验和路径计算;反过来
 // internal/files.Service.BucketRootFileIDs 需要知道"这个 file id 是不是

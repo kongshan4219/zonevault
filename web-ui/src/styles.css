@@ -2604,7 +2604,7 @@ form {
   }
 }
 
-/* ---- docs/slices/08-file-browser.md:文件管理占位后端的页面(HomeShell)
+/* ---- docs/slices/08-file-browser.md:文件管理页面(HomeShell)
    补充组件——面包屑多段导航、条目图标+名称、网格视图卡片、拖拽悬浮提示、
    上传队列悬浮面板。其余外壳(.shell/.sidebar/.top-row/.drop-zone 等)沿用
    切片 02 已有样式,不重复定义。 ---- */
