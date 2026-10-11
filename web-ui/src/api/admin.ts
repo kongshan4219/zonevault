@@ -139,22 +139,38 @@ async function readGCStream(res: Response, onLine: (line: Record<string, unknown
   if (!reader) throw new GCStreamDisconnected();
   const decoder = new TextDecoder();
   let buffer = "";
-  let sawTerminal = false;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (value) buffer += decoder.decode(value, { stream: true });
-    let newlineIndex = buffer.indexOf("\n");
-    while (newlineIndex >= 0) {
-      const rawLine = buffer.slice(0, newlineIndex);
-      buffer = buffer.slice(newlineIndex + 1);
-      if (rawLine && onLine(JSON.parse(rawLine) as Record<string, unknown>)) {
-        sawTerminal = true;
+  try {
+    for (;;) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch {
+        throw new GCStreamDisconnected();
       }
-      newlineIndex = buffer.indexOf("\n");
+      buffer += chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      if (chunk.done && buffer.trim()) lines.push(buffer);
+      for (const rawLine of lines) {
+        if (!rawLine.trim()) continue;
+        let line: Record<string, unknown>;
+        try {
+          line = JSON.parse(rawLine) as Record<string, unknown>;
+          if (!line || typeof line !== "object") throw new Error();
+        } catch {
+          throw new GCStreamDisconnected();
+        }
+        // 终止事件即是权威结果，不再等待 EOF，也不让之后的断流覆盖结果。
+        // 回调中的明确服务端失败保持原有类型，不转换成未知。
+        if (onLine(line)) return;
+      }
+      if (chunk.done) throw new GCStreamDisconnected();
     }
-    if (done) break;
+  } finally {
+    // 取消本地读取不代表取消服务端 GC；清理错误不能覆盖已知结果。
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  if (!sawTerminal) throw new GCStreamDisconnected();
 }
 
 // isStreamedResponse 区分"真的进入了流式模式"(Content-Type: application/
@@ -195,12 +211,12 @@ export class ShallowGCFailedError extends Error {
 }
 
 export async function runShallowGC(onProgress?: (progress: GCProgress) => void): Promise<ShallowGCResult> {
-  const res = await adminFetch("/api/v1/admin/gc/run", { method: "POST" });
+  const res = await adminFetch("/api/v1/admin/gc/run", { method: "POST" }).catch(() => { throw new GCStreamDisconnected(); });
   if (!res.ok) throw await toApiError(res);
   if (!isStreamedResponse(res)) {
     // touched 总数为零,没有 zone 需要处理——完全等同切片 13 原来的一次性
     // JSON 成功路径。
-    return (await res.json()) as ShallowGCResult;
+    return (await res.json().catch(() => { throw new GCStreamDisconnected(); })) as ShallowGCResult;
   }
   let result: ShallowGCResult | null = null;
   await readGCStream(res, (line) => {
@@ -293,12 +309,12 @@ export async function runDeepGC(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ threshold: thresholdPercent, count }),
-  });
+  }).catch(() => { throw new GCStreamDisconnected(); });
   if (!res.ok) throw await toApiError(res);
   if (!isStreamedResponse(res)) {
     // 本次实际候选处理数量为零——完全等同切片 17 原来的一次性 JSON 成功
     // 路径(reclaimed=0,failed=false)。
-    return (await res.json()) as DeepGCResult;
+    return (await res.json().catch(() => { throw new GCStreamDisconnected(); })) as DeepGCResult;
   }
   let result: DeepGCResult | null = null;
   await readGCStream(res, (line) => {

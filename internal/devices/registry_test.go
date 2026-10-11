@@ -253,7 +253,7 @@ func TestGetDeviceNotFoundForUnknownID(t *testing.T) {
 	}
 }
 
-func TestUnregisterDeviceDeletesRow(t *testing.T) {
+func TestUnregisterDeviceRetainsIdentity(t *testing.T) {
 	db, prefix := newFixture(t)
 	sc, deviceID := newRegisterableSDA(t)
 	s := newTestService(db, prefix, sc)
@@ -265,8 +265,8 @@ func TestUnregisterDeviceDeletesRow(t *testing.T) {
 	if devErr := s.UnregisterDevice(testCtx(t), d.ID); devErr != nil {
 		t.Fatalf("UnregisterDevice: %v", devErr)
 	}
-	if n := countRows(t, db, prefix); n != 0 {
-		t.Fatalf("rows = %d, want 0 after unregister", n)
+	if n := countRows(t, db, prefix); n != 1 {
+		t.Fatalf("identity rows = %d, want 1 after unregister", n)
 	}
 
 	// 取消登记后可以用同一个 deviceId 重新登记(3.7 节)。
@@ -281,5 +281,63 @@ func TestUnregisterDeviceNotFoundForUnknownID(t *testing.T) {
 	devErr := s.UnregisterDevice(testCtx(t), uuid.New())
 	if devErr == nil || devErr.Code != CodeDeviceNotFound {
 		t.Fatalf("devErr = %v, want %s", devErr, CodeDeviceNotFound)
+	}
+}
+
+func TestReregisterReusesIdentityAndRefreshesMetadata(t *testing.T) {
+	db, prefix := newFixture(t)
+	sc, deviceID := newRegisterableSDA(t)
+	s := newTestService(db, prefix, sc)
+	params := RegisterParams{DevicePath: "/dev/sda", DeviceID: deviceID}
+	first, err := s.RegisterDevice(testCtx(t), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UnregisterDevice(testCtx(t), first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetDevice(testCtx(t), first.ID); err == nil || err.Code != CodeDeviceNotFound {
+		t.Fatalf("inactive detail: %v", err)
+	}
+	if got, err := s.ListDevices(testCtx(t)); err != nil || len(got) != 0 {
+		t.Fatalf("inactive list: %+v %v", got, err)
+	}
+	if _, ok, err := s.ActiveWritable(testCtx(t)); err != nil || ok {
+		t.Fatalf("inactive writable: %v %v", ok, err)
+	}
+	if _, ok, err := s.MountPointOf(testCtx(t), first.ID); err != nil || ok {
+		t.Fatalf("inactive mount: %v %v", ok, err)
+	}
+	if err := s.UnregisterDevice(testCtx(t), first.ID); err == nil || err.Code != CodeDeviceNotFound {
+		t.Fatalf("second unregister: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sc.SysBlockRoot, "sda", "device", "model"), []byte("REFRESHED\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		d   *RegisteredDevice
+		err *Error
+	}
+	done := make(chan result, 2)
+	ctx := testCtx(t)
+	for i := 0; i < 2; i++ {
+		go func() { d, err := s.RegisterDevice(ctx, params); done <- result{d, err} }()
+	}
+	successes := 0
+	for i := 0; i < 2; i++ {
+		r := <-done
+		if r.err != nil {
+			if r.err.Code != CodeDeviceAlreadyRegistered {
+				t.Fatal(r.err)
+			}
+			continue
+		}
+		successes++
+		if r.d.ID != first.ID || r.d.Model == nil || *r.d.Model != "REFRESHED" {
+			t.Fatalf("reregister: %+v", r.d)
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("concurrent successes: %d", successes)
 	}
 }

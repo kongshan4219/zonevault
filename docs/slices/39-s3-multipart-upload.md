@@ -44,14 +44,18 @@ S3 分段暂存在磁盘，完成时拼接成一个对象后交给既有写入�
 <upload_cache.dir>/multipart/<uploadId>/<partNumber>
 ```
 
-写入时先落 `<partNumber>.tmp`,边写边算 `size`+`md5`(标准库 `crypto/md5`,不需要
-`sha256`——分段不参与内容去重),成功后原地 `rename` 成 `<partNumber>`(定稿文件名),
-失败清理 `.tmp`。磁盘配额复用 `uploadCache.Reserve`/`Release`,和普通 `PutObject`
-共享同一个 `max_bytes` 预算,不新增配额系统。
+接收时复用上传句柄，将字节流式落入缓存根目录随机 `stage-*`，成功后由 `CommitPart`
+原子替换成专属分段路径。分段不按内容去重；未提交暂存的清理、失败接管及计费统一遵循
+[缓存所有权契约](../engineering/upload-cache-ownership.md)。
 
-重新上传同一个 `partNumber`(S3 允许在 `Complete`/`Abort` 之前覆盖某个分段)时:
-先用新分段的声明大小 `Reserve`,写入成功后再 `Release` 旧分段的大小并删除旧文件——
-避免瞬间同时占用新旧两份配额导致本可以成功的覆盖被 `CACHE_BUSY` 挡住。
+重新上传同一个分段号时先预留新分段大小，读取上限不超过预留；新文件替换成功后按旧物理
+大小释放旧占用。替换期间需要容纳两份字节，元数据提交失败后的重试也按真实文件大小核销。
+
+同一会话的 UploadPart、Complete、Abort 在查询会话前取得同一互斥锁，覆盖文件、元数据
+和配额核销。Complete 入队后清理所有分段（包括完成列表未引用的段），Abort 使用相同
+清理逻辑；只对实际删除成功的物理字节释放配额。重复清理不再次释放，删除失败保留剩余
+占用和会话，便于 Abort 重试；完成对象已入队时，清理失败记日志而不撤回成功结果。
+拼接暂存文件在提交失败时随请求清理。
 
 ### 3.2 会话状态:两张新表(设计倒推,详见 §5)
 
@@ -93,5 +97,8 @@ main.go` 里 `s3Service` 构造完成之后):清空 `s3_multipart_parts`/`s3_mul
 ## 6. 维护约束与验证边界
 
 完成分段上传时，全部分段与拼接文件会短暂同时计入缓存配额，通常须留对象大小两倍以上余量；客户端读超时须覆盖拼接时长，见[部署说明](../deployment/s3.md)。
+
+回归使用合成 zone、独立 SQLite 和本地 Handler，覆盖完成后 worker 消费、未引用段、
+失败重试、取消、重复终止、重启和 UploadPart/Abort 交错；不代表真实硬件验收。
 
 [当前接口](../HTTP_API.md) · [当前表结构](../SCHEMA.md) · [返回切片目录](README.md)

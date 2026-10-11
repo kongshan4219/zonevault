@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   GCStreamDisconnected,
   ShallowGCFailedError,
@@ -104,39 +104,50 @@ export default function AdminDashboardPage() {
   // 还没跑完"这种本地 gcState/deepGcRunState 看不到的情况。两个按钮的
   // disabled 条件都是"这个标签页自己在跑" OR "别处有一个在跑",不需要具体
   // 进度,只是防止重复点击(服务端 409 GC_ALREADY_RUNNING 是兜底)。
+  const gcActionRef = useRef(false);
+  const usageRequestRef = useRef(0);
+  const candidateRequestRef = useRef(0);
+  const mountedRef = useRef(true);
   const otherGcRunning = zoneUsage?.gcInProgress ?? false;
+  const gcStatusUnavailable = zoneUsageState !== "content";
+  const localGcRunning = gcState === "running" || deepGcRunState === "running";
 
   function loadZoneUsage() {
+    const request = ++usageRequestRef.current;
     setZoneUsageState("loading");
     getZoneUsage()
       .then((data) => {
+        if (!mountedRef.current || request !== usageRequestRef.current) return;
         setZoneUsage(data);
         setZoneUsageState(data.available ? "content" : "empty");
       })
       .catch(() => {
+        if (!mountedRef.current || request !== usageRequestRef.current) return;
         setZoneUsageState("error");
       });
   }
 
   function runGC() {
+    if (gcActionRef.current || otherGcRunning || gcStatusUnavailable) return;
+    gcActionRef.current = true;
+    ++usageRequestRef.current;
     setGcState("running");
     setGcProgress({ phase: "scanning", done: 0, total: 0 });
     runShallowGC((progress) => {
+      if (!mountedRef.current) return;
       setGcProgress(
         progress.phase === "scanning" ? { phase: "scanning", done: 0, total: 0 } : { phase: "progress", done: progress.done, total: progress.total },
       );
     })
       .then((result) => {
+        if (!mountedRef.current) return;
         setGcProgress(null);
         setGcResult(result);
         setGcState(result.zonesReclaimed > 0 ? "success" : "empty");
-        // 回收后子卡片区自动重新扫描一遍(docs/slices/14-zone-usage.md
-        // §2"回收后的联动"),避免"可回收 N 个"停在回收前的旧数字。
-        if (result.zonesReclaimed > 0) {
-          loadZoneUsage();
-        }
+
       })
       .catch((err) => {
+        if (!mountedRef.current) return;
         if (err instanceof ShallowGCFailedError) {
           // 中途失败——进度条定格在失败前最后一次成功的位置(切片 45),
           // 不清空,配合下面的失败提示一起展示"停在哪"。
@@ -146,6 +157,10 @@ export default function AdminDashboardPage() {
         }
         setGcProgress(null);
         setGcState(err instanceof GCStreamDisconnected ? "unknown" : "error");
+      })
+      .finally(() => {
+        gcActionRef.current = false;
+        if (mountedRef.current) loadZoneUsage();
       });
   }
 
@@ -169,6 +184,8 @@ export default function AdminDashboardPage() {
   // 输入变更会把候选/执行两条状态机都拨回 idle——候选池随阈值变化,旧结果
   // 不再可信,需要重新查询。
   function handleDeepGcThresholdChange(value: string) {
+    if (gcActionRef.current) return;
+    ++candidateRequestRef.current;
     setDeepGcThresholdInput(value);
     setDeepGcCandidateState("idle");
     setDeepGcCandidates(null);
@@ -177,10 +194,12 @@ export default function AdminDashboardPage() {
   }
 
   function loadDeepGcCandidates() {
+    const request = ++candidateRequestRef.current;
     const threshold = parseDeepGcThreshold();
     setDeepGcCandidateState("loading");
     getDeepGCCandidates(threshold)
       .then((data) => {
+        if (!mountedRef.current || request !== candidateRequestRef.current) return;
         setDeepGcCandidates(data);
         if (!data.available) {
           // 没有唯一可写设备——原型确认的九个状态里没有单独覆盖这一种,复用
@@ -194,12 +213,15 @@ export default function AdminDashboardPage() {
         }
       })
       .catch(() => {
+        if (!mountedRef.current || request !== candidateRequestRef.current) return;
         setDeepGcCandidateState("error");
       });
   }
 
   function runDeepGcAction() {
-    if (!deepGcCandidates || !deepGcCandidates.available) return;
+    if (!deepGcCandidates || !deepGcCandidates.available || gcActionRef.current || otherGcRunning || gcStatusUnavailable) return;
+    gcActionRef.current = true;
+    ++usageRequestRef.current;
     const threshold = parseDeepGcThreshold();
     const count = parseDeepGcExecCount(deepGcCandidates.candidateZones);
     setDeepGcRunState("running");
@@ -208,9 +230,11 @@ export default function AdminDashboardPage() {
     // 45-gc-execution-progress.md §4)。
     setDeepGcProgress(null);
     runDeepGC(threshold, count, (progress) => {
+      if (!mountedRef.current) return;
       setDeepGcProgress({ done: progress.done, total: progress.total, stopped: false });
     })
       .then((result) => {
+        if (!mountedRef.current) return;
         setDeepGcResult(result);
         setDeepGcRunState(result.failed ? (result.reclaimed > 0 ? "partial" : "error") : "success");
         // 失败时进度条定格(切片 45),否则隐藏。
@@ -218,11 +242,15 @@ export default function AdminDashboardPage() {
         // 和浅 GC 同一个理由(§2"回收后的联动"):执行完之后候选池和 zone
         // 用量都变了,两处都重新拉一遍,避免停在执行前的旧数字。
         loadDeepGcCandidates();
-        loadZoneUsage();
       })
       .catch((err) => {
+        if (!mountedRef.current) return;
         setDeepGcProgress(null);
         setDeepGcRunState(err instanceof GCStreamDisconnected ? "unknown" : "error");
+      })
+      .finally(() => {
+        gcActionRef.current = false;
+        if (mountedRef.current) loadZoneUsage();
       });
   }
 
@@ -258,7 +286,9 @@ export default function AdminDashboardPage() {
   }
 
   useEffect(() => {
+    mountedRef.current = true;
     load(false);
+    return () => { mountedRef.current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -426,7 +456,7 @@ export default function AdminDashboardPage() {
               <button
                 type="button"
                 className="btn btn-secondary"
-                disabled={gcState === "running" || otherGcRunning}
+                disabled={localGcRunning || otherGcRunning || gcStatusUnavailable}
                 onClick={runGC}
               >
                 {gcState === "running" ? (
@@ -637,7 +667,7 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       className="btn btn-secondary"
-                      disabled={deepGcRunState === "running" || otherGcRunning}
+                      disabled={localGcRunning || otherGcRunning || gcStatusUnavailable}
                       onClick={runDeepGcAction}
                     >
                       {deepGcRunState === "running" ? (

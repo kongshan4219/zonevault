@@ -73,6 +73,10 @@ func (s *Service) RunShallowGC(ctx context.Context, onProgress func(done, total 
 		return ShallowGCResult{}, err
 	}
 
+	if err := cfg.checkGCIdentityIntegrity(ctx); err != nil {
+		return ShallowGCResult{}, err
+	}
+
 	device, mountPoint, ok, err := cfg.findSingleActiveDevice(ctx)
 	if err != nil {
 		return ShallowGCResult{}, err

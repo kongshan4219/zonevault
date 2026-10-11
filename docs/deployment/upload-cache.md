@@ -20,7 +20,7 @@
 落地时才发现目标目录已被删除/同名节点冲突(排队期间的竞态),都按既定决策**静默丢弃、
 不重试**([10-zone-write.md §1](../slices/10-zone-write.md)、
 [16-defer-file-commit.md §3.3](../slices/16-defer-file-commit.md)):对应的
-`upload_tasks` 行直接删除,不会创建任何 `files` 节点,用户刷新"我的文件"页面会发现
+`upload_tasks` 行在缓存清理成功后删除（清理失败保留并重试），不会创建任何 `files` 节点,用户刷新"我的文件"页面会发现
 这次上传"没有出现"。切片 [24-write-failure-notifications](../slices/24-write-failure-notifications.md)
 之后,这两处丢弃点各会给任务所有者写一条站内失败消息("文件 `<路径>` 上传失败,请重新
 上传"),用户在侧栏铃铛的消息面板里能看到并自己重传;消息只在页面挂载时拉取一次(不轮询),
@@ -65,7 +65,8 @@
   09 起的既有逻辑),再回滚残留的 `pending` zone_contents 行(切片 16 起,`upload_tasks`
   本身不再需要额外清理孤儿行——它不依赖 `files` 表是否存在对应节点),再重建 `files`
   内存树(见 [SCHEMA.md §3.5–3.7](../SCHEMA.md))。
-- 写入/落地失败的静默丢弃行为见 2.0 节。
+- 写入/落地失败的静默丢弃行为见 2.0 节。请求回滚或 worker 清理遇到目录/数据库故障时，
+  残留仍计入配额并按 worker 节奏重试；恢复规则见[缓存所有权](../engineering/upload-cache-ownership.md)。
 
 运维在做重启、升级或回滚操作前,如果 `upload_tasks` 队列里还有大量积压任务,建议等
 worker 消费完(观察 `upload_tasks` 行数或 `dir` 占用趋于稳定)再操作,避免把还没来得及

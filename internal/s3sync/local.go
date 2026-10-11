@@ -1,17 +1,12 @@
-// local.go 实现本地桶一侧的读取:遍历桶绑定目录下的 files 树算出本次同步
-// 要比对的 key 集合(和 internal/s3api/listing.go 的 walkBucketKeys 是同一个
-// 遍历思路,按包各自独立实现的既有约定——见 internal/s3/s3_test.go 等测试
-// fixture 同样不跨包共享的注释),以及冲突副本的命名规则(§1.4.3)。
+// local.go 定义本地对象快照、同步 key 校验和冲突副本命名规则(§1.4.3)。
+// 文件树与发布回执的一致读取由 publication.go 统一完成。
 package s3sync
 
 import (
-	"context"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-
-	"zonevault/internal/files"
 )
 
 // localObject 是本地桶内一个对象(=一个文件节点)相对桶根目录的 key 和
@@ -27,49 +22,6 @@ type localObject struct {
 	sizeBytes  int64
 	modifiedAt time.Time
 	md5        string // 空字符串表示这份内容没有 md5(历史内容,升级前写入)
-}
-
-// walkLocalObjects 递归遍历 rootFileID 整棵子树,产出每一个文件节点对应的
-// localObject。目录节点本身不产生对象,只用于递归展开。
-func (s *Service) walkLocalObjects(ctx context.Context, ownerID, rootFileID uuid.UUID) ([]localObject, *Error) {
-	var out []localObject
-	var walk func(folderID uuid.UUID, prefix string) *Error
-	walk = func(folderID uuid.UUID, prefix string) *Error {
-		_, items, _, ferr := s.Files.ListChildren(ctx, ownerID, &folderID, files.ListChildrenParams{})
-		if ferr != nil {
-			return &Error{Code: CodeInternal, Err: ferr}
-		}
-		for _, n := range items {
-			key := n.Name
-			if prefix != "" {
-				key = prefix + "/" + n.Name
-			}
-			if n.Type == files.TypeFolder {
-				if werr := walk(n.ID, key); werr != nil {
-					return werr
-				}
-				continue
-			}
-			if n.ContentID == nil {
-				// 理论上不会发生(files 包是唯一写者,文件节点创建时
-				// ContentID 必然已知),真出现就跳过而不是让整次同步失败。
-				continue
-			}
-			md5Hex, _, err := s.ZoneWrite.MD5ForContent(ctx, *n.ContentID)
-			if err != nil {
-				return &Error{Code: CodeInternal, Err: err}
-			}
-			out = append(out, localObject{
-				key: key, nodeID: n.ID, contentID: *n.ContentID,
-				sizeBytes: n.SizeBytes, modifiedAt: n.ModifiedAt, md5: md5Hex,
-			})
-		}
-		return nil
-	}
-	if werr := walk(rootFileID, ""); werr != nil {
-		return nil, werr
-	}
-	return out, nil
 }
 
 // splitSyncKey 和 internal/s3api 的 splitObjectKey 是同一个校验思路,独立

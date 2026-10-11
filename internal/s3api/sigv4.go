@@ -156,25 +156,15 @@ func uriEncode(s string, encodeSlash bool) string {
 	return b.String()
 }
 
-// canonicalURI 把请求路径按段分别做 SigV4 的 URI 编码,"/" 本身不编码。空
-// 路径按根路径 "/" 处理。
-func canonicalURI(path string) string {
+// canonicalURI 使用请求实际发送的转义路径。EscapedPath 会校验 RawPath 与
+// Path 一致，否则从 Path 重新编码；不能再次解码百分号或合并编码的斜杠，
+// 否则签名会混淆 ServeMux 具有不同路由语义的路径。
+func canonicalURI(u *url.URL) string {
+	path := u.EscapedPath()
 	if path == "" {
 		return "/"
 	}
-	segments := strings.Split(path, "/")
-	for i, seg := range segments {
-		decoded, err := url.PathUnescape(seg)
-		if err != nil {
-			decoded = seg
-		}
-		segments[i] = uriEncode(decoded, true)
-	}
-	joined := strings.Join(segments, "/")
-	if joined == "" {
-		return "/"
-	}
-	return joined
+	return path
 }
 
 // canonicalQueryString 按 key 而后按 value 排序,key/value 各自 URI 编码后
@@ -258,7 +248,7 @@ func buildCanonicalRequest(r *http.Request, signedHeaders []string, hashedPayloa
 	}
 	parts := []string{
 		r.Method,
-		canonicalURI(r.URL.Path),
+		canonicalURI(r.URL),
 		canonicalQueryString(r.URL.RawQuery),
 		headersBlock,
 		signedHeadersLine,
@@ -361,11 +351,19 @@ func (v *Verifier) AuthenticateHeaders(r *http.Request) (*PendingAuth, *AuthErro
 	if amzDate == "" {
 		return nil, sigError("missing " + amzDateHeader + " header")
 	}
-	if _, err := time.Parse(amzDateLayout, amzDate); err != nil {
+	requestTime, err := time.Parse(amzDateLayout, amzDate)
+	if err != nil {
 		return nil, sigError("malformed " + amzDateHeader + " header")
 	}
-	if !strings.HasPrefix(amzDate, parsed.credential.dateStamp) {
+	if requestTime.Format(dateStampLayout) != parsed.credential.dateStamp {
 		return nil, sigError("credential date does not match " + amzDateHeader)
+	}
+
+	// AWS S3 头签名允许请求时间与接收时间相差至多 15 分钟（含边界）。
+	// 只在接收请求头时检查，流式上传不会因传输超过窗口而中途失效。
+	now := v.now()
+	if requestTime.Before(now.Add(-15*time.Minute)) || requestTime.After(now.Add(15*time.Minute)) {
+		return nil, sigError("request timestamp outside allowed window")
 	}
 
 	hashedPayloadHeader := r.Header.Get(amzContentSHA256Header)

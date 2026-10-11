@@ -99,6 +99,10 @@ Web 管理路由保持扁平结构，与原型页面对应：
 
 ## 6. 验收标准
 
+头签名回归使用已有 AWS SDK 独立签名器及固定服务端时钟，覆盖三种 payload 声明、
+±15 分钟内/边界/边界外、跨 UTC 日期和 scope 日期不匹配；超时错误沿用 XML 签名错误。
+具体时间与路径契约及官方来源见[协议说明](../http-api/15-s3-protocol.md)。
+
 - Web 管理接口：`GET/POST /api/v1/s3/credentials`、`DELETE
   /api/v1/s3/credentials/{id}`、`GET/POST /api/v1/s3/buckets`、`DELETE
   /api/v1/s3/buckets/{id}` 行为、错误码与 §4.1 一致；密钥列表接口响应体不含

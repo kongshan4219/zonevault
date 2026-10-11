@@ -121,6 +121,8 @@ func newSyncTestEnv(t *testing.T, now time.Time) *syncTestEnv {
 		Now: func() time.Time { return now },
 	}
 
+	svc.InstallPublisher()
+
 	remote := newStack(t, now)
 	remoteHandler := s3api.NewHandler(remote.s3, remote.uploadCache, remote.zoneWrite, 0)
 	remoteServer := httptest.NewServer(remoteHandler)
@@ -174,7 +176,7 @@ func (env *syncTestEnv) createTarget(t *testing.T, bucketID uuid.UUID) Target {
 
 // putLocalFile 把 content 落进本地桶目录下 name 对应的路径,走真实的
 // "暂存 + 入队 + drain" 流水线,和生产环境的 S3 PutObject/Web 上传是同一条
-// 落地路径,产出的文件有真实 contentID/md5,可以直接被 walkLocalObjects
+// 落地路径,产出的文件有真实 contentID/md5,可以直接被同步快照
 // 读到。
 func (env *syncTestEnv) putLocalFile(t *testing.T, bucketRootID uuid.UUID, name string, content []byte) {
 	t.Helper()

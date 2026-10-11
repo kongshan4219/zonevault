@@ -242,6 +242,12 @@ func (s *Service) Create(ctx context.Context, ownerID uuid.UUID, in CreateTarget
 // Update 实现 PATCH .../targets/{id}:bucketId 不可改;secretAccessKey 留空
 // (空字符串)= 不修改已保存的值(§3.3/§4.4)。
 func (s *Service) Update(ctx context.Context, ownerID, id uuid.UUID, in UpdateTargetInput) (Target, *Error) {
+	// 编辑与执行共用目标锁，避免旧范围的执行结果写回新范围。
+	if !s.tryAcquire(id) {
+		return Target{}, &Error{Code: CodeSyncAlreadyRunning}
+	}
+	defer s.releaseRunning(id)
+
 	if ferr := validateEndpoint(in.Endpoint); ferr != nil {
 		return Target{}, ferr
 	}
@@ -272,10 +278,33 @@ func (s *Service) Update(ctx context.Context, ownerID, id uuid.UUID, in UpdateTa
 	region := resolveRegion(in.Region)
 	intervalMinutes := resolveScheduleInterval(in.ScheduleIntervalMinutes)
 
-	if _, execErr := cfg.db.ExecContext(ctx, fmt.Sprintf(
+	tx, err := cfg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Target{}, &Error{Code: CodeInternal, Err: err}
+	}
+	defer tx.Rollback()
+	scopeChanged := strings.TrimRight(existing.Endpoint, "/") != strings.TrimRight(in.Endpoint, "/") || existing.RemoteBucket != in.RemoteBucket
+	if scopeChanged {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE `%s` SET state = 2 WHERE target_id = ?", cfg.publicationsTable()), id[:]); err != nil {
+			return Target{}, &Error{Code: CodeInternal, Err: err}
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE target_id = ?", cfg.baselineTable), id[:]); err != nil {
+			return Target{}, &Error{Code: CodeInternal, Err: err}
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE `%s` SET last_sync_at = NULL, last_sync_failed = 0 WHERE id = ?", cfg.targetsTable), id[:]); err != nil {
+			return Target{}, &Error{Code: CodeInternal, Err: err}
+		}
+		existing.LastSyncAt = nil
+		existing.LastSyncFailed = false
+	}
+	if _, execErr := tx.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET endpoint = ?, remote_bucket = ?, region = ?, schedule_enabled = ?, schedule_interval_minutes = ?, access_key_id = ?, secret_access_key = ? WHERE id = ?", cfg.targetsTable),
 		in.Endpoint, in.RemoteBucket, region, in.ScheduleEnabled, intervalMinutes, in.AccessKeyID, secret, id[:]); execErr != nil {
 		return Target{}, &Error{Code: CodeInternal, Err: fmt.Errorf("update target: %w", execErr)}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return Target{}, &Error{Code: CodeInternal, Err: err}
 	}
 
 	existing.Endpoint = in.Endpoint
@@ -317,6 +346,9 @@ func (s *Service) Delete(ctx context.Context, ownerID, id uuid.UUID) *Error {
 	if _, execErr := tx.ExecContext(ctx, fmt.Sprintf(
 		"DELETE FROM `%s` WHERE target_id = ?", cfg.baselineTable), id[:]); execErr != nil {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete baseline entries: %w", execErr)}
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE `%s` SET state = 2 WHERE target_id = ?", cfg.publicationsTable()), id[:]); err != nil {
+		return &Error{Code: CodeInternal, Err: err}
 	}
 	if err := tx.Commit(); err != nil {
 		return &Error{Code: CodeInternal, Err: err}
@@ -400,7 +432,7 @@ func (s *Service) PurgeOrphans(ctx context.Context) (int, error) {
 		"DELETE FROM `%s` WHERE target_id NOT IN (SELECT id FROM `%s`)", cfg.baselineTable, cfg.targetsTable)); err != nil {
 		return removed, fmt.Errorf("s3sync: purge dangling baseline entries: %w", err)
 	}
-	return removed, nil
+	return removed, s.prunePublications(ctx, cfg)
 }
 
 // deleteTargetInTx 在自己开的事务里删除一个同步目标及其基线行。
@@ -419,6 +451,9 @@ func (s *Service) deleteTargetInTx(ctx context.Context, cfg *resolved, targetID 
 // deleteTargetRows 删除一个同步目标的基线行和目标行本身,不校验归属——调用方
 // 是系统级的级联与清理,不是某个用户发起的删除(那条路径是上面的 Delete)。
 func deleteTargetRows(ctx context.Context, tx *database.Tx, cfg *resolved, targetID uuid.UUID) error {
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE `%s` SET state = 2 WHERE target_id = ?", cfg.publicationsTable()), targetID[:]); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
 		"DELETE FROM `%s` WHERE target_id = ?", cfg.baselineTable), targetID[:]); err != nil {
 		return fmt.Errorf("s3sync: delete baseline entries: %w", err)

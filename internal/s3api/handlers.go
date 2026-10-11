@@ -11,6 +11,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -25,11 +27,17 @@ import (
 // 对象读写需要的两个额外依赖(暂存请求体、定位/读取真实 zone 内容),桶
 // 操作不需要它们。maxObjectBytes<=0 时取 defaultMaxObjectBytes。
 func NewHandler(s3Service *s3.Service, uploadCache *uploadcache.Service, zoneWrite *zonewrite.Service, maxObjectBytes uint64) http.Handler {
+	return newHandler(s3Service, uploadCache, zoneWrite, maxObjectBytes, nil)
+}
+
+// newHandler 允许包内集成测试独立控制验签时钟，不复用元数据的业务时间。
+func newHandler(s3Service *s3.Service, uploadCache *uploadcache.Service, zoneWrite *zonewrite.Service, maxObjectBytes uint64, now func() time.Time) http.Handler {
 	if maxObjectBytes == 0 {
 		maxObjectBytes = defaultMaxObjectBytes
 	}
 	h := &handler{s3: s3Service, uploadCache: uploadCache, zoneWrite: zoneWrite, maxObjectBytes: maxObjectBytes}
 	v := &Verifier{
+		Now: now,
 		LookupCredential: func(ctx context.Context, accessKeyID string) (id, userID uuid.UUID, secret string, found bool, err error) {
 			return s3Service.LookupForAuth(ctx, accessKeyID)
 		},
@@ -74,6 +82,8 @@ func NewHandler(s3Service *s3.Service, uploadCache *uploadcache.Service, zoneWri
 }
 
 type handler struct {
+	// 同一分段会话的读写与清理串行；固定分片避免锁表随会话增长。
+	multipartLocks [64]sync.Mutex
 	s3             *s3.Service
 	uploadCache    *uploadcache.Service
 	zoneWrite      *zonewrite.Service

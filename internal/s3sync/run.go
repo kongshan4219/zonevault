@@ -167,6 +167,8 @@ type syncContext struct {
 	remoteObjects  map[string]remoteObject
 	baseline       map[string]baselineRow
 	sortedKeys     []string
+	pendingKeys    map[string]bool
+	publications   map[string]uuid.UUID
 }
 
 // gatherSyncContext 是 Run/Preview 共用的只读准备阶段:拿到目标配置、
@@ -188,11 +190,6 @@ func (s *Service) gatherSyncContext(ctx context.Context, cfg *resolved, ownerID,
 		return nil, &Error{Code: CodeInternal, Err: ffErr}
 	}
 
-	localObjects, ferr := s.walkLocalObjects(ctx, ownerID, bucketRootID)
-	if ferr != nil {
-		return nil, ferr
-	}
-
 	client := buildClient(target.Endpoint, target.AccessKeyID, target.SecretAccessKey, target.Region)
 	remoteObjects, ferr := s.listRemoteObjects(ctx, client, target.RemoteBucket)
 	if ferr != nil {
@@ -204,31 +201,46 @@ func (s *Service) gatherSyncContext(ctx context.Context, cfg *resolved, ownerID,
 		return nil, ferr
 	}
 
-	localByKey := make(map[string]localObject, len(localObjects))
-	for _, o := range localObjects {
-		localByKey[o.key] = o
-	}
-
-	allKeys := make(map[string]struct{}, len(localByKey)+len(remoteObjects)+len(baseline))
-	for k := range localByKey {
-		allKeys[k] = struct{}{}
-	}
+	localByKey := make(map[string]localObject)
+	allKeys := make(map[string]struct{}, len(remoteObjects)+len(baseline))
 	for k := range remoteObjects {
 		allKeys[k] = struct{}{}
 	}
 	for k := range baseline {
 		allKeys[k] = struct{}{}
 	}
+	rows, err := cfg.db.QueryContext(ctx, fmt.Sprintf("SELECT object_key FROM `%s` WHERE target_id = ?", cfg.publicationsTable()), id[:])
+	if err != nil {
+		return nil, &Error{Code: CodeInternal, Err: err}
+	}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			rows.Close()
+			return nil, &Error{Code: CodeInternal, Err: err}
+		}
+		allKeys[key] = struct{}{}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, &Error{Code: CodeInternal, Err: err}
+	}
+
 	sortedKeys := make([]string, 0, len(allKeys))
 	for k := range allKeys {
 		sortedKeys = append(sortedKeys, k)
 	}
 	sort.Strings(sortedKeys)
 
-	return &syncContext{
+	sc := &syncContext{
 		target: target, bucketRootID: bucketRootID, bucketRootPath: bucketRootPath, client: client,
 		localByKey: localByKey, remoteObjects: remoteObjects, baseline: baseline, sortedKeys: sortedKeys,
-	}, nil
+		pendingKeys: make(map[string]bool), publications: make(map[string]uuid.UUID),
+	}
+	if ferr := s.refreshLocalState(ctx, cfg, sc, ownerID, id); ferr != nil {
+		return nil, ferr
+	}
+	return sc, nil
 }
 
 // Run 实现 POST .../targets/{id}/run:同步阻塞至完成,响应见 §3.4。
@@ -249,6 +261,10 @@ func (s *Service) Run(ctx context.Context, ownerID, id uuid.UUID) (RunResult, *E
 		return RunResult{}, ferr
 	}
 
+	if err := s.promotePublications(ctx, cfg, sc, id); err != nil {
+		s.markRunFailed(ctx, cfg, id)
+		return RunResult{}, &Error{Code: CodeInternal, Err: err}
+	}
 	uploader := manager.NewUploader(sc.client)
 	now := cfg.now().UTC()
 
@@ -258,11 +274,14 @@ func (s *Service) Run(ctx context.Context, ownerID, id uuid.UUID) (RunResult, *E
 	}
 
 	for _, key := range sc.sortedKeys {
+		if sc.pendingKeys[key] {
+			continue
+		}
 		local, hasLocal := sc.localByKey[key]
 		remote, hasRemote := sc.remoteObjects[key]
 		base, hadBaseline := sc.baseline[key]
 		s.decideAndExecuteKey(ctx, decideCtx{
-			ownerID: ownerID, bucketRootID: sc.bucketRootID, bucketRootPath: sc.bucketRootPath,
+			targetID: id, ownerID: ownerID, bucketRootID: sc.bucketRootID, bucketRootPath: sc.bucketRootPath,
 			remoteBucket: sc.target.RemoteBucket, client: sc.client, uploader: uploader, cfg: cfg, now: now,
 		}, state, key, hasLocal, local, hasRemote, remote, hadBaseline, base)
 	}
@@ -320,6 +339,9 @@ func (s *Service) Preview(ctx context.Context, ownerID, id uuid.UUID) (PreviewRe
 	result := PreviewResult{IsFirstSync: sc.target.IsFirstSync()}
 
 	for _, key := range sc.sortedKeys {
+		if sc.pendingKeys[key] {
+			continue
+		}
 		local, hasLocal := sc.localByKey[key]
 		remote, hasRemote := sc.remoteObjects[key]
 		base, hadBaseline := sc.baseline[key]
@@ -428,14 +450,18 @@ func (s *Service) commitRun(ctx context.Context, cfg *resolved, targetID uuid.UU
 // decideCtx 收拢 decideAndExecuteKey 需要的、每个 key 都一样的只读依赖,
 // 避免函数签名爆炸。
 type decideCtx struct {
-	ownerID        uuid.UUID
-	bucketRootID   uuid.UUID
-	bucketRootPath string
-	remoteBucket   string
-	client         *awss3.Client
-	uploader       *manager.Uploader
-	cfg            *resolved
-	now            time.Time
+	trackPublication bool
+	targetID         uuid.UUID
+	expectedLocal    *localObject
+	downloadETag     string
+	ownerID          uuid.UUID
+	bucketRootID     uuid.UUID
+	bucketRootPath   string
+	remoteBucket     string
+	client           *awss3.Client
+	uploader         *manager.Uploader
+	cfg              *resolved
+	now              time.Time
 }
 
 // planKind 是 decideKey 对一个 key 算出来的"计划动作"分类,Run(执行)和
@@ -548,13 +574,18 @@ func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *
 		state.setBaseline(key, strPtr(local.md5), strPtr(etag))
 
 	case planDownload:
-		md5Hex, ferr := s.downloadToLocal(ctx, dc, key, key, action.overwrite)
+		dc.trackPublication = true
+		dc.downloadETag = remote.etag
+		if hasLocal {
+			copy := local
+			dc.expectedLocal = &copy
+		}
+		_, ferr := s.downloadToLocal(ctx, dc, key, key, action.overwrite)
 		if ferr != nil {
 			state.fail(key, "从远端下载失败: "+ferr.Error())
 			return
 		}
 		state.result.Downloaded++
-		state.setBaseline(key, strPtr(md5Hex), strPtr(remote.etag))
 
 	case planDeleteLocal:
 		if ferr := s.deleteLocalObject(ctx, dc.ownerID, local.nodeID); ferr != nil {
@@ -581,6 +612,11 @@ func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *
 // 远端返回的权威 ETag(不假设它等于本地 MD5——manager.Uploader 可能悄悄
 // 选择了分段上传)。
 func (s *Service) uploadToRemote(ctx context.Context, dc decideCtx, key string, contentID uuid.UUID) (string, *Error) {
+	release, err := s.ZoneWrite.AcquireContentRead(ctx)
+	if err != nil {
+		return "", &Error{Code: CodeInternal, Err: err}
+	}
+	defer release()
 	loc, found, ok, err := s.ZoneWrite.ResolveContent(ctx, contentID)
 	if err != nil || !found {
 		return "", &Error{Code: CodeInternal, Err: fmt.Errorf("resolve content %s: %w", contentID, err)}
@@ -588,7 +624,7 @@ func (s *Service) uploadToRemote(ctx context.Context, dc decideCtx, key string, 
 	if !ok {
 		return "", &Error{Code: CodeInternal, Err: errors.New("本地内容所在设备当前不可用")}
 	}
-	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
+	segReader := zonewrite.NewSegmentReaderContext(ctx, loc.MountPoint, loc.Segments, loc.TotalLength)
 	defer segReader.Close()
 
 	out, uerr := dc.uploader.Upload(ctx, &awss3.PutObjectInput{
@@ -634,7 +670,7 @@ func (s *Service) downloadToLocal(ctx context.Context, dc decideCtx, remoteKey, 
 		return "", &Error{Code: CodeInternal, Err: ferr}
 	}
 
-	release, ok := s.UploadCache.Reserve(declaredSize)
+	upload, ok := s.UploadCache.BeginUpload(declaredSize)
 	if !ok {
 		// 预占失败有两种成因:对象本身就比缓存总配额大(调大配额才可能成功),
 		// 或者当前被其它在途上传占着(等一会儿重试就行)。把剩余和总量都写进
@@ -642,30 +678,27 @@ func (s *Service) downloadToLocal(ctx context.Context, dc decideCtx, remoteKey, 
 		return "", &Error{Code: CodeInternal, Err: fmt.Errorf("对象 %s 放不进上传缓存（剩余 %s / 共 %s），稍后重试或调大 upload_cache.max_bytes",
 			formatBytes(declaredSize), formatBytes(s.UploadCache.Remaining()), formatBytes(s.UploadCache.MaxBytes))}
 	}
-	var actualSize uint64
-	defer func() { release(actualSize) }()
+	defer upload.Close()
 
 	// limit 传本次声明大小,不是全局上限:预占的就是这个数,远端声明小、实际
 	// 大时应该立刻命中 ErrSizeExceeded,而不是一路写到全局上限才发现。
-	tmpPath, sha256Hex, md5Hex, size, err := s.UploadCache.StageFile(out.Body, declaredSize)
+	sha256Hex, md5Hex, size, err := upload.Stage(out.Body, declaredSize)
 	if err != nil {
 		if errors.Is(err, uploadcache.ErrSizeExceeded) {
 			return "", &Error{Code: CodeInternal, Err: fmt.Errorf("对象实际大小超出声明值")}
 		}
 		return "", &Error{Code: CodeInternal, Err: err}
 	}
-	alreadyExisted, err := s.UploadCache.CommitStaged(tmpPath, sha256Hex, dc.ownerID)
-	if err != nil {
-		return "", &Error{Code: CodeInternal, Err: err}
-	}
-	if !alreadyExisted {
-		actualSize = size
-	}
 
 	targetPath := strings.TrimSuffix(dc.bucketRootPath, "/") + "/" + localKey
-	if err := s.UploadCache.InsertTask(ctx, uploadcache.Task{
-		UserID: dc.ownerID, SHA256: sha256Hex, Path: targetPath, SizeBytes: size, Overwrite: overwrite,
-	}); err != nil {
+	task := uploadcache.Task{UserID: dc.ownerID, SHA256: sha256Hex, Path: targetPath, SizeBytes: size, Overwrite: overwrite}
+	var insertErr error
+	if dc.trackPublication {
+		insertErr = s.enqueueDownload(ctx, dc, localKey, md5Hex, dc.downloadETag, task, dc.expectedLocal, upload)
+	} else {
+		insertErr = upload.Commit(ctx, task)
+	}
+	if err := insertErr; err != nil {
 		return "", &Error{Code: CodeInternal, Err: err}
 	}
 	return md5Hex, nil

@@ -5,6 +5,7 @@
 package zonewrite
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -19,23 +20,39 @@ import (
 // 定位的开销可以忽略,换来实现更简单、不用在 Seek 里判断"新偏移是否还落在
 // 当前打开的分段里"这类容易算错的边界情况。
 type SegmentReader struct {
+	ctx        context.Context
 	mountPoint string
 	segments   []Segment
 	total      int64
 
-	pos int64
-	cur io.ReadCloser // 当前定位到的分段,已经打开;nil 表示还没打开
+	pos    int64
+	curEnd int64
+	closed bool
+	cur    io.ReadCloser // 当前定位到的分段,已经打开;nil 表示还没打开
 }
 
 // NewSegmentReader 构造一个 SegmentReader。segments 必须已经按
 // segment_order 排好序(zonewrite.ResolveContent 返回的 ContentLocation.
 // Segments 保证这一点)。
 func NewSegmentReader(mountPoint string, segments []Segment, totalLength uint64) *SegmentReader {
-	return &SegmentReader{mountPoint: mountPoint, segments: segments, total: int64(totalLength)}
+	return NewSegmentReaderContext(context.Background(), mountPoint, segments, totalLength)
+}
+
+// NewSegmentReaderContext 构造可取消的分段读取器；取消在每次读取前检查，
+// 不承诺中断已经进入内核的文件读取。调用方仍必须 Close 并释放内容读取保护。
+func NewSegmentReaderContext(ctx context.Context, mountPoint string, segments []Segment, totalLength uint64) *SegmentReader {
+	return &SegmentReader{ctx: ctx, mountPoint: mountPoint, segments: segments, total: int64(totalLength)}
 }
 
 // Seek 实现 io.Seeker。
 func (r *SegmentReader) Seek(offset int64, whence int) (int64, error) {
+	if r.closed {
+		return 0, errors.New("zonewrite: SegmentReader is closed")
+	}
+	if err := r.ctx.Err(); err != nil {
+		r.closeCurrent()
+		return 0, err
+	}
 	var newPos int64
 	switch whence {
 	case io.SeekStart:
@@ -61,6 +78,13 @@ func (r *SegmentReader) Seek(offset int64, whence int) (int64, error) {
 // storage.OpenSection,一个分段读完就关闭它、继续定位下一段,直到真正读到
 // 数据、遇到错误,或者到达内容末尾。
 func (r *SegmentReader) Read(p []byte) (int, error) {
+	if r.closed {
+		return 0, errors.New("zonewrite: SegmentReader is closed")
+	}
+	if err := r.ctx.Err(); err != nil {
+		r.closeCurrent()
+		return 0, err
+	}
 	if len(p) == 0 {
 		return 0, nil
 	}
@@ -77,6 +101,9 @@ func (r *SegmentReader) Read(p []byte) (int, error) {
 		r.pos += int64(n)
 		if err == io.EOF {
 			r.closeCurrent()
+			if r.pos < r.curEnd {
+				return n, io.ErrUnexpectedEOF
+			}
 			if n > 0 {
 				return n, nil
 			}
@@ -88,6 +115,7 @@ func (r *SegmentReader) Read(p []byte) (int, error) {
 
 // Close 实现 io.Closer,关闭当前打开的分段(如果有)。
 func (r *SegmentReader) Close() error {
+	r.closed = true
 	return r.closeCurrent()
 }
 
@@ -114,6 +142,7 @@ func (r *SegmentReader) openCurrent() error {
 				return err
 			}
 			r.cur = section
+			r.curEnd = segEnd
 			return nil
 		}
 		cumulative = segEnd

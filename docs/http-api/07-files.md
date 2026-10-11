@@ -9,7 +9,7 @@
 
 鉴权是 `requireAuthenticated`:只要求 `zv_session` 会话有效,不要求 `is_admin`——是
 ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 的"请求体大小上限 4096 字节"
-不适用于 §7.3 的上传接口（`multipart/form-data`）和 §7.18 的打包下载（1 MiB 表单体）。每个接口都可能返回
+不适用于 §7.3 的上传接口（`multipart/form-data`）、§7.8/§7.9/§7.11/§7.12 的批量操作（1 MiB JSON）和 §7.18 的打包下载（1 MiB 表单体）。每个接口都可能返回
 下面这两条鉴权失败,以下各节不再重复列出:
 
 | HTTP 状态 | `error.code` | 触发条件 |

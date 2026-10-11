@@ -195,7 +195,7 @@ func newObjectTestEnvWithMaxBytes(t *testing.T, now time.Time, maxObjectBytes ui
 		Now:                      nowFn,
 	}
 
-	handler := NewHandler(s3Svc, uploadCache, zoneWrite, maxObjectBytes)
+	handler := newHandler(s3Svc, uploadCache, zoneWrite, maxObjectBytes, nowFn)
 	return objectTestEnv{
 		testHandlerEnv: testHandlerEnv{s3: s3Svc, files: filesSvc, handler: handler},
 		uploadCache:    uploadCache, zoneWrite: zoneWrite,

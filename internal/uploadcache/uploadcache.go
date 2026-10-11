@@ -80,6 +80,10 @@ type Service struct {
 	// Now 默认是 time.Now。
 	Now func() time.Time
 
+	filesMu      sync.Mutex
+	cleanupFiles map[string]cleanupFile
+	cleanupTasks map[uuid.UUID]Task
+
 	mu        sync.Mutex
 	usedBytes uint64
 }
@@ -176,7 +180,7 @@ func (s *Service) Release(size uint64) {
 func (s *Service) Reserve(size uint64) (release func(actualSize uint64), ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.usedBytes+size > s.MaxBytes {
+	if s.usedBytes > s.MaxBytes || size > s.MaxBytes-s.usedBytes {
 		return nil, false
 	}
 	s.usedBytes += size
@@ -210,7 +214,7 @@ func (s *Service) Remaining() uint64 {
 // 立即展示用,不参与去重/校验判断——Web 端调用方可以直接忽略这个返回值)。
 // limit 是硬顶(按 Content-Length 预占的声明字节数):实际读到超过 limit 的
 // 字节视为客户端撒谎,返回 ErrSizeExceeded 并清理临时文件。调用方随后决定
-// CommitStaged(校验通过)还是 DiscardStaged(校验失败/中止)。
+// 生产上传通过 Upload.Stage 调用，以便把完整暂存的所有权交给 Upload.Close。
 func (s *Service) StageFile(r io.Reader, limit uint64) (tmpPath, sha256Hex, md5Hex string, size uint64, err error) {
 	if err := os.MkdirAll(s.Dir, 0o750); err != nil {
 		return "", "", "", 0, fmt.Errorf("uploadcache: create cache dir: %w", err)
@@ -229,11 +233,15 @@ func (s *Service) StageFile(r io.Reader, limit uint64) (tmpPath, sha256Hex, md5H
 		copyErr = closeErr
 	}
 	if copyErr != nil {
-		os.Remove(tmpPath)
+		s.filesMu.Lock()
+		s.discardOwnedLocked(tmpPath, uint64(n), "", uuid.Nil)
+		s.filesMu.Unlock()
 		return "", "", "", 0, fmt.Errorf("uploadcache: write staged file: %w", copyErr)
 	}
 	if uint64(n) > limit {
-		os.Remove(tmpPath)
+		s.filesMu.Lock()
+		s.discardOwnedLocked(tmpPath, uint64(n), "", uuid.Nil)
+		s.filesMu.Unlock()
 		return "", "", "", 0, ErrSizeExceeded
 	}
 	return tmpPath, hex.EncodeToString(sh.Sum(nil)), hex.EncodeToString(mh.Sum(nil)), uint64(n), nil
@@ -241,7 +249,8 @@ func (s *Service) StageFile(r io.Reader, limit uint64) (tmpPath, sha256Hex, md5H
 
 // CommitStaged 把临时文件确定性地落到 Path(sha256Hex, userID):目标已存在
 // (同用户内容重复,决策 6)就丢弃临时文件,物理上只留一份;不存在就 rename
-// 过去。
+// 过去。这是 fixture 使用的低层文件操作，不建立请求或队列引用。
+// Deprecated: 生产提交必须使用 Upload.Commit。
 func (s *Service) CommitStaged(tmpPath, sha256Hex string, userID uuid.UUID) (alreadyExisted bool, err error) {
 	dest := s.Path(sha256Hex, userID)
 	if s.Exists(sha256Hex, userID) {
@@ -254,28 +263,46 @@ func (s *Service) CommitStaged(tmpPath, sha256Hex string, userID uuid.UUID) (alr
 	return false, nil
 }
 
-// DiscardStaged 删除一个不再需要的临时文件(校验失败/中止等场景)。
+// DiscardStaged 是 fixture 的低层文件清理，不核销预留。
+// Deprecated: 生产请求必须使用 Upload.Close。
 func (s *Service) DiscardStaged(tmpPath string) {
 	os.Remove(tmpPath)
 }
 
-// InsertTask 插入一行 upload_tasks(§3.3),不做去重判断——同一份内容被同一个
+// InsertTask 是低层 SQL 写入，仅供所有权锁内的 Commit/EnqueueCached 和 fixture 使用，
+// 不单独保证物理文件存活。插入一行 upload_tasks(§3.3),不做去重判断——同一份内容被同一个
 // 用户重复上传时,每次都各插一行(决策 8)。调用方(httpapi 上传 handler)在
 // 调用这个方法之前应该已经用 PathQueued 排除了"同一个虚拟路径已经有其它
 // 任务在排队"的情况(docs/slices/16-defer-file-commit.md §3.2)。
 func (s *Service) InsertTask(ctx context.Context, t Task) error {
+	return s.InsertTaskWithReceipt(ctx, t, nil)
+}
+
+// InsertTaskWithReceipt 将任务和调用方的持久回执在同一事务内创建，不获取缓存所有权锁。
+// 生产调用必须位于 CommitWithReceipt/EnqueueCached 的所有权锁内；receipt 仅使用传入事务执行 SQL。
+func (s *Service) InsertTaskWithReceipt(ctx context.Context, t Task, receipt func(*database.Tx, uuid.UUID) error) error {
 	cfg, err := s.resolveDB()
 	if err != nil {
 		return err
 	}
+	tx, err := cfg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	id := idgen.New()
-	_, err = cfg.db.ExecContext(ctx, fmt.Sprintf(
+	_, err = tx.ExecContext(ctx, fmt.Sprintf(
 		"INSERT INTO `%s` (id, user_id, sha256, path, overwrite, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", cfg.tasksTable),
 		id[:], t.UserID[:], t.SHA256, t.Path, t.Overwrite, t.SizeBytes, cfg.now())
 	if err != nil {
 		return fmt.Errorf("uploadcache: insert task: %w", err)
 	}
-	return nil
+	if receipt != nil {
+		if err := receipt(tx, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // PathQueued 判断 userID 是否已经有一行 upload_tasks 排队指向同一个虚拟
@@ -367,8 +394,10 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	for _, t := range tasks {
 		name := fmt.Sprintf("%s_%s", t.sha256, t.userID)
 		if present[name] {
-			usedBytes += t.size
-			matched[name] = true
+			if !matched[name] {
+				usedBytes += t.size
+				matched[name] = true
+			}
 			continue
 		}
 		if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.tasksTable), t.id[:]); err != nil {
@@ -390,4 +419,15 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	s.usedBytes = usedBytes
 	s.mu.Unlock()
 	return nil
+}
+
+// TaskQueued 判断持久任务是否仍在队列，用于关联回执的安全清理。
+func (s *Service) TaskQueued(ctx context.Context, id uuid.UUID) (bool, error) {
+	cfg, err := s.resolveDB()
+	if err != nil {
+		return false, err
+	}
+	var n int
+	err = cfg.db.QueryRowContext(ctx, fmt.Sprintf("SELECT COUNT(*) FROM `%s` WHERE id = ?", cfg.tasksTable), id[:]).Scan(&n)
+	return n > 0, err
 }

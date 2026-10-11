@@ -33,7 +33,7 @@ func TestSQLiteBaselineCreatesCurrentSchemaAndAdmin(t *testing.T) {
 		t.Fatal("admin seed does not match existing login contract")
 	}
 	var tables int
-	if err := db.QueryRowContext(testCtx(t), "SELECT count(*) FROM sqlite_schema WHERE type='table'").Scan(&tables); err != nil || tables != 17 {
+	if err := db.QueryRowContext(testCtx(t), "SELECT count(*) FROM sqlite_schema WHERE type='table'").Scan(&tables); err != nil || tables != 18 {
 		t.Fatalf("tables: %d %v", tables, err)
 	}
 	if _, err := runner.Run(testCtx(t)); err != nil {
@@ -69,5 +69,39 @@ func TestSQLiteBaselineCreatesCurrentSchemaAndAdmin(t *testing.T) {
 	newID = uuid.New()
 	if _, err := db.ExecContext(ctx, insert, newID[:], owner[:], root[:], "文件夹", 0, time.Now(), time.Now()); err == nil {
 		t.Fatal("duplicate root folder")
+	}
+}
+
+func TestDeviceRegistrationMigrationPreservesExistingIdentity(t *testing.T) {
+	db, _ := newFixture(t)
+	source, err := EmbeddedSource()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(source) < 19 || source[18].Name != "devices_registration" {
+		t.Fatal("update upgrade fixture for new migration")
+	}
+	old := source[:18] // main 的 0000–0017，不能以末项推断旧库版本。
+	if _, err := (&Runner{DB: db, Source: old}).Run(testCtx(t)); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.New()
+	if _, err := db.ExecContext(testCtx(t), "INSERT INTO devices (id,device_id,device_path,capacity_bytes,zone_size_bytes,nr_zones,max_open_zones,logical_block_size,registered_at) VALUES (?, 'synthetic-wwid','synthetic-path',1,1,1,1,1,0)", id[:]); err != nil {
+		t.Fatal(err)
+	}
+	runner := &Runner{DB: db, Source: source}
+	if _, err := runner.Run(testCtx(t)); err != nil {
+		t.Fatal(err)
+	}
+	var got uuid.UUID
+	var registered bool
+	if err := db.QueryRowContext(testCtx(t), "SELECT id,registered FROM devices WHERE device_id='synthetic-wwid'").Scan(&got, &registered); err != nil {
+		t.Fatal(err)
+	}
+	if got != id || !registered {
+		t.Fatalf("upgraded identity=%s registered=%v", got, registered)
+	}
+	if _, err := runner.Run(testCtx(t)); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -338,13 +338,12 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求缺少 Content-Length", time.Time{})
 		return
 	}
-	release, ok := s.UploadCache.Reserve(uint64(r.ContentLength))
+	upload, ok := s.UploadCache.BeginUpload(uint64(r.ContentLength))
 	if !ok {
 		writeError(w, http.StatusServiceUnavailable, uploadcache.CodeCacheBusy, "系统繁忙，请稍后重试", time.Time{})
 		return
 	}
-	var actualSize uint64 // 除非落盘成功,否则保持 0——准入配额按真实占用核销(决策 3/§3.2)
-	defer func() { release(actualSize) }()
+	defer upload.Close()
 
 	reader, err := r.MultipartReader()
 	if err != nil {
@@ -355,7 +354,8 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 	var parentID *uuid.UUID
 	var declaredSHA256 string
 	var fileName string
-	var tmpPath string
+	var stagedSize uint64
+	var stagedSHA string
 	foundFile := false
 
 	for {
@@ -383,13 +383,18 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 				parentID = &id
 			}
 		case "file":
+			if foundFile {
+				part.Close()
+				writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求只能包含一个 file 字段", time.Time{})
+				return
+			}
 			if !uploadcache.ValidSHA256(declaredSHA256) {
 				part.Close()
 				writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "缺少合法的 sha256 字段（必须排在 file 之前发送）", time.Time{})
 				return
 			}
 			fileName = part.FileName()
-			tp, serverSHA256, _, _, serr := s.UploadCache.StageFile(part, uint64(r.ContentLength))
+			serverSHA256, _, size, serr := upload.Stage(part, uint64(r.ContentLength))
 			part.Close()
 			if serr != nil {
 				status := http.StatusInternalServerError
@@ -400,11 +405,10 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if serverSHA256 != declaredSHA256 {
-				s.UploadCache.DiscardStaged(tp)
 				writeError(w, http.StatusUnprocessableEntity, uploadcache.CodeChecksumMismatch, "内容校验失败，请重新上传", time.Time{})
 				return
 			}
-			tmpPath = tp
+			stagedSize, stagedSHA = size, serverSHA256
 			foundFile = true
 			continue // StageFile 已经消费并关闭了 part,跳过循环末尾的 part.Close()
 		}
@@ -422,35 +426,22 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 	// zone 之后才创建(§3.3)。
 	targetPath, ferr := s.Files.TargetAvailable(r.Context(), userID, parentID, fileName)
 	if ferr != nil {
-		s.UploadCache.DiscardStaged(tmpPath)
 		status, message := mapFilesError(ferr)
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return
 	}
 	queued, err := s.UploadCache.PathQueued(r.Context(), userID, targetPath)
 	if err != nil {
-		s.UploadCache.DiscardStaged(tmpPath)
 		writeError(w, http.StatusInternalServerError, files.CodeInternal, "服务器内部错误，请稍后重试", time.Time{})
 		return
 	}
 	if queued {
-		s.UploadCache.DiscardStaged(tmpPath)
 		writeError(w, http.StatusConflict, files.CodeDuplicateName, "该目录下已存在同名文件或文件夹", time.Time{})
 		return
 	}
 
-	alreadyExisted, err := s.UploadCache.CommitStaged(tmpPath, declaredSHA256, userID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "保存上传内容失败", time.Time{})
-		return
-	}
-	stagedSize, _ := s.UploadCache.StagedSize(declaredSHA256, userID)
-	if !alreadyExisted {
-		actualSize = stagedSize // 新的物理字节,计入准入配额;命中去重则保持 0
-	}
-
-	if err := s.UploadCache.InsertTask(r.Context(), uploadcache.Task{
-		UserID: userID, SHA256: declaredSHA256, Path: targetPath, SizeBytes: stagedSize,
+	if err := upload.Commit(r.Context(), uploadcache.Task{
+		UserID: userID, SHA256: stagedSHA, Path: targetPath, SizeBytes: stagedSize,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "记录上传任务失败", time.Time{})
 		return
@@ -505,9 +496,14 @@ func (s *Server) handleUploadCommit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, files.CodeDuplicateName, "该目录下已存在同名文件或文件夹", time.Time{})
 		return
 	}
-	if err := s.UploadCache.InsertTask(r.Context(), uploadcache.Task{
+	size, err = s.UploadCache.EnqueueCached(r.Context(), uploadcache.Task{
 		UserID: userID, SHA256: req.SHA256, Path: targetPath, SizeBytes: size,
-	}); err != nil {
+	})
+	if err != nil {
+		if errors.Is(err, uploadcache.ErrCacheMiss) {
+			writeError(w, http.StatusNotFound, uploadcache.CodeCacheMiss, "没有找到可以免传的内容", time.Time{})
+			return
+		}
 		writeError(w, http.StatusInternalServerError, files.CodeInvalidRequest, "记录上传任务失败", time.Time{})
 		return
 	}
@@ -544,6 +540,11 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, err := s.ZoneWrite.AcquireContentRead(r.Context())
+	if err != nil {
+		return
+	}
+	defer release()
 	loc, found, avail, err := s.ZoneWrite.ResolveContent(r.Context(), *node.ContentID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, files.CodeInternal, "无法读取文件内容", time.Time{})
@@ -584,7 +585,7 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	if loc.MD5Hex != "" {
 		w.Header().Set("ETag", `"`+loc.MD5Hex+`"`)
 	}
-	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
+	segReader := zonewrite.NewSegmentReaderContext(r.Context(), loc.MountPoint, loc.Segments, loc.TotalLength)
 	defer func() {
 		if cerr := segReader.Close(); cerr != nil {
 			log.Printf("httpapi: close segment reader for file %s: %v", id, cerr)
@@ -714,8 +715,7 @@ func (s *Server) handleBatchMoveFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req batchMoveRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeBatchRequest(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求格式不正确", time.Time{})
 		return
 	}
@@ -750,8 +750,7 @@ func (s *Server) handleBatchDeleteFiles(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req batchDeleteRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeBatchRequest(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求格式不正确", time.Time{})
 		return
 	}
@@ -830,8 +829,7 @@ func (s *Server) handleRestoreFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req trashIDsRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeBatchRequest(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求格式不正确", time.Time{})
 		return
 	}
@@ -861,8 +859,7 @@ func (s *Server) handlePurgeFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req trashIDsRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	if err := dec.Decode(&req); err != nil {
+	if err := decodeBatchRequest(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, files.CodeInvalidRequest, "请求格式不正确", time.Time{})
 		return
 	}

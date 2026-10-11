@@ -44,6 +44,10 @@ var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 // 队列表。"哪个设备可写、挂在哪"问 Devices,"这份内容还有没有活文件引用"问
 // Files——这两件事各自的表长什么样是那两个包的秘密,不在这里复制一份。
 type Service struct {
+	// PublishTask 在启动时装配；返回 handled=true 表示已按任务回执发布或拒绝。
+	// 普通任务返回 false，仍走既有发布路径。
+	PublishTask func(context.Context, uuid.UUID, uuid.UUID, *uuid.UUID, string, int64, uuid.UUID) (bool, *files.Error)
+
 	DB *database.DB
 
 	UploadTasksTable         string // 默认 "upload_tasks"
@@ -65,7 +69,7 @@ type Service struct {
 	// mu 是决策 7 的全局写锁:ConsumeOne 整个方法(查重判断 + 可能的真实
 	// 写入 + 收尾)都在这把锁里,任意时刻最多一次真实 zone 写入在进行。
 	mu sync.Mutex
-	// contentReads 保护切片 53 的打包读取；GC 先获取独占保护再获取 mu，
+	// contentReads 保护内容定位与读取；GC 先获取独占保护再获取 mu，
 	// 避免等待慢速读取期间把正常上传消费也堵在 mu 后面。
 	contentReads contentReadGuard
 
@@ -283,13 +287,6 @@ func (cfg *resolved) nextTask(ctx context.Context) (uploadTask, bool, error) {
 	return t, true, nil
 }
 
-func (cfg *resolved) deleteTask(ctx context.Context, taskID uuid.UUID) error {
-	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.uploadTasksTable), taskID[:]); err != nil {
-		return fmt.Errorf("delete task: %w", err)
-	}
-	return nil
-}
-
 // recordFailureMessage 是切片 24(docs/slices/24-write-failure-notifications.md)
 // 的可见性补充,在两处静默丢弃点调用。Messages 未配置时(测试 fixture 或还
 // 没接线)什么都不做,和引入这个字段之前的行为完全一样;配置了但插入本身
@@ -417,6 +414,10 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 		return false, err
 	}
 
+	// 空队列也重试缓存服务接管的请求残留；失败保留所有者并按 Run 的节奏退避。
+	if err := s.UploadCache.RetryCleanup(ctx); err != nil {
+		return false, err
+	}
 	task, found, err := cfg.nextTask(ctx)
 	if err != nil {
 		return false, err
@@ -486,8 +487,7 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 				}
 				log.Printf("zonewrite: 任务 %s 写入失败,静默丢弃: %v", task.ID, werr)
 				cfg.recordFailureMessage(ctx, task)
-				cfg.cleanupTask(ctx, s, task)
-				return true, nil
+				return true, cfg.cleanupTask(ctx, s, task)
 			}
 
 			if cerr := cfg.commitContent(ctx, newContentID, md5Hex); cerr != nil {
@@ -508,10 +508,16 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 	// (Overwrite 恒为 false)继续走 CreateFile 撞同名报错。
 	parentID, name, ferr := s.Files.ResolvePath(ctx, task.UserID, task.Path)
 	if ferr == nil {
-		if task.Overwrite {
-			_, ferr = s.Files.PutFile(ctx, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
-		} else {
-			_, ferr = s.Files.CreateFile(ctx, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
+		handled := false
+		if s.PublishTask != nil {
+			handled, ferr = s.PublishTask(ctx, task.ID, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
+		}
+		if !handled && ferr == nil {
+			if task.Overwrite {
+				_, ferr = s.Files.PutFile(ctx, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
+			} else {
+				_, ferr = s.Files.CreateFile(ctx, task.UserID, parentID, name, int64(task.SizeBytes), contentID)
+			}
 		}
 	}
 	if ferr != nil {
@@ -525,61 +531,20 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 			}
 		}
 		cfg.recordFailureMessage(ctx, task)
-		cfg.cleanupTask(ctx, s, task)
-		return true, nil
+		return true, cfg.cleanupTask(ctx, s, task)
 	}
 
-	cfg.cleanupTask(ctx, s, task)
-	return true, nil
+	return true, cfg.cleanupTask(ctx, s, task)
 }
 
 // cleanupTask 是一行 upload_tasks 无论走哪条路径(落地成功/内容写入失败/
 // 落地失败)都要做的收尾:释放缓存配额并删缓存文件、删任务行。
 // docs/slices/16-defer-file-commit.md:files 行的创建/是否创建已经在
 // ConsumeOne 里处理完,这里不再需要区分 MarkCommitted/Discard。
-func (cfg *resolved) cleanupTask(ctx context.Context, s *Service, task uploadTask) {
-	// 2026-09-13 真机定位:同一个 (sha256, user_id) 可能有多行 upload_tasks
-	// 共享同一份缓存文件(用户把同一份内容传到了多个目标路径)。旧逻辑不
-	// 管这一行成功还是失败,处理完就删缓存文件——一个目录里多个空文件
-	// 共享同一份 0 字节缓存,第一个任务写入失败后缓存被删,后面同内容的
-	// 任务再处理到时开不到源文件。现在删除前先确认没有别的行还需要它。
-	stillShared, serr := cfg.otherTasksShareCache(ctx, task)
-	if serr != nil {
-		// 查不出来就保守起见不删:错误地留着缓存文件顶多多占一点配额,
-		// 错误地删掉却可能让还在排队、共享同一份内容的任务读不到源字节。
-		log.Printf("zonewrite: 任务 %s 检查缓存文件是否仍被其它排队任务共享失败,保守起见暂不删除: %v", task.ID, serr)
-		stillShared = true
-	}
-	if !stillShared {
-		removed, rerr := s.UploadCache.RemoveFileIfExists(task.SHA256, task.UserID)
-		if rerr != nil {
-			log.Printf("zonewrite: 任务 %s 删除缓存文件失败: %v", task.ID, rerr)
-		} else if removed {
-			// 只有真的删除了物理文件才释放配额,避免同一份缓存占用被
-			// 重复释放。
-			s.UploadCache.Release(task.SizeBytes)
-		}
-	}
-
-	if err := cfg.deleteTask(ctx, task.ID); err != nil {
-		log.Printf("zonewrite: 任务 %s 删除队列行失败: %v", task.ID, err)
-	}
-}
-
-// otherTasksShareCache 判断除了 task 自己以外,upload_tasks 里是否还有别的
-// 行指向同一个 (sha256, user_id)——也就是共享同一份物理缓存文件(决策 6,
-// internal/uploadcache 按这两个字段命名)。有的话,cleanupTask 必须把删除
-// 这份缓存文件的动作留给最后处理到的那一行,不能因为自己这一行处理完了
-// (不管成功还是失败)就删掉别人还需要读的源字节。
-func (cfg *resolved) otherTasksShareCache(ctx context.Context, task uploadTask) (bool, error) {
-	var n int
-	row := cfg.db.QueryRowContext(ctx, fmt.Sprintf(
-		"SELECT COUNT(*) FROM `%s` WHERE sha256 = ? AND user_id = ? AND id != ?", cfg.uploadTasksTable),
-		task.SHA256, task.UserID[:], task.ID[:])
-	if err := row.Scan(&n); err != nil {
-		return false, fmt.Errorf("count tasks sharing cache file: %w", err)
-	}
-	return n > 0, nil
+func (cfg *resolved) cleanupTask(ctx context.Context, s *Service, task uploadTask) error {
+	return s.UploadCache.FinishTask(ctx, task.ID, uploadcache.Task{
+		UserID: task.UserID, SHA256: task.SHA256, Path: task.Path, SizeBytes: task.SizeBytes, Overwrite: task.Overwrite,
+	})
 }
 
 // Run 持续消费 upload_tasks,直到 ctx 被取消。队列空了或这一轮暂时处理不了

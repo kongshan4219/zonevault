@@ -162,16 +162,15 @@ func (h *handler) handlePutObject(w http.ResponseWriter, r *http.Request) {
 	}
 	targetPath := strings.TrimSuffix(bucketRootPath, "/") + "/" + key
 
-	release, ok := h.uploadCache.Reserve(declaredSize)
+	upload, ok := h.uploadCache.BeginUpload(declaredSize)
 	if !ok {
 		writeXMLError(w, r, "ServiceUnavailable", "Please reduce your request rate.")
 		return
 	}
-	var actualSize uint64
-	defer func() { release(actualSize) }()
+	defer upload.Close()
 
 	pending := pendingAuthFromContext(r.Context())
-	tmpPath, sha256Hex, md5Hex, size, err := h.uploadCache.StageFile(pending.Reader(r), h.maxObjectBytes)
+	sha256Hex, md5Hex, size, err := upload.Stage(pending.Reader(r), declaredSize)
 	if err != nil {
 		switch {
 		case errors.Is(err, uploadcache.ErrSizeExceeded):
@@ -184,19 +183,10 @@ func (h *handler) handlePutObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	alreadyExisted, err := h.uploadCache.CommitStaged(tmpPath, sha256Hex, userID)
-	if err != nil {
-		writeXMLError(w, r, "InternalError", "internal error")
-		return
-	}
-	if !alreadyExisted {
-		actualSize = size
-	}
-
 	// docs/slices/26-s3-object-read-write.md §3.2:S3 路径不调用
 	// PathQueued——PutObject 本来就是覆盖语义,两个并发 PUT 打到同一个 key
 	// 不需要在入队前拦一次,谁后落地谁生效。
-	if err := h.uploadCache.InsertTask(r.Context(), uploadcache.Task{
+	if err := upload.Commit(r.Context(), uploadcache.Task{
 		UserID: userID, SHA256: sha256Hex, Path: targetPath, SizeBytes: size, Overwrite: true,
 	}); err != nil {
 		writeXMLError(w, r, "InternalError", "internal error")
@@ -238,6 +228,11 @@ func (h *handler) handleGetObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, guardErr := h.zoneWrite.AcquireContentRead(r.Context())
+	if guardErr != nil {
+		return
+	}
+	defer release()
 	loc, contentFound, avail, rerr := h.zoneWrite.ResolveContent(r.Context(), *node.ContentID)
 	if rerr != nil || !contentFound {
 		writeXMLError(w, r, "InternalError", "internal error")
@@ -272,6 +267,11 @@ func (h *handler) handleHeadObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	release, guardErr := h.zoneWrite.AcquireContentRead(r.Context())
+	if guardErr != nil {
+		return
+	}
+	defer release()
 	loc, contentFound, avail, rerr := h.zoneWrite.ResolveContent(r.Context(), *node.ContentID)
 	if rerr != nil || !contentFound {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -347,7 +347,7 @@ func serveObjectContent(w http.ResponseWriter, r *http.Request, node files.Node,
 	if loc.MD5Hex != "" {
 		w.Header().Set("ETag", `"`+loc.MD5Hex+`"`)
 	}
-	segReader := zonewrite.NewSegmentReader(loc.MountPoint, loc.Segments, loc.TotalLength)
+	segReader := zonewrite.NewSegmentReaderContext(r.Context(), loc.MountPoint, loc.Segments, loc.TotalLength)
 	defer func() {
 		if cerr := segReader.Close(); cerr != nil {
 			log.Printf("s3api: close segment reader for object %s/%s: %v", bucketName, key, cerr)

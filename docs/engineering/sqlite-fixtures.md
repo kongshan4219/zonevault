@@ -7,7 +7,8 @@
 
 `internal/testdb` 只提供建库、真实基线 SQL 建表和目录清理；各包保留自己的服务装配及清行
 边界。常规业务测试每包建立独立文件库，表名及索引名加 `zvtest_` 前缀；包内 setup 完整清行，
-建表清单从 `sqlite_schema` 回读。S3 同步保留两个独立前缀槽位，结构变更测试用独占前缀；
+建表清单从 `sqlite_schema` 回读。设备表 fixture 在基线之后应用 `devices_registration` 迁移，
+`CreateAll` 不把该 ALTER 迁移误当成新表重复执行。S3 同步保留两个独立前缀槽位，结构变更测试用独占前缀；
 迁移和连接层测试每例使用临时文件库。
 
 主要集成测试不用内存数据库，运行时的 WAL、FULL、时间转换和读写连接设置也用于 fixture。

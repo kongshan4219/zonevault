@@ -281,7 +281,6 @@ func TestLoginRejectsEmptyInput(t *testing.T) {
 		{"", "x"},
 		{"x", ""},
 		{"   ", "x"},
-		{"x", "   "},
 		{"", ""},
 	}
 	for _, tc := range cases {

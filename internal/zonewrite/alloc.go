@@ -106,7 +106,7 @@ func AllocateSegments(mountPoint string, size, zoneSize uint64) ([]Segment, erro
 // 迁移一个已有 segment 时不能把它拆到多个新 zone 里,否则要重新编号
 // segment_order。找不到足够大的连续空间时返回 error,调用方按迁移失败处理,
 // 不重试(§1 决策 5)。
-func allocateContiguousSegment(mountPoint string, length, zoneSize uint64) (Segment, error) {
+func allocateContiguousSegment(mountPoint string, length, zoneSize uint64, excluded ...uint64) (Segment, error) {
 	zfs := storage.NewZoneFS(mountPoint)
 	zones, err := zfs.List()
 	if err != nil {
@@ -119,10 +119,16 @@ func allocateContiguousSegment(mountPoint string, length, zoneSize uint64) (Segm
 	}
 	alignment := alignmentForZone(zoneSize, zfs.Alignment())
 
+zonesLoop:
 	for _, z := range zones {
+		for _, source := range excluded {
+			if z.Number == source {
+				continue zonesLoop
+			}
+		}
 		offset := z.WrittenBytes
 		if offset >= zoneSize {
-			continue // 这个 zone 已经写满,包括正在被迁移搬空的源 zone 本身
+			continue // 这个 zone 已经写满
 		}
 		if !isAligned(offset, alignment) {
 			continue // 理由同 AllocateSegments 同一处判断

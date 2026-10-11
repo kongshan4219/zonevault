@@ -172,6 +172,8 @@ func serve(cfg *config.Config, out io.Writer) error {
 	// (docs/slices/51-sync-large-object-pull.md §2)。
 	s3SyncService := &s3sync.Service{DB: db, Files: filesService, UploadCache: uploadCache, ZoneWrite: zoneWrite, S3: s3Service, Messages: messagesService,
 		MaxObjectBytes: uint64(cfg.S3.SyncMaxObjectBytes)}
+	s3SyncService.InstallPublisher()
+
 	// docs/slices/50-bucket-unbind-sync-cascade.md §5:删除桶(Web 解绑、原生
 	// S3 DeleteBucket)时在同一个事务里连带删除这个桶的同步目标和基线;和上面
 	// filesService.BucketRootFileIDs 一样在组装层用函数值接上,internal/s3 不

@@ -82,6 +82,11 @@ func (h *handler) handlePublicObject(w http.ResponseWriter, r *http.Request) {
 		writeXMLError(w, r, "InternalError", "internal error")
 		return
 	}
+	release, guardErr := h.zoneWrite.AcquireContentRead(r.Context())
+	if guardErr != nil {
+		return
+	}
+	defer release()
 	loc, contentFound, available, err := h.zoneWrite.ResolveContent(r.Context(), *node.ContentID)
 	if err != nil || !contentFound {
 		writeXMLError(w, r, "InternalError", "internal error")

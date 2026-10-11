@@ -20,6 +20,15 @@
 区分空认证头/密钥不存在/签名不匹配等具体原因。完全没有认证信息的请求按下方
 “桶级匿名公开读”规则处理（切片 31），不再一律报签名错误。
 
+请求头接收时，`X-Amz-Date` 与服务端时钟之差须在 **±15 分钟（含边界）** 内，
+且 Credential scope 日期须完整等于其 UTC 日期；超过窗口仍返回 `403 SignatureDoesNotMatch`。
+流式上传仅在验头时检查时间，传输过程中仍逐块验签，不因传输跨过窗口而拒绝。
+签名规范 URI 使用 Go `URL.EscapedPath()`，保留有效 `RawPath` 的编码和路径段边界，
+不再次解码 `%61`、`%2F`、`%25` 等字面 key 内容；非规范路径仍在 ServeMux 前按既有规则拒绝。
+依据：[AWS S3 请求时效](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sig-v4-authenticating-requests.html)、
+[规范请求与 URI](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sig-v4-header-based-auth.html)、
+[Go URL.EscapedPath](https://pkg.go.dev/net/url#URL.EscapedPath)。
+
 **只支持 `Authorization` 头签名，不支持预签名 URL（查询串签名）。** 带
 `X-Amz-Algorithm`/`X-Amz-Credential`/`X-Amz-Signature`/`X-Amz-Expires` 等查询参数
 （或旧式 `AWSAccessKeyId`/`Signature`/`Expires`）的请求一律返回
