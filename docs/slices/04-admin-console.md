@@ -24,7 +24,7 @@ React Router 支持直接访问与刷新；Go 的 SPA fallback 只服务前端�
 
 | 状态 | 说明 |
 | :--- | :--- |
-| `search`（字符串） | 用户名子串匹配，去首尾空白；和登录用户名匹配一样按字节精确比较（`utf8mb4_bin`），不做大小写折叠 |
+| `search`（字符串） | 用户名子串匹配，去首尾空白；SQLite 通过 `usernameGlob` 转换搜索模式后使用 `GLOB`，保留原有 `%`/`_`/反斜线转义规则，不做大小写折叠 |
 | `statusFilter` | `all`/`active`/`disabled`/`locked` 四选一，默认 `all` |
 | `page`/`pageSize` | 默认第 1 页、每页 20 条 |
 

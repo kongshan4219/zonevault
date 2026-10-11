@@ -13,8 +13,10 @@
 才对整个 zone 执行 Reset(物理 `truncate` 到 0);只要 zone 里还有一份存活内容,这个
 zone 本轮不被回收。无请求体,执行仍是一次同步阻塞调用,但响应体自切片
 [45-gc-execution-progress](../slices/45-gc-execution-progress.md)起从一次性 JSON 改成
-分块 NDJSON 流,边执行边下发进度(不做异步任务/轮询——请求的生命周期就是这次 GC
-执行的生命周期)。
+分块 NDJSON 流，边执行边下发进度。执行仍在当前 handler 内完成，不创建可查询的
+异步任务或任务 ID；但 handler 使用 `context.WithoutCancel`，客户端断线或取消请求不会中止
+已经开始的 GC。未收到终止事件时只能认定结果未知，应通过 Zone 用量接口确认运行状态；
+用量查询不能恢复历史进度，也不能据此确定本次 GC 的最终结果；不能把连接结束视为设备操作结束。
 
 **没有 zone 需要处理时**(死内容清理完之后没有触及任何 zone),走一次性 JSON,响应形状
 和切片 45 之前完全一样,`Content-Type: application/json`:

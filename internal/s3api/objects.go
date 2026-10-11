@@ -216,6 +216,13 @@ func (h *handler) handleGetObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// ListParts 不在支持范围内；先完成桶归属检查，再按参数是否存在分流。
+	// 空值和裸 uploadId 同样是 ListParts，不能降级为普通对象下载。
+	if r.URL.Query().Has("uploadId") {
+		h.handleUnsupported(w, r)
+		return
+	}
+
 	node, ok := h.resolveObject(r.Context(), userID, b, key)
 	if !ok {
 		writeXMLError(w, r, "NoSuchKey", "The specified key does not exist.")

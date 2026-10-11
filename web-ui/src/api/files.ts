@@ -1,6 +1,6 @@
 // docs/slices/08-file-browser.md §4 起的文件管理接口。
-// 后端只维护一棵按用户隔离的内存目录树,不接触真实 zonefs 读写(§3.2);真实
-// 存储引擎留给后续切片。这组函数是"我的文件"页面(HomeShell)的数据来源。
+// 文件元数据按用户隔离并持久化到 SQLite；上传经缓存队列和后台 worker
+// 写入 zone，下载读取实际内容。这组函数是"我的文件"页面(HomeShell)的数据来源。
 
 import { ApiError, adminFetch, toApiError, type ErrorEnvelope } from "./client";
 import { sha256HexOf } from "../lib/sha256";
@@ -355,8 +355,8 @@ export async function unsetFileShare(id: string): Promise<void> {
 }
 
 // ---- docs/slices/22-batch-file-operations.md §4 的批量操作 ----
-// 只有移动和删除:下载在批量工具条里永远禁用,真正的批量下载执行留到后续
-// "目录下载"切片,这里不新增任何下载相关函数。
+// 此处封装批量移动和删除；切片 53 的目录/多选打包下载由
+// useArchiveDownload 调用 /api/v1/files/archive，两阶段沿用当前可见选择。
 
 export interface BatchMoveParams {
   ids: string[];

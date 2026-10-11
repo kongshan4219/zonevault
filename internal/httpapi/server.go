@@ -83,7 +83,7 @@ func NewMux(authService *auth.Service, devicesService *devices.Service, filesSer
 	// requireSuperAdmin(§1 决策 6)。
 	mux.HandleFunc("GET /api/v1/admin/gc/deep/candidates", s.handleDeepGCCandidates)
 	mux.HandleFunc("POST /api/v1/admin/gc/deep/run", s.handleRunDeepGC)
-	// docs/slices/08-file-browser.md §4:文件管理占位后端,鉴权是
+	// docs/slices/08-file-browser.md §4:文件管理接口,鉴权是
 	// requireAuthenticated(任意登录用户,不要求 is_admin)。"folders"/"upload"
 	// 和 "{id}" 通配符共存的道理与上面的 "scan"/"probe" 一致。
 	mux.HandleFunc("GET /api/v1/files", s.handleListFiles)
