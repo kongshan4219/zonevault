@@ -166,14 +166,14 @@ func (f *fixture) verifyDataset(ctx context.Context, d dataset) error {
 		}
 		for _, n := range search.Items {
 			want, ok := expected[n.ID]
-			if !ok || want.Type != "file" || seenSearch[n.ID] || n.Name != want.Name || n.ParentID == nil || *n.ParentID != want.Parent {
+			if !ok || want.Type != "file" || seenSearch[n.ID] || n.Name != want.Name || n.Type != "file" || n.ParentID == nil || *n.ParentID != want.Parent {
 				return fmt.Errorf("search identity/parent mismatch")
 			}
 			path := want.Name
 			for p := want.Parent; p != ""; p = expected[p].Parent {
 				path = expected[p].Name + "/" + path
 			}
-			if n.Path != "/"+path {
+			if n.Path != filepath.Dir("/"+path) {
 				return fmt.Errorf("search path mismatch: %s", n.Path)
 			}
 			seenSearch[n.ID] = true
