@@ -11,6 +11,7 @@ const out = path.resolve(`build/frontend-evidence/${uploadNegative ? 'upload-neg
 await mkdir(out, { recursive: true });
 const node = (id, name = `${id}.txt`, type = 'file') => ({ id, name, type, sizeBytes: 100, modifiedAt: '2026-01-01T00:00:00Z', share: null });
 let requests = [], holds = [], hold = () => false, list = () => ({ items: [], total: 0 }), gcMode = 'disconnect', running = false, mutations = [], holdMutation = false, holdUpload = false;
+let holdUsage = false, failUsage = false;
 const usage = () => ({ available: true, gcInProgress: running, devicePath: 'synthetic-device', totalZones: 10, idleZones: 2, partialZones: 4, fullZones: 4, reclaimableZones: 2, reclaimableBytes: 100, invalidZones: 2, invalidBytes: 100 });
 const json = (res, data, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
 const server = http.createServer(async (req, res) => {
@@ -30,7 +31,11 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/api/v1/files/stats') return json(res, { usedBytes: 200 });
   if (url.pathname === '/api/v1/admin/overview') return json(res, { devices: { total: 1, ok: 1, abnormal: 0 }, users: { total: 1, active: 1, disabled: 0, locked: 0 }, files: { total: 2 }, storage: { logicalBytes: 100, physicalBytes: 100 }, uploadQueue: { taskCount: 0, pendingBytes: 0 }, trash: { itemCount: 0, bytes: 0 } });
-  if (url.pathname === '/api/v1/admin/zones/usage') return json(res, usage());
+  if (url.pathname === '/api/v1/admin/zones/usage') {
+    const data = usage();
+    if (holdUsage) { holds.push({ res, data, record }); return; }
+    return json(res, failUsage ? { error: { code: 'MOCK_ERROR', message: 'synthetic failure' } } : data, failUsage ? 500 : 200);
+  }
   if (url.pathname === '/api/v1/admin/gc/deep/candidates') return json(res, { available: true, candidateZones: 2, estimatedBytes: 100 });
   if (/\/gc\/(run|deep\/run)$/.test(url.pathname)) {
     const deep = url.pathname.includes('/deep/'); running = true;
@@ -72,18 +77,19 @@ async function visible(text) { await page.getByText(text, { exact: false }).firs
 async function release(fail = false) { const pending = holds.splice(0); for (const h of pending) json(h.res, fail ? { error: { code: 'MOCK_ERROR', message: 'synthetic failure' } } : h.data, fail ? 500 : 200); await wait(150); }
 async function shot(name) { await page.screenshot({ path: `${out}/${name}.png`, fullPage: true }); }
 async function topDialog() { assert.equal(await page.locator('.dialog-panel').evaluate(el => { const r=el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+30)); }), true); }
-async function run(name, fn) {
+async function run(name, fn, timezoneId = 'Asia/Shanghai') {
   if (uploadNegative && !name.startsWith("upload-query-")) return;
   if (baseline && name.startsWith("upload-")) return;
-  requests=[]; mutations=[]; holds=[]; hold=()=>false; holdMutation=false; holdUpload=false; running=false; gcMode='disconnect';
-  const context = await browser.newContext({ viewport: { width: 1400, height: 1000 }, serviceWorkers: 'block' });
+  requests=[]; mutations=[]; holds=[]; hold=()=>false; holdMutation=false; holdUpload=false; holdUsage=false; failUsage=false; running=false; gcMode='disconnect';
+  // 显式设置浏览器时区，避免宿主时区改变自定义分享时间的预期值。
+  const context = await browser.newContext({ viewport: { width: 1400, height: 1000 }, serviceWorkers: 'block', timezoneId });
   // 白名单确保即使测试配置错误也不会连接任何业务或公开分享地址。
   await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   page = await context.newPage(); page.setDefaultTimeout(5000);
   let error = null;
   try { await fn(); } catch (e) { error = e.message; }
   await shot(name).catch(()=>{});
-  results.push({ name, passed: !error, error, requests: [...requests], mutations: [...mutations] });
+  results.push({ name, timezoneId, passed: !error, error, requests: [...requests], mutations: [...mutations] });
   console.log(`${error ? 'FAIL' : 'PASS'} ${name}${error ? ': '+error.split('\n')[0] : ''}`);
   for (const h of holds) h.res.destroy();
   await context.close();
@@ -189,6 +195,7 @@ if (!baseline) {
     await page.getByLabel('选择 two.txt',{exact:true}).uncheck(); await page.getByLabel('选择 three.txt',{exact:true}).check();
     await page.locator('.selection-bar').getByRole('button',{name:action==='delete'?'删除':'移动',exact:true}).click();
     assert.deepEqual(await page.locator('.selection-chip').allTextContents(),['one.txt','three.txt']);
+    await topDialog(); await shot(`batch-confirm-${action}-targets`);
     await button(action==='delete'?'确认删除':'确认移动').dblclick(); await wait(150);
     const req=mutations.filter(r=>r.path.includes('/batch/')); assert.equal(req.length,1); assert.deepEqual(req[0].body.ids,['one','three']);
   });
@@ -205,14 +212,53 @@ if (!baseline) {
   await run('share-failure-retry',async()=>{
     list=()=>({items:[node('target')],total:1}); await page.goto(origin); await row('target.txt').getByRole('button',{name:'分享',exact:true}).click(); holdMutation=true; await button('生成链接').dblclick(); await wait(80); await release(true); await visible('synthetic failure'); assert.equal(mutations.length,1); holdMutation=false; await button('生成链接').click(); await visible('永久有效'); assert.equal(mutations.length,2);
   });
-  for (const type of ['file','folder']) await run(`share-validation-${type}`, async()=>{
+  for (const type of ['file','folder']) for (const [timezoneId, suffix, expectedExpiry] of [
+    ['UTC', 'utc', '2099-01-02T03:04:00.000Z'],
+    ['Asia/Shanghai', 'shanghai', '2099-01-01T19:04:00.000Z'],
+  ]) await run(`share-validation-${type}-${suffix}`, async()=>{
     list=()=>({items:[node('target','target',type)],total:1}); await page.goto(origin); await row('target').getByRole('button',{name:'分享',exact:true}).click(); await page.locator('#shareExpirySelect').selectOption('custom');
     for (const value of ['', '2020-01-01T12:00', '']) { await page.locator('#shareExpiryCustomInput').fill(value); await button('生成链接').click(); await visible('请选择有效且晚于当前时间'); assert.equal(mutations.length,0); }
     await page.locator('#shareExpiryCustomInput').fill('2099-01-02T03:04'); await page.locator('#shareExpiryCustomInput').fill(''); await button('生成链接').click(); assert.equal(mutations.length,0);
     await page.locator('#shareExpiryCustomInput').pressSequentially('invalid'); await button('生成链接').click(); assert.equal(mutations.length,0);
-    await page.locator('#shareExpiryCustomInput').fill('2099-01-02T03:04'); await button('生成链接').dblclick(); await visible('2099'); assert.equal(mutations.length,1); assert.equal(mutations[0].body.expiresAt,'2099-01-02T03:04:00.000Z');
+    await page.locator('#shareExpiryCustomInput').fill('2099-01-02T03:04'); await button('生成链接').dblclick(); await visible('2099'); assert.equal(mutations.length,1); assert.equal(mutations[0].body.expiresAt,expectedExpiry);
     await button('关闭').last().click(); await row('target').getByRole('button',{name:'已分享',exact:true}).click(); await visible('2099'); await button('取消分享').click(); await wait(80);
     await row('target').getByRole('button',{name:'分享',exact:true}).click(); await button('生成链接').click(); await visible('永久有效'); assert.deepEqual(mutations.at(-1).body,{});
+  }, timezoneId);
+  for (const mode of ['loading','failure','stale']) await run(`gc-usage-${mode}`,async()=>{
+    // 用量未知时两个执行入口都必须保持禁用；旧空闲快照不能覆盖新执行态。
+    holdUsage=true;
+    await page.goto(origin+'/admin'); await button('查询候选').click(); await button('执行深度回收').waitFor();
+    assert.equal(await button('手动回收空间').isDisabled(),true);
+    assert.equal(await button('执行深度回收').isDisabled(),true);
+    if(mode==='failure') {
+      await release(true); await visible('扫描失败，请检查网络后重试');
+      assert.equal(await button('手动回收空间').isDisabled(),true);
+      assert.equal(await button('执行深度回收').isDisabled(),true);
+      holdUsage=false; await button('重试').click();
+      await page.locator('.zone-usage-device-name').waitFor();
+      assert.equal(await button('手动回收空间').isEnabled(),true);
+      assert.equal(await button('执行深度回收').isEnabled(),true);
+    } else if(mode==='stale') {
+      holdUsage=false; running=true; await button('刷新').click(); await button('已有 GC 在执行中').first().waitFor();
+      await release();
+      assert.equal(await button('已有 GC 在执行中').count(),2);
+      for (const entry of await button('已有 GC 在执行中').all()) assert.equal(await entry.isDisabled(),true);
+    }
+    assert.equal(requests.filter(r=>/\/gc\/(run|deep\/run)$/.test(r.path)).length,0);
+  });
+  for (const deep of [false,true]) await run(`gc-${deep?'deep':'shallow'}-usage-failure`,async()=>{
+    await page.goto(origin+'/admin');
+    await page.locator('.zone-usage-device-name').waitFor();
+    if(deep) { await button('查询候选').click(); await button('执行深度回收').waitFor(); }
+    failUsage=true;
+    await button(deep?'执行深度回收':'手动回收空间').click();
+    await visible('连接中断，无法确认执行结果'); await visible('扫描失败，请检查网络后重试');
+    assert.equal(await button('手动回收空间').isDisabled(),true);
+    if(deep) assert.equal(await button('执行深度回收').isDisabled(),true);
+    await page.locator('.alert.warning').scrollIntoViewIfNeeded(); await shot(`gc-${deep?'deep':'shallow'}-usage-failure-blocked`);
+    failUsage=false; await button('重试').click(); await button('已有 GC 在执行中').first().waitFor();
+    assert.equal(await button('已有 GC 在执行中').first().isDisabled(),true);
+    assert.equal(requests.filter(r=>/\/gc\/(run|deep\/run)$/.test(r.path)).length,1);
   });
   for (const deep of [false,true]) for (const mode of ['eof','disconnect','success','failure']) await run(`gc-${deep?'deep':'shallow'}-${mode}`,async()=>{
     gcMode=mode; await page.goto(origin+'/admin');
