@@ -187,11 +187,11 @@ func TestPublicS3SyncHTTP(t *testing.T) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		t.Fatal("invalid public S3 config")
 	}
-	if cfg.Endpoint != "https://s3.cstcloud.cn" || cfg.Bucket != "zou" || cfg.AccessKeyID == "" || cfg.SecretAccessKey == "" {
+	if cfg.Endpoint != "https://11ce74d0f7d97df11edb7cd9b5f82eef.r2.cloudflarestorage.com" || cfg.Bucket != "zonevault" || cfg.AccessKeyID == "" || cfg.SecretAccessKey == "" {
 		t.Fatal("config is not the authorized public S3 test bucket")
 	}
 	if cfg.Region == "" {
-		cfg.Region = "us-east-1"
+		cfg.Region = "auto"
 	}
 	dir := t.TempDir()
 	cliConfig := filepath.Join(dir, "aws-config")

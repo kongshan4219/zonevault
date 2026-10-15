@@ -1,11 +1,12 @@
-# 公网 S3 兼容性验证
+# CSTCloud S3 兼容性验证（旧测试服务）
 
 状态：2026-10-15 完成 ETag 专项黑盒验证；`s3.cstcloud.cn` 的 `zou` 桶不满足
 ZoneVault 当前双向同步要求。用户已选择记录不兼容，保留既有修复，不增加内容指纹回退。
+当前测试环境已切换至 [Cloudflare R2](r2-s3-compatibility.md)，本页仅记录旧服务的已知限制。
 
 ## 范围与方法
 
-- 使用[已授权公网测试桶](../development.md#公网-s3-测试服务)，HTTPS、Path-Style、SigV4、
+- 使用当时已授权的 `s3.cstcloud.cn` / `zou` 测试桶，HTTPS、Path-Style、SigV4、
   `us-east-1`；凭据只从本机私有文件读取，不进入报告。
 - 使用已安装 AWS CLI 1.46.1 自带的 botocore 1.43.62，以及项目既有 Go SDK 独立调用；
   另复跑 ZoneVault 真实 HTTP 同步路由，使用独立 SQLite、缓存和合成 zone。

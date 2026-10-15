@@ -44,39 +44,34 @@ SQLite 切换后的真实 HM-SMR/ZBD 验收结论见
 
 ### 公网 S3 测试服务
 
-用户提供以下专用空桶作为外部 S3 兼容服务测试环境；使用权限见
-[AGENTS.md §6](../AGENTS.md#6-真实环境安全)。
+当前使用 Cloudflare R2 的专用 `zonevault` 桶作为外部 S3 兼容服务测试环境；使用权限见
+[AGENTS.md §6](../AGENTS.md#6-真实环境安全)。该配置用于经公网认证访问 S3 API，
+不要求开启桶的匿名公开访问。
 
 | 参数 | 值 |
 | :--- | :--- |
-| Endpoint | `https://s3.cstcloud.cn` |
-| Bucket | `zou` |
+| Endpoint | `https://11ce74d0f7d97df11edb7cd9b5f82eef.r2.cloudflarestorage.com` |
+| Bucket | `zonevault` |
+| Region | `auto`，在 ZoneVault 同步目标中显式填写 |
 | 签名 | V4（`s3v4`） |
 | 寻址 | Path-Style（`path`） |
-| 验证使用的 Region | `us-east-1`，与 ZoneVault 留空时的默认值一致 |
 | 请求校验和 | `request_checksum_calculation=when_required` |
 | 本机参数与凭据文件 | 仓库根目录 `.s3-test.json`，权限 `0600`，不纳入 Git |
 
-本机 JSON 文件保存连接参数及 `accessKeyId`、`secretAccessKey`；客户端或验证脚本显式读取，
-`zonevaultd` 不自动加载此文件。更换机器需单独配置凭据，不在文档中复制密钥。
-该服务不能正确处理带可选校验和的 `aws-chunked` 请求体：可能拒绝请求，也可能将封装
-字节存入分段上传对象并返回成功。使用 AWS CLI 验证时设置
-`AWS_REQUEST_CHECKSUM_CALCULATION=when_required`，同时配置路径寻址和 V4 签名；
-JSON 中的 `requestChecksumCalculation` 字段记录该取值，不代表客户端会自动应用。
-ZoneVault 外部同步的 S3 客户端和分段上传器均显式设置 `when_required`，保留 V4 签名
-及 SDK 默认响应校验；兼容策略见[同步部署说明](deployment/s3-sync.md)。
+本机 JSON 文件保存连接参数及 S3 的 `accessKeyId`、`secretAccessKey`，不保存 Cloudflare
+账户 API 令牌；客户端或验证脚本显式读取，`zonevaultd` 不自动加载此文件。更换机器需单独
+配置凭据，不在文档中复制密钥。R2 的 region 约定见
+[官方 S3 API 文档](https://developers.cloudflare.com/r2/api/s3/api/)。
 
-测试优先使用带随机标识的平面对象名。带 `/` 的对象名会在该服务上自动生成目录占位，
-删除文件后目录仍可能出现在列表中，需在清理本次文件后再清理本次生成的空目录。
+AWS CLI 使用 `AWS_REQUEST_CHECKSUM_CALCULATION=when_required`，同时配置路径寻址
+和 V4 签名；JSON 中的 `requestChecksumCalculation` 记录该取值，不代表客户端会自动应用。
+ZoneVault 外部同步的客户端和分段上传器已有相同设置，保留 V4 签名及 SDK 默认响应校验，
+见[同步部署说明](deployment/s3-sync.md)。公网测试只使用本轮唯一对象前缀，结束后清理本轮
+对象和未完成分段会话；完整双向同步测试要求运行前桶为空。
 
-2026-10-15 已通过 AWS CLI 基础读写及 ZoneVault 双向 11 MiB 对象的完整字节数、SHA-256
-校验，并修复请求校验和封装及目录占位的兼容问题。**完整双向同步兼容验收未通过**。
-后续 [ETag 专项验证](features/public-s3-compatibility.md)明确了扩展名相关的缺失标签、
-上传与列表标识不一致、分段完成标签不随内容变化，以及部分扩展名的原始字节回读异常。
-此服务保留用于兼容性测试，不能作为已验证可靠的双向同步目标或任意字节存储。
-同步工具与验收范围见[桶同步验证](slices/36-s3-bucket-sync.md#6-维护约束与验证边界)。
-本轮使用独立 SQLite 与合成 zone，公网测试数据已清理；不代表真实硬盘端到端或用户验收，
-也不涉及当前版本范围外的超过 5 GiB 对象验证。
+当前服务的验证范围与结果见 [R2 兼容性验证](features/r2-s3-compatibility.md)。此前使用的
+`s3.cstcloud.cn` / `zou` 已从当前测试配置替换，其不兼容结论保留在
+[旧服务验证说明](features/public-s3-compatibility.md)，不能套用于 R2。
 
 ## 配置
 

@@ -50,7 +50,7 @@
 | :--- | :--- |
 | 端点、密钥与桶 | [端点与绑定](../slices/25-s3-endpoint-and-buckets.md)、[桶级公开读](../slices/31-s3-bucket-public-read.md)、[部署](../deployment/s3.md) |
 | 对象读写 | [对象读写](../slices/26-s3-object-read-write.md)、[分段上传](../slices/39-s3-multipart-upload.md)、[协议范围](../http-api/15-s3-protocol.md) |
-| 双向与定时同步 | [双向同步](../slices/36-s3-bucket-sync.md)、[定时同步](../slices/37-s3-scheduled-sync.md)、[公网兼容验证](public-s3-compatibility.md)、[部署](../deployment/s3-sync.md) |
+| 双向与定时同步 | [双向同步](../slices/36-s3-bucket-sync.md)、[定时同步](../slices/37-s3-scheduled-sync.md)、[R2 公网验证](r2-s3-compatibility.md)、[部署](../deployment/s3-sync.md) |
 | 同步状态与生命周期 | [列表自动刷新](../slices/40-s3-sync-list-auto-refresh.md)、[解绑联动](../slices/50-bucket-unbind-sync-cascade.md)、[大对象拉取](../slices/51-sync-large-object-pull.md) |
 
 ## 跨模块机制
