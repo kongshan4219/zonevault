@@ -25,7 +25,9 @@ const server = http.createServer(async (req, res) => {
   requests.push(record);
   if (url.pathname === '/api/v1/auth/session') return json(res, { username: 'synthetic-reviewer', isAdmin: true, isSuperAdmin: true, mustChangePassword: false });
   if (url.pathname === '/api/v1/files' && req.method === 'GET') {
-    const data = list(url.searchParams);
+    const parentId = url.searchParams.get('parentId');
+    const folder = parentId ? { id: parentId, name: parentId, parentId: null } : null;
+    const data = { folder, breadcrumbs: folder ? [folder] : [], ...list(url.searchParams) };
     if (hold(url.searchParams)) { holds.push({ res, data, record }); return; }
     return json(res, data);
   }
@@ -200,7 +202,7 @@ if (!baseline) {
     const req=mutations.filter(r=>r.path.includes('/batch/')); assert.equal(req.length,1); assert.deepEqual(req[0].body.ids,['one','three']);
   });
   await run('return-current-folder',async()=>{
-    list=folderList; await page.goto(origin); await page.locator('.breadcrumb').getByRole('button').first().click(); await button('A').click(); await page.locator('.breadcrumb').getByRole('button',{name:'A',exact:true}).click(); await visible('report.txt'); await page.locator('.breadcrumb').getByRole('button').first().click(); await button('B').waitFor();
+    list=folderList; await page.goto(origin); await button('A').waitFor(); assert.equal(await page.locator('.breadcrumb').getByRole('button').first().isDisabled(),true); await button('A').click(); await visible('report.txt'); assert.equal(await page.locator('.breadcrumb').getByRole('button',{name:'A',exact:true}).isDisabled(),true); await page.locator('.breadcrumb').getByRole('button').first().click(); await button('B').waitFor();
   });
   await run('append-keeps-visible-selection',async()=>{
     list=p=>({items:[node(p.get('page')==='2'?'second':'first')],total:100}); await page.goto(origin); await page.getByText('分页',{exact:true}).click(); await visible('first.txt'); await page.getByLabel('选择 first.txt',{exact:true}).check(); await button('加载更多').click(); await visible('second.txt'); assert.equal(await page.getByLabel('选择 first.txt',{exact:true}).isChecked(),true); await page.locator('.selection-bar').getByRole('button',{name:'删除',exact:true}).click(); assert.deepEqual(await page.locator('.selection-chip').allTextContents(),['first.txt']); await button('确认删除').click(); await wait(100); assert.deepEqual(mutations.at(-1).body.ids,['first']);

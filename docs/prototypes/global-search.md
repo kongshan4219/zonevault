@@ -1,7 +1,7 @@
 # 全局搜索原型
 
-状态：**推荐方案待确认；纯前端模拟，产品尚未实现**。需求跟踪 [Issue #30](https://github.com/kongshan4219/zonevault/issues/30)，
-产品取舍、接口草案与后续验收见[设计说明](../design/global-search-navigation.md)。
+状态：**方案与原型已确认；原型仍为纯前端模拟**。需求跟踪 [Issue #30](https://github.com/kongshan4219/zonevault/issues/30)，
+产品取舍见[设计依据](../design/global-search-navigation.md)，实现与验收见[功能说明](../features/global-search.md)。
 
 [打开完整结果原型](../../designs/zonevault/pages/front/index.html?scenario=search-results) ·
 [从快速搜索开始](../../designs/zonevault/pages/front/index.html?scenario=search-quick)
@@ -13,7 +13,7 @@
 不存在新页面外壳或新运行依赖，现有打包下载等场景仍从原入口访问。
 专项入口隐藏外壳的失败消息场景条，搜索场景条可用“隐藏场景”收起；此条仅供审阅，不属于产品界面。
 
-## 建议审阅顺序
+## 交互检查顺序
 
 1. 选择“快速搜索”：展示前 8 项与“查看全部 127 项结果”；鼠标点底部，或在顶部输入框按 Enter。
 2. 完整结果默认 50 条/页，翻到第 2、3 页，改变每页条数；检查名称、所在目录、计数与页码。
@@ -51,7 +51,7 @@
 窄屏结果和完整路径未产生横向溢出。脚本语法与本地资源/文档链接检查通过，浏览器未记录 JS 错误。
 
 截图保存在忽略目录 `build/search-prototype-evidence/`，仅为这版原型的本地审阅证据。
-原型模拟结果不证明真实服务端排序/分页、账号隔离或请求乱序已经修复；这些仍须实施阶段的 Go、Handler、
-独立 SQLite 与真实构建浏览器回归。`make test`、`make build`、真实后端及用户验收本阶段未执行。
+原型模拟不证明真实服务端排序/分页、账号隔离或请求乱序已经修复；产品的独立 SQLite、真实构建浏览器、
+全量门禁及用户验收状态统一见[功能说明](../features/global-search.md#验证与验收)，不由原型自检替代。
 
 [返回原型说明](README.md) · [返回设计说明](../design/global-search-navigation.md)

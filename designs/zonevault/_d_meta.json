@@ -32,8 +32,8 @@
         {
           "path": "pages/front/all-files.html",
           "createdAt": "2026-10-15T10:04:37.654Z",
-          "status": "needs-review",
-          "subtitle": "Issue #30：全局搜索、分页与完整路径待确认；既有打包下载确认状态见所属说明",
+          "status": "approved",
+          "subtitle": "Issue #30：全局搜索、分页与完整路径原型已确认；产品验收见所属功能说明",
           "viewport": {
             "width": 1440,
             "height": 900
@@ -43,5 +43,5 @@
     }
   },
   "createdAt": "2026-09-06T15:51:26.451Z",
-  "updatedAt": "2026-10-15T10:04:37.661Z"
+  "updatedAt": "2026-10-15T10:43:17.513Z"
 }

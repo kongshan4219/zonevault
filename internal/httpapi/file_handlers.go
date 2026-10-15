@@ -194,9 +194,10 @@ type folderRefResponse struct {
 }
 
 type listFilesResponse struct {
-	Folder *folderRefResponse `json:"folder"`
-	Items  []fileNodeResponse `json:"items"`
-	Total  int                `json:"total"`
+	Breadcrumbs []folderRefResponse `json:"breadcrumbs"`
+	Folder      *folderRefResponse  `json:"folder"`
+	Items       []fileNodeResponse  `json:"items"`
+	Total       int                 `json:"total"`
 }
 
 // handleListFiles 实现 §4.1 GET /api/v1/files。docs/slices/20-file-list-pagination.md
@@ -218,7 +219,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	page, _ := strconv.Atoi(q.Get("page"))
 	pageSize, _ := strconv.Atoi(q.Get("pageSize"))
 
-	folder, items, total, ferr := s.Files.ListChildren(r.Context(), userID, parentID, files.ListChildrenParams{
+	directory, ferr := s.Files.ListDirectory(r.Context(), userID, parentID, files.ListChildrenParams{
 		Page:     page,
 		PageSize: pageSize,
 		Search:   q.Get("search"),
@@ -231,7 +232,8 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, ferr.Code, message, time.Time{})
 		return
 	}
-	resp := listFilesResponse{Items: make([]fileNodeResponse, len(items)), Total: total}
+	folder, items := directory.Folder, directory.Items
+	resp := listFilesResponse{Items: make([]fileNodeResponse, len(items)), Total: directory.Total, Breadcrumbs: toBreadcrumbs(directory.Breadcrumbs)}
 	if folder != nil {
 		resp.Folder = &folderRefResponse{ID: folder.ID, Name: folder.Name, ParentID: folder.ParentID}
 	}
@@ -257,16 +259,19 @@ type globalSearchResponse struct {
 	Total int                          `json:"total"`
 }
 
-// handleSearchFiles 实现 §4 GET /api/v1/files/search(docs/slices/
-// 43-global-file-search.md):跨目录按名称搜索这个用户名下全部存活节点,不分页,
-// 最多返回 files.GlobalSearchLimit 条,total 是未截断的真实命中数。q 省略或
-// trim 后为空时 files.SearchNodes 直接返回空结果,不单独报 400。
+// handleSearchFiles 返回当前账号的名称搜索分页结果，省略页长兼容快速搜索。
 func (s *Server) handleSearchFiles(w http.ResponseWriter, r *http.Request) {
 	userID, ok := s.requireAuthenticated(w, r)
 	if !ok {
 		return
 	}
-	items, total := s.Files.SearchNodes(r.Context(), userID, r.URL.Query().Get("q"))
+	q := r.URL.Query()
+	items, total, ferr := s.Files.SearchNodes(r.Context(), userID, q.Get("q"), files.SearchParams{Page: parseSearchInt(q.Get("page")), PageSize: parseSearchInt(q.Get("pageSize"))})
+	if ferr != nil {
+		status, message := mapFilesError(ferr)
+		writeError(w, status, ferr.Code, message, time.Time{})
+		return
+	}
 	resp := globalSearchResponse{Items: make([]globalSearchResultResponse, len(items)), Total: total}
 	for i, it := range items {
 		resp.Items[i] = globalSearchResultResponse{

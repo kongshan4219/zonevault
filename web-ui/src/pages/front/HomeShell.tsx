@@ -1,6 +1,6 @@
 import { copyText } from "../../lib/clipboard";
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { useOutletContext } from "react-router-dom";
+import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import { logout } from "../../api/auth";
 import {
@@ -16,7 +16,7 @@ import {
   previewContentUrl,
   previewKindOf,
   PREVIEW_MAX_TEXT_BYTES,
-  searchFiles,
+  getFileLocation,
   setFileShare,
   unsetFileShare,
   type FileNode,
@@ -33,6 +33,10 @@ import FrontSidebar from "./FrontSidebar";
 import { useUpload, type DirUploadNode, type UploadItem } from "./useUpload";
 import { useArchiveDownload } from "./useArchiveDownload";
 import ArchiveDownloadDialog from "./ArchiveDownloadDialog";
+import GlobalSearchBox from "./GlobalSearchBox";
+import GlobalSearchResults from "./GlobalSearchResults";
+import { directoryURL, positivePage, readNavigationState, rootDirectory, searchPageSize, searchURL, type NavigationState, type SearchContext } from "./searchNavigation";
+import "./global-search.css";
 
 // 真实实现,对应 docs/slices/08-file-browser.md 确认过的设计和
 // designs/zonevault/pages/front/all-files.html 原型:目录导航、列表/网格视图、
@@ -394,7 +398,22 @@ export default function HomeShell() {
   const dirInputRef = useRef<HTMLInputElement>(null);
 
   const [breadcrumb, setBreadcrumb] = useState<FolderRef[]>([]);
-  const currentFolderId = breadcrumb.length ? breadcrumb[breadcrumb.length - 1].id : null;
+  const location = useLocation();
+  const navigate = useNavigate();
+  const routeParams = new URLSearchParams(location.search);
+  const isSearch = routeParams.get("view") === "search";
+  const committedQuery = (routeParams.get("q") ?? "").trim();
+  const resultPage = positivePage(routeParams.get("page"));
+  const resultPageSize = searchPageSize(routeParams.get("pageSize"));
+  const currentFolderId = isSearch ? null : routeParams.get("folder") || null;
+  const navigationState = readNavigationState(location.state);
+  const searchContext = navigationState.searchContext;
+  const resultScroll = useRef(0);
+  const locationRequest = useRef(0);
+  const [locating, setLocating] = useState(false);
+  const [locationFailure, setLocationFailure] = useState<{ item: GlobalSearchResult; q: string; missing: boolean } | null>(null);
+  const directoryActive = useRef(!isSearch);
+  directoryActive.current = !isSearch;
 
   const [items, setItems] = useState<FileNode[]>([]);
   const [loadState, setLoadState] = useState<LoadState>("loading");
@@ -485,18 +504,6 @@ export default function HomeShell() {
   const searchDebounceRef = useRef<number | null>(null);
   const hasActiveFilter = searchQuery.trim() !== "" || typeFilter !== "all";
 
-  // docs/slices/43-global-file-search.md §3:顶部栏全局搜索,和上面的
-  // searchQuery/typeFilter/sortBy/sortDir(目录内搜索,切片 42)是完全独立的
-  // 一组状态,不随切目录重置——顶部栏搜索框本身就是触发切目录的入口之一。
-  const [globalSearchQuery, setGlobalSearchQuery] = useState("");
-  const [globalSearchPanelOpen, setGlobalSearchPanelOpen] = useState(false);
-  const [globalSearchResults, setGlobalSearchResults] = useState<GlobalSearchResult[]>([]);
-  const [globalSearchTotal, setGlobalSearchTotal] = useState(0);
-  const [globalSearchLoading, setGlobalSearchLoading] = useState(false);
-  const [globalSearchError, setGlobalSearchError] = useState<string | null>(null);
-  const globalSearchDebounceRef = useRef<number | null>(null);
-  const globalSearchRef = useRef<HTMLDivElement | null>(null);
-
   const [dragActive, setDragActive] = useState(false);
   const dragCounter = useRef(0);
 
@@ -580,6 +587,13 @@ export default function HomeShell() {
   const listMountedRef = useRef(true);
   const actionLocks = useRef(new Set<string>());
   const [batchTargets, setBatchTargets] = useState<FileNode[]>([]);
+  const routeKey = useRef(location.key);
+  // 浏览器后退与前进也在渲染开始时撤销旧请求，不能等下一轮 effect 才失效。
+  if (routeKey.current !== location.key) {
+    routeKey.current = location.key;
+    listRequestRef.current += 1;
+    locationRequest.current += 1;
+  }
 
   function invalidateList() {
     listRequestRef.current += 1;
@@ -597,25 +611,40 @@ export default function HomeShell() {
 
   function load(
     folderId: string | null,
-    opts?: { pageSize?: number; search?: string; typeFilter?: FileTypeFilter; sortBy?: FileSortBy; sortDir?: FileSortDir },
+    opts?: { restoreBatches?: number; page?: number; pageSize?: number; search?: string; typeFilter?: FileTypeFilter; sortBy?: FileSortBy; sortDir?: FileSortDir },
   ) {
     // 上传等异步回调可能保留旧目录闭包，不能让它重新发起旧目录加载。
-    if (!listMountedRef.current || folderId !== folderRef.current) return;
+    if (!listMountedRef.current || !directoryActive.current || folderId !== folderRef.current) return;
     const query = queryRef.current;
     if (searchDebounceRef.current !== null) window.clearTimeout(searchDebounceRef.current);
     invalidateList();
     const request = listRequestRef.current;
     const size = opts?.pageSize ?? query.pageSize;
-    setPage(1);
-    listFiles(folderId, 1, size, {
+    const targetPage = opts?.restoreBatches ? 1 : opts?.page ?? 1;
+    setPage(targetPage);
+    listFiles(folderId, targetPage, size, {
       search: opts?.search ?? query.searchQuery,
       typeFilter: opts?.typeFilter ?? query.typeFilter,
       sortBy: opts?.sortBy ?? query.sortBy,
       sortDir: opts?.sortDir ?? query.sortDir,
     })
-      .then((res) => {
+      .then(async (res) => {
+        let restoredPage = targetPage;
+        const restoredItems = [...res.items];
+        const last = Math.min(opts?.restoreBatches ?? 1, Math.ceil(res.total / size));
+        while (restoredPage < last) {
+          if (request !== listRequestRef.current) return;
+          const next = await listFiles(folderId, restoredPage + 1, size, {
+            search: opts?.search ?? query.searchQuery, typeFilter: opts?.typeFilter ?? query.typeFilter,
+            sortBy: opts?.sortBy ?? query.sortBy, sortDir: opts?.sortDir ?? query.sortDir,
+          });
+          if (request !== listRequestRef.current) return;
+          restoredItems.push(...next.items); restoredPage += 1; res = next;
+        }
         if (request !== listRequestRef.current) return;
-        setItems(res.items);
+        setBreadcrumb(res.breadcrumbs);
+        setItems(restoredItems);
+        setPage(restoredPage);
         setSelectedIds(new Set());
         setTotal(res.total);
         setLoadState("loaded");
@@ -624,7 +653,7 @@ export default function HomeShell() {
   }
 
   function loadMore() {
-    if (paged || loadState !== "loaded" || appendRequestRef.current !== null || items.length >= total) return;
+    if (!directoryActive.current || paged || loadState !== "loaded" || appendRequestRef.current !== null || items.length >= total) return;
     const request = listRequestRef.current;
     appendRequestRef.current = request;
     const nextPage = page + 1;
@@ -632,6 +661,7 @@ export default function HomeShell() {
     listFiles(currentFolderId, nextPage, pageSize, { search: searchQuery, typeFilter, sortBy, sortDir })
       .then((res) => {
         if (request !== listRequestRef.current) return;
+        setBreadcrumb(res.breadcrumbs);
         setItems((prev) => [...prev, ...res.items]);
         setTotal(res.total);
         setPage(nextPage);
@@ -654,6 +684,7 @@ export default function HomeShell() {
     listFiles(currentFolderId, clamped, pageSize, { search: searchQuery, typeFilter, sortBy, sortDir })
       .then((res) => {
         if (request !== listRequestRef.current) return;
+        setBreadcrumb(res.breadcrumbs);
         setItems(res.items);
         setTotal(res.total);
         setPage(clamped);
@@ -720,117 +751,69 @@ export default function HomeShell() {
     load(currentFolderId, { sortBy: by, sortDir: dir });
   }
 
-  // ---- docs/slices/43-global-file-search.md §3:顶部栏全局搜索 ----
-  // 不做本地结果缓存:面板关闭再重新聚焦时,若输入框非空则重新发起一次请求
-  // (runGlobalSearch),而不是复用上一次的 globalSearchResults——避免"跳转后
-  // 页面数据已变"和缓存内容不一致,请求本身也很轻(§5)。
-
-  // globalSearchRequestIdRef 丢弃"迟到"的响应:防抖间隔内连续敲字符会连续
-  // 发出多个请求,网络返回顺序不保证和发出顺序一致,只有仍是"最新一次发出的
-  // 请求"的响应才允许写状态,和 previewTargetIdRef(切片 35)是同一类异步
-  // 竞态守卫。
-  const globalSearchRequestIdRef = useRef(0);
-
-  function runGlobalSearch(query: string) {
-    const requestId = ++globalSearchRequestIdRef.current;
-    setGlobalSearchLoading(true);
-    setGlobalSearchError(null);
-    searchFiles(query)
-      .then((res) => {
-        if (globalSearchRequestIdRef.current !== requestId) return;
-        setGlobalSearchResults(res.items);
-        setGlobalSearchTotal(res.total);
-      })
-      .catch(() => {
-        if (globalSearchRequestIdRef.current !== requestId) return;
-        setGlobalSearchError("搜索失败，请重试。");
-      })
-      .finally(() => {
-        if (globalSearchRequestIdRef.current !== requestId) return;
-        setGlobalSearchLoading(false);
-      });
+  function cancelLocation() {
+    ++locationRequest.current;
+    setLocating(false);
+    setLocationFailure(null);
   }
 
-  function handleGlobalSearchInput(e: React.ChangeEvent<HTMLInputElement>) {
-    const next = e.target.value;
-    setGlobalSearchQuery(next);
-    if (globalSearchDebounceRef.current !== null) window.clearTimeout(globalSearchDebounceRef.current);
-    if (next.trim() === "") {
-      setGlobalSearchPanelOpen(false);
-      setGlobalSearchResults([]);
-      setGlobalSearchTotal(0);
-      setGlobalSearchError(null);
-      setGlobalSearchLoading(false);
-      return;
-    }
-    // 立即标记"搜索中"并展开面板,而不是等 300ms 防抖计时器触发——否则防抖
-    // 等待期间面板要么空白要么展示上一个关键字的旧结果,和当前输入不一致。
-    setGlobalSearchPanelOpen(true);
-    setGlobalSearchLoading(true);
-    setGlobalSearchError(null);
-    globalSearchDebounceRef.current = window.setTimeout(() => runGlobalSearch(next), 300);
+  function changeRoute(url: string, state: NavigationState, replace = false) {
+    cancelLocation();
+    invalidateList();
+    directoryActive.current = false;
+    if (searchDebounceRef.current !== null) window.clearTimeout(searchDebounceRef.current);
+    setPageAlert(null);
+    setBreadcrumb([]);
+    navigate(url, { state, replace });
   }
 
-  function handleGlobalSearchClear() {
-    if (globalSearchDebounceRef.current !== null) window.clearTimeout(globalSearchDebounceRef.current);
-    setGlobalSearchQuery("");
-    setGlobalSearchPanelOpen(false);
-    setGlobalSearchResults([]);
-    setGlobalSearchTotal(0);
-    setGlobalSearchError(null);
+  function makeSearchContext(q: string, targetPage = 1, size = DEFAULT_PAGE_SIZE): SearchContext {
+    return {
+      q, page: targetPage, pageSize: size, scrollY: 0,
+      origin: searchContext?.origin ?? (isSearch ? rootDirectory : {
+        folderId: currentFolderId, page, pageSize, paged, search: searchQuery, typeFilter, sortBy, sortDir, viewMode,
+      }),
+    };
   }
 
-  // 聚焦输入框且内容非空 → 重新展开面板(重新发起搜索,不复用旧结果)。
-  function handleGlobalSearchFocus() {
-    if (globalSearchQuery.trim() === "") return;
-    setGlobalSearchPanelOpen(true);
-    runGlobalSearch(globalSearchQuery);
+  function submitGlobalSearch(q: string, targetPage = 1, size = DEFAULT_PAGE_SIZE, corrected = false) {
+    resultScroll.current = 0;
+    changeRoute(searchURL(q, targetPage, size), {
+      searchContext: makeSearchContext(q, targetPage, size),
+      notice: corrected ? "结果数量已变化，已返回最后一个有效页。" : undefined, pageAdjusted: corrected,
+    }, corrected);
   }
 
-  // Escape 收起面板但保留输入框内容,优先于其它弹层的 Escape 处理(这个输入框
-  // 本身没有嵌套在任何 dialog 里,不需要额外 stopPropagation)。
-  function handleGlobalSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Escape" && globalSearchPanelOpen) {
-      setGlobalSearchPanelOpen(false);
+  function exitGlobalSearch() {
+    const origin = searchContext?.origin ?? rootDirectory;
+    changeRoute(directoryURL(origin.folderId), { directory: origin });
+  }
+
+  function returnToSearch() {
+    if (!searchContext) return;
+    changeRoute(searchURL(searchContext.q, searchContext.page, searchContext.pageSize), { searchContext });
+  }
+
+  async function openGlobalSearchResult(item: GlobalSearchResult, q = committedQuery) {
+    const request = ++locationRequest.current;
+    const context = makeSearchContext(q, isSearch ? resultPage : 1, isSearch ? resultPageSize : DEFAULT_PAGE_SIZE);
+    context.scrollY = isSearch ? resultScroll.current : 0;
+    setLocationFailure(null); setLocating(true);
+    try {
+      const resolved = await getFileLocation(item.id);
+      if (request !== locationRequest.current || !listMountedRef.current) return;
+      const changed = resolved.target.name !== item.name || resolved.target.parentId !== item.parentId || resolved.target.path !== item.path;
+      // 保存当前历史条目的滚动位置，浏览器后退与“返回搜索结果”使用同一上下文。
+      if (isSearch && q === committedQuery) navigate(location.pathname + location.search, { replace: true, state: { ...navigationState, searchContext: context } });
+      changeRoute(directoryURL(resolved.folder?.id ?? null), { searchContext: context,
+        notice: changed ? "目标的位置或名称已变化，已打开当前位置。" : undefined });
+    } catch (err) {
+      if (request !== locationRequest.current || !listMountedRef.current) return;
+      setLocationFailure({ item, q, missing: err instanceof ApiError && err.code === "NOT_FOUND" });
+    } finally {
+      if (request === locationRequest.current && listMountedRef.current) setLocating(false);
     }
   }
-
-  // 点一条结果:文件夹→导航进入该文件夹;文件→导航到其所在的父目录
-  // (parentId 为 null 时到根目录)。两种情况都只重建"当前目录"这一级面包屑
-  // (根目录本身由 goToRoot 分开渲染),不复原完整祖先链——第 43 个切片没有
-  // 拿到祖先 id 链的接口,§4 的 path 只是给面板展示用的名字串;跳转落点始终
-  // 正确,只是深层嵌套时中间层级的面包屑不可点击回退,可以接受。
-  function openGlobalSearchResult(r: GlobalSearchResult) {
-    const destination = r.type === "folder" ? r.id : r.parentId;
-    if (destination === currentFolderId) {
-      setSearchQuery("");
-      setTypeFilter("all");
-      load(currentFolderId, { search: "", typeFilter: "all" });
-    }
-    else invalidateList();
-    if (r.type === "folder") {
-      setBreadcrumb([{ id: r.id, name: r.name, parentId: r.parentId }]);
-    } else if (r.parentId === null) {
-      setBreadcrumb([]);
-    } else {
-      const segments = r.path.split("/").filter(Boolean);
-      const parentName = segments[segments.length - 1] ?? r.name;
-      setBreadcrumb([{ id: r.parentId, name: parentName, parentId: null }]);
-    }
-    handleGlobalSearchClear();
-  }
-
-  // 点面板外部:面板收起,输入框内容保留(和 Escape 一致)。
-  useEffect(() => {
-    if (!globalSearchPanelOpen) return;
-    function onDocumentMouseDown(e: MouseEvent) {
-      if (globalSearchRef.current && !globalSearchRef.current.contains(e.target as Node)) {
-        setGlobalSearchPanelOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", onDocumentMouseDown);
-    return () => document.removeEventListener("mousedown", onDocumentMouseDown);
-  }, [globalSearchPanelOpen]);
 
   // loadMoreRef 让滚动监听器只需要注册一次(依赖数组为空),同时始终调用
   // 到最新一次渲染里闭包的 loadMore——避免因为分页状态变化频繁重新绑定
@@ -841,16 +824,20 @@ export default function HomeShell() {
   useEffect(() => {
     listMountedRef.current = true;
     setSelectedIds(new Set());
-    // 切目录重置搜索关键字/类型筛选(§3);排序偏好跨目录保留,不在这里重置。
-    if (searchDebounceRef.current !== null) {
-      window.clearTimeout(searchDebounceRef.current);
-      searchDebounceRef.current = null;
+    setLocating(false); setLocationFailure(null); setBreadcrumb([]);
+    if (searchDebounceRef.current !== null) window.clearTimeout(searchDebounceRef.current);
+    if (isSearch) { invalidateList(); return; }
+    const restored = navigationState.directory;
+    setSearchQuery(restored?.search ?? "");
+    setTypeFilter(restored?.typeFilter ?? "all");
+    if (restored) {
+      setPageSize(restored.pageSize); setPaged(restored.paged); setViewMode(restored.viewMode);
+      setSortBy(restored.sortBy); setSortDir(restored.sortDir);
     }
-    setSearchQuery("");
-    setTypeFilter("all");
-    load(currentFolderId, { search: "", typeFilter: "all" });
+    load(currentFolderId, { ...restored, restoreBatches: restored?.paged === false ? restored.page : undefined, search: restored?.search ?? "", typeFilter: restored?.typeFilter ?? "all" });
+    // 每个历史条目重新读取目录与祖先链，包括返回同一个目录。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentFolderId]);
+  }, [location.key]);
 
   useEffect(() => {
     function onScroll() {
@@ -860,6 +847,7 @@ export default function HomeShell() {
     window.addEventListener("scroll", onScroll);
     return () => {
       listMountedRef.current = false;
+      locationRequest.current += 1;
       window.removeEventListener("scroll", onScroll);
       listRequestRef.current += 1;
       shareSessionRef.current += 1;
@@ -880,21 +868,14 @@ export default function HomeShell() {
     }
   }
 
-  function goToRoot() {
-    if (currentFolderId === null) { load(null); return; }
-    invalidateList();
-    setBreadcrumb([]);
-  }
+  function goToRoot() { changeRoute("/", { searchContext }); }
 
   function goToBreadcrumbIndex(index: number) {
-    if (breadcrumb[index]?.id === currentFolderId) { load(currentFolderId); return; }
-    invalidateList();
-    setBreadcrumb((b) => b.slice(0, index + 1));
+    changeRoute(directoryURL(breadcrumb[index].id), { searchContext });
   }
 
   function openFolder(node: FileNode) {
-    invalidateList();
-    setBreadcrumb((b) => [...b, { id: node.id, name: node.name, parentId: currentFolderId }]);
+    changeRoute(directoryURL(node.id), { searchContext });
   }
 
   // ---- 新建文件夹 ----
@@ -1286,12 +1267,12 @@ export default function HomeShell() {
   const previewKind: PreviewKind | null = previewTarget ? previewKindOf(previewTarget.name) : null;
 
   return (
-    <div className="shell">
+    <div className={"shell home-files" + (isSearch ? " search-mode" : "")}>
       <FrontSidebar
-        onHomeClick={goToRoot}
+        onHomeClick={() => changeRoute("/", {})}
         loggingOut={loggingOut}
         onLogout={handleLogout}
-        uploadArea={
+        uploadArea={isSearch ? <button className="upload-cta" disabled title="进入文件夹后可上传">上传</button> :
           <>
             <button className="upload-cta" type="button" onClick={() => fileInputRef.current?.click()}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1326,7 +1307,7 @@ export default function HomeShell() {
 
       <div className="main">
         <header className="top-row">
-          {selectedIds.size > 0 ? (
+          {isSearch ? <span className="search-top-label">全局搜索</span> : selectedIds.size > 0 ? (
             <div className="selection-bar is-open">
               <button type="button" className="dialog-close" aria-label="退出多选" onClick={closeSelection}>
                 ×
@@ -1377,7 +1358,7 @@ export default function HomeShell() {
           ) : (
             <div className="breadcrumb">
               <FolderIcon />
-              <button type="button" className={"crumb" + (breadcrumb.length === 0 ? " is-current" : "")} onClick={goToRoot}>
+              <button type="button" className={"crumb" + (breadcrumb.length === 0 && !currentFolderId ? " is-current" : "")} disabled={!currentFolderId} onClick={goToRoot}>
                 全部文件
               </button>
               {breadcrumb.map((c, i) => (
@@ -1386,6 +1367,7 @@ export default function HomeShell() {
                   <button
                     type="button"
                     className={"crumb" + (i === breadcrumb.length - 1 ? " is-current" : "")}
+                    disabled={i === breadcrumb.length - 1}
                     onClick={() => goToBreadcrumbIndex(i)}
                   >
                     {c.name}
@@ -1397,64 +1379,10 @@ export default function HomeShell() {
 
           <div className="top-row-spacer"></div>
 
-          {/* 全局搜索（切片 43）：常驻可见，居右，和多选态共存（不随
-              breadcrumb/selectionBar 的显隐切换），搜的是这个用户名下全部
-              文件/文件夹，不限于当前目录——和上面 filter-row 里"目录内搜索"
-              是两个独立入口。 */}
-          <div className="global-search" ref={globalSearchRef}>
-            <div className="search-box">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                {SEARCH_ICON_PATHS}
-              </svg>
-              <input
-                type="text"
-                placeholder="搜索全部文件"
-                aria-label="搜索全部文件"
-                autoComplete="off"
-                value={globalSearchQuery}
-                onChange={handleGlobalSearchInput}
-                onFocus={handleGlobalSearchFocus}
-                onKeyDown={handleGlobalSearchKeyDown}
-              />
-              {globalSearchQuery && (
-                <button type="button" className="search-clear" aria-label="清除搜索" onClick={handleGlobalSearchClear}>
-                  ×
-                </button>
-              )}
-            </div>
-            <div className={"global-search-panel" + (globalSearchPanelOpen ? " is-open" : "")}>
-              {globalSearchError ? (
-                <div className="global-search-error">{globalSearchError}</div>
-              ) : globalSearchLoading ? (
-                <div className="global-search-empty">搜索中…</div>
-              ) : globalSearchResults.length === 0 ? (
-                <div className="global-search-empty">没有找到匹配的内容</div>
-              ) : (
-                <>
-                  {globalSearchResults.map((r) => (
-                    <button
-                      type="button"
-                      key={r.id}
-                      className={"global-search-result" + (r.type === "folder" ? " is-folder" : "")}
-                      onClick={() => openGlobalSearchResult(r)}
-                    >
-                      {r.type === "folder" ? <FolderIcon /> : <FileIcon />}
-                      <span className="global-search-result-text">
-                        <span className="global-search-result-name">{r.name}</span>
-                        <span className="global-search-result-path">{r.path}</span>
-                      </span>
-                    </button>
-                  ))}
-                  {globalSearchTotal > globalSearchResults.length && (
-                    <div className="global-search-more">
-                      还有 {globalSearchTotal - globalSearchResults.length} 项匹配，输入更精确的关键字缩小范围
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
+          <GlobalSearchBox key={location.key} initialQuery={isSearch ? committedQuery : searchContext?.q ?? ""}
+            onSubmit={submitGlobalSearch} onOpen={(r, q) => void openGlobalSearchResult(r, q)} onIntent={cancelLocation} />
 
+          {!isSearch && <>
           {selectedIds.size === 0 && (
             <button className="btn btn-secondary" type="button" onClick={openNewFolderDialog}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1519,8 +1447,21 @@ export default function HomeShell() {
               ))}
             </select>
           </div>
+          </>}
         </header>
 
+        {isSearch && logoutError && <div className="search-notice" data-kind="error" role="alert">{logoutError}</div>}
+        {!isSearch && searchContext && <div className="search-return-bar"><button onClick={returnToSearch}>← 返回搜索结果</button><span className="return-query">“{searchContext.q}” · 第 {searchContext.page} 页</span><button className="exit-search" onClick={exitGlobalSearch}>退出搜索</button></div>}
+        {navigationState.notice && <div className="search-notice" role="status"><span>{navigationState.notice}</span></div>}
+        {locating && <div className="search-notice" role="status"><span className="spinner" />正在确认目标位置…</div>}
+        {locationFailure && <div className="search-notice" data-kind="error" role="alert"><span>{locationFailure.missing ? "目标已删除或当前不可访问。" : "暂时无法确认目标位置，请重试。"}</span>
+          {!locationFailure.missing && <button className="btn btn-secondary" onClick={() => void openGlobalSearchResult(locationFailure.item, locationFailure.q)}>重试打开位置</button>}
+          <button className="btn btn-secondary" onClick={() => submitGlobalSearch(locationFailure.q, isSearch ? resultPage : 1, isSearch ? resultPageSize : DEFAULT_PAGE_SIZE)}>刷新搜索结果</button>
+        </div>}
+        {isSearch ? <GlobalSearchResults key={location.key} q={committedQuery} page={resultPage} pageSize={resultPageSize}
+          scrollY={searchContext?.scrollY ?? 0} pageAdjusted={navigationState.pageAdjusted ?? false} onScroll={top => { resultScroll.current = top; }}
+          onPage={(p, size, corrected) => submitGlobalSearch(committedQuery, p, size, corrected)}
+          onClear={() => submitGlobalSearch("")} onExit={exitGlobalSearch} onOpen={r => void openGlobalSearchResult(r)} /> : <>
         {/* 搜索/排序/筛选（切片 42）：只作用于当前目录的直接子项，不递归子
             文件夹。loading 态也保持挂载——重新加载是搜索/排序/筛选本身触发
             的，中途卸载会导致搜索框失焦；只在真正空文件夹（无筛选条件下
@@ -1873,6 +1814,7 @@ export default function HomeShell() {
             </div>
           )}
         </div>
+        </>}
       </div>
 
       {(uploads.length > 0 || dirUploads.length > 0) && (

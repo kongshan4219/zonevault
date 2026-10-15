@@ -37,7 +37,7 @@
 | 主题 | 行为与设计依据 |
 | :--- | :--- |
 | 文件浏览与操作 | [文件浏览器](../slices/08-file-browser.md)、[列表分页](../slices/20-file-list-pagination.md)、[目录上传](../slices/21-directory-upload.md)、[批量操作](../slices/22-batch-file-operations.md)、[回收站](../slices/23-recycle-bin.md) |
-| 搜索与筛选 | [列表搜索、排序与类型](../slices/42-file-list-search-sort-filter.md)、[全局搜索](../slices/43-global-file-search.md)、[全部结果与路径导航方案（待确认）](../design/global-search-navigation.md) |
+| 搜索与筛选 | [列表搜索、排序与类型](../slices/42-file-list-search-sort-filter.md)、[全局搜索与完整路径](global-search.md)、[设计依据](../design/global-search-navigation.md) |
 | 下载与预览 | [Range 读取](../slices/28-range-reads.md)、[文件预览](../slices/35-file-preview.md)、[下载 ETag](../slices/52-web-download-etag.md)、[目录与多选打包下载](../slices/53-web-archive-download.md) |
 | 分享 | [文件分享](../slices/33-file-share-links.md)、[目录分享](../slices/34-folder-share-links.md)、[分享页预览](../slices/41-shared-folder-preview.md) |
 

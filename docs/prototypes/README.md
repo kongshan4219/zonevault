@@ -6,7 +6,7 @@
 - [原型首页](../../designs/zonevault/index.html)：按页面和组件选择入口。
 - [组织与维护](structure.md)：共享外壳、页面/组件分类和场景覆盖。
 - [字体来源](font-notices.md)：原型随包字体说明。
-- [全局搜索与路径导航](global-search.md)：Issue #30 待确认方案，包含完整结果、分页、返回与目标变更。
+- [全局搜索与路径导航](global-search.md)：Issue #30 已确认原型，包含完整结果、分页、返回与目标变更。
 - [功能目录](../features/README.md)：当前功能状态和设计依据。
 
 打包下载的已确认原型：[设计与验收说明](../slices/53-web-archive-download.md)，

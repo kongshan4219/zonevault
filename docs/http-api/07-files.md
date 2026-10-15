@@ -10,11 +10,12 @@
 鉴权是 `requireAuthenticated`:只要求 `zv_session` 会话有效,不要求 `is_admin`——是
 ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 的"请求体大小上限 4096 字节"
 不适用于 §7.3 的上传接口（`multipart/form-data`）、§7.8/§7.9/§7.11/§7.12 的批量操作（1 MiB JSON）和 §7.18 的打包下载（1 MiB 表单体）。每个接口都可能返回
-下面这两条鉴权失败,以下各节不再重复列出:
+下面这些鉴权失败,以下各节不再重复列出:
 
 | HTTP 状态 | `error.code` | 触发条件 |
 | :--- | :--- | :--- |
 | 401 | `NOT_AUTHENTICATED` | 未带 `zv_session` Cookie,或会话不存在/已过期 |
+| 403 | `PASSWORD_RESET_REQUIRED` | 会话要求先修改密码 |
 | 403 | `ACCOUNT_DISABLED` | 会话有效但账号 `state=DISABLED`(判断逻辑同 §3,切片 38) |
 
 节点(文件或文件夹)用服务端生成的 UUID 字符串 `id` 定位,`parentId` 为 `null` 表示直属根目录;
@@ -35,8 +36,10 @@ ZoneVault 第一组任意登录用户都能用、不限管理员的接口。§1 
 - [7.13 `POST /api/v1/files/trash/empty`(清空回收站)](07-files/13.md)
 - [7.14 `POST /api/v1/files/{id}/share`(生成或重新生成分享链接,切片](07-files/14.md)
 - [7.15 `DELETE /api/v1/files/{id}/share`(取消分享,替代切片 29 的](07-files/15.md)
-- [7.16 `GET /api/v1/files/search`(全局跨目录搜索,切片](07-files/16.md)
+- [7.16 `GET /api/v1/files/search`（全局名称搜索与分页）](07-files/16.md)
 - [7.17 `GET /api/v1/files/stats`(当前用户的存储用量统计,切片](07-files/17.md)
 - [7.18 `POST /api/v1/files/archive`（目录与多选文件打包下载）](07-files/18.md)
+
+- [7.19 `GET /api/v1/files/{id}/location`（当前位置与完整路径）](07-files/19.md)
 
 [返回 HTTP API 目录](../HTTP_API.md)

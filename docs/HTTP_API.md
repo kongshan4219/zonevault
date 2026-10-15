@@ -31,7 +31,7 @@ Web JSON 接口、内容下载、分享入口和独立 S3 端点分别遵守各�
 
 ## 7. 文件管理接口(`/api/v1/files/*`)
 
-[查看本章](http-api/07-files.md)。
+[查看本章](http-api/07-files.md)，包含目录、全局搜索分页及当前位置/完整路径。
 
 ## 8. 后台看板接口(`/api/v1/admin/overview`)
 

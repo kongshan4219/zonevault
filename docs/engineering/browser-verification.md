@@ -11,7 +11,7 @@ UI 交付运行真实构建产物并截图，验证范围按实际执行的路�
 
 依赖 `mousedown` 或焦点的交互使用真实鼠标事件，获得焦点后再验证键盘行为。
 `element.click()` 只派发 click，无法覆盖点击外部收起、焦点切换、Escape 等完整事件顺序。
-[全局搜索](../slices/43-global-file-search.md)是需要这种验证的例子。
+[全局搜索](../features/global-search.md)是需要这种验证的例子。
 
 ## mock 的范围
 
@@ -51,5 +51,16 @@ AI 自验证与用户黑盒验收分别描述，不能套用旧任务的环境�
 
 用户已接受上述验证结果并批准合并。证据仍只涵盖构建产物与合成 HTTP API 的交互，
 不代表新增了用户独立黑盒测试、真实后端或硬件验收证据。
+
+## 全局搜索与路径导航
+
+`web-ui/tests/global-search-browser.mjs` 复用真实前端构建，提供隔离的本机合成 HTTP API，
+覆盖完整搜索、分页、目录来处与返回、权威祖先链、目标变化以及成功/失败响应乱序。
+通过 `PLAYWRIGHT_MODULE` 和 `CHROMIUM` 使用验证环境驱动；截图及请求记录写入
+`build/global-search-evidence/`，页面只允许访问该次测试来源。
+
+设置 `ZV_SEARCH_PREVIEW=1` 可启动同一合成数据的本机审阅服务，终端显示随机端口 URL，
+通过 SIGTERM 或 Ctrl-C 结束；它加载真实构建，但不能替代真实后端或硬件验收。
+本功能最终验证结论与未验证事项统一见[全局搜索验收](../features/global-search.md#验证与验收)。
 
 [返回工程约束](README.md)

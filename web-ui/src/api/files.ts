@@ -34,6 +34,7 @@ export interface FolderRef {
 }
 
 export interface ListFilesResult {
+  breadcrumbs: FolderRef[];
   folder: FolderRef | null;
   items: FileNode[];
   total: number;
@@ -78,8 +79,8 @@ export async function listFiles(
 
 // ---- docs/slices/43-global-file-search.md §4 的全局跨目录搜索 ----
 // 和上面的 listFiles(目录内搜索,切片 42)是两个独立入口:这里搜的是当前
-// 用户名下全部节点,不限于某个父目录,不支持类型筛选/排序,最多返回 8 条
-// (和后端 files.GlobalSearchLimit 一致),total 是未截断的真实命中数。
+// 用户名下全部存活节点；默认 8 条供快速搜索，全部结果显式传入分页参数。
+// total 是未分页的命中数，固定按文件夹、名称和 UUID 排序。
 
 export interface GlobalSearchResult {
   id: string;
@@ -98,12 +99,24 @@ export interface GlobalSearchOutcome {
 // searchFiles 在 query trim 后为空时直接返回空结果,不发请求——和后端
 // GET /api/v1/files/search 在 q 为空时的响应形状一致,调用方(HomeShell)
 // 也不会在空输入时调这个函数,这里的短路只是双重保险。
-export async function searchFiles(query: string): Promise<GlobalSearchOutcome> {
+export async function searchFiles(query: string, page = 1, pageSize = 8): Promise<GlobalSearchOutcome> {
   const q = query.trim();
   if (!q) return { items: [], total: 0 };
-  const res = await adminFetch(`/api/v1/files/search?q=${encodeURIComponent(q)}`);
+  const res = await adminFetch(`/api/v1/files/search?q=${encodeURIComponent(q)}&page=${page}&pageSize=${pageSize}`);
   if (!res.ok) throw await toApiError(res);
   return (await res.json()) as GlobalSearchOutcome;
+}
+
+export interface FileLocation {
+  target: GlobalSearchResult;
+  folder: FolderRef | null;
+  breadcrumbs: FolderRef[];
+}
+
+export async function getFileLocation(id: string): Promise<FileLocation> {
+  const res = await adminFetch(`/api/v1/files/${encodeURIComponent(id)}/location`);
+  if (!res.ok) throw await toApiError(res);
+  return await res.json() as FileLocation;
 }
 
 // ---- docs/slices/44-storage-stats-and-trash-retention.md §4 的存储用量统计 ----

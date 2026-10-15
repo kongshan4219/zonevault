@@ -1,4 +1,4 @@
-/* Issue #30 待确认原型：复用文件页、共享 token 与外壳，不参与产品构建。 */
+/* Issue #30 已确认原型：复用文件页、共享 token 与外壳，不参与产品构建。 */
 [hidden] { display: none !important; }
 .top-row { flex-wrap: wrap; }
 .breadcrumb { flex-wrap: wrap; flex: 1 1 210px; }
