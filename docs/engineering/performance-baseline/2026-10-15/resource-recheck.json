@@ -1,37 +1,51 @@
 {
-  "checkedCommit": "ae215918c27cfde6ff35f75c2c8b4cf9515c8bcd",
+  "checkedCommit": "c869ee7ebb9d5455d7c6955b8bab41c8117669fa",
   "gitStatus": "",
   "status": "blocked",
-  "reason": "MemAvailable=1932038144 below required 2147483648",
-  "availableMemoryBytes": 1932038144,
+  "reason": "swap I/O occurred during 60 second preflight",
   "requiredMemoryBytes": 2147483648,
-  "startedUTC": "2026-10-15T14:55:38.166983787Z",
-  "finishedUTC": "2026-10-15T14:55:38.337671123Z",
+  "startedUTC": "2026-10-15T15:03:56.952945437Z",
+  "finishedUTC": "2026-10-15T15:04:57.494432908Z",
   "measuredRequests": 0,
   "reservedReadBytes": 0,
   "reservedWriteBytes": 0,
   "sixtySecondMemoryCheck": {
-    "completedUTC": "2026-10-15T14:54:59.892457+00:00",
-    "samplingSeconds": 1,
     "durationSeconds": 60,
-    "minimumAvailableGiB": 1.716,
-    "maximumAvailableGiB": 1.805,
-    "currentAvailableGiB": 1.8,
-    "swapInPagesDelta": 455,
-    "swapOutPagesDelta": 86,
-    "conditionMet": false,
-    "method": "Read /proc/meminfo MemAvailable and /proc/vmstat pswpin/pswpout once per second; compare counters at window endpoints. Values are rounded to three decimal GiB. This is resource eligibility only, not a performance measurement."
+    "samplingSeconds": 1,
+    "minimumAvailableBytes": 2299613184,
+    "maximumAvailableBytes": 2358165504,
+    "currentAvailableBytes": 2334654464,
+    "swapInPagesDelta": 446,
+    "swapOutPagesDelta": 0,
+    "conditionMet": false
   },
-  "finalEnvironment": {
-    "utc": "2026-10-15T14:56:15.318554+00:00",
-    "activeServiceOrTestProcesses": [],
-    "performanceFixturesRemaining": [],
-    "sequentialZones": 51632,
-    "nonemptyZones": []
+  "cacheReclamation": {
+    "utc": "2026-10-15T15:02:19.355221+00:00",
+    "method": "POSIX_FADV_DONTNEED on regular files in task build output and project Go build cache; no file deletion, process termination, global drop_caches, or swap reconfiguration",
+    "filesAdvised": 8648,
+    "logicalBytesAdvised": 1038243810,
+    "errors": 0,
+    "before": {
+      "availableBytes": 2283782144,
+      "freeBytes": 770605056,
+      "cachedBytes": 1717768192,
+      "swapInPages": 7562623,
+      "swapOutPages": 11137534
+    },
+    "after": {
+      "availableBytes": 2281885696,
+      "freeBytes": 764440576,
+      "cachedBytes": 1718321152,
+      "swapInPages": 7562623,
+      "swapOutPages": 11137534
+    }
   },
-  "rawDirectory": "build/performance-baseline/20261015T145538Z-both-standard",
-  "rawArchive": "build/performance-baseline/issue-31-resource-recheck-20261015T145538Z.tar.gz",
-  "rawArchiveBytes": 11821,
-  "rawArchiveSHA256": "9250e5ac99e0680871bc73ff9f728bdac31da524643fcec72f4c70163f7acbdc",
+  "cacheReclamationConclusion": "Advisory file-page reclamation requested for project build output/cache; no meaningful immediate MemAvailable increase observed. Passing the capacity threshold does not satisfy the separate no-swap-I/O requirement. No performance measurement followed.",
+  "deviceIdentityAndEmptyZonesChecked": true,
+  "noFixtureOrServerCreated": true,
+  "rawDirectory": "build/performance-baseline/20261015T150356Z-both-standard",
+  "rawArchive": "build/performance-baseline/issue-31-memory-reclaim-20261015T150356Z.tar.gz",
+  "rawArchiveBytes": 48752,
+  "rawArchiveSHA256": "020fe82a7e6dcde704be52671edb80ff4f9cb14278b131c08bd17bb737c35a25",
   "rawArchiveLocation": "local ignored build directory; not uploaded"
 }
