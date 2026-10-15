@@ -8,6 +8,7 @@
 - [SQLite fixture 隔离](sqlite-fixtures.md)：文件库、前缀、清行与残留目录清理边界。
 - [上传缓存所有权与故障恢复](upload-cache-ownership.md)：请求、队列与失败清理的交接和计费。
 - [浏览器验证证据](browser-verification.md)：真实构建、鼠标事件、浮层与 mock 的证明范围。
+- [实际负载性能基线方案](../design/workload-performance-baseline.md)：Issue #31 的负载矩阵、测量口径、资源预算与待确认范围。
 
 修改共同机制时同步相应页面；只涉及一个功能的理由放在所属功能或设计说明，避免重复记录。
 已失效的过程和测量流水账留在 Git，文档只维护仍适用的内容，见[文档维护](../maintenance/documentation.md)。
