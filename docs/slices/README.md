@@ -1,9 +1,10 @@
-# 切片目录
+# 旧切片文档索引
 
-按领域查找功能范围与设计理由。每页开头的状态是唯一进度入口；接口、表和部署细节链接到各自契约。
-完成后的切片只保留维护信息，历史讨论与执行过程通过 Git 查阅，见[文档维护](../maintenance/documentation.md)。
+日常开发从[功能与设计依据](../features/README.md)按主题进入，流程见[需求驱动的开发流程](../development-workflow.md)。
+本页保留旧编号的检索与链接兼容，不再用于安排新任务，也不新增或补齐编号。
 
-编号沿用原有切片，未使用的编号不补空文档。
+尚未迁移的正文继续维护有效行为、设计理由与验收结论；已有状态描述的是原有交付范围，不能
+替代新变更的验证。迁移后沿旧入口的链接阅读现行说明，规则见[迁移约定](../maintenance/documentation.md#旧切片文档的迁移)。
 
 ## 基础与账号
 
@@ -62,7 +63,7 @@
 
 - [25 · S3 端点与桶绑定](25-s3-endpoint-and-buckets.md)
 - [26 · S3 对象读写](26-s3-object-read-write.md)
-- [31 · # 31 · S3 桶级公开读](31-s3-bucket-public-read.md)
+- [31 · S3 桶级公开读](31-s3-bucket-public-read.md)
 - [36 · S3 桶双向同步](36-s3-bucket-sync.md)
 - [37 · S3 定时同步](37-s3-scheduled-sync.md)
 - [39 · S3 分段上传](39-s3-multipart-upload.md)
@@ -74,4 +75,4 @@
 
 - [48 · 测试 fixture 提速](48-test-fixture-speedup.md)
 
-[返回文档目录](../README.md)
+[功能与设计依据](../features/README.md) · [返回文档目录](../README.md)

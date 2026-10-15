@@ -25,7 +25,7 @@ Web 上传先进入缓存和任务队列，内容写入完成后才创建文件�
 - 请求与响应：[HTTP API](HTTP_API.md)
 - 表与迁移：[数据库结构](SCHEMA.md)
 - 缓存、设备、网络边界：[部署与运维](DEPLOYMENT.md)
-- 功能设计与算法依据：[切片目录](slices/README.md)
+- 功能设计与算法依据：[功能目录](features/README.md)
 - 启动与测试约束：[工程约束](engineering/README.md)
 
 [返回文档目录](README.md)

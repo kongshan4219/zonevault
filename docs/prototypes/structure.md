@@ -21,15 +21,15 @@
 
 1. 根据 [App.tsx](../../web-ui/src/App.tsx) 判断放在页面还是组件目录。
 2. 复用共享样式和 `initScenarioBar`，覆盖正常、空态、错误态。
-3. 在原型首页增加或更新入口，注明关联切片；设计结论同步对应切片文档。
+3. 在原型首页增加或更新入口，注明关联功能或设计说明；设计结论与确认范围同步该说明。
 4. 同一路由/组件一般原地修订，不保留并行历史稿。需要长期并存的不同侧面须说明用途。
 5. 使用设计工具时明确输出到 `designs/zonevault/`，最终交付仍是本地可浏览产物。
 
 ## 存储桶的两个保留入口
 
-[切片 31](../slices/31-s3-bucket-public-read.md)保留两份用途不同的确认稿：
+[桶级公开读设计](../slices/31-s3-bucket-public-read.md)保留两份用途不同的确认稿：
 
-- [基础新建/解绑](../../designs/zonevault/pages/front/index.html?view=s3-buckets)：切片 25 的基础交互。
+- [基础新建/解绑](../../designs/zonevault/pages/front/index.html?view=s3-buckets)：[桶绑定设计](../slices/25-s3-endpoint-and-buckets.md)的基础交互。
 - [桶级公开读](../../designs/zonevault/pages/front/index.html?view=s3-buckets&prototype=bucket-public-read)：
   公开读开关、确认/失败场景及链接用法。
 

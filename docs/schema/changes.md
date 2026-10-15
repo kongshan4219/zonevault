@@ -12,6 +12,7 @@
 - MySQL 的 `internal/migrate/sql/` 原文仅保留为历史，不再嵌入或执行。SQLite 从最终结构
   建立独立基线，不导入 MySQL 记账或数据；开发环境切换规则见[切片 54](../slices/54-sqlite-metadata.md)。
 
-新增变更的完整动作：追加 SQL → 相关测试 → 全量门禁 → 同步逐表文档及切片入口。
+新增变更按[开发流程](../development-workflow.md)确认涉及的设计后执行：追加 SQL → 相关测试
+→ 全量门禁 → 同步逐表文档及受影响的功能或机制说明。SQL 迁移版本继续按上述规则递增。
 
 [返回数据库目录](../SCHEMA.md)

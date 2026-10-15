@@ -1,6 +1,6 @@
 # ZoneVault 数据库表结构
 
-运行时元数据库固定为 SQLite。这里索引当前结构；SQLite 切换的验收状态见[切片 54](slices/54-sqlite-metadata.md)，逐表细节按需阅读。
+运行时元数据库固定为 SQLite。这里索引当前结构；SQLite 切换的验收结论见[切换设计与验收](slices/54-sqlite-metadata.md#3-测试与验收)，逐表细节按需阅读。
 
 ## 1. 通用约定
 
