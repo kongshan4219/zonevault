@@ -42,6 +42,34 @@ SQLite 切换后的真实 HM-SMR/ZBD 验收结论见
 隔离 fixture 与合成设备。设备准备方法见[部署说明](deployment/devices.md)，实际验证结果归入
 对应功能说明；设备授权本身不代表验收通过。
 
+### 公网 S3 测试服务
+
+用户提供以下专用空桶作为外部 S3 兼容服务测试环境；使用权限见
+[AGENTS.md §6](../AGENTS.md#6-真实环境安全)。
+
+| 参数 | 值 |
+| :--- | :--- |
+| Endpoint | `https://s3.cstcloud.cn` |
+| Bucket | `zou` |
+| 签名 | V4（`s3v4`） |
+| 寻址 | Path-Style（`path`） |
+| 验证使用的 Region | `us-east-1`，与 ZoneVault 留空时的默认值一致 |
+| 请求校验和 | `request_checksum_calculation=when_required` |
+| 本机参数与凭据文件 | 仓库根目录 `.s3-test.json`，权限 `0600`，不纳入 Git |
+
+本机 JSON 文件保存连接参数及 `accessKeyId`、`secretAccessKey`；客户端或验证脚本显式读取，
+`zonevaultd` 不自动加载此文件。更换机器需单独配置凭据，不在文档中复制密钥。
+该服务拒绝 `aws-chunked` 请求体。使用 AWS CLI 验证时设置
+`AWS_REQUEST_CHECKSUM_CALCULATION=when_required`，同时配置路径寻址和 V4 签名；
+JSON 中的 `requestChecksumCalculation` 字段记录该取值，不代表客户端会自动应用。
+
+测试优先使用带随机标识的平面对象名。带 `/` 的对象名会在该服务上自动生成目录占位，
+删除文件后目录仍可能出现在列表中，需在清理本次文件后再清理本次生成的空目录。
+
+2026-10-15 已使用本机 AWS CLI 验证列举、4 KiB 对象上传、HEAD、下载与删除，下载字节数
+和 SHA-256 一致，清理后确认桶为空。该结果仅覆盖外部服务的基础对象操作；ZoneVault
+端到端同步、分段上传和大对象兼容性尚未在此服务上验证，不替代相关功能的既有验收记录。
+
 ## 配置
 
 仓库根目录的 `config.json` 不纳入版本控制。配置格式与启动边界见
@@ -76,6 +104,9 @@ Go 测试使用 `/srv/cache` 中独立 SQLite 文件，不读取运行配置；�
 目录。`make test-clean` 只清理带本项目标记且未持锁的残留 fixture，必须在没有测试运行时执行。
 详细隔离规则见 [SQLite fixture](engineering/sqlite-fixtures.md)，UI 证据要求见
 [浏览器验证](engineering/browser-verification.md)。
+
+S3 客户端验证使用 AWS CLI 或独立 SDK。当前测试与验收不包含 `rclone` 及其挂载专项，
+不将其安装或验证列为环境缺项；通用 S3 协议与 Range 行为仍按各功能契约验证。
 
 改动类型对应的门禁以 [AGENTS.md §7](../AGENTS.md#7-验证门禁) 为准。文档修改同批执行
 [文档巡检](maintenance/review.md)。

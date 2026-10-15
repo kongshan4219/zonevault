@@ -2,6 +2,9 @@
 config.json
 *.log
 
+# 本机公网 S3 测试凭据
+/.s3-test.json
+
 # SQLite 运行数据和辅助文件不入库
 *.db
 *.db-wal

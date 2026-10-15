@@ -90,7 +90,8 @@ Web 和 S3 均先确定内容长度、类型与校验器再交给 ServeContent�
 - `SegmentReader` 提供 Seek/部分读取，`WriteContent` 保留给整份读回等调用，两者并存。
 - S3 带 Range 的请求通过 `rangeErrorWriter` 仅转换 `416` 为 XML `InvalidRange`，保留 `Content-Range`；HEAD 不写正文，其它状态原样透传。
 - Web 下载和分享的 `416` 仍由标准库提供纯文本；ETag 当前由[切片 52](52-web-download-etag.md)定义。
-- S3 和 Web 的协议脚本黑盒验收已通过；真实 `rclone mount` 随机读与播放器拖动尚无对应客户端验证。
+- S3 和 Web 的协议脚本黑盒验收已通过；真实播放器拖动尚无对应客户端验证。
+  客户端验证范围见[开发指南](../development.md#测试)。
 
 ## 8. S3 越界错误
 

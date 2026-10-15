@@ -108,11 +108,11 @@ Web 管理路由保持扁平结构，与原型页面对应：
   /api/v1/s3/buckets/{id}` 行为、错误码与 §4.1 一致；密钥列表接口响应体不含
   `secretAccessKey` 字段。
 - S3 协议端点：`aws --endpoint-url http://<host>:<s3端口> s3 mb/ls/rb` 和
-  `aws s3 ls s3://<bucket>` 全套命令跑通；`rclone lsd`/`rclone ls` 同样跑通；
+  `aws s3 ls s3://<bucket>` 全套命令跑通；
   三种 SigV4 payload 形态（`UNSIGNED-PAYLOAD`/直签/`aws-chunked`）都能验签通过，
   错误签名返回 `403 SignatureDoesNotMatch`。
 - `ListObjectsV2` 的 `prefix`/`delimiter`/`max-keys`/`continuation-token` 行为
-  符合 S3 语义，用真实 `aws-cli`/`rclone` 验证，不只是单元测试。
+  符合 S3 语义，用真实 `aws-cli` 验证，不只是单元测试。
 - `config.json` 不配置 `s3` 小节时，S3 协议端口完全不监听，现有 `:28282`
   行为不受影响。
 - 桶根目录在 Web UI"全部文件"里删除/移动按钮呈禁用态并带提示；直接调用
@@ -124,6 +124,6 @@ Web 管理路由保持扁平结构，与原型页面对应：
   协议的 `DeleteBucket` 对非空桶返回 `BucketNotEmpty`，两条入口行为分别验证。
 - 修改时覆盖 `internal/s3api`、`internal/files`、`internal/httpapi` 相关测试，并执行根契约门禁。
 - 黑盒验收视角：普通登录用户能自助创建密钥、绑定一个已有目录成桶，然后用
-  `aws-cli`/`rclone` 连上去看到和 Web UI 里一致的文件列表。
+  `aws-cli` 连上去看到和 Web UI 里一致的文件列表。
 
 [当前接口](../HTTP_API.md) · [当前表结构](../SCHEMA.md) · [返回切片目录](README.md)
