@@ -120,7 +120,7 @@ func (f *fixture) slowGC(ctx context.Context, o object) (err error) {
 	if c.readBytes != nil && c.readBytes.Add(o.Size) > 512*GiB {
 		return c.budgetError("cumulative read budget exceeded")
 	}
-	// 慢读诊断同样预扣读预算；独立记录持有响应与读回时间，不并入常规下载窗口。
+	// 慢读诊断同样预扣读预算；总耗时包含持有响应、读回和等待 GC 收尾，单列为诊断。
 	x := requestRecord{Op: "slow-download", Phase: "diagnostic", Name: o.Name, Start: mono()}
 	defer func() {
 		x.End = mono()

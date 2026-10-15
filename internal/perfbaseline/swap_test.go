@@ -35,7 +35,7 @@ func TestSwapReportLabelsOverlapAndMissingCoverage(t *testing.T) {
 		{Op: "get", Phase: "measure", Start: 39, End: 41, Status: 200},
 		{Op: "put", Phase: "measure", Start: 11, End: 35, Status: 503, Code: "CACHE_BUSY"},
 	}
-	r, e := swapReport(dir, rows)
+	r, e := swapReport(dir, sliceRequests(rows))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -47,15 +47,15 @@ func TestSwapReportLabelsOverlapAndMissingCoverage(t *testing.T) {
 	n := 0
 	e = jsonLines(filepath.Join(dir, "requests-swap.jsonl"), func(b []byte) error {
 		var v struct {
-			requestRecord
-			SwapClass       string `json:"swapClass"`
-			SwapInObserved  bool   `json:"swapInObserved"`
-			SwapOutObserved bool   `json:"swapOutObserved"`
+			Line            int    `json:"line"`
+			SwapClass       string `json:"class"`
+			SwapInObserved  bool   `json:"in"`
+			SwapOutObserved bool   `json:"out"`
 		}
 		if e := json.Unmarshal(b, &v); e != nil {
 			return e
 		}
-		if n >= len(rows) || v.requestRecord != rows[n] || v.SwapClass != want[n] {
+		if n >= len(rows) || v.Line != n+1 || v.SwapClass != want[n] {
 			t.Fatalf("row %d: %+v", n, v)
 		}
 		if n == 3 && !v.SwapOutObserved || n == 4 && (!v.SwapInObserved || !v.SwapOutObserved) {
@@ -67,7 +67,7 @@ func TestSwapReportLabelsOverlapAndMissingCoverage(t *testing.T) {
 	if e != nil || n != len(rows) {
 		t.Fatalf("rows=%d error=%v", n, e)
 	}
-	r, e = swapReport(t.TempDir(), rows)
+	r, e = swapReport(t.TempDir(), sliceRequests(rows))
 	if e != nil || r["requestCounts"].(map[string]int)["sampling-incomplete"] != len(rows) {
 		t.Fatalf("missing samples falsely classified: %v %v", r, e)
 	}
@@ -80,7 +80,7 @@ func TestSwapReportLabelsOverlapAndMissingCoverage(t *testing.T) {
 	if e = writeJSON(filepath.Join(diagnostic, "sqlite-samples.json"), values); e != nil {
 		t.Fatal(e)
 	}
-	r, e = swapReport(diagnostic, rows)
+	r, e = swapReport(diagnostic, sliceRequests(rows))
 	if e != nil || r["samples"] != 2 || r["requestCounts"].(map[string]int)["swap-in-observed"] != 1 || r["requestCounts"].(map[string]int)["sampling-incomplete"] != 4 {
 		t.Fatalf("diagnostic sampling: %v %v", r, e)
 	}

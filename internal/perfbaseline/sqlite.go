@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"zonevault/internal/database"
@@ -16,6 +17,11 @@ import (
 )
 
 func sqliteScenario(ctx context.Context, dir string, r *records, smoke bool) error {
+	return sqliteDiagnostic(ctx, dir, r, smoke, func() error { return resourceCheck(0, 0) })
+}
+
+// sqliteDiagnostic 的测试仅替换宿主进程争用探测；资源预算与真实 SQLite 仍被核对。
+func sqliteDiagnostic(ctx context.Context, dir string, r *records, smoke bool, checkHost func() error) (err error) {
 	closeTrace, e := localTrace(filepath.Join(dir, "events-diagnostic.jsonl"))
 	if e != nil {
 		return e
@@ -49,9 +55,60 @@ func sqliteScenario(ctx context.Context, dir string, r *records, smoke bool) err
 		duration = 100 * time.Millisecond
 	}
 	sample := []map[string]any{}
+	var sampleMu sync.Mutex
+	var phase atomic.Value
+	phase.Store("setup")
+	ctx, cancelResource := context.WithCancelCause(ctx)
+	defer cancelResource(nil)
+	sampleCtx, stopSample := context.WithCancel(ctx)
+	sampleDone := make(chan struct{})
+	appendSample := func(v map[string]any) {
+		sampleMu.Lock()
+		sample = append(sample, v)
+		sampleMu.Unlock()
+	}
+	go func() {
+		defer close(sampleDone)
+		bad := 0
+		for {
+			h, p, files := host(), process(os.Getpid()), fileSizes(filepath.Dir(path))
+			v := map[string]any{"ns": mono(), "phase": phase.Load(), "files": files, "host": h, "process": p, "observer": localStats(db)}
+			var dbBytes int64
+			for _, n := range files {
+				dbBytes += n
+			}
+			failure := diagnosticResourceError(h["memory"].(map[string]int64)["MemAvailable"], p["status"].(map[string]int64)["VmRSS"], dbBytes, &bad)
+			if failure == nil {
+				failure = checkHost()
+			}
+			r.mu.Lock()
+			failure = errors.Join(failure, r.err)
+			r.mu.Unlock()
+			if failure != nil {
+				v["resourceStop"] = failure.Error()
+			}
+			appendSample(v)
+			if failure != nil {
+				cancelResource(failure)
+				return
+			}
+			select {
+			case <-sampleCtx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+		}
+	}()
+	defer func() {
+		stopSample()
+		<-sampleDone
+		// 失败或取消也保存资源样本，不能只在全部诊断成功后输出。
+		err = errors.Join(err, context.Cause(ctx), writeJSON(filepath.Join(dir, "sqlite-samples.json"), sample))
+	}()
 	for _, writers := range []int{1, 4, 16} {
 		for _, hold := range []bool{false, true} {
-			phase := fmt.Sprintf("natural-c%d-reader%t", writers, hold)
+			name := fmt.Sprintf("natural-c%d-reader%t", writers, hold)
+			phase.Store(name)
 			start := time.Now()
 			window, cancel := context.WithCancel(ctx)
 			var wg sync.WaitGroup
@@ -74,22 +131,11 @@ func sqliteScenario(ctx context.Context, dir string, r *records, smoke bool) err
 					}
 				}()
 			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for time.Since(start) < duration && window.Err() == nil {
-					sample = append(sample, map[string]any{"ns": mono(), "phase": phase, "files": fileSizes(filepath.Dir(path)), "host": host(), "process": process(os.Getpid()), "observer": localStats(db)})
-					select {
-					case <-window.Done():
-					case <-time.After(time.Second):
-					}
-				}
-			}()
 			e = parallel(window, writers, 1<<30, func(i int) error {
 				if time.Since(start) >= duration {
 					return errWindowDone
 				}
-				x := requestRecord{Op: "sqlite-update", Phase: phase, Start: mono()}
+				x := requestRecord{Op: "sqlite-update", Phase: name, Start: mono()}
 				_, e := db.ExecContext(window, "UPDATE perf_counter SET n=n+1 WHERE id=1")
 				x.End = mono()
 				x.Status = 200
@@ -123,6 +169,7 @@ func sqliteScenario(ctx context.Context, dir string, r *records, smoke bool) err
 	}
 	for _, hold := range holds {
 		for i := 0; i < reps; i++ {
+			phase.Store(fmt.Sprintf("injected-%dms", hold.Milliseconds()))
 			tx, e := other.BeginTx(ctx, nil)
 			if e != nil {
 				return e
@@ -158,7 +205,7 @@ func sqliteScenario(ctx context.Context, dir string, r *records, smoke bool) err
 			}
 			r.add(x)
 			ce := <-done
-			sample = append(sample, map[string]any{"phase": x.Phase, "lockAcquiredNS": acquired, "lockReleasedObservedNS": mono(), "requestedHoldMS": hold.Milliseconds()})
+			appendSample(map[string]any{"phase": x.Phase, "lockAcquiredNS": acquired, "lockReleasedObservedNS": mono(), "requestedHoldMS": hold.Milliseconds()})
 			if ce != nil {
 				return ce
 			}
@@ -175,5 +222,21 @@ func sqliteScenario(ctx context.Context, dir string, r *records, smoke bool) err
 	if e != nil || integrity != "ok" {
 		return fmt.Errorf("SQLite diagnostic integrity: %s %v", integrity, e)
 	}
-	return errors.Join(writeJSON(filepath.Join(dir, "sqlite-samples.json"), sample), writeJSON(filepath.Join(dir, "integrity.json"), map[string]any{"integrityCheck": integrity, "database": "independent testdb fixture", "busyTimeoutMS": 5000}), writeJSON(filepath.Join(dir, "cleanup.json"), map[string]any{"status": "cleanup via held fixture deferred until connections closed"}))
+	return errors.Join(writeJSON(filepath.Join(dir, "integrity.json"), map[string]any{"integrityCheck": integrity, "database": "independent testdb fixture", "busyTimeoutMS": 5000}), writeJSON(filepath.Join(dir, "cleanup.json"), map[string]any{"status": "cleanup via held fixture deferred until connections closed"}))
+}
+
+// diagnosticResourceError 使无服务进程的 SQLite 诊断也遵守相同的内存和数据库保护。
+func diagnosticResourceError(memory, rss, databaseBytes int64, bad *int) error {
+	if memory < 512<<20 || rss > GiB {
+		*bad = *bad + 1
+	} else {
+		*bad = 0
+	}
+	if *bad >= 10 {
+		return fmt.Errorf("SQLite diagnostic resource stop: memory/RSS outside budget for 10 consecutive samples")
+	}
+	if databaseBytes > GiB {
+		return fmt.Errorf("SQLite diagnostic database file budget exceeded")
+	}
+	return nil
 }

@@ -32,14 +32,14 @@ func TestSlowReaderRespectsReadBudgetAndRecordsFailure(t *testing.T) {
 	f := &fixture{r: r, clients: []*client{nil, c}}
 	o := object{ID: "test", Name: "slow", Size: 64 << 20}
 	reads.Store(512 * GiB)
-	if e = f.slowGC(context.Background(), o); e == nil || requests.Load() != 0 || len(r.all) != 0 {
+	if e = f.slowGC(context.Background(), o); e == nil || requests.Load() != 0 || len(recorded(t, r)) != 0 {
 		t.Fatalf("exhausted budget issued network I/O: requests=%d error=%v", requests.Load(), e)
 	}
 	reads.Store(0)
-	if e = f.slowGC(context.Background(), o); e == nil || requests.Load() != 1 || reads.Load() != o.Size || len(r.all) != 1 {
-		t.Fatalf("read accounting failed: requests=%d bytes=%d records=%d error=%v", requests.Load(), reads.Load(), len(r.all), e)
+	if e = f.slowGC(context.Background(), o); e == nil || requests.Load() != 1 || reads.Load() != o.Size || len(recorded(t, r)) != 1 {
+		t.Fatalf("read accounting failed: requests=%d bytes=%d records=%d error=%v", requests.Load(), reads.Load(), len(recorded(t, r)), e)
 	}
-	x := r.all[0]
+	x := recorded(t, r)[0]
 	if x.Status != 503 || x.Op != "slow-download" || x.Phase != "diagnostic" || x.Error == "" || x.End < x.First || x.First < x.Start {
 		t.Fatalf("failed read evidence lost: %+v", x)
 	}
@@ -122,7 +122,7 @@ func TestClientRejectsCorruptAndTruncatedDownloads(t *testing.T) {
 			if (e != nil) != wantError {
 				t.Fatalf("error=%v", e)
 			}
-			if len(r.all) != 1 {
+			if len(recorded(t, r)) != 1 {
 				t.Fatal("missing attempted request")
 			}
 		})
@@ -146,7 +146,7 @@ func TestClientCountsBackpressureWithoutRetry(t *testing.T) {
 	if e = c.upload(context.Background(), &o, "test", 0); e == nil {
 		t.Fatal("expected 503")
 	}
-	if calls.Load() != 1 || o.Accepted || r.all[0].Code != "CACHE_BUSY" {
+	if calls.Load() != 1 || o.Accepted || recorded(t, r)[0].Code != "CACHE_BUSY" {
 		t.Fatal("backpressure semantics")
 	}
 }
@@ -171,7 +171,7 @@ func TestArrivalRecordsSaturation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(r.all) == 0 || r.all[0].Code != "CLIENT_SATURATED" {
+	if len(recorded(t, r)) == 0 || recorded(t, r)[0].Code != "CLIENT_SATURATED" {
 		t.Fatal("missed arrivals omitted")
 	}
 }
@@ -240,4 +240,19 @@ func TestReportAssociatesPublicationInsteadOfHTTP202(t *testing.T) {
 	if duration["p50"] != float64(90)/1e6 {
 		t.Fatal(duration)
 	}
+}
+
+// recorded 只在小规模测试中读回已刷新的真实日志，不要求生产记录器保留内存副本。
+func recorded(t *testing.T, r *records) []requestRecord {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.w.Flush(); e != nil {
+		t.Fatal(e)
+	}
+	rows, e := loadRequests(filepath.Dir(r.f.Name()))
+	if e != nil {
+		t.Fatal(e)
+	}
+	return rows
 }
