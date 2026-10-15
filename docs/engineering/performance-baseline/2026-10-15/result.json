@@ -1,0 +1,133 @@
+{
+  "finalEnvironment": {
+    "activeServiceOrTestProcesses": [],
+    "nonemptyZones": [],
+    "performanceFixturesRemaining": [],
+    "sequentialZones": 51632,
+    "serial": "VFG45YYC",
+    "utc": "2026-10-15T13:49:18Z",
+    "wwid": "naa.5000cca274c1e7e1"
+  },
+  "issue": 31,
+  "notCovered": [
+    "objects larger than 5 GiB",
+    "rclone-specific validation",
+    "power-loss recovery",
+    "external S3 sync",
+    "network deployment comparisons"
+  ],
+  "openItems": [
+    "standard synthetic workload matrix",
+    "standard real HM-SMR workload matrix",
+    "three repetitions and variability",
+    "ordinary/instrumented build overhead comparison",
+    "natural workload bottleneck attribution and SQLite lock contention conclusions",
+    "user acceptance and explicit merge approval"
+  ],
+  "rawArchive": "build/performance-baseline/issue-31-evidence-2026-10-15.tar.gz",
+  "rawArchiveBytes": 128912,
+  "rawArchiveLocation": "local ignored build directory; not uploaded",
+  "rawArchiveSHA256": "561cd51901ff371149e6b47b0ec93ef175b96dbc8eaadcbd92f5a6a97689e882",
+  "runs": [
+    {
+      "availableMemoryBytes": 2003935232,
+      "commit": "53d0202cf978a30d2fa27e62331e8ab27c051ad1",
+      "finishedUTC": "2026-10-15T13:46:59.309398182Z",
+      "gitStatus": "",
+      "measuredRequests": 0,
+      "rawBytes": 75593,
+      "rawChecksumManifestSHA256": "1502444c18408bbc6fb6855f5b2a4edf9661615f627628faaf75da0a5450c22c",
+      "rawDirectory": "build/performance-baseline/20261015T134659Z-both-standard",
+      "rawFiles": 3,
+      "reason": "MemAvailable=2003935232 below required 2147483648",
+      "requiredMemoryBytes": 2147483648,
+      "reservedReadBytes": 0,
+      "reservedWriteBytes": 0,
+      "run": "20261015T134659Z-both-standard",
+      "startedUTC": "2026-10-15T13:46:59.187645618Z",
+      "status": "blocked"
+    },
+    {
+      "acceptedUploads": 8,
+      "cleanup": {
+        "cacheBudgetUsed": 0,
+        "finalZoneBytes": 0,
+        "remainingCacheFiles": null,
+        "root": "/srv/cache/zonevault-sqlite-tests/zvtest-perf-783130069",
+        "startedUTC": "2026-10-15T13:47:26.869069058Z",
+        "status": "clean"
+      },
+      "commit": "53d0202cf978a30d2fa27e62331e8ab27c051ad1",
+      "finishedUTC": "2026-10-15T13:47:27.062759822Z",
+      "gitStatus": "",
+      "notPerformanceBaseline": true,
+      "rawBytes": 408960,
+      "rawChecksumManifestSHA256": "6a228308a6ec62565c9e31961aec3b4b44e483eafb8842664569d72939fad666",
+      "rawDirectory": "build/performance-baseline/20261015T134721Z-real-smoke",
+      "rawFiles": 29,
+      "reservedReadBytes": 148480,
+      "reservedWriteBytes": 536903680,
+      "run": "20261015T134721Z-real-smoke",
+      "startedUTC": "2026-10-15T13:47:21.258716697Z",
+      "status": "tool-smoke-completed",
+      "taskTerminals": {
+        "accepted": 8,
+        "failed": 0,
+        "published": 8,
+        "unfinished": 0
+      },
+      "uploadedContentBytes": 32768
+    },
+    {
+      "acceptedUploads": 8,
+      "cleanup": {
+        "cacheBudgetUsed": 0,
+        "finalZoneBytes": 0,
+        "remainingCacheFiles": null,
+        "root": "/srv/cache/zonevault-sqlite-tests/zvtest-perf-3319561197",
+        "startedUTC": "2026-10-15T13:48:44.056798501Z",
+        "status": "clean"
+      },
+      "commit": "53d0202cf978a30d2fa27e62331e8ab27c051ad1",
+      "finishedUTC": "2026-10-15T13:48:45.129769776Z",
+      "gitStatus": "",
+      "notPerformanceBaseline": true,
+      "rawBytes": 401945,
+      "rawChecksumManifestSHA256": "3ea966a655572a0f9687ae73324e01d648d2e7f145e9959d63ddf991248c5374",
+      "rawDirectory": "build/performance-baseline/20261015T134840Z-synthetic-smoke",
+      "rawFiles": 29,
+      "reservedReadBytes": 1115136,
+      "reservedWriteBytes": 536903680,
+      "run": "20261015T134840Z-synthetic-smoke",
+      "startedUTC": "2026-10-15T13:48:40.659313127Z",
+      "status": "tool-smoke-completed",
+      "taskTerminals": {
+        "accepted": 8,
+        "failed": 0,
+        "published": 8,
+        "unfinished": 0
+      },
+      "uploadedContentBytes": 32768
+    },
+    {
+      "availableMemoryBytes": 2010931200,
+      "commit": "53d0202cf978a30d2fa27e62331e8ab27c051ad1",
+      "finishedUTC": "2026-10-15T13:49:16.391999257Z",
+      "gitStatus": "",
+      "measuredRequests": 0,
+      "rawBytes": 75592,
+      "rawChecksumManifestSHA256": "d1c697aa5c964931450d549885fbe7c1d91772330a71d9813a3439ad31232985",
+      "rawDirectory": "build/performance-baseline/20261015T134916Z-both-standard",
+      "rawFiles": 3,
+      "reason": "MemAvailable=2010931200 below required 2147483648",
+      "requiredMemoryBytes": 2147483648,
+      "reservedReadBytes": 0,
+      "reservedWriteBytes": 0,
+      "run": "20261015T134916Z-both-standard",
+      "startedUTC": "2026-10-15T13:49:16.303422602Z",
+      "status": "blocked"
+    }
+  ],
+  "status": "implementation-and-smoke-verified; standard-matrix-blocked-by-memory",
+  "testedCommit": "53d0202cf978a30d2fa27e62331e8ab27c051ad1"
+}

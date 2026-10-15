@@ -1,0 +1,31 @@
+{
+  "noUIChange": true,
+  "productionAPIOrSchemaChange": false,
+  "scope": "project gates and tool self-verification; no formal workload performance conclusion",
+  "tests": [
+    {
+      "log": "build/performance-narrow-tests.log",
+      "output": "ok  \tzonevault/internal/database\t0.307s\nok  \tzonevault/internal/uploadcache\t0.211s\nok  \tzonevault/internal/zonewrite\t1.147s\nok  \tzonevault/cmd/zonevaultd\t0.606s\nok  \tzonevault/internal/perftrace\t0.001s\nok  \tzonevault/internal/perfbaseline\t0.049s\n",
+      "result": "passed",
+      "sha256": "9cc314e1da5b08177d6730e5b2f691209356f7b544b6915dab66d77a1e136e40"
+    },
+    {
+      "log": "build/performance-race.log",
+      "output": "ok  \tzonevault/internal/perfbaseline\t1.066s\nok  \tzonevault/internal/perftrace\t1.006s\nok  \tzonevault/cmd/zonevaultd\t1.119s\n",
+      "result": "passed",
+      "sha256": "b92ac7700e018d932635329e85fc3aa590844fb8d05d642c21754400c1ef478f"
+    },
+    {
+      "log": "build/performance-make-test.log",
+      "output": "go test -p 1 ./... -timeout 3600s\n?   \tzonevault/build/validation/etag-audit\t[no test files]\nok  \tzonevault/cmd/zonevaultd\t(cached)\nok  \tzonevault/internal/auth\t(cached)\nok  \tzonevault/internal/config\t(cached)\nok  \tzonevault/internal/database\t(cached)\nok  \tzonevault/internal/devices\t(cached)\nok  \tzonevault/internal/files\t(cached)\nok  \tzonevault/internal/httpapi\t(cached)\n?   \tzonevault/internal/idgen\t[no test files]\n?   \tzonevault/internal/instancelock\t[no test files]\nok  \tzonevault/internal/messages\t(cached)\nok  \tzonevault/internal/migrate\t(cached)\nok  \tzonevault/internal/perfbaseline\t(cached)\n?   \tzonevault/internal/perftrace\t[no test files]\nok  \tzonevault/internal/s3\t(cached)\nok  \tzonevault/internal/s3api\t(cached)\nok  \tzonevault/internal/s3sync\t(cached)\nok  \tzonevault/internal/storage\t(cached)\nok  \tzonevault/internal/testdb\t(cached)\nok  \tzonevault/internal/uploadcache\t(cached)\nok  \tzonevault/internal/webui\t(cached)\nok  \tzonevault/internal/zonewrite\t(cached)\n",
+      "result": "passed",
+      "sha256": "1a27fc39e1c4bd647daf37534389d158597354872fb3238692764d27db81176a"
+    },
+    {
+      "log": "build/performance-make-build.log",
+      "output": "npm --prefix web-ui run build\n\n> web-ui@0.0.0 build\n> tsc -b && vite build\n\nvite v8.2.2 building client environment for production...\ntransforming...\n✓ 61 modules transformed.\nrendering chunks...\ncomputing gzip size...\n../internal/webui/dist/index.html                   0.39 kB │ gzip:   0.26 kB\n../internal/webui/dist/assets/index-CFu1rr0A.css   61.56 kB │ gzip:  10.78 kB\n../internal/webui/dist/assets/index-CqmgcRa7.js   487.73 kB │ gzip: 129.69 kB\n\n✓ built in 220ms\ngo build -buildvcs=false -o build/zonevaultd ./cmd/zonevaultd\n",
+      "result": "passed",
+      "sha256": "0e4528cfa7cd71b2e79168208531d0df3810157a0133de9b1c2af972a706f651"
+    }
+  ]
+}

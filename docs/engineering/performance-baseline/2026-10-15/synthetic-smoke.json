@@ -1,0 +1,835 @@
+{
+  "cleanup": {
+    "cacheBudgetUsed": 0,
+    "finalZoneBytes": 0,
+    "remainingCacheFiles": null,
+    "root": "/srv/cache/zonevault-sqlite-tests/zvtest-perf-3319561197",
+    "startedUTC": "2026-10-15T13:48:44.056798501Z",
+    "status": "clean"
+  },
+  "datasetIntegrity": {
+    "contentPoolReadBack": true,
+    "crossAccountMatches": 0,
+    "fileReferences": 32,
+    "nodes": 40,
+    "pagination": "all expected names, IDs and types matched",
+    "searchTotal": 32
+  },
+  "finalIntegrity": {
+    "brokenReferences": 0,
+    "integrityCheck": "ok",
+    "overlap": 0,
+    "pending": 0,
+    "segmentBounds": 0,
+    "sqliteVersion": "3.53.4",
+    "tasks": 0,
+    "wrongLength": 0
+  },
+  "integrity": {
+    "brokenReferences": 0,
+    "integrityCheck": "ok",
+    "overlap": 0,
+    "pending": 0,
+    "segmentBounds": 0,
+    "sqliteVersion": "3.53.4",
+    "tasks": 0,
+    "wrongLength": 0
+  },
+  "notPerformanceBaseline": true,
+  "objects": [
+    {
+      "accepted": true,
+      "attempted": true,
+      "id": "01a13fd2-8217-7ab3-b0c7-95e4113adaea",
+      "name": "smoke-00000",
+      "seed": "smoke-0",
+      "sha256": "1f5c7ea036092fe00e78bc1b0aff94574556c4dafdfa1f0a844f93c2332c6925",
+      "size": 4096
+    },
+    {
+      "accepted": true,
+      "attempted": true,
+      "id": "01a13fd2-821c-7c74-a48c-d4c736cdc92f",
+      "name": "smoke-00001",
+      "seed": "smoke-1",
+      "sha256": "f05c940fa8931fa80038717ee0e865fc855aefba86227413275b3f9425683df6",
+      "size": 4096
+    },
+    {
+      "accepted": true,
+      "attempted": true,
+      "id": "01a13fd2-8221-7be2-8f7f-416f26bb05a6",
+      "name": "smoke-00002",
+      "seed": "smoke-2",
+      "sha256": "2ed2d011cc37eb3eac1f5a10215263cbbcd64bface9b445d60aa07c1025b81c8",
+      "size": 4096
+    },
+    {
+      "accepted": true,
+      "attempted": true,
+      "id": "01a13fd2-8226-7d47-995c-6293e298e6d2",
+      "name": "smoke-00003",
+      "seed": "smoke-3",
+      "sha256": "50323b11e4376e83709ada8111a9e06e1c9c0c29ec3e8315d2be4ca80a311b4e",
+      "size": 4096
+    },
+    {
+      "accepted": true,
+      "attempted": true,
+      "id": "01a13fd2-822b-7cbb-91fc-090d6c4e1c23",
+      "name": "smoke-00004",
+      "seed": "smoke-4",
+      "sha256": "958906fab55e8d027252233715b6a34f2edd5559cac5a1f495a9634f630a09b7",
+      "size": 4096
+    },
+    {
+      "accepted": true,
+      "attempted": true,
+      "id": "01a13fd2-8230-7968-8977-962e65920d10",
+      "name": "smoke-00005",
+      "seed": "smoke-5",
+      "sha256": "d3114c0a71dfae13d02b2aa3e3979ca80857eec02ba88faa2ac0fa658c7226f5",
+      "size": 4096
+    },
+    {
+      "accepted": true,
+      "attempted": true,
+      "id": "01a13fd2-8235-76ad-9398-e11da8369fce",
+      "name": "smoke-00006",
+      "seed": "smoke-6",
+      "sha256": "6cdbae59b5ed8adb686a05df0f7de95e1fe950437832bb89d5d6d3a644739580",
+      "size": 4096
+    },
+    {
+      "accepted": true,
+      "attempted": true,
+      "id": "01a13fd2-823a-73c9-ac13-cd476389ed61",
+      "name": "smoke-00007",
+      "seed": "smoke-7",
+      "sha256": "4e31c7476b3e0f8600bc582f0412b85d3d052bad5bf67f7c766f7a2265caae1b",
+      "size": 4096
+    }
+  ],
+  "processes": [
+    {
+      "binary": "/home/kongshan/Documents/project/go/src/zonevault/build/zonevaultd-perf",
+      "binarySHA256": "e36cd1e6198919fa7a8e461b3f830e940f0a6a1c03a320b8c38ff227f2993d78",
+      "config": "/srv/cache/zonevault-sqlite-tests/zvtest-perf-3319561197/test-config.json",
+      "pid": 192549,
+      "startedNS": 39971802432312,
+      "utc": "2026-10-15T13:48:41.865580479Z"
+    },
+    {
+      "binary": "/home/kongshan/Documents/project/go/src/zonevault/build/zonevaultd-perf",
+      "binarySHA256": "e36cd1e6198919fa7a8e461b3f830e940f0a6a1c03a320b8c38ff227f2993d78",
+      "config": "/srv/cache/zonevault-sqlite-tests/zvtest-perf-3319561197/test-config.json",
+      "pid": 192564,
+      "startedNS": 39973135652790,
+      "utc": "2026-10-15T13:48:43.198644051Z"
+    }
+  ],
+  "run": "20261015T134840Z-synthetic-smoke",
+  "stages": {
+    "gc": [
+      {
+        "endNS": 39973088200982,
+        "executeMS": 0.224535,
+        "gc_wait_readsMS": 0.004007,
+        "gc_wait_writeMS": 0.003717,
+        "kind": "deep",
+        "startNS": 39973087968723
+      },
+      {
+        "endNS": 39975062846932,
+        "executeMS": 14.527133,
+        "gc_wait_readsMS": 0.024166,
+        "gc_wait_writeMS": 0.000541,
+        "kind": "shallow",
+        "startNS": 39975048295092
+      }
+    ],
+    "instrumented": true,
+    "ordinaryBuildLimitation": "without events, publication is only a batch polling upper bound; terminal evidence is objects/integrity",
+    "taskDurationsMS": {
+      "smoke/upload-4096/content_committed→file_published": {
+        "max": 1.021912,
+        "n": 8,
+        "p50": 0.943212,
+        "p95": null,
+        "p99": null
+      },
+      "smoke/upload-4096/file_published→task_cleanup": {
+        "max": 1.155304,
+        "n": 8,
+        "p50": 1.035658,
+        "p95": null,
+        "p99": null
+      },
+      "smoke/upload-4096/request→published": {
+        "max": 835.537253,
+        "n": 8,
+        "p50": 797.612075,
+        "p95": null,
+        "p99": null
+      },
+      "smoke/upload-4096/task_consume→content_committed": {
+        "max": 28.818812,
+        "n": 8,
+        "p50": 2.966438,
+        "p95": null,
+        "p99": null
+      },
+      "smoke/upload-4096/task_enqueued→task_consume": {
+        "max": 791.704156,
+        "n": 8,
+        "p50": 780.393123,
+        "p95": null,
+        "p99": null
+      }
+    },
+    "taskTerminals": {
+      "accepted": 8,
+      "failed": 0,
+      "published": 8,
+      "unfinished": 0
+    },
+    "zoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 39975062836973
+      }
+    ]
+  },
+  "summary": {
+    "finishedUTC": "2026-10-15T13:48:45.129125958Z",
+    "notPerformanceBaseline": true,
+    "repetition": 1,
+    "requests": {
+      "cleanup/gc-shallow": {
+        "MiBPerSecond": 0,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 0,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 14.648994,
+          "n": 1,
+          "p50": 14.648994,
+          "p95": null,
+          "p99": null
+        },
+        "n": 1,
+        "notIssued": 0,
+        "opsPerSecond": 68.26407328721686,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 0.014648994,
+        "success": 1,
+        "successLatencyMS": {
+          "max": 14.648994,
+          "n": 1,
+          "p50": 14.648994,
+          "p95": null,
+          "p99": null
+        },
+        "ttfbMS": {
+          "max": 14.581326,
+          "n": 1,
+          "p50": 14.581326,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "injected-10ms/sqlite-external-lock": {
+        "MiBPerSecond": 0,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 0,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 19.203184,
+          "n": 1,
+          "p50": 19.203184,
+          "p95": null,
+          "p99": null
+        },
+        "n": 1,
+        "notIssued": 0,
+        "opsPerSecond": 52.0746976126459,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 0.019203184,
+        "success": 1,
+        "successLatencyMS": {
+          "max": 19.203184,
+          "n": 1,
+          "p50": 19.203184,
+          "p95": null,
+          "p99": null
+        },
+        "ttfbMS": {
+          "n": 0
+        }
+      },
+      "integrity/download-4096": {
+        "MiBPerSecond": 8.434789227438086,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 65536,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 2.838967,
+          "n": 16,
+          "p50": 0.191763,
+          "p95": null,
+          "p99": null
+        },
+        "n": 16,
+        "notIssued": 0,
+        "opsPerSecond": 2159.30604222415,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 0.007409788,
+        "success": 16,
+        "successLatencyMS": {
+          "max": 2.838967,
+          "n": 16,
+          "p50": 0.191763,
+          "p95": null,
+          "p99": null
+        },
+        "ttfbMS": {
+          "max": 2.781097,
+          "n": 16,
+          "p50": 0.161084,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "natural-c1-readerfalse/sqlite-update": {
+        "MiBPerSecond": 0,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 0,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 20.880315,
+          "n": 88,
+          "p50": 0.664627,
+          "p95": null,
+          "p99": null
+        },
+        "n": 88,
+        "notIssued": 0,
+        "opsPerSecond": 879.1552812311347,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 0.100096083,
+        "success": 88,
+        "successLatencyMS": {
+          "max": 20.880315,
+          "n": 88,
+          "p50": 0.664627,
+          "p95": null,
+          "p99": null
+        },
+        "ttfbMS": {
+          "n": 0
+        }
+      },
+      "natural-c1-readertrue/sqlite-update": {
+        "MiBPerSecond": 0,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 0,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 0.823437,
+          "n": 150,
+          "p50": 0.651321,
+          "p95": 0.77216,
+          "p99": null
+        },
+        "n": 150,
+        "notIssued": 0,
+        "opsPerSecond": 1494.7538027882022,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 0.100350974,
+        "success": 150,
+        "successLatencyMS": {
+          "max": 0.823437,
+          "n": 150,
+          "p50": 0.651321,
+          "p95": 0.77216,
+          "p99": null
+        },
+        "ttfbMS": {
+          "n": 0
+        }
+      },
+      "natural-c16-readerfalse/sqlite-update": {
+        "MiBPerSecond": 0,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 0,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 56.764063,
+          "n": 131,
+          "p50": 9.675441,
+          "p95": 38.505736,
+          "p99": null
+        },
+        "n": 131,
+        "notIssued": 0,
+        "opsPerSecond": 1152.6461733744031,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 0.113651529,
+        "success": 131,
+        "successLatencyMS": {
+          "max": 56.764063,
+          "n": 131,
+          "p50": 9.675441,
+          "p95": 38.505736,
+          "p99": null
+        },
+        "ttfbMS": {
+          "n": 0
+        }
+      },
+      "natural-c16-readertrue/sqlite-update": {
+        "MiBPerSecond": 0,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 0,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 91.534617,
+          "n": 79,
+          "p50": 11.383079,
+          "p95": null,
+          "p99": null
+        },
+        "n": 79,
+        "notIssued": 0,
+        "opsPerSecond": 697.5091066877262,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 0.11326017,
+        "success": 79,
+        "successLatencyMS": {
+          "max": 91.534617,
+          "n": 79,
+          "p50": 11.383079,
+          "p95": null,
+          "p99": null
+        },
+        "ttfbMS": {
+          "n": 0
+        }
+      },
+      "natural-c4-readerfalse/sqlite-update": {
+        "MiBPerSecond": 0,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 0,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 45.004853,
+          "n": 92,
+          "p50": 2.060075,
+          "p95": null,
+          "p99": null
+        },
+        "n": 92,
+        "notIssued": 0,
+        "opsPerSecond": 902.0918175722466,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 0.101985184,
+        "success": 92,
+        "successLatencyMS": {
+          "max": 45.004853,
+          "n": 92,
+          "p50": 2.060075,
+          "p95": null,
+          "p99": null
+        },
+        "ttfbMS": {
+          "n": 0
+        }
+      },
+      "natural-c4-readertrue/sqlite-update": {
+        "MiBPerSecond": 0,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 0,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 46.799515,
+          "n": 93,
+          "p50": 2.058512,
+          "p95": null,
+          "p99": null
+        },
+        "n": 93,
+        "notIssued": 0,
+        "opsPerSecond": 907.5762238138399,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 0.102470732,
+        "success": 93,
+        "successLatencyMS": {
+          "max": 46.799515,
+          "n": 93,
+          "p50": 2.058512,
+          "p95": null,
+          "p99": null
+        },
+        "ttfbMS": {
+          "n": 0
+        }
+      },
+      "smoke-download/download-4096": {
+        "MiBPerSecond": 47.925090399899894,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 1048576,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 0.753034,
+          "n": 256,
+          "p50": 0.134895,
+          "p95": 0.3226,
+          "p99": null
+        },
+        "n": 256,
+        "notIssued": 0,
+        "opsPerSecond": 12268.823142374373,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 0.020865897,
+        "success": 256,
+        "successLatencyMS": {
+          "max": 0.753034,
+          "n": 256,
+          "p50": 0.134895,
+          "p95": 0.3226,
+          "p99": null
+        },
+        "ttfbMS": {
+          "max": 0.727175,
+          "n": 256,
+          "p50": 0.120408,
+          "p95": 0.289387,
+          "p99": null
+        }
+      },
+      "smoke-range/range-4096": {
+        "MiBPerSecond": 5.0253567440448315,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 1024,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 0.194327,
+          "n": 1,
+          "p50": 0.194327,
+          "p95": null,
+          "p99": null
+        },
+        "n": 1,
+        "notIssued": 0,
+        "opsPerSecond": 5145.965305901907,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 0.000194327,
+        "success": 1,
+        "successLatencyMS": {
+          "max": 0.194327,
+          "n": 1,
+          "p50": 0.194327,
+          "p95": null,
+          "p99": null
+        },
+        "ttfbMS": {
+          "max": 0.16978,
+          "n": 1,
+          "p50": 0.16978,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "smoke/gc-deep": {
+        "MiBPerSecond": 0,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 0,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 0.489115,
+          "n": 1,
+          "p50": 0.489115,
+          "p95": null,
+          "p99": null
+        },
+        "n": 1,
+        "notIssued": 0,
+        "opsPerSecond": 2044.5089600605172,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 0.000489115,
+        "success": 1,
+        "successLatencyMS": {
+          "max": 0.489115,
+          "n": 1,
+          "p50": 0.489115,
+          "p95": null,
+          "p99": null
+        },
+        "ttfbMS": {
+          "max": 0.451213,
+          "n": 1,
+          "p50": 0.451213,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "smoke/search": {
+        "MiBPerSecond": 7.3830054727639025,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 886,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 0.114446,
+          "n": 1,
+          "p50": 0.114446,
+          "p95": null,
+          "p99": null
+        },
+        "n": 1,
+        "notIssued": 0,
+        "opsPerSecond": 8737.74531219964,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 0.000114446,
+        "success": 1,
+        "successLatencyMS": {
+          "max": 0.114446,
+          "n": 1,
+          "p50": 0.114446,
+          "p95": null,
+          "p99": null
+        },
+        "ttfbMS": {
+          "max": 0.097474,
+          "n": 1,
+          "p50": 0.097474,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "smoke/upload-4096": {
+        "MiBPerSecond": 0.44990262955345733,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 32768,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 43.045057,
+          "n": 8,
+          "p50": 2.134876,
+          "p95": null,
+          "p99": null
+        },
+        "n": 8,
+        "notIssued": 0,
+        "opsPerSecond": 115.17507316568508,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 0.069459474,
+        "success": 8,
+        "successLatencyMS": {
+          "max": 43.045057,
+          "n": 8,
+          "p50": 2.134876,
+          "p95": null,
+          "p99": null
+        },
+        "ttfbMS": {
+          "max": 43.000462,
+          "n": 8,
+          "p50": 2.118455,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "startup/startup": {
+        "MiBPerSecond": 0,
+        "backpressure": 0,
+        "backpressureRate": 0,
+        "bytes": 0,
+        "censored": 0,
+        "codes": {},
+        "errorRate": 0,
+        "failed": 0,
+        "failedOrCensoredLatencyMS": {
+          "n": 0
+        },
+        "latencyMS": {
+          "max": 12.256571,
+          "n": 2,
+          "p50": 11.545577,
+          "p95": null,
+          "p99": null
+        },
+        "n": 2,
+        "notIssued": 0,
+        "opsPerSecond": 1.4872475346650538,
+        "scheduledMS": {
+          "n": 0
+        },
+        "seconds": 1.344766055,
+        "success": 2,
+        "successLatencyMS": {
+          "max": 12.256571,
+          "n": 2,
+          "p50": 11.545577,
+          "p95": null,
+          "p99": null
+        },
+        "ttfbMS": {
+          "n": 0
+        }
+      }
+    },
+    "scenario": {
+      "Concurrency": 2,
+      "Count": 8,
+      "Duplicate": false,
+      "Environment": "synthetic",
+      "Family": "smoke",
+      "Files": 0,
+      "GC": "",
+      "Layout": "",
+      "Name": "smoke",
+      "Plain": false,
+      "Size": 4096,
+      "Zones": 64
+    },
+    "smoke-downloadWindow": {
+      "byteBounded": true,
+      "configuredBytes": 1048576,
+      "configuredSeconds": 0.1,
+      "reservedBytes": 1056768,
+      "seconds": 0.020885754
+    },
+    "startedUTC": "2026-10-15T13:48:41.697974878Z",
+    "status": "completed"
+  }
+}

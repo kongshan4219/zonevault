@@ -1,9 +1,36 @@
 # 实际负载性能基线
 
-状态：标准矩阵、资源预算和测试观测方式已获用户确认；工具已实现，合成工具烟测通过。
-正式性能测量及用户验收尚未完成。跟踪 [Issue #31](https://github.com/kongshan4219/zonevault/issues/31)，
+状态：标准矩阵、资源预算和测试观测方式已获用户确认；工具、项目门禁及合成/真机小数据量烟测通过。
+正式性能矩阵被可用内存条件阻塞，用户验收尚未完成。跟踪 [Issue #31](https://github.com/kongshan4219/zonevault/issues/31)，
 负载定义见[方案](../design/workload-performance-baseline.md)，统计与完整性口径见
 [测量方法](../design/workload-performance-baseline/measurement.md)。不设置未经依据确认的性能达标线。
+
+## 执行结论（2026-10-15）
+
+执行代码为 `53d0202cf978a30d2fa27e62331e8ab27c051ad1`，最终证据记录的 Git 工作区干净。
+分支为 `test/workload-performance-baseline`。本机 Ryzen 7 9700X、约 7.4 GiB RAM；SQLite 与
+缓存位于 `/srv/cache` 的 ext4 SSD，真机内容位于授权的 HSH721414ALN6M0 / zonefs。
+完整机器、版本和二进制哈希见[环境清单](performance-baseline/2026-10-15/environment.json)。
+
+| 范围 | 实际结果 |
+| :--- | :--- |
+| 项目门禁 | 相关包测试、新增工具/观测 race、`make test`、`make build` 及 `zvperf` 构建通过；[验证证据](performance-baseline/2026-10-15/validation.json) |
+| 合成工具烟测 | 64 个普通 zone 文件；8×4 KiB 上传全部发布、哈希与 Range 通过；32 条有效内容引用、深度 8 的路径、搜索分页与账号隔离通过；[汇总](performance-baseline/2026-10-15/synthetic-smoke.json) |
+| 真机工具烟测 | 稳定身份匹配后在 51,632 个顺序 zone 上执行同样的小负载，8 个任务均完成，无失败或未完成；[汇总](performance-baseline/2026-10-15/real-smoke.json) |
+| 正式矩阵 | 两次前置检查的可用内存分别为 2,003,935,232 和 2,010,931,200 字节（约 1.866–1.873 GiB），均低于 2 GiB；未进入 60 秒无 swap 检查或正式负载 |
+| 清理 | 自有实例已退出，无 `zvtest-perf-*` 残留；所有 51,632 个顺序 zone 为空，缓存计费和内容文件归零；SQLite `integrity_check=ok` |
+
+烟测是单次工具正确性检查，不能给出标准矩阵的吞吐、尾延迟、波动、观测开销或瓶颈结论。
+原始数据中的小样本耗时保留供复核，不作为性能成绩。真实内容新写入为 32 KiB；manifest 中较大的
+`reservedWriteBytes` 还包含深 GC 的保守预扣预算，并不表示实际搬移了这些字节。
+目前未从这些烟测发现需要另开 Issue 的产品缺陷；正式负载下的缺陷发现仍未完成。
+
+[归档索引与未关闭事项](performance-baseline/2026-10-15/result.json)及
+[摘要校验和](performance-baseline/2026-10-15/SHA256SUMS.json)随文档提交。
+原始证据包为本机 `build/performance-baseline/issue-31-evidence-2026-10-15.tar.gz`，128,912 字节，
+SHA-256 `561cd51901ff371149e6b47b0ec93ef175b96dbc8eaadcbd92f5a6a97689e882`；未上传远端。
+资源恢复后继续标准矩阵、三次重复及普通构建对照，再形成瓶颈和适用范围结论。无需重新确认已经
+批准的设备操作或方案；Issue 保持开放，尚未进行用户验收或合并。
 
 ## 构建与运行
 
