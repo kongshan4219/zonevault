@@ -203,6 +203,7 @@ func Run(args []string) error {
 	}
 	manifest := map[string]any{"startedUTC": time.Now().UTC(), "status": "preflight", "mode": o.mode, "profile": o.profile, "plain": o.plain, "repetitions": o.repeat, "cases": cases, "commit": commandOutput("git", "rev-parse", "HEAD"), "gitStatus": commandOutput("git", "status", "--porcelain"), "binary": o.binary, "binarySHA256": shaFile(o.binary), "go": runtime.Version(), "goBuildInfo": commandOutput("go", "version", "-m", o.binary), "kernel": readText("/proc/version"), "cpuInfo": readText("/proc/cpuinfo"), "mounts": readText("/proc/mounts"), "clock": "CLOCK_MONOTONIC", "payload": "AES-256-CTR(key=SHA256(seed),initial counter=0)", "budgets": map[string]any{"timeHours": 10, "incrementalCacheGiB": 8, "minimumFreeGiB": 8, "minimumAvailableMemoryGiB": 2, "writeGiB": 256, "readGiB": 512, "serverAndClientRSSGiB": 1}, "samplingSeconds": 1, "cacheScanSeconds": 10}
 	manifest["ordinaryBinary"] = o.ordinaryBinary
+	manifest["swapPolicy"] = swapPolicy
 	manifest["ordinaryBinarySHA256"] = shaFile(o.ordinaryBinary)
 	if o.mode != "synthetic" {
 		p, e := realDevice()

@@ -18,6 +18,18 @@ import (
 
 const GiB = int64(1 << 30)
 
+const swapPolicy = "shared-host: swap-in recorded; zero swap-out during 60-second preflight"
+
+func preflightSwapError(before, after map[string]int64) error {
+	if after["pswpin"] < before["pswpin"] || after["pswpout"] < before["pswpout"] {
+		return fmt.Errorf("swap counters decreased during preflight")
+	}
+	if after["pswpout"] != before["pswpout"] {
+		return fmt.Errorf("swap-out occurred during 60 second preflight")
+	}
+	return nil
+}
+
 func readText(path string) string { b, _ := os.ReadFile(path); return strings.TrimSpace(string(b)) }
 func numbers(path string) map[string]int64 {
 	m := map[string]int64{}
@@ -116,14 +128,14 @@ func preflight(ctx context.Context, dir string, smoke bool) error {
 	}
 	after := numbers("/proc/vmstat")
 	e := error(nil)
-	if !smoke && (after["pswpin"] != before["pswpin"] || after["pswpout"] != before["pswpout"]) {
-		e = fmt.Errorf("swap I/O occurred during 60 second preflight")
+	if !smoke {
+		e = preflightSwapError(before, after)
 	}
 	s := "ready"
 	if e != nil {
 		s = "blocked"
 	}
-	_ = writeJSON(filepath.Join(dir, "preflight.json"), map[string]any{"status": s, "samples": rows})
+	_ = writeJSON(filepath.Join(dir, "preflight.json"), map[string]any{"status": s, "swapPolicy": swapPolicy, "swapInPages": after["pswpin"] - before["pswpin"], "swapOutPages": after["pswpout"] - before["pswpout"], "samples": rows})
 	return e
 }
 

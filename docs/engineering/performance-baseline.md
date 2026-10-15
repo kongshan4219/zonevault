@@ -1,7 +1,8 @@
 # 实际负载性能基线
 
 状态：标准矩阵、资源预算和测试观测方式已获用户确认；工具、项目门禁及合成/真机小数据量烟测通过。
-正式性能矩阵被内存与无换页条件阻塞，用户验收尚未完成。跟踪 [Issue #31](https://github.com/kongshan4219/zonevault/issues/31)，
+正式性能矩阵尚未完成；用户于 2026-10-16 确认允许后台换入、仍要求入场无换出，正在按此条件续跑。
+用户验收尚未完成。跟踪 [Issue #31](https://github.com/kongshan4219/zonevault/issues/31)，
 负载定义见[方案](../design/workload-performance-baseline.md)，统计与完整性口径见
 [测量方法](../design/workload-performance-baseline/measurement.md)。不设置未经依据确认的性能达标线。
 
@@ -109,6 +110,7 @@ env GOCACHE=/srv/cache/zonevault-go-build-cache GOTMPDIR=/srv/cache/zonevault-go
 | `events-*.jsonl`、`stages.json` | 入队、消费、内容提交、节点发布、清理、GC 读/写锁阶段及 Reset |
 | `samples-*.jsonl` | 服务 heap、goroutine、GC pause、队列、缓存计费、读写连接池和 SQL 累计统计 |
 | `host-samples.jsonl` | 服务/客户端 `/proc`、主机 CPU/内存/swap/PSI、块设备 I/O、DB/WAL 大小；缓存每 10 秒盘点 |
+| `requests-swap.jsonl`、`swap-activity.json` | 每请求按相邻采样区间标记换入、换出或覆盖不足，并单列分组统计；重叠是保守关联，不能归因于服务端 |
 | `summary.json/csv`、`variation.json` | 独立运行的统计及重复波动；N<100 不报 p95，N<1000 不报 p99，不平均百分位数 |
 | `objects*.json`、`dataset*.json`、`integrity*.json` | 数据生成依据、逐对象读回、节点引用与只读 SQLite 完整性核对 |
 | `cleanup.json`、`processes.jsonl` | 自有实例、最终 zone 与缓存状态、fixture 是否删除 |
@@ -125,9 +127,14 @@ CPU/磁盘的原始计数需按采样区间差分；磁盘统计包括宿主其�
 
 ## 保护与清理
 
-正式测量要求可用内存至少 2 GiB，连续 60 秒无 swap I/O，且没有其他 ZoneVault 服务、Go
+正式测量要求可用内存至少 2 GiB，连续 60 秒无 swap-out，且没有其他 ZoneVault 服务、Go
 测试或构建；运行中执行已确认的内存、RSS、磁盘余量及字节预算保护。烟测只验证工具，使用更小
 数据量和独立的 512 MiB 内存起点，并明确标记为非性能结果。两者均不停止用户应用来腾资源。
+
+用户已确认允许入场窗口的主机后台换入；这是一台有其他应用的共享主机，不能宣称隔离、零换页成绩。
+原始主机采样保留完整累计计数。聚合按两个相邻采样之间的换页增量标记与其时间区间重叠的请求，
+同时保留全体与分组统计；无完整采样覆盖的请求单列，不能当作未受影响。分组吞吐使用该组样本首尾
+时间跨度，不代表仅在换页活跃期间的吞吐；短窗口不足两个采样时不推断零换页。
 
 协调器持有专项锁和 fixture 锁。真实磁盘按 WWN、序列号、型号、几何和空 zone 状态定位，
 不依赖 `/dev/sda` 名字，不初始化或格式化设备。配置、口令、账号和数据库均为本轮独立创建，

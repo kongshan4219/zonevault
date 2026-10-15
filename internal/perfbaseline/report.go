@@ -273,6 +273,13 @@ func reportCase(dir string, rows []requestRecord) error {
 	if e != nil {
 		return e
 	}
+	swap, e := swapReport(dir, rows)
+	if e != nil {
+		return e
+	}
+	if e = writeJSON(filepath.Join(dir, "swap-activity.json"), swap); e != nil {
+		return e
+	}
 	if e = writeJSON(filepath.Join(dir, "stages.json"), st); e != nil {
 		return e
 	}
