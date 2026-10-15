@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"zonevault/internal/perftrace"
 
 	"github.com/google/uuid"
 
@@ -58,15 +59,25 @@ func (s *Service) RunShallowGC(ctx context.Context, onProgress func(done, total 
 		return ShallowGCResult{}, ErrGCAlreadyRunning
 	}
 	defer s.endGC()
+	if perftrace.Enabled {
+		perftrace.Event("gc_wait_reads", "shallow", "", 0, "")
+		defer perftrace.Event("gc_end", "shallow", "", 0, "")
+	}
 
 	release, err := s.contentReads.acquire(ctx, true)
 	if err != nil {
 		return ShallowGCResult{}, err
 	}
 	defer release()
+	if perftrace.Enabled {
+		perftrace.Event("gc_wait_write", "shallow", "", 0, "")
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if perftrace.Enabled {
+		perftrace.Event("gc_executing", "shallow", "", 0, "")
+	}
 
 	cfg, err := s.resolve()
 	if err != nil {
@@ -210,5 +221,13 @@ func (cfg *resolved) zoneIsEmpty(ctx context.Context, deviceRowID uuid.UUID, zon
 // resetZone 对齐决策 5:zonefs 对 zone 文件 truncate 到 0 即触发内核层面的
 // Zone Reset。怎么做由 storage.ZoneFS 说了算,不引入外部工具。
 func resetZone(mountPoint string, zone uint64) error {
-	return storage.NewZoneFS(mountPoint).Truncate(zone, 0)
+	err := storage.NewZoneFS(mountPoint).Truncate(zone, 0)
+	if perftrace.Enabled {
+		detail := ""
+		if err != nil {
+			detail = err.Error()
+		}
+		perftrace.Event("zone_reset", fmt.Sprint(zone), "", 0, detail)
+	}
+	return err
 }

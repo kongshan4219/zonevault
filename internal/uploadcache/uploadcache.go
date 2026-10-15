@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"sync"
 	"time"
+	"zonevault/internal/perftrace"
 
 	"github.com/google/uuid"
 
@@ -302,7 +303,13 @@ func (s *Service) InsertTaskWithReceipt(ctx context.Context, t Task, receipt fun
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if perftrace.Enabled {
+		perftrace.Event("task_enqueued", id.String(), t.Path, t.SizeBytes, "")
+	}
+	return nil
 }
 
 // PathQueued 判断 userID 是否已经有一行 upload_tasks 排队指向同一个虚拟

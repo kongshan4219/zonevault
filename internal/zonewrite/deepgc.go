@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"zonevault/internal/perftrace"
 
 	"github.com/google/uuid"
 
@@ -95,15 +96,25 @@ func (s *Service) RunDeepGC(ctx context.Context, thresholdPercent, count int, on
 		return DeepGCResult{}, ErrGCAlreadyRunning
 	}
 	defer s.endGC()
+	if perftrace.Enabled {
+		perftrace.Event("gc_wait_reads", "deep", "", 0, "")
+		defer perftrace.Event("gc_end", "deep", "", 0, "")
+	}
 
 	release, err := s.contentReads.acquire(ctx, true)
 	if err != nil {
 		return DeepGCResult{}, err
 	}
 	defer release()
+	if perftrace.Enabled {
+		perftrace.Event("gc_wait_write", "deep", "", 0, "")
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if perftrace.Enabled {
+		perftrace.Event("gc_executing", "deep", "", 0, "")
+	}
 
 	cfg, err := s.resolve()
 	if err != nil {

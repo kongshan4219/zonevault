@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"zonevault/internal/perftrace"
 
 	"github.com/google/uuid"
 
@@ -292,6 +293,9 @@ func (cfg *resolved) nextTask(ctx context.Context) (uploadTask, bool, error) {
 // 没接线)什么都不做,和引入这个字段之前的行为完全一样;配置了但插入本身
 // 失败只记日志,不能让"记录消息失败"升级成新的阻断。
 func (cfg *resolved) recordFailureMessage(ctx context.Context, task uploadTask) {
+	if perftrace.Enabled {
+		perftrace.Event("task_failed", task.ID.String(), task.Path, task.SizeBytes, "")
+	}
 	if cfg.messages == nil {
 		return
 	}
@@ -425,6 +429,9 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 	if !found {
 		return false, nil
 	}
+	if perftrace.Enabled {
+		perftrace.Event("task_consume", task.ID.String(), task.Path, task.SizeBytes, "")
+	}
 
 	contentID, hit, err := cfg.findCommittedContent(ctx, task.SHA256, task.SizeBytes)
 	if err != nil {
@@ -506,6 +513,13 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 	// docs/slices/26-s3-object-read-write.md §3.3:task.Overwrite 为 true
 	// (S3 PutObject 路径)时改用 Files.PutFile 原地覆盖,Web 端上传
 	// (Overwrite 恒为 false)继续走 CreateFile 撞同名报错。
+	if perftrace.Enabled {
+		detail := "written"
+		if hit {
+			detail = "deduplicated"
+		}
+		perftrace.Event("content_committed", task.ID.String(), task.Path, task.SizeBytes, detail)
+	}
 	parentID, name, ferr := s.Files.ResolvePath(ctx, task.UserID, task.Path)
 	if ferr == nil {
 		handled := false
@@ -534,6 +548,9 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 		return true, cfg.cleanupTask(ctx, s, task)
 	}
 
+	if perftrace.Enabled {
+		perftrace.Event("file_published", task.ID.String(), task.Path, task.SizeBytes, "")
+	}
 	return true, cfg.cleanupTask(ctx, s, task)
 }
 
@@ -541,7 +558,16 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 // 落地失败)都要做的收尾:释放缓存配额并删缓存文件、删任务行。
 // docs/slices/16-defer-file-commit.md:files 行的创建/是否创建已经在
 // ConsumeOne 里处理完,这里不再需要区分 MarkCommitted/Discard。
-func (cfg *resolved) cleanupTask(ctx context.Context, s *Service, task uploadTask) error {
+func (cfg *resolved) cleanupTask(ctx context.Context, s *Service, task uploadTask) (err error) {
+	if perftrace.Enabled {
+		defer func() {
+			detail := ""
+			if err != nil {
+				detail = "error"
+			}
+			perftrace.Event("task_cleanup", task.ID.String(), task.Path, task.SizeBytes, detail)
+		}()
+	}
 	return s.UploadCache.FinishTask(ctx, task.ID, uploadcache.Task{
 		UserID: task.UserID, SHA256: task.SHA256, Path: task.Path, SizeBytes: task.SizeBytes, Overwrite: task.Overwrite,
 	})

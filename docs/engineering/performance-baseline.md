@@ -1,0 +1,111 @@
+# 实际负载性能基线
+
+状态：标准矩阵、资源预算和测试观测方式已获用户确认；工具已实现，合成工具烟测通过。
+正式性能测量及用户验收尚未完成。跟踪 [Issue #31](https://github.com/kongshan4219/zonevault/issues/31)，
+负载定义见[方案](../design/workload-performance-baseline.md)，统计与完整性口径见
+[测量方法](../design/workload-performance-baseline/measurement.md)。不设置未经依据确认的性能达标线。
+
+## 构建与运行
+
+入口是 [scripts/performance-baseline.go](../../scripts/performance-baseline.go)，实现位于
+[internal/perfbaseline](../../internal/perfbaseline)。使用现有 Go 标准库及仓库依赖，不安装新的压测工具。
+先执行项目门禁，再构建两个待测服务与协调器；测量期间不运行测试、构建或 profile。
+
+```sh
+make test
+make build
+env GOCACHE=/srv/cache/zonevault-go-build-cache GOTMPDIR=/srv/cache/zonevault-go-tmp TMPDIR=/srv/cache/zonevault-go-tmp \
+  go build -tags zvperf -buildvcs=false -o build/zonevaultd-perf ./cmd/zonevaultd
+env GOCACHE=/srv/cache/zonevault-go-build-cache GOTMPDIR=/srv/cache/zonevault-go-tmp TMPDIR=/srv/cache/zonevault-go-tmp \
+  go build -tags zvperf -buildvcs=false -o build/zvperf-run scripts/performance-baseline.go
+```
+
+默认只显示矩阵，不启动实例或创建数据库。`-execute` 才执行。默认 `-mode both` 串行执行合成、
+真机及真机普通构建对照，共用 10 小时、读写字节预算；M 和 L 只在独立合成环境执行。
+每次重复按固定种子排列场景，并将实际顺序存入 `order-r*.json`。M 的并发档位按重复次数轮换。
+
+```sh
+./build/zvperf-run
+./build/zvperf-run -profile smoke -mode synthetic -execute
+./build/zvperf-run -execute
+```
+
+| 参数 | 含义 |
+| :--- | :--- |
+| `-mode both / synthetic / real` | 环境选择；真实环境只接受文档已授权的稳定设备身份 |
+| `-profile standard / smoke` | 标准实验 / 小规模工具自检；烟测结果不能作为性能基线 |
+| `-cases '正则'` | 场景选择，例如 `'^W-4096-c4$'`；过滤后的执行只是对应子集 |
+| `-repetitions 1..3` | 默认 3 次；少于 3 次不能声称已测重复波动 |
+| `-binary`、`-ordinary-binary` | 默认 `build/zonevaultd-perf` 与 `build/zonevaultd`，记录二进制 SHA-256 |
+| `-plain -mode real` | 单独运行普通构建对照；配合 `-binary build/zonevaultd` |
+| `-out` | 必须不存在的新证据目录，默认 `build/performance-baseline/<UTC>-<环境>-<profile>` |
+| `-summarize <证据目录>` | 只读取原始 JSONL 重算汇总、波动及哈希，不启动服务 |
+
+分拆多次调用时须合并核算整个专项的时间与字节预算；每次调用不会自动继承另一个证据目录的预算。
+不要用多次重跑绕过已确认的总预算。正式执行需要宿主进程可见的 `/proc`，以及 `/srv/cache`
+和授权 zone 文件的读写权限；在仅能看到沙箱进程的环境中不能声称已排除用户实例。
+
+## 负载与结果解释
+
+- 上传、下载、列表、搜索、删除、回收站和 GC 均通过独立 `net/http` 客户端走真实 TCP。
+  流式 AES-CTR 数据由对象种子确定，SHA-256 独立计算；正式上传不自动重试 `CACHE_BUSY`。
+- 元数据场景在自有服务停止后批量插入，引用已正常上传的 4 KiB 内容池。文件大小一致、修改时间
+  分布在 1,000 个秒级取值；大小排序包含大量同值，不能外推成任意大小分布的排序成绩。
+  100k 元数据节点不表示执行过 100k 次上传。分页逐一核对名称、ID 和类型，并核对账号隔离。
+- W 分开保存 HTTP 接受、轮询排空上界和精确发布阶段。R 的校验、预热与计时分开；达到字节上限
+  时输出实际时长，不声称持续运行满 120 秒。1 GiB 对象另测跨 256 MiB 边界的 Range。
+- X/G 按固定到达时间投递；在途工作者不足时记录 `CLIENT_SATURATED`，与实际发出请求的错误率
+  分开。上传速率由第一次试跑及每窗口 1 GiB 预算决定，同环境/zone 数的后续重复复用该速率。
+- GC 用正常上传和删除形成八个满 zone，保留回收站和跨账号引用，校验 50% 阈值边界。
+  `gc-progress.jsonl` 保留完整终态；HTTP 200 中的 `failed`/`error` 仍然判为失败。
+  已回收 zone 可以被并发上传再次使用，最终长度不能单独证明 Reset 没有发生。
+- L 使用另外一个真实迁移的独立文件库，报告 1/4/16 写者、1 秒读快照及外部写锁注入。
+  它不是自然 HTTP 负载成绩，不改变运行时 `busy_timeout=5000`。
+
+## 观测边界
+
+`zvperf` 标签提供阶段事件、连接池统计和每秒采样，只在带项目 fixture 标记的
+`/srv/cache/zonevault-sqlite-tests/zvtest-*` 下启用。校验在连接业务库前执行，拒绝数据库、
+缓存及观测目录的软链接别名。合成 scanner 只接受该 fixture 内的 sysfs、mounts 和 zone 目录。
+普通构建不读取这些环境变量，不提供新的 HTTP 接口或运行配置项。
+
+| 证据 | 解释 |
+| :--- | :--- |
+| `requests.jsonl` | 每次请求开始、首字节、完成、状态、字节和错误；超时/取消标记右删失 |
+| `events-*.jsonl`、`stages.json` | 入队、消费、内容提交、节点发布、清理、GC 读/写锁阶段及 Reset |
+| `samples-*.jsonl` | 服务 heap、goroutine、GC pause、队列、缓存计费、读写连接池和 SQL 累计统计 |
+| `host-samples.jsonl` | 服务/客户端 `/proc`、主机 CPU/内存/swap/PSI、块设备 I/O、DB/WAL 大小；缓存每 10 秒盘点 |
+| `summary.json/csv`、`variation.json` | 独立运行的统计及重复波动；N<100 不报 p95，N<1000 不报 p99，不平均百分位数 |
+| `objects*.json`、`dataset*.json`、`integrity*.json` | 数据生成依据、逐对象读回、节点引用与只读 SQLite 完整性核对 |
+| `cleanup.json`、`processes.jsonl` | 自有实例、最终 zone 与缓存状态、fixture 是否删除 |
+
+SQL `exec`、`begin`、`commit` 等耗时含各自调用中的等待；`query_open` 只计打开结果集，
+`row_scan` 只计扫描，不是完整查询生命周期。SQL 错误统计也会包含预期的 `sql.ErrNoRows`，
+须与 BUSY/LOCKED、取消单独解释。读写池 WaitCount/WaitDuration 是 Go 连接池排队，不能当作
+SQLite 引擎锁等待。成功语句内部的 busy 等待不能从总耗时中精确拆分。
+
+主结果标明观测构建；普通构建仅在真机做 W 1 MiB/C=1、4、X 4+4 和深 GC 对照，
+普通构建没有合成 scanner 注入。普通构建的发布时刻只有批次排空/列表观测上界。
+合成 zone 是 SSD 上的普通文件，其扫描、页缓存及介质行为不能代表 HM-SMR。
+CPU/磁盘的原始计数需按采样区间差分；磁盘统计包括宿主其他进程的流量。
+
+## 保护与清理
+
+正式测量要求可用内存至少 2 GiB，连续 60 秒无 swap I/O，且没有其他 ZoneVault 服务、Go
+测试或构建；运行中执行已确认的内存、RSS、磁盘余量及字节预算保护。烟测只验证工具，使用更小
+数据量和独立的 512 MiB 内存起点，并明确标记为非性能结果。两者均不停止用户应用来腾资源。
+
+协调器持有专项锁和 fixture 锁。真实磁盘按 WWN、序列号、型号、几何和空 zone 状态定位，
+不依赖 `/dev/sda` 名字，不初始化或格式化设备。配置、口令、账号和数据库均为本轮独立创建，
+不读取仓库根 `config.json` 或正式业务库。
+
+退出时先等待队列和 GC，关闭本轮读取，按正常 API 删除数据、清空各测试账号回收站并手动浅 GC；
+核对 zone 与缓存后 SIGTERM 自有实例，执行只读 `integrity_check`，复制证据后删除 fixture。
+离线造数失败后也先恢复自己的实例完成清理。无法确认 GC 终态时保留实例和现场，不能通过删库
+掩盖未完成操作；查看 `cleanup.json` 后处理，禁止在仍有测试或 GC 时运行 `make test-clean`。
+
+证据目录不包含明文口令/Cookie，生成 `SHA256SUMS`。小型汇总与校验结论提交到工程文档，原始
+请求与采样留在已忽略的 `build/`；只保存在本机时不得声称已远端归档。测试通过、工具烟测、正式
+测量和用户验收分别记录；未经用户验收批准不合并 `main`、不关闭 Issue。
+
+[工程目录](README.md) · [SQLite 约束](sqlite.md) · [fixture 隔离](sqlite-fixtures.md)

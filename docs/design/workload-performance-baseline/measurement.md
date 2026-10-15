@@ -1,7 +1,7 @@
 # 性能基线的测量、校验与归档
 
-状态：待确认方案，尚无本专项测量结果。负载、预算和执行边界见[主方案](../workload-performance-baseline.md)。
-本文规定拟实现的证据口径，不代表现有程序已经提供这些观测能力。
+状态：测量方法已获确认；正式基线尚未完成。负载、预算和执行边界见[主方案](../workload-performance-baseline.md)，
+工具能力、实际证据及限制由[工程说明](../../engineering/performance-baseline.md)维护。
 
 ## 请求与任务时间线
 
@@ -98,7 +98,7 @@ profile；区分文件树锁、缓存所有权锁、zone 写锁与数据库连�
 关闭连接并删本轮配置、账号所在数据库和缓存。未能收尾时保留最小必要 fixture 和现场清单，记录具体
 残留；不得删目录掩盖正在运行的 GC/任务，也不强杀用户进程。`make test-clean` 只在没有测试运行时使用。
 
-拟归档每轮 `manifest.json`（提交、dirty 状态、二进制/脚本哈希、Go/SQLite 版本、硬件、文件系统、
+每轮归档 `manifest.json`（提交、dirty 状态、二进制/脚本哈希、Go/SQLite 版本、硬件、文件系统、
 挂载、脱敏配置、布局/种子、并发、速率、时间窗、超时及预算）、`requests.jsonl`、`events.jsonl`、
 `samples.jsonl`、`summary.json/csv`、`integrity.json`、`cleanup.json` 和 `SHA256SUMS`。
 聚合过程可以只读取原始记录重跑，不依赖当时仍在运行的服务。提交精简 manifest、汇总、完整性与清理

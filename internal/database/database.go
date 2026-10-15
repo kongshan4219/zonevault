@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"zonevault/internal/perftrace"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -131,7 +132,11 @@ func (db *DB) Close() error {
 func (db *DB) PingContext(ctx context.Context) error { return db.read.PingContext(ctx) }
 
 // ExecContext 只在写连接执行 SQL，不自动重试具有外部副作用的业务操作。
-func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (result sql.Result, err error) {
+	if perftrace.Enabled {
+		start := perftrace.Now()
+		defer func() { perftrace.SQL("exec", start, err) }()
+	}
 	if db.write == nil {
 		return nil, errors.New("sqlite database is read-only")
 	}
@@ -139,7 +144,11 @@ func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.R
 }
 
 // QueryContext 在读连接执行查询；调用方必须及时关闭结果集。
-func (db *DB) QueryContext(ctx context.Context, query string, args ...any) (*Rows, error) {
+func (db *DB) QueryContext(ctx context.Context, query string, args ...any) (result *Rows, err error) {
+	if perftrace.Enabled {
+		start := perftrace.Now()
+		defer func() { perftrace.SQL("query_open", start, err) }()
+	}
 	r, err := db.read.QueryContext(ctx, query, values(args)...)
 	if err != nil {
 		return nil, err
@@ -153,7 +162,11 @@ func (db *DB) QueryRowContext(ctx context.Context, query string, args ...any) *R
 }
 
 // BeginTx 默认取得 IMMEDIATE 写事务；显式只读事务使用读连接的快照。
-func (db *DB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) {
+func (db *DB) BeginTx(ctx context.Context, opts *sql.TxOptions) (result *Tx, err error) {
+	if perftrace.Enabled {
+		start := perftrace.Now()
+		defer func() { perftrace.SQL("begin", start, err) }()
+	}
 	pool := db.write
 	if opts != nil && opts.ReadOnly {
 		pool = db.read
@@ -172,7 +185,11 @@ func (db *DB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) {
 type Tx struct{ *sql.Tx }
 
 // ExecContext 在事务内执行并转换时间参数。
-func (tx *Tx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+func (tx *Tx) ExecContext(ctx context.Context, query string, args ...any) (result sql.Result, err error) {
+	if perftrace.Enabled {
+		start := perftrace.Now()
+		defer func() { perftrace.SQL("tx_exec", start, err) }()
+	}
 	return tx.Tx.ExecContext(ctx, query, values(args)...)
 }
 
@@ -200,7 +217,22 @@ func (r *Rows) Scan(dest ...any) error { return r.Rows.Scan(destinations(dest)..
 type Row struct{ *sql.Row }
 
 // Scan 读取单行。
-func (r *Row) Scan(dest ...any) error { return r.Row.Scan(destinations(dest)...) }
+func (r *Row) Scan(dest ...any) (err error) {
+	if perftrace.Enabled {
+		start := perftrace.Now()
+		defer func() { perftrace.SQL("row_scan", start, err) }()
+	}
+	return r.Row.Scan(destinations(dest)...)
+}
+
+// Commit 保持事务提交语义，仅在测试构建聚合耗时。
+func (tx *Tx) Commit() (err error) {
+	if perftrace.Enabled {
+		start := perftrace.Now()
+		defer func() { perftrace.SQL("commit", start, err) }()
+	}
+	return tx.Tx.Commit()
+}
 
 func values(args []any) []any {
 	out := make([]any, len(args))

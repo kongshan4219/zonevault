@@ -62,6 +62,9 @@ func run(args []string, stdin io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := validatePerformanceConfiguration(cfg); err != nil {
+		return err
+	}
 	// docs/slices/47-single-instance-lock.md:同一个缓存目录同时只允许一个实例。
 	// 必须在连数据库、跑迁移和启动对账之前拿到——后启动的实例一旦跑到对账,就会
 	// 清空另一个实例进行中的分段上传、截断它正在写的 zone。-check 只读,不参与
@@ -164,6 +167,11 @@ func serve(cfg *config.Config, out io.Writer) error {
 	// file id 是不是任意桶的根目录(docs/slices/25-s3-endpoint-and-buckets.md §5.3)。
 	filesService.BucketRootFileIDs = s3Service.BucketRootFileIDs
 	zoneWrite := &zonewrite.Service{DB: db, UploadCache: uploadCache, Files: filesService, Devices: devicesService, Messages: messagesService}
+	stopPerformance, err := startPerformance(cfg, db, devicesService, uploadCache, zoneWrite)
+	if err != nil {
+		return err
+	}
+	defer stopPerformance()
 	// docs/slices/36-s3-bucket-sync.md:S3 桶双向同步,ZoneVault 反过来作为
 	// S3 客户端连接外部端点,复用同一套 Files/UploadCache/ZoneWrite/S3
 	// 依赖,不新增监听端口,挂在下面同一个 /api/v1/ mux 上。
