@@ -2,9 +2,10 @@
 
 状态：标准矩阵、资源预算和测试观测方式已获用户确认；工具、项目门禁及合成/真机小数据量烟测通过。
 正式性能矩阵尚未完成；用户于 2026-10-16 确认允许后台换入、仍要求入场无换出。
-已保留 60 项完成并清理成功的首轮结果；1k 元数据场景触发旧工具的 256 MiB 请求记录上限，
-该项保留为截断失败结果。流式记录与汇总修正已通过相关测试、race、全量测试和构建，
-约 189 万条已保存请求的重算与原汇总一致；保持负载及专项总预算不变后续跑。
+首轮 67 项已全部完成，第二轮继续执行，已保留 73 项完成、完整性通过且清理成功的结果。
+1k 元数据场景触发旧工具记录上限的失败证据单独保留；流式修正通过相关测试、race、全量测试、
+构建和大样本等价检查，重跑完整保存约 222 万条请求。会话中断后的汇总恢复另建目录，原始证据
+不改写；仅复用完整清理的场景并核对累计预算，不把未知的协调器退出状态写成正常完成。
 用户验收尚未完成。跟踪 [Issue #31](https://github.com/kongshan4219/zonevault/issues/31)，
 负载定义见[方案](../design/workload-performance-baseline.md)，统计与完整性口径见
 [测量方法](../design/workload-performance-baseline/measurement.md)。不设置未经依据确认的性能达标线。
@@ -70,8 +71,15 @@ env GOCACHE=/srv/cache/zonevault-go-build-cache GOTMPDIR=/srv/cache/zonevault-go
 ```sh
 ./build/zvperf-run
 ./build/zvperf-run -profile smoke -mode synthetic -execute
-./build/zvperf-run -execute
+zvperf_log="build/performance-$(date -u +%Y%m%dT%H%M%SZ).log"
+nohup ./build/zvperf-run -execute > "$zvperf_log" 2>&1 < /dev/null
 ```
+
+长时间测量把 stdout/stderr 直接写入独立文件，避免终端或工具连接消失后丢失进度输出管道。
+监控读取该日志和场景证据；连接恢复后先按命令、PID 与启动时间核对既有进程，不能重复启动。
+`nohup` 不替代正常清理或资源保护。原运行若缺少最终清单，不能直接当作已结束运行续跑；先确认
+自有进程已退出、fixture 已清理，再在独立目录核验完整场景、原始记录与累计预算。无法证明完整性
+或预算时保留为未完成证据，不自动补写成功。恢复目录必须说明重建字段、依据和时间计量边界。
 
 | 参数 | 含义 |
 | :--- | :--- |
