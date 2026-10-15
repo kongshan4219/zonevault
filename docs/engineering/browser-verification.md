@@ -63,4 +63,37 @@ AI 自验证与用户黑盒验收分别描述，不能套用旧任务的环境�
 通过 SIGTERM 或 Ctrl-C 结束；它加载真实构建，但不能替代真实后端或硬件验收。
 本功能最终验证结论与未验证事项统一见[全局搜索验收](../features/global-search.md#验证与验收)。
 
+### 真实 Go 后端链路
+
+`scripts/search-e2e.go` 使用 `internal/testdb.Open` 新建并持锁保护 `/srv/cache` 中的独立 fixture，
+执行全部真实迁移，播种两个普通账号和合成文件元数据，随后关闭播种连接，启动 `build/zonevaultd`。
+真实进程使用专属配置、SQLite、缓存和随机回环端口，提供嵌入页面及所有业务接口；不读取根目录
+运行配置。完整进程需要正式表名，但这些表只存在于本次新建的独立文件库内。
+
+配合 `web-ui/tests/global-search-e2e.mjs`，浏览器通过真实登录表单取得 Cookie，再检查：
+
+- 两账号分别 127／17 项，50、10、200 页长下逐页 ID、稳定排序、完整父路径及总数一致；排除回收站。
+- 文件打开父目录、文件夹打开自身、根文件、五层祖先及重复名称祖先按 ID 导航，返回页码与刷新/历史恢复。
+- 双向越权目录/定位返回 404，伪造 ownerId 不改变归属，未登录返回 401，同一浏览器换账号不残留旧结果。
+- 通过正常接口移动/删除目标后重新定位；真实后端响应仅延迟交付，覆盖快速改词、翻页及目录切换的迟到响应。
+- 真实鼠标、焦点、Escape、外部收起、浮层 `elementFromPoint` 与桌面/窄屏截图。
+
+先执行 `make build`，并按本机已有驱动设置 `PLAYWRIGHT_MODULE`、`CHROMIUM`，再运行：
+
+```sh
+env GOCACHE=/srv/cache/zonevault-go-build-cache GOTMPDIR=/srv/cache/zonevault-go-tmp \
+  TMPDIR=/srv/cache/zonevault-go-tmp go run scripts/search-e2e.go
+```
+
+报告、请求响应记录、截图、二进制 SHA-256 与启动日志保存在忽略目录 `build/global-search-e2e/`；
+不记录登录请求体或 Cookie。正常结束或向启动器发送 SIGTERM/Ctrl-C 时，只停止它启动的 Go 实例，
+再删除本次 fixture。异常残留遵循 [SQLite 清理规则](sqlite-fixtures.md)，不在测试运行时清理。
+
+在相同命令末尾追加 `-serve` 可新建一套供人工验收的环境，保持运行至 SIGTERM/Ctrl-C。
+`build/global-search-acceptance/environment.json` 提供本机入口、启动器 PID 和 manifest 位置；
+manifest 中的两个随机口令只供此次验收，权限为 0600，不提交或同步到 Issue。停止后 fixture 与口令删除。
+
+此环境的设备、上传任务、内容账本和段表为空，文件只含合成元数据；可验证真实认证、查询与导航链路，
+不能用于验证预览/下载字节、上传落地或真实设备行为。原生输入法仍须手工验证。
+
 [返回工程约束](README.md)

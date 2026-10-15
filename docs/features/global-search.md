@@ -64,7 +64,8 @@ Enter 才更新完整结果并回到第 1 页；清除顶部草稿不清空当�
 - 契约：[搜索分页](../http-api/07-files/16.md)、[目录与完整路径](../http-api/07-files/01.md)、[点击定位](../http-api/07-files/19.md)。
 - 原型：[完整结果、路径及异常场景](../prototypes/global-search.md)。
 - 回归：`internal/files/search_navigation_test.go`、`internal/httpapi/search_navigation_test.go` 与
-  `web-ui/tests/global-search-browser.mjs`；浏览器验证的证据范围见[工程说明](../engineering/browser-verification.md)。
+  `web-ui/tests/global-search-browser.mjs`；真实 Go 链路使用 `scripts/search-e2e.go` 与
+  `web-ui/tests/global-search-e2e.mjs`，执行和隔离边界见[工程说明](../engineering/browser-verification.md#真实-go-后端链路)。
 
 ## 验证与验收
 
@@ -75,13 +76,18 @@ Enter 才更新完整结果并回到第 1 页；清除顶部草稿不清空当�
 | Go 服务与 Handler | 相关测试及 `internal/files`、`internal/httpapi` 整包通过；真实迁移创建的独立 SQLite 文件。127 项跨目录同名数据按多种页长重复遍历无重漏；总数、极大参数、完整祖先、同名祖先 ID、移动/删除、回收站、两账号、非法 ID、损坏链及认证边界通过 |
 | 全量门禁 | `make test`、`make build` 与 25 项前端单元测试通过；二进制输出在 `build/zonevaultd` |
 | 真实构建浏览器 | 36 项搜索专项与 46 项既有回归通过。搜索逐页 50/50/27 共 127 个唯一 ID；查询/页长/返回/历史/刷新/滚动、目录来处恢复、异常与目标变化、晚到成功/失败、上传刷新隔离均通过 |
+| 浏览器 → 真实 Go → SQLite | 13 项通过；真实 `zonevaultd` 提供嵌入页面和 API，独立 SQLite 执行 20 项真实迁移。账号 A/B 分别 127/17 项，50、10、200 页长逐页 ID 与播种清单完全一致。五层及重复名称祖先、逐级点击、根文件、返回第二页、刷新/历史、双向账号隔离、伪造归属、未登录与切换账号通过；真实移动/删除及延迟交付的快速查询/翻页/定位响应通过 |
 | 视觉与事件 | 查看实际构建截图；真实鼠标、焦点、Enter/Escape、外部收起及 `elementFromPoint` 检查快速浮层；720 px 窄屏路径/结果无横向溢出；输入法组词通过合成 composing 键盘事件验证，不等同于原生输入法手工测试 |
 | 文档与产物 | 功能/API/原型入口与本地链接核对，`git diff --check`；构建前端指纹与浏览器验证后保持一致 |
 
-浏览器脚本运行本机合成 HTTP API，阻止访问其他来源；后端由真实 Handler 与 SQLite 测试验证，
-未开展浏览器到真实 Go 服务的整条链路或真实文件上传落地验证。测试报告与截图位于忽略目录
-`build/global-search-evidence/`、`build/frontend-evidence/fixed/`；门禁日志为 `build/issue30-make-test.log`、
-`build/issue30-make-build.log`、`build/issue30-frontend-unit.log`，这些是本机证据，仓库保留可重复执行的脚本。
+36 项搜索专项与 46 项既有回归使用合成 HTTP API；新增 13 项直接连接真实 Go 服务，均阻止浏览器访问
+其他来源。真实服务使用合成元数据，无设备、上传任务或内容账本，不代表真实文件上传落地、预览/下载字节
+或硬件验证。自动测试结束已停止自身实例并清除独立 SQLite；`-serve` 验收模式保留专属环境直至关闭。
+
+本机报告和截图保存在忽略目录 `build/global-search-evidence/`、`build/frontend-evidence/fixed/`、
+`build/global-search-e2e/`；后者包含请求响应、二进制 SHA-256、真实服务日志和环境清理状态。
+全量门禁日志为 `build/issue30-e2e-make-test.log`、`build/issue30-e2e-make-build.log`，
+既有前端单元证据为 `build/issue30-frontend-unit.log`。仓库保留可重复执行的脚本，不把本机证据当作远端附件。
 
 用户功能验收与合并批准仍待完成，Issue 保持开放。未操作真实 HM-SMR/ZBD 设备、生产配置、
 生产数据库或用户活动服务；此变更不涉及底层存储，不要求新增真实硬件验证。
