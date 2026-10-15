@@ -104,10 +104,42 @@ func (f *fixture) prepare(ctx context.Context, a []object, c *client) error {
 	}
 	return f.resolve(ctx, a, c)
 }
+
+// downloadBatchEnd 限制准备队列规模；单个跨 zone 对象单独提交，由缓存总预算约束。
+func downloadBatchEnd(a []object, start int) int {
+	end := start
+	var bytes int64
+	for end < len(a) && end-start < 32 {
+		if end > start && bytes+a[end].Size > 256<<20 {
+			break
+		}
+		bytes += a[end].Size
+		end++
+	}
+	return end
+}
+
+func (f *fixture) prepareDownloads(ctx context.Context, a []object, c *client) error {
+	// 仅改变下载预置阶段，避免每个小对象都等待一次空队列轮询；GC 源布局继续逐个排空。
+	for start := 0; start < len(a); {
+		end := downloadBatchEnd(a, start)
+		for i := start; i < end; i++ {
+			if e := c.upload(ctx, &a[i], "prepare", 0); e != nil {
+				return e
+			}
+		}
+		if e := f.drain(ctx); e != nil {
+			return e
+		}
+		start = end
+	}
+	return f.resolve(ctx, a, c)
+}
 func (f *fixture) downloadScenario(ctx context.Context, s scenario, result map[string]any) error {
 	a := objectsFor(s.Name, s.Size, s.Count, false)
 	c := f.clients[1]
-	if e := f.prepare(ctx, a, c); e != nil {
+	result["preparation"] = "sequential HTTP submission in batches of at most 32 objects / 256 MiB; a single larger object is submitted alone; drain after each batch"
+	if e := f.prepareDownloads(ctx, a, c); e != nil {
 		return e
 	}
 	if e := f.verify(ctx, a, c); e != nil {

@@ -74,9 +74,10 @@ env GOCACHE=/srv/cache/zonevault-go-build-cache GOTMPDIR=/srv/cache/zonevault-go
 | `-binary`、`-ordinary-binary` | 默认 `build/zonevaultd-perf` 与 `build/zonevaultd`，记录二进制 SHA-256 |
 | `-plain -mode real` | 单独运行普通构建对照；配合 `-binary build/zonevaultd` |
 | `-out` | 必须不存在的新证据目录，默认 `build/performance-baseline/<UTC>-<环境>-<profile>` |
+| `-carry-budget-from <已结束运行目录>` | 显式继承累计预扣读写和已执行时间；全部 fixture 重新创建 |
 | `-summarize <证据目录>` | 只读取原始 JSONL 重算汇总、波动及哈希，不启动服务 |
 
-分拆多次调用时须合并核算整个专项的时间与字节预算；每次调用不会自动继承另一个证据目录的预算。
+分拆多次调用时须合并核算整个专项的时间与字节预算；使用 `-carry-budget-from` 显式继承前轮预算。
 不要用多次重跑绕过已确认的总预算。正式执行需要宿主进程可见的 `/proc`，以及 `/srv/cache`
 和授权 zone 文件的读写权限；在仅能看到沙箱进程的环境中不能声称已排除用户实例。
 
@@ -89,6 +90,9 @@ env GOCACHE=/srv/cache/zonevault-go-build-cache GOTMPDIR=/srv/cache/zonevault-go
   100k 元数据节点不表示执行过 100k 次上传。分页逐一核对名称、ID 和类型，并核对账号隔离。
 - W 分开保存 HTTP 接受、轮询排空上界和精确发布阶段。R 的校验、预热与计时分开；达到字节上限
   时输出实际时长，不声称持续运行满 120 秒。1 GiB 对象另测跨 256 MiB 边界的 Range。
+- R 数据预置按每批最多 32 个对象或 256 MiB 顺序提交，每批排空后继续；超过该批字节数的单个
+  跨 zone 对象独立提交，仍受缓存总预算限制。避免每个小对象都重复等待空队列轮询；GC 源布局
+  准备仍逐个排空，计时负载不变。完整预置数据读回校验之后才预热与测量。
 - X/G 按固定到达时间投递；在途工作者不足时记录 `CLIENT_SATURATED`，与实际发出请求的错误率
   分开。上传速率由第一次试跑及每窗口 1 GiB 预算决定，同环境/zone 数的后续重复复用该速率。
 - GC 用正常上传和删除形成八个满 zone，保留回收站和跨账号引用，校验 50% 阈值边界。
@@ -148,5 +152,9 @@ CPU/磁盘的原始计数需按采样区间差分；磁盘统计包括宿主其�
 证据目录不包含明文口令/Cookie，生成 `SHA256SUMS`。小型汇总与校验结论提交到工程文档，原始
 请求与采样留在已忽略的 `build/`；只保存在本机时不得声称已远端归档。测试通过、工具烟测、正式
 测量和用户验收分别记录；未经用户验收批准不合并 `main`、不关闭 Issue。
+
+因工具修正需要重跑时，使用 `-carry-budget-from <已结束运行目录>` 继承累计预扣读写字节和已执行时间，
+保留来源 manifest 哈希。该选项仅继承预算，全部数据与实例重新创建；不复用、覆盖旧测量结果。
+链式重跑从最近一次带累计预算的运行继承，不将各轮累计值重复相加。全量门禁和工具开发时间不计入测量预算。
 
 [工程目录](README.md) · [SQLite 约束](sqlite.md) · [fixture 隔离](sqlite-fixtures.md)
