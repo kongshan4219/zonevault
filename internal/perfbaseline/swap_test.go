@@ -71,4 +71,17 @@ func TestSwapReportLabelsOverlapAndMissingCoverage(t *testing.T) {
 	if e != nil || r["requestCounts"].(map[string]int)["sampling-incomplete"] != len(rows) {
 		t.Fatalf("missing samples falsely classified: %v %v", r, e)
 	}
+	diagnostic := t.TempDir()
+	values := []any{
+		map[string]any{"host": swapSample{NS: 10, VMStat: map[string]int64{"pswpin": 100, "pswpout": 10}}},
+		map[string]any{"host": swapSample{NS: 20, VMStat: map[string]int64{"pswpin": 105, "pswpout": 10}}},
+		map[string]any{"phase": "injected-5500ms", "lockAcquiredNS": 25},
+	}
+	if e = writeJSON(filepath.Join(diagnostic, "sqlite-samples.json"), values); e != nil {
+		t.Fatal(e)
+	}
+	r, e = swapReport(diagnostic, rows)
+	if e != nil || r["samples"] != 2 || r["requestCounts"].(map[string]int)["swap-in-observed"] != 1 || r["requestCounts"].(map[string]int)["sampling-incomplete"] != 4 {
+		t.Fatalf("diagnostic sampling: %v %v", r, e)
+	}
 }

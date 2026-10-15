@@ -6,6 +6,11 @@
 负载定义见[方案](../design/workload-performance-baseline.md)，统计与完整性口径见
 [测量方法](../design/workload-performance-baseline/measurement.md)。不设置未经依据确认的性能达标线。
 
+正式测量发现的大子树删除失败由 [Issue #34](https://github.com/kongshan4219/zonevault/issues/34)
+跟踪：100k 子树生成的 SQL 参数数超过 SQLite 上限。失败现场完整性正常，已保留原始证据并通过
+正常 API 按子节点优先顺序清理。专项工具采用这个清理顺序；产品删除逻辑尚未修复，不能将工具
+清理成功作为缺陷验收。以下 2026-10-15 烟测结论仅描述当时的小数据量验证。
+
 ## 执行结论（2026-10-15）
 
 执行代码为 `53d0202cf978a30d2fa27e62331e8ab27c051ad1`，最终证据记录的 Git 工作区干净。
@@ -75,9 +80,14 @@ env GOCACHE=/srv/cache/zonevault-go-build-cache GOTMPDIR=/srv/cache/zonevault-go
 | `-plain -mode real` | 单独运行普通构建对照；配合 `-binary build/zonevaultd` |
 | `-out` | 必须不存在的新证据目录，默认 `build/performance-baseline/<UTC>-<环境>-<profile>` |
 | `-carry-budget-from <已结束运行目录>` | 显式继承累计预扣读写和已执行时间；全部 fixture 重新创建 |
+| `-resume-from <已结束运行目录>` | 自动继承预算，只复制同矩阵、同服务二进制且完成并清理成功的证据；失败场景重新执行 |
+| `-accounted-cleanup-time <Go duration>` | 把额外恢复清理的实际耗时计入累计十小时预算，不能为负 |
+| `-cleanup-retained <场景证据目录> -execute` | 核对自有 fixture 标记、路径、账号、锁及设备身份后，通过正常 API 恢复清理；不计为性能测量 |
 | `-summarize <证据目录>` | 只读取原始 JSONL 重算汇总、波动及哈希，不启动服务 |
 
-分拆多次调用时须合并核算整个专项的时间与字节预算；使用 `-carry-budget-from` 显式继承前轮预算。
+分拆多次调用时须合并核算整个专项的时间与字节预算；使用 `-carry-budget-from` 或 `-resume-from`
+显式继承前轮预算，额外清理另计时。续跑核对来源校验和，复制文件而不建立硬链接；每个复用场景的
+`provenance.json` 保留来源提交和运行清单哈希，源证据不改写。混合负载沿用原校准到达率。
 不要用多次重跑绕过已确认的总预算。正式执行需要宿主进程可见的 `/proc`，以及 `/srv/cache`
 和授权 zone 文件的读写权限；在仅能看到沙箱进程的环境中不能声称已排除用户实例。
 
@@ -123,6 +133,8 @@ SQL `exec`、`begin`、`commit` 等耗时含各自调用中的等待；`query_op
 `row_scan` 只计扫描，不是完整查询生命周期。SQL 错误统计也会包含预期的 `sql.ErrNoRows`，
 须与 BUSY/LOCKED、取消单独解释。读写池 WaitCount/WaitDuration 是 Go 连接池排队，不能当作
 SQLite 引擎锁等待。成功语句内部的 busy 等待不能从总耗时中精确拆分。
+L 场景从 `sqlite-samples.json` 内的主机样本生成同样的换页标签；外部锁注入没有连续主机采样的部分
+仍标为覆盖不足，不推定为零换页。
 
 主结果标明观测构建；普通构建仅在真机做 W 1 MiB/C=1、4、X 4+4 和深 GC 对照，
 普通构建没有合成 scanner 注入。普通构建的发布时刻只有批次排空/列表观测上界。

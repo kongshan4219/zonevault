@@ -318,22 +318,47 @@ func (f *fixture) verify(ctx context.Context, objects []object, c *client) error
 }
 
 func (f *fixture) empty(ctx context.Context, c *client) error {
-	ns, e := c.list(ctx, "")
+	ids, e := cleanupOrder(ctx, c.list)
 	if e != nil {
 		return e
 	}
-	for len(ns) > 0 {
-		n := min(100, len(ns))
-		ids := []string{}
-		for _, x := range ns[:n] {
-			ids = append(ids, x.ID)
-		}
-		if e = c.json(ctx, "POST", "/api/v1/files/batch/delete", map[string]any{"ids": ids}, 204, nil); e != nil {
+	for len(ids) > 0 {
+		n := min(100, len(ids))
+		if e = c.json(ctx, "POST", "/api/v1/files/batch/delete", map[string]any{"ids": ids[:n]}, 204, nil); e != nil {
 			return e
 		}
-		ns = ns[n:]
+		ids = ids[n:]
 	}
 	return c.json(ctx, "POST", "/api/v1/files/trash/empty", nil, 204, nil)
+}
+
+// cleanupOrder 在排空后的静止树上先列举，再按子孙先于父目录的顺序删除。
+// 这只让测试清理避开 Issue #34，不能证明产品的大子树删除缺陷已修复。
+func cleanupOrder(ctx context.Context, list func(context.Context, string) ([]node, error)) ([]string, error) {
+	var ids []string
+	seen := map[string]bool{}
+	var walk func(string) error
+	walk = func(parent string) error {
+		nodes, e := list(ctx, parent)
+		if e != nil {
+			return e
+		}
+		for _, n := range nodes {
+			if n.ID == "" || seen[n.ID] {
+				return fmt.Errorf("duplicate or empty ID in cleanup tree")
+			}
+			seen[n.ID] = true
+			if n.Type == "folder" {
+				if e = walk(n.ID); e != nil {
+					return e
+				}
+			}
+			ids = append(ids, n.ID)
+		}
+		return nil
+	}
+	e := walk("")
+	return ids, e
 }
 func (f *fixture) cleanup() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
@@ -341,6 +366,7 @@ func (f *fixture) cleanup() error {
 	result := map[string]any{"root": f.root, "startedUTC": time.Now().UTC()}
 	var e error
 	defer func() {
+		result["finishedUTC"] = time.Now().UTC()
 		if e != nil {
 			result["status"] = "retained"
 			result["error"] = e.Error()

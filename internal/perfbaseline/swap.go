@@ -17,20 +17,18 @@ type swapInterval struct {
 	SwapOutPages int64 `json:"swapOutPages"`
 }
 
+type swapSample struct {
+	NS     int64            `json:"ns"`
+	VMStat map[string]int64 `json:"vmstat"`
+}
+
 // swapReport 按相邻主机采样区间保守标记重叠请求；它不能把主机换页归因于被测进程。
 func swapReport(dir string, rows []requestRecord) (map[string]any, error) {
 	var first, previous int64
 	var prevIn, prevOut int64
 	var intervals []swapInterval
 	samples := 0
-	err := jsonLines(filepath.Join(dir, "host-samples.jsonl"), func(b []byte) error {
-		var s struct {
-			NS     int64            `json:"ns"`
-			VMStat map[string]int64 `json:"vmstat"`
-		}
-		if e := json.Unmarshal(b, &s); e != nil {
-			return e
-		}
+	consume := func(s swapSample) error {
 		in, okIn := s.VMStat["pswpin"]
 		out, okOut := s.VMStat["pswpout"]
 		if !okIn || !okOut || s.NS <= previous || in < prevIn || out < prevOut {
@@ -44,7 +42,31 @@ func swapReport(dir string, rows []requestRecord) (map[string]any, error) {
 		previous, prevIn, prevOut = s.NS, in, out
 		samples++
 		return nil
+	}
+	err := jsonLines(filepath.Join(dir, "host-samples.jsonl"), func(b []byte) error {
+		var s swapSample
+		if e := json.Unmarshal(b, &s); e != nil {
+			return e
+		}
+		return consume(s)
 	})
+	if os.IsNotExist(err) {
+		// L 场景的主机采样嵌在独立 SQLite 诊断中；锁注入无采样段仍标为覆盖不足。
+		var values []struct {
+			Host swapSample `json:"host"`
+		}
+		err = decodeJSON(filepath.Join(dir, "sqlite-samples.json"), &values)
+		if err == nil {
+			for _, v := range values {
+				if v.Host.NS == 0 {
+					continue
+				}
+				if err = consume(v.Host); err != nil {
+					break
+				}
+			}
+		}
+	}
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}

@@ -113,6 +113,9 @@ func Run(args []string) error {
 	execute := fs.Bool("execute", false, "通过资源与身份复核后执行")
 	summaryRoot := fs.String("summarize", "", "从已有证据目录重算汇总，不启动服务")
 	carryFrom := fs.String("carry-budget-from", "", "继承已结束运行的累计读写和时间预算，不复用数据或测试实例")
+	resumeFrom := fs.String("resume-from", "", "继承累计预算及同矩阵、同服务构建的已完成且清理成功的场景证据")
+	cleanupTime := fs.Duration("accounted-cleanup-time", 0, "额外恢复清理的实际耗时，计入累计十小时预算")
+	cleanupRetained := fs.String("cleanup-retained", "", "经标记与锁核对后清理本工具已停止的残留场景，须同时 -execute")
 	if e := fs.Parse(args); e != nil {
 		return e
 	}
@@ -121,6 +124,12 @@ func Run(args []string) error {
 	}
 	if *summaryRoot != "" {
 		return reaggregate(*summaryRoot)
+	}
+	if *cleanupRetained != "" {
+		if !*execute {
+			return fmt.Errorf("retained cleanup requires -execute")
+		}
+		return recoverRetained(*cleanupRetained, o.binary, o.out)
 	}
 	if (o.mode != "synthetic" && o.mode != "real" && o.mode != "both") || (o.profile != "standard" && o.profile != "smoke") || o.repeat < 1 || o.repeat > 3 {
 		return fmt.Errorf("invalid mode/profile/repetitions")
@@ -169,12 +178,22 @@ func Run(args []string) error {
 		return nil
 	}
 	var carried budgetCarry
+	if *resumeFrom != "" {
+		if *carryFrom != "" {
+			return fmt.Errorf("resume-from already carries budget; do not also set carry-budget-from")
+		}
+		*carryFrom = *resumeFrom
+	}
 	if *carryFrom != "" {
 		carried, e = carryBudget(*carryFrom)
 		if e != nil {
 			return e
 		}
 	}
+	if *cleanupTime < 0 || carried.ElapsedNS+*cleanupTime >= 10*time.Hour {
+		return fmt.Errorf("invalid or exhausted cleanup time budget")
+	}
+	carried.ElapsedNS += *cleanupTime
 	o.binary, e = filepath.Abs(o.binary)
 	if e != nil {
 		return e
@@ -214,6 +233,8 @@ func Run(args []string) error {
 	manifest["swapPolicy"] = swapPolicy
 	manifest["carriedBudget"] = carried
 	manifest["carriedBudgetFrom"] = *carryFrom
+	manifest["accountedCleanupTimeNS"] = *cleanupTime
+	manifest["resumedFrom"] = *resumeFrom
 	manifest["ordinaryBinarySHA256"] = shaFile(o.ordinaryBinary)
 	if o.mode != "synthetic" {
 		p, e := realDevice()
@@ -244,11 +265,19 @@ func Run(args []string) error {
 	writes.Store(carried.ReservedWriteBytes)
 	rates := map[string]*float64{}
 	results := []map[string]any{}
+	var resumed map[string]map[string]any
+	if *resumeFrom != "" {
+		resumed, e = resumeCases(*resumeFrom, o.out, o, cases, rates)
+		if e != nil {
+			return e
+		}
+	}
 	defer func() {
 		manifest["finishedUTC"] = time.Now().UTC()
 		manifest["reservedReadBytes"] = reads.Load()
 		manifest["reservedWriteBytes"] = writes.Load()
 		manifest["results"] = results
+		manifest["calibrationRates"] = rates
 		_ = writeJSON(filepath.Join(o.out, "manifest.json"), manifest)
 		_ = reaggregate(o.out)
 		_ = checksums(o.out)
@@ -270,6 +299,11 @@ func Run(args []string) error {
 		}
 		_ = writeJSON(filepath.Join(o.out, fmt.Sprintf("order-r%d.json", rep)), ordered)
 		for _, s := range ordered {
+			if prior := resumed[caseKey(s, rep)]; prior != nil {
+				results = append(results, prior)
+				fmt.Printf("%s REUSE %s repetition %d (same server binaries, clean prior evidence)\n", time.Now().UTC().Format(time.RFC3339), s.Name, rep)
+				continue
+			}
 			if e = ctx.Err(); e != nil {
 				manifest["status"] = "partial"
 				return e
