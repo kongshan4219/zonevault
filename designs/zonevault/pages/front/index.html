@@ -17,6 +17,8 @@
         height: 100%;
       }
 
+      [hidden] { display: none !important; }
+
       body {
         margin: 0;
       }
@@ -719,6 +721,24 @@
         var params = new URLSearchParams(location.search);
         var initialView = params.get("view") || "all-files";
         var initialScenario = params.get("scenario");
+        // 搜索专项审阅隐藏无关的失败消息场景条，保留同一侧栏与内容外壳。
+        if (initialScenario && initialScenario.indexOf("search-") === 0) document.querySelector(".proto-bar").hidden = true;
+        window.addEventListener("message", function (event) {
+          if (event.origin !== location.origin || event.source !== frame.contentWindow || !event.data) return;
+          if (event.data.type === "zv-search-prototype-history") {
+            history.replaceState({ zvSearchPrototype: event.data.snapshot }, "", location.href);
+            return;
+          }
+          if (event.data.type !== "zv-search-prototype") return;
+          document.querySelectorAll(".upload-menu button").forEach(function (button) {
+            button.disabled = event.data.results;
+            button.title = event.data.results ? "进入具体文件夹后上传" : "";
+          });
+        });
+        frame.addEventListener("load", function () {
+          if (!frame.contentDocument || frame.contentDocument.body.dataset.searchMode === "results") return;
+          document.querySelectorAll(".upload-menu button").forEach(function (button) { button.disabled = false; button.title = ""; });
+        });
         // 切片 31 的待确认稿复用现有外壳，已确认页面仍通过默认入口访问。
         if (params.get("prototype") === "bucket-public-read") {
           navLinks.filter(function (a) { return a.getAttribute("data-view") === "s3-buckets"; })

@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>文件管理 · 我的文件 · ZoneVault 原型</title>
-    <!-- 切片 53 在既有文件页原地补充打包下载；视觉复用共享 token 与弹窗。
+    <!-- Issue #30 在同一文件页补全搜索状态；方案待确认，见 docs/design/global-search-navigation.md。
+         切片 53 在既有文件页原地补充打包下载；视觉复用共享 token 与弹窗。
          本页全部数据和下载反馈均为模拟，设计依据见 docs/slices/53-web-archive-download.md。 -->
     <link rel="stylesheet" href="../../styles.css" />
     <style>
@@ -1146,6 +1147,7 @@
       }
     </style>
     <link rel="stylesheet" href="archive-download.css" />
+    <link rel="stylesheet" href="global-search.css" />
   </head>
   <body>
     <div class="page-wrap">
@@ -1658,6 +1660,7 @@
 
     <script src="../../js/prototype-kit.js"></script>
     <script src="../../js/archive-download.js"></script>
+    <script src="../../js/global-search.js"></script>
     <script>
       (function () {
         // ---- 演示数据：内存里的一棵目录树，纯前端模拟，不代表真实接口返回结构 ----
@@ -1752,9 +1755,7 @@
         // ---- 全局搜索（切片 43）：顶部栏常驻输入框，搜索范围是用户名下全部
         // 节点，不限于当前目录，和上面"目录内搜索"是两个独立状态、互不影响 ----
         var globalSearchQuery = "";
-        var globalSearchPanelOpen = false;
         var forcedGlobalSearchError = false; // 仅供原型场景强制定格在"搜索失败"态用于截图
-        var GLOBAL_SEARCH_LIMIT = 8; // 面板最多展示这么多条，超出显示"还有 N 项匹配"
 
         var breadcrumbEl = document.getElementById("breadcrumb");
         var listPanel = document.getElementById("listPanel");
@@ -1788,10 +1789,8 @@
         var searchClearBtn = document.getElementById("searchClearBtn");
         var typeFilterSelect = document.getElementById("typeFilterSelect");
         var sortSelect = document.getElementById("sortSelect");
-        var globalSearchEl = document.getElementById("globalSearch");
         var globalSearchInput = document.getElementById("globalSearchInput");
         var globalSearchClearBtn = document.getElementById("globalSearchClearBtn");
-        var globalSearchPanel = document.getElementById("globalSearchPanel");
         var listFooter = document.getElementById("listFooter");
         var infiniteStatusEl = document.getElementById("infiniteStatus");
         var pagerEl = document.getElementById("pager");
@@ -1879,67 +1878,14 @@
           return node.parent ? fullPath(node.parent) : "/";
         }
 
-        // globalSearchResults 在用户名下全部节点里按名称子串匹配（大小写不
-        // 敏感），不限于当前目录——和 applyFilterAndSort（目录内搜索/排序/
-        // 筛选）是两套独立逻辑，这里不做类型筛选/排序方式的选择，固定按名称
-        // 升序（docs/slices/43-global-file-search.md §1）。
-        function globalSearchResults(query) {
-          var q = query.trim().toLowerCase();
-          if (!q) return [];
-          return Object.keys(tree)
-            .filter(function (id) { return id !== "root"; })
-            .map(function (id) { return tree[id]; })
-            .filter(function (n) { return n.name.toLowerCase().indexOf(q) !== -1; })
-            .sort(function (a, b) { return a.name.localeCompare(b.name, "zh-CN"); });
-        }
-
+        // Issue #30 的搜索交互统一由独立原型模块维护，保留旧场景的入口。
         function renderGlobalSearchPanel() {
-          if (forcedGlobalSearchError) {
-            globalSearchPanel.innerHTML = '<div class="global-search-error">搜索失败，请重试。</div>';
-            globalSearchPanel.classList.toggle("is-open", globalSearchPanelOpen);
-            return;
-          }
-          var q = globalSearchQuery.trim();
-          if (!q) {
-            globalSearchPanelOpen = false;
-            globalSearchPanel.classList.remove("is-open");
-            globalSearchPanel.innerHTML = "";
-            return;
-          }
-          var results = globalSearchResults(globalSearchQuery);
-          if (results.length === 0) {
-            globalSearchPanel.innerHTML = '<div class="global-search-empty">没有找到匹配的内容</div>';
-          } else {
-            var shown = results.slice(0, GLOBAL_SEARCH_LIMIT);
-            var html = shown
-              .map(function (n) {
-                var isFolder = n.type === "folder";
-                var icon = svg(isFolder ? folderIconPath : fileIconPath);
-                return (
-                  '<button type="button" class="global-search-result' + (isFolder ? " is-folder" : "") + '" data-global-search-result="' + n.id + '">' +
-                  icon +
-                  '<span class="global-search-result-text"><span class="global-search-result-name">' + escapeHtml(n.name) + "</span>" +
-                  '<span class="global-search-result-path">' + escapeHtml(parentPathOf(n.id)) + "</span></span></button>"
-                );
-              })
-              .join("");
-            if (results.length > GLOBAL_SEARCH_LIMIT) {
-              html += '<div class="global-search-more">还有 ' + (results.length - GLOBAL_SEARCH_LIMIT) + " 项匹配，输入更精确的关键字缩小范围</div>";
-            }
-            globalSearchPanel.innerHTML = html;
-          }
-          globalSearchPanel.classList.toggle("is-open", globalSearchPanelOpen);
+          globalSearchReview.quick(globalSearchQuery, forcedGlobalSearchError ? "error" : "ready");
         }
 
-        // closeGlobalSearch 是"彻底关掉"——清空关键字+收起面板，给选中结果/
-        // 主动清除两个场景用；纯粹收起面板（关键字保留）走上面 Escape/点击
-        // 面板外两条路径，是两种不同程度的"关闭"。
         function closeGlobalSearch() {
           globalSearchQuery = "";
-          globalSearchInput.value = "";
-          globalSearchClearBtn.style.display = "none";
-          globalSearchPanelOpen = false;
-          renderGlobalSearchPanel();
+          if (globalSearchReview) globalSearchReview.clearDraft();
         }
 
         function isDescendant(ancestorId, id) {
@@ -1967,6 +1913,7 @@
         }
 
         function navigateTo(id) {
+          if (globalSearchReview) globalSearchReview.onDirectoryChange();
           currentDirId = id;
           // 切目录总是从第一页/第一批重新开始；无限滚动 vs 分页是用户的浏览方式
           // 偏好，跨目录保留，不在这里重置（docs/slices/20-file-list-pagination.md §2）。
@@ -2150,6 +2097,7 @@
         }
 
         function renderDir() {
+          if (globalSearchReview && globalSearchReview.isResults()) return;
           renderBreadcrumb();
           syncPagingControlUI();
           syncFilterControlUI();
@@ -3225,18 +3173,13 @@
           renderDir();
         });
 
-        // ---- 全局搜索（切片 43）：即时过滤，原型里没有真实网络请求可去抖 ----
-        globalSearchInput.addEventListener("input", function () {
-          globalSearchQuery = globalSearchInput.value;
-          globalSearchClearBtn.style.display = globalSearchQuery ? "" : "none";
-          globalSearchPanelOpen = globalSearchQuery.trim() !== "";
-          renderGlobalSearchPanel();
-        });
+        // 快速输入保留防抖模拟；模块在输入时即撤销旧响应。
+        globalSearchInput.addEventListener("input", function () { globalSearchReview.onInput(); });
         globalSearchInput.addEventListener("focus", function () {
-          if (globalSearchQuery.trim() !== "") { globalSearchPanelOpen = true; renderGlobalSearchPanel(); }
+          if (globalSearchInput.value.trim()) globalSearchReview.onInput();
         });
         globalSearchClearBtn.addEventListener("click", function () {
-          closeGlobalSearch();
+          globalSearchReview.clearDraft();
           globalSearchInput.focus();
         });
 
@@ -3338,30 +3281,13 @@
           var pagerNext = e.target.closest && e.target.closest("#pagerNextBtn");
           if (pagerNext && !pagerNext.disabled) { currentPage += 1; selectedIds.clear(); renderDir(); window.scrollTo(0, 0); return; }
 
-          // 全局搜索结果：文件夹直接进入；文件没有"内部"可进，跳转到它所在的
-          // 父目录（docs/slices/43-global-file-search.md §2）。点完收起面板、清空
-          // 关键字——搜索是"带我去那儿"，不是留一个持续生效的筛选态。
-          var globalResult = e.target.closest && e.target.closest("[data-global-search-result]");
-          if (globalResult) {
-            var resultNode = tree[globalResult.getAttribute("data-global-search-result")];
-            closeGlobalSearch();
-            navigateTo(resultNode.type === "folder" ? resultNode.id : resultNode.parent);
-            return;
-          }
-
           if (e.target.classList && e.target.classList.contains("dialog-mask")) closeAllDialogs();
 
-          // 点面板/输入框以外的地方收起全局搜索面板（不清空关键字，和 Escape
-          // 是两种"关闭"程度——这里只是收起，再点一下输入框还能看到刚才的结果）。
-          if (globalSearchPanelOpen && globalSearchEl && !globalSearchEl.contains(e.target)) {
-            globalSearchPanelOpen = false;
-            renderGlobalSearchPanel();
-          }
         });
 
         document.addEventListener("keydown", function (e) {
           if (e.key !== "Escape") return;
-          if (globalSearchPanelOpen) { globalSearchPanelOpen = false; renderGlobalSearchPanel(); return; }
+          globalSearchReview.closeQuick();
           closeAllDialogs();
         });
 
@@ -3371,6 +3297,7 @@
 
         // ---- 原型场景 ----
         function resetAll() {
+          if (globalSearchReview) globalSearchReview.reset();
           closeAllDialogs();
           forcedLoadError = false;
           forcedInfiniteLoading = false;
@@ -3456,7 +3383,6 @@
               globalSearchQuery = "图";
               globalSearchInput.value = "图";
               globalSearchClearBtn.style.display = "";
-              globalSearchPanelOpen = true;
               renderGlobalSearchPanel();
             },
           },
@@ -3469,7 +3395,6 @@
               globalSearchQuery = "不存在的关键字xyz";
               globalSearchInput.value = "不存在的关键字xyz";
               globalSearchClearBtn.style.display = "";
-              globalSearchPanelOpen = true;
               renderGlobalSearchPanel();
             },
           },
@@ -3483,7 +3408,6 @@
               globalSearchQuery = "日志";
               globalSearchInput.value = "日志";
               globalSearchClearBtn.style.display = "";
-              globalSearchPanelOpen = true;
               renderGlobalSearchPanel();
             },
           },
@@ -3989,11 +3913,34 @@
           { key: "archive-network-error", label: "连接失败", apply: function () { archiveScene(["projdocs"], "error", "network"); } },
           { key: "archive-session-expired", label: "登录过期", apply: function () { archiveScene(["projdocs"], "error", "session"); } },
         ];
+        var globalSearchReview = initGlobalSearchPrototype({
+          tree: tree, escape: escapeHtml, parentPath: parentPathOf,
+          icon: function (type) { return svg(type === "folder" ? folderIconPath : fileIconPath); },
+          navigate: navigateTo, reset: resetAll, alert: renderAlert,
+          snapshot: function () {
+            return { id: currentDirId, page: currentPage, pageSize: PAGE_SIZE, browseMode: browseMode,
+              search: searchQuery, type: typeFilter, sort: sortValue, view: viewMode, scroll: window.scrollY };
+          },
+          restore: function (snapshot) {
+            snapshot = snapshot || { id: "root" };
+            currentDirId = tree[snapshot.id] ? snapshot.id : "root";
+            currentPage = snapshot.page || 1; PAGE_SIZE = snapshot.pageSize || 50;
+            browseMode = snapshot.browseMode || "pages"; searchQuery = snapshot.search || "";
+            typeFilter = snapshot.type || "all"; sortValue = snapshot.sort || "name-asc";
+            viewMode = snapshot.view || "list"; selectedIds.clear();
+            viewListBtn.classList.toggle("is-active", viewMode === "list"); viewListBtn.setAttribute("aria-pressed", String(viewMode === "list"));
+            viewGridBtn.classList.toggle("is-active", viewMode === "grid"); viewGridBtn.setAttribute("aria-pressed", String(viewMode === "grid"));
+            renderDir(); window.scrollTo(0, snapshot.scroll || 0);
+          }
+        });
         var initialScenario = new URLSearchParams(location.search).get("scenario") || "root";
         // 专项入口只展示当前切片的场景，原入口仍保留全部既有场景。
         var isArchiveReview = initialScenario.indexOf("archive-") === 0;
         if (isArchiveReview) document.querySelector(".proto-label").textContent = "切片 53 · 原型模拟，不会下载文件";
-        initScenarioBar(document.getElementById("scenarios"), isArchiveReview ? archiveScenarios : scenarios.concat(archiveScenarios), initialScenario);
+        var isSearchReview = initialScenario.indexOf("search-") === 0;
+        if (isSearchReview) document.querySelector(".proto-label").textContent = "Issue #30 · 推荐方案待确认 · 模拟数据";
+        initScenarioBar(document.getElementById("scenarios"), isSearchReview ? globalSearchReview.scenes : isArchiveReview ? archiveScenarios : scenarios.concat(archiveScenarios, globalSearchReview.scenes), initialScenario);
+        globalSearchReview.restoreURL();
       })();
     </script>
   </body>
