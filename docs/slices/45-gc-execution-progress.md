@@ -1,6 +1,6 @@
 # 切片 45：GC 执行进度条
 
-状态：原切片验收通过，已合并 `main`；前端安全修复已通过 [AI 浏览器回归](../engineering/browser-verification.md)，仍待用户黑盒验收。
+状态：原切片验收通过，已合并 `main`；前端安全修复的 [AI 浏览器复验](../engineering/browser-verification.md#文件列表分享与-gc-回归)已完成，仍待用户黑盒验收。
 
 手动 GC 通过当前 HTTP 请求流式报告阶段进度，浅 GC 与深 GC 互斥。
 
