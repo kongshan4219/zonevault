@@ -114,6 +114,12 @@ func (s *Service) listRemoteObjects(ctx context.Context, client *awss3.Client, b
 			if obj.Key == nil {
 				continue
 			}
+			// 兼容端点可能自动生成零字节目录占位，它不对应本地文件。
+			// 只忽略大小明确为零的末尾斜线 key；普通空文件照常同步，
+			// 非零或大小缺失的同形 key 仍交给执行阶段明确报错。
+			if strings.HasSuffix(*obj.Key, "/") && obj.Size != nil && *obj.Size == 0 {
+				continue
+			}
 			out[*obj.Key] = remoteObject{etag: aws.ToString(obj.ETag), size: aws.ToInt64(obj.Size)}
 		}
 	}
@@ -265,7 +271,7 @@ func (s *Service) Run(ctx context.Context, ownerID, id uuid.UUID) (RunResult, *E
 		s.markRunFailed(ctx, cfg, id)
 		return RunResult{}, &Error{Code: CodeInternal, Err: err}
 	}
-	uploader := manager.NewUploader(sc.client)
+	uploader := buildUploader(sc.client)
 	now := cfg.now().UTC()
 
 	state := &execState{

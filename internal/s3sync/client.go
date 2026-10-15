@@ -16,6 +16,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	smithy "github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
@@ -49,6 +50,17 @@ func buildClient(endpoint, accessKeyID, secretAccessKey, region string) *awss3.C
 		BaseEndpoint:     aws.String(endpoint),
 		UsePathStyle:     true,
 		RetryMaxAttempts: 2,
+		// 部分兼容服务会把可选校验和的 aws-chunked 封装直接存入对象，
+		// 尤其分段上传可能返回成功却改变内容。只在协议要求时计算请求校验和；
+		// SigV4 签名及 SDK 默认响应校验仍然保留。
+		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
+	})
+}
+
+// buildUploader 显式同步 manager 的独立校验和策略；它不会继承 client 选项。
+func buildUploader(client *awss3.Client) *manager.Uploader {
+	return manager.NewUploader(client, func(u *manager.Uploader) {
+		u.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 	})
 }
 
