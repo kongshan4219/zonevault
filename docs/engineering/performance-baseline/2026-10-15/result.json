@@ -129,5 +129,6 @@
     }
   ],
   "status": "implementation-and-smoke-verified; standard-matrix-blocked-by-memory",
-  "testedCommit": "53d0202cf978a30d2fa27e62331e8ab27c051ad1"
+  "testedCommit": "53d0202cf978a30d2fa27e62331e8ab27c051ad1",
+  "latestResourceRecheck": "resource-recheck.json"
 }

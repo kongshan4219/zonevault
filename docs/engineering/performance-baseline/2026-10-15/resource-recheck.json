@@ -1,0 +1,37 @@
+{
+  "checkedCommit": "ae215918c27cfde6ff35f75c2c8b4cf9515c8bcd",
+  "gitStatus": "",
+  "status": "blocked",
+  "reason": "MemAvailable=1932038144 below required 2147483648",
+  "availableMemoryBytes": 1932038144,
+  "requiredMemoryBytes": 2147483648,
+  "startedUTC": "2026-10-15T14:55:38.166983787Z",
+  "finishedUTC": "2026-10-15T14:55:38.337671123Z",
+  "measuredRequests": 0,
+  "reservedReadBytes": 0,
+  "reservedWriteBytes": 0,
+  "sixtySecondMemoryCheck": {
+    "completedUTC": "2026-10-15T14:54:59.892457+00:00",
+    "samplingSeconds": 1,
+    "durationSeconds": 60,
+    "minimumAvailableGiB": 1.716,
+    "maximumAvailableGiB": 1.805,
+    "currentAvailableGiB": 1.8,
+    "swapInPagesDelta": 455,
+    "swapOutPagesDelta": 86,
+    "conditionMet": false,
+    "method": "Read /proc/meminfo MemAvailable and /proc/vmstat pswpin/pswpout once per second; compare counters at window endpoints. Values are rounded to three decimal GiB. This is resource eligibility only, not a performance measurement."
+  },
+  "finalEnvironment": {
+    "utc": "2026-10-15T14:56:15.318554+00:00",
+    "activeServiceOrTestProcesses": [],
+    "performanceFixturesRemaining": [],
+    "sequentialZones": 51632,
+    "nonemptyZones": []
+  },
+  "rawDirectory": "build/performance-baseline/20261015T145538Z-both-standard",
+  "rawArchive": "build/performance-baseline/issue-31-resource-recheck-20261015T145538Z.tar.gz",
+  "rawArchiveBytes": 11821,
+  "rawArchiveSHA256": "9250e5ac99e0680871bc73ff9f728bdac31da524643fcec72f4c70163f7acbdc",
+  "rawArchiveLocation": "local ignored build directory; not uploaded"
+}
