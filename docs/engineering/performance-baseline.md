@@ -108,6 +108,7 @@ env GOCACHE=/srv/cache/zonevault-go-build-cache GOTMPDIR=/srv/cache/zonevault-go
 - GC 用正常上传和删除形成八个满 zone，保留回收站和跨账号引用，校验 50% 阈值边界。
   `gc-progress.jsonl` 保留完整终态；HTTP 200 中的 `failed`/`error` 仍然判为失败。
   已回收 zone 可以被并发上传再次使用，最终长度不能单独证明 Reset 没有发生。
+  慢读者诊断同样预扣累计读预算，以 `diagnostic/slow-download` 单列持有响应和读回的完整耗时。
 - L 使用另外一个真实迁移的独立文件库，报告 1/4/16 写者、1 秒读快照及外部写锁注入。
   它不是自然 HTTP 负载成绩，不改变运行时 `busy_timeout=5000`。
 

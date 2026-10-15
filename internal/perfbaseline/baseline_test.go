@@ -15,6 +15,36 @@ import (
 	"time"
 )
 
+func TestSlowReaderRespectsReadBudgetAndRecordsFailure(t *testing.T) {
+	var requests, reads atomic.Int64
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer s.Close()
+	r, e := newRecords(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.close()
+	c := newClient(s.URL, r)
+	c.readBytes = &reads
+	f := &fixture{r: r, clients: []*client{nil, c}}
+	o := object{ID: "test", Name: "slow", Size: 64 << 20}
+	reads.Store(512 * GiB)
+	if e = f.slowGC(context.Background(), o); e == nil || requests.Load() != 0 || len(r.all) != 0 {
+		t.Fatalf("exhausted budget issued network I/O: requests=%d error=%v", requests.Load(), e)
+	}
+	reads.Store(0)
+	if e = f.slowGC(context.Background(), o); e == nil || requests.Load() != 1 || reads.Load() != o.Size || len(r.all) != 1 {
+		t.Fatalf("read accounting failed: requests=%d bytes=%d records=%d error=%v", requests.Load(), reads.Load(), len(r.all), e)
+	}
+	x := r.all[0]
+	if x.Status != 503 || x.Op != "slow-download" || x.Phase != "diagnostic" || x.Error == "" || x.End < x.First || x.First < x.Start {
+		t.Fatalf("failed read evidence lost: %+v", x)
+	}
+}
+
 func TestPayloadRanges(t *testing.T) {
 	all, e := io.ReadAll(payload("seed", 0, 8193))
 	if e != nil {

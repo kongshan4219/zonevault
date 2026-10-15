@@ -115,19 +115,31 @@ func (f *fixture) waitGC(ctx context.Context) error {
 		}
 	}
 }
-func (f *fixture) slowGC(ctx context.Context, o object) error {
+func (f *fixture) slowGC(ctx context.Context, o object) (err error) {
 	c := f.clients[1]
+	if c.readBytes != nil && c.readBytes.Add(o.Size) > 512*GiB {
+		return c.budgetError("cumulative read budget exceeded")
+	}
+	// 慢读诊断同样预扣读预算；独立记录持有响应与读回时间，不并入常规下载窗口。
+	x := requestRecord{Op: "slow-download", Phase: "diagnostic", Name: o.Name, Start: mono()}
+	defer func() {
+		x.End = mono()
+		recordError(&x, err)
+		f.r.add(x)
+	}()
 	req, _ := http.NewRequestWithContext(ctx, "GET", c.base+"/api/v1/files/"+o.ID+"/content", nil)
 	resp, e := c.http.Do(req)
 	if e != nil {
 		return e
 	}
+	x.First = mono()
+	x.Status = resp.StatusCode
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("slow reader HTTP %d", resp.StatusCode)
 	}
 	h := sha256.New()
-	if _, e = io.CopyN(h, resp.Body, 1); e != nil {
+	if x.Bytes, e = io.CopyN(h, resp.Body, 1); e != nil {
 		return e
 	}
 	start := mono()
@@ -170,6 +182,7 @@ func (f *fixture) slowGC(ctx context.Context, o object) error {
 		}
 	}
 	n, e := io.Copy(h, resp.Body)
+	x.Bytes += n
 	if e != nil {
 		return e
 	}
