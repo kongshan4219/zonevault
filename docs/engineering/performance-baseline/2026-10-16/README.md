@@ -2,7 +2,7 @@
 
 状态：标准矩阵 **67 项×3 次 = 201 / 201 项**已完成，离线重算与最终清理核对通过。
 [覆盖清单](coverage.json)逐项保存结果。只有完整执行、内容/状态核对通过且清理成功的场景计入重复。
-用户验收尚未完成；[Issue #31](https://github.com/kongshan4219/zonevault/issues/31)保持开放。
+用户验收尚未完成；按[验收清单](acceptance.md)逐项审阅，[Issue #31](https://github.com/kongshan4219/zonevault/issues/31)保持开放。
 这是一台允许后台换入的共享主机，结果不是隔离主机或零换页成绩，也不是产品性能承诺。
 
 ## 环境、版本与范围

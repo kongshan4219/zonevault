@@ -1,5 +1,6 @@
 {
-  "README.md": "b19e1e0e31b13af756f0ceff3da7352da7bc8caa85e50c3e69bb5c5a003afe31",
+  "README.md": "98938d0c0105f92ad8891831496078c1abaef2db49a28495b742f1c6257c0425",
+  "acceptance.md": "f31eb68e5a4552e8856187a1d5f81b52720574c1cb0f4ecf14414a5297545237",
   "aggregation.json": "d1ceb8eb7e7257e908876a6c8a33b7a1e0397b1fbe252a767b23c922130d1a1d",
   "archive-secret-audit.json": "ed25418987a5332e795cfde9cde4e345c50b62566b37d566ecd9ed08f2665517",
   "archive.json": "89c5c62d269a1f69a5b318ab6b526b74b67750f643ae6d2adff211f52bf4545d",
@@ -21,7 +22,7 @@
   "recovery-verification.json": "ea99bc11066ae576f8f25c5cb9a16bcc91a1396d1255b8a37935462e071ccdd2",
   "resources.json": "024806614d67c66c33903f5983b4e9f673ac5bdb918fbaacd1aa24e4e08b8aef",
   "result.json": "156a157ce0d5f91b8c35ca8770b89ffd46e9b21732f2b7737e00a0b4b7f0f190",
-  "review.json": "245a8ec1e187f90ff9a2d3b5670a145add60a16b0459fafaab2d9381166ff065",
+  "review.json": "22cbbc199f14ff87ceb8e8cf04570c569a0b7ac05de13ed37f21f6b1de951f21",
   "stages.json": "794eafdd0ae94af1491d25b8a3c5d3f35452d2df4b272fa1ac10747534889683",
   "startup.json": "ffb3e4c731d537166d77341acc6e065c0e077ed63459d8b5567adf1cf927f050",
   "validation.json": "20fba86b3a1bd313233a901237253301bbd70113e7df8eace3999f54d89d6a48",
