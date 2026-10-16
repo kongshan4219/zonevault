@@ -1,0 +1,25 @@
+{
+  "checkedUTC": "2026-10-16T05:32:35.240145+00:00",
+  "sourceRun": "build/performance-baseline/20261016T031735Z-both-standard",
+  "coordinatorIdentityGone": true,
+  "device": {
+    "path": "/dev/sda",
+    "model": "HSH721414ALN6M0",
+    "serial": "VFG45YYC",
+    "wwn": "0x5000cca274c1e7e1",
+    "zoned": "host-managed",
+    "size": "12.7T"
+  },
+  "mount": {
+    "target": "/mnt/smr/sda",
+    "source": "/dev/sda",
+    "fstype": "zonefs"
+  },
+  "sequentialZoneCount": 51632,
+  "nonemptySequentialZones": [],
+  "performanceFixtures": [],
+  "zonevaultProcesses": [],
+  "otherTestFixtureDirectories": [],
+  "scope": "只读核对；每场景内容、配额、队列和停服后 SQLite 完整性见原始证据。",
+  "clean": true
+}

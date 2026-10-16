@@ -1,0 +1,31 @@
+{
+  "counts": {
+    "files": 100734,
+    "trashed_files": 0,
+    "upload_tasks": 0,
+    "zone_contents": 33
+  },
+  "integrityCheck": "ok",
+  "readOnlyParameterProbes": [
+    {
+      "error": "\u003cnil\u003e",
+      "matched": 32766,
+      "parameters": 32766,
+      "seconds": 0.29918342
+    },
+    {
+      "error": "SQL logic error: too many SQL variables (1)",
+      "matched": 0,
+      "parameters": 32767,
+      "seconds": 0.003315307
+    },
+    {
+      "error": "SQL logic error: too many SQL variables (1)",
+      "matched": 0,
+      "parameters": 40000,
+      "seconds": 0.003145186
+    }
+  ],
+  "scope": "read-only diagnosis of stopped isolated fixture",
+  "variableLimit": "MAX_VARIABLE_NUMBER=32766"
+}

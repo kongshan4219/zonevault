@@ -1,0 +1,13 @@
+{
+  "checkedUTC": "2026-10-16T05:33:57.394754+00:00",
+  "sourceRun": "build/performance-baseline/20261016T031735Z-both-standard",
+  "reaggregateCommand": "./build/zvperf-run -summarize build/performance-baseline/20261016T031735Z-both-standard",
+  "observedReaggregateExitCode": 0,
+  "validCompletedClean": 201,
+  "checksumVerifiedFiles": 4305,
+  "checksumVerifiedBytes": 3549085355,
+  "checksumListSHA256": "b04882d33c4a24c46ca8a52e8bf0be1df03368e177beced6334a2f790beddf20",
+  "aggregationSHA256": "d1ceb8eb7e7257e908876a6c8a33b7a1e0397b1fbe252a767b23c922130d1a1d",
+  "summaryLogSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "semantics": "重算完整原始记录后逐文件核对清单；没有改写任何历史来源目录。"
+}

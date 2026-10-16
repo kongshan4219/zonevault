@@ -1,0 +1,20 @@
+{
+  "recordedUTC": "2026-10-15T21:59:29.748740+00:00",
+  "casesCompared": 73,
+  "requestSummariesExactlyEqual": true,
+  "coordinatorExitStatus": "unknown after tool restart",
+  "sourceRunUnchanged": true,
+  "newCountersFromCompleteRawRequests": true,
+  "cumulativeBudget": {
+    "reservedReadBytes": 258964504576,
+    "reservedWriteBytes": 94235947008,
+    "carriedBudget": {
+      "manifestSHA256": "81ae46f3eddc5112bbc3517394eaaee8d20db88c7511b0b1895438b389118b2f",
+      "reservedReadBytes": 232340541440,
+      "reservedWriteBytes": 80641433600,
+      "elapsedNS": 13632132554085
+    }
+  },
+  "source": "20261015T205243Z-both-standard",
+  "recovered": "20261015T215507-evidence-recovery"
+}

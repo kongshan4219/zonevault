@@ -1,0 +1,17 @@
+{
+  "aggregatorSHA256": "e0bd1ab7a8c12a86d693e1f1be220023a6f7b0a7027ed2e0490a2da55cef81b4",
+  "excludedFromVariation": {},
+  "generatedUTC": "2026-10-16T05:33:25.111149324Z",
+  "gitStatus": "",
+  "sourceSHA256": {
+    "internal/perfbaseline/gc_report.go": "994f6b8164b41926e203267c606091f9071109476747c151758dce5d45c298ec",
+    "internal/perfbaseline/records.go": "8c50b65faed2587e3fd6a79aa409fc01e8fc43ea9461ca5bf4bd72c414616fb3",
+    "internal/perfbaseline/report.go": "bcda2537a8134eff2372eb1cecc41d23254cbeb999bf904cc9be4588d2ef3a7c",
+    "internal/perfbaseline/request_summary.go": "8ee0d01e322b19f6b86d2cf72b47560d919453aa242d10b6e64d17eb497ba4a5",
+    "internal/perfbaseline/resource_counters.go": "aef614b4747a9b37b2a00ed7574d04019587fc3255e9980803bfcf3ce2d6b52b",
+    "internal/perfbaseline/sqlite_report.go": "0606ee1118fedb0be4025c9c180dbb5e382a16bf6436cbaa04b63e111a97273f",
+    "internal/perfbaseline/swap.go": "62eccc8c89256c08a7d7b94bba4d6869e2a493e184da8217e8e24437d7381aa7"
+  },
+  "variationSemantics": "distribution of per-run statistics from completed and clean cases; never a pooled request percentile; sample CV requires at least three runs",
+  "workingTreeCommit": "dd99095fc0376d76d8fc8fab633efc1d31e7281c"
+}

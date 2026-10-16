@@ -1,0 +1,134 @@
+{
+  "HTTPScenarioMinimumAvailableMemory": {
+    "bytes": 4109594624,
+    "case": "synthetic-X-4-4-z64-r1"
+  },
+  "HTTPScenarioSamplePeaks": {
+    "cacheUsed": {
+      "case": "synthetic-W-67108864-c16-r1",
+      "value": 2080379494
+    },
+    "clientFDs": {
+      "case": "real-W-1048576-c16-r1",
+      "value": 34
+    },
+    "clientRSSBytes": {
+      "case": "synthetic-M-deep32-100000-r3",
+      "value": 289673216
+    },
+    "goroutines": {
+      "case": "synthetic-R-4096-c16-r1",
+      "value": 95
+    },
+    "heapAlloc": {
+      "case": "synthetic-R-cross-zone-1GiB-r2",
+      "value": 285941176
+    },
+    "metadata.db": {
+      "case": "synthetic-M-deep32-100000-r1",
+      "value": 20791296
+    },
+    "metadata.db-shm": {
+      "case": "synthetic-M-tree4-100000-r3",
+      "value": 65536
+    },
+    "metadata.db-wal": {
+      "case": "synthetic-M-tree4-100000-r3",
+      "value": 22338672
+    },
+    "oldestTaskMS": {
+      "case": "synthetic-W-67108864-c16-r2",
+      "value": 102907
+    },
+    "queueBytes": {
+      "case": "real-W-67108864-c16-r2",
+      "value": 2080374784
+    },
+    "queueCount": {
+      "case": "synthetic-W-4096-c16-r3",
+      "value": 1014
+    },
+    "serverAndClientRSSBytes": {
+      "case": "real-R-cross-zone-1GiB-r3",
+      "value": 635703296
+    },
+    "serverFDs": {
+      "case": "real-B-duplicate-r2",
+      "value": 89
+    },
+    "serverRSSBytes": {
+      "case": "real-R-cross-zone-1GiB-r3",
+      "value": 573050880
+    }
+  },
+  "HTTPScenarioSampledPoolWait": {
+    "read/WaitCount": 7841,
+    "read/WaitDuration": 1564137140,
+    "write/WaitCount": 2129,
+    "write/WaitDuration": 132150883017
+  },
+  "HTTPScenarioSampledSQLCounters": {
+    "Busy": 0,
+    "Canceled": 6,
+    "Count": 12857357,
+    "Errors": 143583
+  },
+  "allValidScenarioSampledSwapPages": {
+    "swapInPages": 92273,
+    "swapOutPages": 162452
+  },
+  "cumulativeBudget": {
+    "executionHours": 12.242877977831666,
+    "executionSeconds": 44074.360720193996,
+    "reservedReadBytes": 676181991424,
+    "reservedWriteBytes": 243474087936
+  },
+  "instrumentedUploadTerminalsAllPhases": {
+    "accepted": 57624,
+    "failed": 0,
+    "published": 57624,
+    "unfinished": 0
+  },
+  "issue31Closed": false,
+  "limitations": [
+    "HTTP 计数包括 measure/ 与 measure-boundary/；自然 SQLite 和人工锁注入另列。",
+    "终态计数来自全部阶段的观测构建；普通构建的终态以内容、队列、账本校验为依据。",
+    "SQL 与池计数来自 wholeScenario 有覆盖区间，含准备、校验及观察查询；6 次取消来自 3 个队列采样超时，不能写成用户请求失败。",
+    "有效场景采样到的换页页数不包含所有进程外时间和失败/被替换场景，不是整个专项的主机总换页。",
+    "非内容响应是已记录的逻辑响应体字节；不是完整 HTTP/TCP 网络线上字节。",
+    "L 诊断没有独立累加器最终值对账；样本缺口和不同协调器版本见报告。"
+  ],
+  "measuredHTTPRequests": {
+    "backpressure": 763,
+    "censored": 0,
+    "failed": 763,
+    "n": 7161301,
+    "notIssued": 484,
+    "success": 7160538
+  },
+  "mergedMain": false,
+  "naturalSQLiteDiagnosticRequests": {
+    "failed": 0,
+    "n": 1521043,
+    "success": 1521043
+  },
+  "observerQueryErrorCount": 3,
+  "recordedNonContentResponseBodyBytesAllPhases": 59211210720,
+  "sourceRun": "build/performance-baseline/20261016T031735Z-both-standard",
+  "sqliteDiagnosticPhasePeaksByRepetition": {
+    "1": {
+      "diagnosticRSSBytes": 352223232,
+      "metadata.db-wal": 374413272
+    },
+    "2": {
+      "diagnosticRSSBytes": 71737344,
+      "metadata.db-wal": 375669872
+    },
+    "3": {
+      "diagnosticRSSBytes": 71417856,
+      "metadata.db-wal": 333262712
+    }
+  },
+  "userAcceptance": "pending",
+  "validCompletedClean": 201
+}

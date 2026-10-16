@@ -1,0 +1,72 @@
+{
+  "recordedUTC": "2026-10-16T03:17:07.742437+00:00",
+  "sourceParent": "9322a8febc4ae06cb9ebf1975a3ac59ff8ce1147",
+  "sourceFiles": {
+    "internal/perfbaseline/data.go": "c88355e5c12686f8f2d6040410394d31d33b0d8835f9d8d19d12ab4aab841618",
+    "internal/perfbaseline/records.go": "8c50b65faed2587e3fd6a79aa409fc01e8fc43ea9461ca5bf4bd72c414616fb3",
+    "internal/perfbaseline/client.go": "600a4faeff01548a32b9bc73ce2d1976d8f968d9fa523a09172e26e08a9f2c61",
+    "internal/perfbaseline/environment.go": "ae135e172f744367de3e1c3239e9ab0e1bd767256a7a33ac9c9ed56d6813a9cb",
+    "internal/perfbaseline/fixture.go": "6c08a9378eea4e3ddd7ce788322b1ca71d377aced1a08f629adeab0777a8171c",
+    "internal/perfbaseline/run.go": "19d70b881b46767b833fee01d3d79991009c77065c9c41cfc2e066e449c95566",
+    "internal/perfbaseline/sample.go": "47668243811e4255d7d9ee4a9236cce40703508f608472b443f87a2e15be2f95",
+    "internal/perfbaseline/workloads.go": "7e23d9ba1c2956e341617e6e1a82de5f7fc349e5e3e9730fe2746b50b5668def",
+    "internal/perfbaseline/metadata.go": "a05fb65dd9f9f9564bf08457c037d578283a919796363a1d161a4380c2b4831c",
+    "internal/perfbaseline/mixed.go": "5f5d63e359b26e1fba78f956f67dfb1780143820971d42bfb857b9f16dc67392",
+    "internal/perfbaseline/gc.go": "e68aa008fb30ac8426f7337e760fbf329d9608b63fd3688a6932b08c3cc72091",
+    "internal/perfbaseline/sqlite.go": "628e7035d3a5cc1ce4aa8d0880a37c39a1e7a534036966978b261894009d107a",
+    "internal/perfbaseline/baseline_test.go": "7c677fb20d9c57e74538d2ceb2fcd4031d192b8ba75b13739bac7aac7fd6c0b3",
+    "internal/perfbaseline/report.go": "bcda2537a8134eff2372eb1cecc41d23254cbeb999bf904cc9be4588d2ef3a7c",
+    "internal/perfbaseline/trace_enabled.go": "d0b6ca4724dc1e485fe7b1305034ff150c16df922650aa57afecc90fc83968e3",
+    "internal/perfbaseline/trace_disabled.go": "c4c551c496c9b777ecdbf8b95f3f4bfb4ed8223b866ac28dafd8ceca5c779ad2",
+    "internal/perfbaseline/swap.go": "62eccc8c89256c08a7d7b94bba4d6869e2a493e184da8217e8e24437d7381aa7",
+    "internal/perfbaseline/swap_test.go": "c23b1ad6d14ed54bf7fd368bf65c8eff0b739b47128d699a1e00f3c62f4c03a1",
+    "internal/perfbaseline/budget.go": "9a42c77bbfda0d2fc5c97baa5ea04602b9b672c500b34d9c3173b0d977d3a70f",
+    "internal/perfbaseline/budget_test.go": "c6db9178c414d68fb6d68b9f292d59bd73ef5e63c31a9fec9e58af8ab5ca8f5a",
+    "internal/perfbaseline/cleanup_test.go": "bb387f089fdf5028cbd70a4d78e26bb0d35895c4d4abb4274ec79ebca60d7914",
+    "internal/perfbaseline/recover.go": "33b9c50e9a298fcae2c8b0a01226acb5a2ec85c5b332137896e12a2832dbb027",
+    "internal/perfbaseline/resume.go": "6a811436cbbdc7bc778d57d7890e0356aa7113b79a27884c040c7f404ee61480",
+    "internal/perfbaseline/resume_test.go": "89f0ad80a0953f66d4e40bbe643418e51986a36ec03bb4cc133a6913ac6b8ce6",
+    "internal/perfbaseline/resource_counters.go": "aef614b4747a9b37b2a00ed7574d04019587fc3255e9980803bfcf3ce2d6b52b",
+    "internal/perfbaseline/report_test.go": "096654171c6e6578570706e67cb76ab7781a30c9d9eac70c80f3d91d0e14c015",
+    "internal/perfbaseline/gc_report.go": "994f6b8164b41926e203267c606091f9071109476747c151758dce5d45c298ec",
+    "internal/perfbaseline/sqlite_report.go": "0606ee1118fedb0be4025c9c180dbb5e382a16bf6436cbaa04b63e111a97273f",
+    "internal/perfbaseline/request_summary.go": "8ee0d01e322b19f6b86d2cf72b47560d919453aa242d10b6e64d17eb497ba4a5",
+    "internal/perfbaseline/sqlite_test.go": "d920da97de898638d3a27724dffaa80ae54c051a1d8acc18f793206788eb97c7"
+  },
+  "approvedBudgets": {
+    "timeHours": 14,
+    "readGiB": 768,
+    "writeGiB": 256
+  },
+  "checks": {
+    "narrow": "passed; exit 0",
+    "taggedRace": "passed; exit 0",
+    "makeTest": "passed; exit 0",
+    "makeBuild": "passed; exit 0",
+    "taggedCoordinatorBuild": "passed; exit 0",
+    "serverBinaryIdentity": "both hashes unchanged"
+  },
+  "logs": {
+    "build/performance-budget-narrow.log": {
+      "bytes": 44,
+      "sha256": "a528d87c128a1ca4b6b21a54cb3ec261dd008934b4bbd0c9afce88576a58f1a8"
+    },
+    "build/performance-budget-race.log": {
+      "bytes": 85,
+      "sha256": "fc9ba3ed0e9a037cbc7d70571f1ae549d829bdb52ab587545a92e9660388f53e"
+    },
+    "build/performance-budget-make-test.log": {
+      "bytes": 966,
+      "sha256": "15fbc208c0f00525d4c67ba3a0c2eea92a32dd02df06cbee5c28c6cc48581827"
+    },
+    "build/performance-budget-make-build.log": {
+      "bytes": 543,
+      "sha256": "bb31c8ce3b0b5808db4a1385a7f655efb43411a7f04eb9da3730f3aecdf23b12"
+    }
+  },
+  "binaries": {
+    "zonevaultd": "4aebe95baf0a6ec195874d1f26296cfc47f74c4e3f56f53157a321ffe2bd7aca",
+    "zonevaultd-perf": "e36cd1e6198919fa7a8e461b3f830e940f0a6a1c03a320b8c38ff227f2993d78",
+    "zvperf-run": "e0bd1ab7a8c12a86d693e1f1be220023a6f7b0a7027ed2e0490a2da55cef81b4"
+  }
+}

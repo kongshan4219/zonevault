@@ -1,0 +1,15 @@
+{
+  "createdUTC": "2026-10-16T05:40:28.293793+00:00",
+  "path": "build/issue-31-evidence-2026-10-16.tar.gz",
+  "bytes": 1101153818,
+  "sha256": "a67c596831108864cc1eb6f9a353392665d36b1b64b4ffa90f387d9027d66228",
+  "files": 12861,
+  "uncompressedBytes": 11563272189,
+  "archiveContentsVerified": true,
+  "uploaded": false,
+  "sourceRun": "build/performance-baseline/20261016T031735Z-both-standard",
+  "inputIndex": "build/performance-baseline/archive-input-index-20261016.json",
+  "inputIndexSHA256": "3d4ac55f012f0aeab04b302e05198819047b41057f6992df43ff894826ac9f81",
+  "secretAudit": "build/performance-baseline/archive-secret-audit-20261016.json",
+  "elapsedSeconds": 137.45085699600168
+}

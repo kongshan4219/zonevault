@@ -1,0 +1,3194 @@
+{
+  "real-G-deep-plain-r1": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": null,
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 60671691668152,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 60672068377702,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 60672464135459,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 60672464202185,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": false,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "real-G-deep-plain-r2": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": null,
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 77523035859765,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 77523421524457,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 77523800481321,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 77523800548728,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": false,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "real-G-deep-plain-r3": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": null,
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 96266277028040,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 96266654931180,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 96267251042654,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 96267251132243,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": false,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "real-G-deep-r1": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 62426186754208
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 62426187526700
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "2",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 62426618832341
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "3",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 62427015252271
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 62426235983500,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 62426618963028,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 62427015425359,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 62427015494109,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "real-G-deep-r2": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 67904661177899
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 67904662339605
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "2",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 67905200783400
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "3",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 67905863600209
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 67904710344175,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 67905200844276,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 67905863729614,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 67905863805106,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "real-G-deep-r3": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 86889169407904
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 86889170308255
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "2",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 86889597390704
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "3",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 86889976425676
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 86889218086613,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 86889597532442,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 86889976563576,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 86889976631976,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "real-G-none-r1": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [],
+    "formalProgress": [],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "real-G-none-r2": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [],
+    "formalProgress": [],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "real-G-none-r3": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [],
+    "formalProgress": [],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "real-G-shallow-r1": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 62806515413934
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 62806516339855
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "type": "scanning"
+        },
+        "kind": "shallow",
+        "ns": 62806514437086,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 62806514464508,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 62806515436216,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 62806516351528,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 3,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 62806516376765,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 4,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 62806516389840,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 5,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 62806516402795,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 6,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 62806516414927,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 7,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 62806516428413,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 8,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 62806516439404,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "type": "result",
+          "zonesReclaimed": 2
+        },
+        "kind": "shallow",
+        "ns": 62806516453330,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "real-G-shallow-r2": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 79055958613912
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 79055959366014
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "type": "scanning"
+        },
+        "kind": "shallow",
+        "ns": 79055957903269,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 79055957925611,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 79055958627398,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 79055959376543,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 3,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 79055959396802,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 4,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 79055959409255,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 5,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 79055959421228,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 6,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 79055959433461,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 7,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 79055959443570,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 8,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 79055959455773,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "type": "result",
+          "zonesReclaimed": 2
+        },
+        "kind": "shallow",
+        "ns": 79055959467205,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "real-G-shallow-r3": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 91086376730169
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 91086377914448
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "type": "scanning"
+        },
+        "kind": "shallow",
+        "ns": 91086375753092,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 91086375792096,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 91086376776126,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 91086377946959,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 3,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 91086377969422,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 4,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 91086377975133,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 5,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 91086377990261,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 6,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 91086378002224,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 7,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 91086378107543,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 8,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 91086378138922,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "type": "result",
+          "zonesReclaimed": 2
+        },
+        "kind": "shallow",
+        "ns": 91086378161906,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "real-G-slow-r1": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 57585816687404
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 57585817387247
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "2",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 57586487920033
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "3",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 57587133621116
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 57585864739252,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 57586488060639,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 57587133755029,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 57587133823388,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "real-G-slow-r2": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 73030027403198
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 73030028288261
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "2",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 73030449948332
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "3",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 73030837632766
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 73030076113318,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 73030450077066,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 73030837702828,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 73030837757963,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "real-G-slow-r3": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 83886876101211
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 83886876925539
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "2",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 83887299576794
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "3",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 83887686921904
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 83886925015056,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 83887299705357,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 83887686988740,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 83887687022694,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "synthetic-G-deep-r1": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 54022534524602
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 54022534707408
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "2",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 54023408752965
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "3",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 54024299500478
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 54022596361824,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 54023408864737,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 54024299629001,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 54024299700526,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "synthetic-G-deep-r2": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 72620503865218
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 72620504343401
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "2",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 72621091767501
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "3",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 72621971411350
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 72620566312818,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 72621091903658,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 72621971469981,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 72621971520807,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "synthetic-G-deep-r3": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 86511133700953
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 86511133918153
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "2",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 86512087321415
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "3",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 86512888283696
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 86511193292027,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 86512087373303,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 86512888423310,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 86512888463255,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "synthetic-G-none-r1": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [],
+    "formalProgress": [],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "synthetic-G-none-r2": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [],
+    "formalProgress": [],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "synthetic-G-none-r3": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [],
+    "formalProgress": [],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "synthetic-G-shallow-r1": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 57149271847563
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 57149272038964
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "type": "scanning"
+        },
+        "kind": "shallow",
+        "ns": 57149271450472,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 57149271478044,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 57149271864374,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 57149272048743,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 3,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 57149272067238,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 4,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 57149272078369,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 5,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 57149272090382,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 6,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 57149272102234,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 7,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 57149272113876,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 8,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 57149272126009,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "type": "result",
+          "zonesReclaimed": 2
+        },
+        "kind": "shallow",
+        "ns": 57149272139094,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "synthetic-G-shallow-r2": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 77914845804058
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 77914846034002
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "type": "scanning"
+        },
+        "kind": "shallow",
+        "ns": 77914845700312,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 77914845726461,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 77914845839615,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 77914846064330,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 3,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 77914846110557,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 4,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 77914846129513,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 5,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 77914846142407,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 6,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 77914846153678,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 7,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 77914846167374,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 8,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 77914846178786,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "type": "result",
+          "zonesReclaimed": 2
+        },
+        "kind": "shallow",
+        "ns": 77914846190007,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "synthetic-G-shallow-r3": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 93012957518225
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 93012957738862
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "type": "scanning"
+        },
+        "kind": "shallow",
+        "ns": 93012957327314,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 93012957359505,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 93012957546458,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 93012957754542,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 3,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 93012957785911,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 4,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 93012957806039,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 5,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 93012957826147,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 6,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 93012957844031,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 7,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 93012957860863,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 8,
+          "total": 8,
+          "type": "progress"
+        },
+        "kind": "shallow",
+        "ns": 93012957877655,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "type": "result",
+          "zonesReclaimed": 2
+        },
+        "kind": "shallow",
+        "ns": 93012957894436,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "synthetic-G-slow-r1": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 56129126461385
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 56129126582754
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "2",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 56130093653008
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "3",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 56130984212026
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 56129188510066,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 56130093746314,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 56130984318968,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 56130984386787,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "synthetic-G-slow-r2": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 73779243541185
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 73779243957302
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "2",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 73779835026074
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "3",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 73780469533790
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 73779306654422,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 73779835089434,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 73780469692660,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 73780469768734,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  },
+  "synthetic-G-slow-r3": {
+    "candidatesBefore": {
+      "available": true,
+      "candidateZones": 4,
+      "estimatedBytes": 1073741824
+    },
+    "formalExecutionZoneResets": [
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "0",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 91502453251737
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "1",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 91502453424223
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "2",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 91503431892459
+      },
+      {
+        "Bytes": 0,
+        "Detail": "",
+        "ID": "3",
+        "Kind": "zone_reset",
+        "Path": "",
+        "ns": 91504327298997
+      }
+    ],
+    "formalProgress": [
+      {
+        "event": {
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 91502523616455,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 1,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 91503432026944,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "done": 2,
+          "total": 2,
+          "type": "progress"
+        },
+        "kind": "deep",
+        "ns": 91504327418553,
+        "phase": "measure"
+      },
+      {
+        "event": {
+          "bytesReclaimed": 536870912,
+          "failed": false,
+          "reclaimed": 2,
+          "type": "result"
+        },
+        "kind": "deep",
+        "ns": 91504327540384,
+        "phase": "measure"
+      }
+    ],
+    "instrumented": true,
+    "semantics": "固定布局为 0/25/50/75% 各两个源 zone。深 GC 先清理 0% 源，再重算并迁移两个 25% 源；返回 reclaimed 只计后者，不能把回收容量当搬移内容字节。普通构建没有 Reset 事件。",
+    "sourceLayout": [
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 0
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 1
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 2
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 3
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 4
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 5
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 6
+      },
+      {
+        "bytes": 268435456,
+        "segments": 4,
+        "zone": 7
+      }
+    ]
+  }
+}

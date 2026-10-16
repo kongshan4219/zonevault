@@ -1,53 +1,17 @@
 # 实际负载性能基线
 
-状态：标准矩阵、资源预算和测试观测方式已获用户确认；工具、项目门禁及合成/真机小数据量烟测通过。
-正式性能矩阵尚未完成；用户于 2026-10-16 确认允许后台换入、仍要求入场无换出。
-前两轮完整，第三轮进行中，已保留 164 / 201 项完成、完整性通过且清理成功的结果。
-用户于 2026-10-16 确认总执行预算扩展为 14 小时、累计下载为 768 GiB，写入仍为 256 GiB。
-旧协调器在原 10 小时上限停止新负载并完成清理；续跑继承全部已用预算和有效结果。
-流式记录修正及会话中断恢复均保留独立来源，不改写原始失败证据；服务二进制保持一致。
-用户验收尚未完成。跟踪 [Issue #31](https://github.com/kongshan4219/zonevault/issues/31)，
-负载定义见[方案](../design/workload-performance-baseline.md)，统计与完整性口径见
-[测量方法](../design/workload-performance-baseline/measurement.md)。不设置未经依据确认的性能达标线。
+状态：标准矩阵、资源预算和测试观测方式已获确认，脚本、项目门禁以及合成/真机测量已执行。
+本轮的实际覆盖、累计预算和未关闭事项以 [2026-10-16 结果](performance-baseline/2026-10-16/README.md)
+为准。用户验收未完成，Issue 保持开放。
 
-正式测量发现的大子树删除失败由 [Issue #34](https://github.com/kongshan4219/zonevault/issues/34)
-跟踪：100k 子树生成的 SQL 参数数超过 SQLite 上限。失败现场完整性正常，已保留原始证据并通过
-正常 API 按子节点优先顺序清理。专项工具采用这个清理顺序；产品删除逻辑尚未修复，不能将工具
-清理成功作为缺陷验收。以下 2026-10-15 烟测结论仅描述当时的小数据量验证。
+跟踪 [Issue #31](https://github.com/kongshan4219/zonevault/issues/31)。
+[负载方案](../design/workload-performance-baseline.md)定义矩阵和预算，
+[测量方法](../design/workload-performance-baseline/measurement.md)定义时间、正确性与统计边界。
+没有新增产品接口、运行依赖或性能达标线；仅测试构建启用内部观测和合成设备注入。
 
-## 执行结论（2026-10-15）
-
-执行代码为 `53d0202cf978a30d2fa27e62331e8ab27c051ad1`，最终证据记录的 Git 工作区干净。
-分支为 `test/workload-performance-baseline`。本机 Ryzen 7 9700X、约 7.4 GiB RAM；SQLite 与
-缓存位于 `/srv/cache` 的 ext4 SSD，真机内容位于授权的 HSH721414ALN6M0 / zonefs。
-完整机器、版本和二进制哈希见[环境清单](performance-baseline/2026-10-15/environment.json)。
-
-| 范围 | 实际结果 |
-| :--- | :--- |
-| 项目门禁 | 相关包测试、新增工具/观测 race、`make test`、`make build` 及 `zvperf` 构建通过；[验证证据](performance-baseline/2026-10-15/validation.json) |
-| 合成工具烟测 | 64 个普通 zone 文件；8×4 KiB 上传全部发布、哈希与 Range 通过；32 条有效内容引用、深度 8 的路径、搜索分页与账号隔离通过；[汇总](performance-baseline/2026-10-15/synthetic-smoke.json) |
-| 真机工具烟测 | 稳定身份匹配后在 51,632 个顺序 zone 上执行同样的小负载，8 个任务均完成，无失败或未完成；[汇总](performance-baseline/2026-10-15/real-smoke.json) |
-| 正式矩阵 | 最新正式入口复核（15:03–15:04 UTC）可用内存约 2.142–2.196 GiB，容量门槛满足，但 60 秒内发生换入 446 页、换出 0 页，仍未满足无 swap I/O 条件；未发出正式负载请求；[复核证据](performance-baseline/2026-10-15/resource-recheck.json) |
-| 清理 | 自有实例已退出，无 `zvtest-perf-*` 残留；所有 51,632 个顺序 zone 为空，缓存计费和内容文件归零；SQLite `integrity_check=ok` |
-
-烟测是单次工具正确性检查，不能给出标准矩阵的吞吐、尾延迟、波动、观测开销或瓶颈结论。
-原始数据中的小样本耗时保留供复核，不作为性能成绩。真实内容新写入为 32 KiB；manifest 中较大的
-`reservedWriteBytes` 还包含深 GC 的保守预扣预算，并不表示实际搬移了这些字节。
-目前未从这些烟测发现需要另开 Issue 的产品缺陷；正式负载下的缺陷发现仍未完成。
-
-[归档索引与未关闭事项](performance-baseline/2026-10-15/result.json)及
-[摘要校验和](performance-baseline/2026-10-15/SHA256SUMS.json)随文档提交。
-原始证据包为本机 `build/performance-baseline/issue-31-evidence-2026-10-15.tar.gz`，128,912 字节，
-SHA-256 `561cd51901ff371149e6b47b0ec93ef175b96dbc8eaadcbd92f5a6a97689e882`；未上传远端。
-资源恢复后继续标准矩阵、三次重复及普通构建对照，再形成瓶颈和适用范围结论。无需重新确认已经
-批准的设备操作或方案；Issue 保持开放，尚未进行用户验收或合并。
-
-最新资源复核在文档提交 `c869ee7ebb9d5455d7c6955b8bab41c8117669fa` 的干净工作区执行，使用上述同一
-代码版本的已验证构建。设备身份、空 zone、活动进程及缓存盘余量检查通过。用户要求尝试清理内存后，
-对项目构建产物和 Go 构建缓存发出 `POSIX_FADV_DONTNEED` 文件页回收请求，未删除文件、停止应用或
-更改全局内存设置；未观察到即时可用内存的明显增益。后续容量门槛满足，但仍有换入活动，不能宣称
-测量资源条件全部通过。这次没有启动测试实例、创建 fixture 或写入设备；本地清理及复核证据包路径
-与哈希见复核证据，原烟测证据包保持原样。正式性能结果、重复波动和瓶颈结论仍待执行。
+正式测量发现的 100k 子树删除失败由 [Issue #34](https://github.com/kongshan4219/zonevault/issues/34)
+跟踪。工具按子节点优先顺序分批清理，产品删除逻辑尚未修复。
+早期[小数据量烟测](performance-baseline/2026-10-15/result.json)是历史工具验证，不作为正式性能结果。
 
 ## 构建与运行
 
@@ -86,7 +50,7 @@ nohup ./build/zvperf-run -execute > "$zvperf_log" 2>&1 < /dev/null
 | `-mode both / synthetic / real` | 环境选择；真实环境只接受文档已授权的稳定设备身份 |
 | `-profile standard / smoke` | 标准实验 / 小规模工具自检；烟测结果不能作为性能基线 |
 | `-cases '正则'` | 场景选择，例如 `'^W-4096-c4$'`；过滤后的执行只是对应子集 |
-| `-repetitions 1..3` | 默认 3 次；少于 3 次不能声称已测重复波动 |
+| `-repetitions 1..3` | 默认 3 次；不足 3 次只列已有轮次及范围，不报告三轮波动或 CV |
 | `-binary`、`-ordinary-binary` | 默认 `build/zonevaultd-perf` 与 `build/zonevaultd`，记录二进制 SHA-256 |
 | `-plain -mode real` | 单独运行普通构建对照；配合 `-binary build/zonevaultd` |
 | `-out` | 必须不存在的新证据目录，默认 `build/performance-baseline/<UTC>-<环境>-<profile>` |
@@ -99,7 +63,8 @@ nohup ./build/zvperf-run -execute > "$zvperf_log" 2>&1 < /dev/null
 分拆多次调用时须合并核算整个专项的时间与字节预算；使用 `-carry-budget-from` 或 `-resume-from`
 显式继承前轮预算，额外清理另计时。续跑核对来源校验和，复制文件而不建立硬链接；每个复用场景的
 `provenance.json` 保留来源提交和运行清单哈希，源证据不改写。混合负载沿用原校准到达率。
-不要用多次重跑绕过已确认的总预算。正式执行需要宿主进程可见的 `/proc`，以及 `/srv/cache`
+不要用多次重跑绕过已确认的总预算。耗尽预算的来源目录会拒绝续跑；扩大总预算须另行确认并更新
+工具约束，不能清零或改用不继承预算的新运行。正式执行需要宿主进程可见的 `/proc`，以及 `/srv/cache`
 和授权 zone 文件的读写权限；在仅能看到沙箱进程的环境中不能声称已排除用户实例。
 
 ## 负载与结果解释
@@ -109,13 +74,17 @@ nohup ./build/zvperf-run -execute > "$zvperf_log" 2>&1 < /dev/null
 - 元数据场景在自有服务停止后批量插入，引用已正常上传的 4 KiB 内容池。文件大小一致、修改时间
   分布在 1,000 个秒级取值；大小排序包含大量同值，不能外推成任意大小分布的排序成绩。
   100k 元数据节点不表示执行过 100k 次上传。分页逐一核对名称、ID 和类型，并核对账号隔离。
+  每次完整重复有一次初次启动和一次造数后启动；规模启动只取第二条 startup 记录，通用 startup/startup
+  汇总混合两者。启动终点是回环 TCP 可连接（重试间隔约 50 ms），随后登录和数据集核验；不是精确内部初始化耗时。
 - W 分开保存 HTTP 接受、轮询排空上界和精确发布阶段。R 的校验、预热与计时分开；达到字节上限
-  时输出实际时长，不声称持续运行满 120 秒。1 GiB 对象另测跨 256 MiB 边界的 Range。
+  时输出实际时长，不声称持续运行满 120 秒。到时停止新提交，已发出的请求仍收尾，实际跨度可能略长于
+  目标窗口。1 GiB 对象另测跨 256 MiB 边界的 Range。
 - R 数据预置按每批最多 32 个对象或 256 MiB 顺序提交，每批排空后继续；超过该批字节数的单个
   跨 zone 对象独立提交，仍受缓存总预算限制。避免每个小对象都重复等待空队列轮询；GC 源布局
   准备仍逐个排空，计时负载不变。完整预置数据读回校验之后才预热与测量。
 - X/G 按固定到达时间投递；在途工作者不足时记录 `CLIENT_SATURATED`，与实际发出请求的错误率
   分开。上传速率由第一次试跑及每窗口 1 GiB 预算决定，同环境/zone 数的后续重复复用该速率。
+  试跑逐对象排空，含 worker 空闲等待和轮询开销，得到保守到达率；不能等同 W 连续提交批次的容量。
   该码表示非阻塞派发时没有就绪接收者，也包含窗口初始工作者尚未就绪的调度影响，不能直接
   解释为服务端容量不足；零时刻的未发出记录保留，不能删掉后宣称完全按计划发出了请求。
   未发出组的 `scheduledMS` 只到派发失败决策时刻，并无完成响应。
@@ -139,21 +108,27 @@ nohup ./build/zvperf-run -execute > "$zvperf_log" 2>&1 < /dev/null
 
 | 证据 | 解释 |
 | :--- | :--- |
-| `requests.jsonl` | 每次请求开始、首字节、完成、状态、字节和错误；超时/取消标记右删失 |
+| `requests.jsonl` | 每次请求开始、First、完成、状态、字节和错误；上传/下载的 First 来自 httptrace 首字节，元数据/GC 在响应头返回时记录；超时/取消标记右删失 |
 | `events-*.jsonl`、`stages.json` | 入队、消费、内容提交、节点发布、清理、GC 读/写锁阶段及 Reset |
 | `samples-*.jsonl` | 服务 heap、goroutine、GC pause、队列、缓存计费、读写连接池和 SQL 累计统计 |
 | `host-samples.jsonl` | 服务/客户端 `/proc`、主机 CPU/内存/swap/PSI、块设备 I/O、DB/WAL 大小；缓存每 10 秒盘点 |
 | `resources.json` | 分开给出计时请求跨度和 `wholeScenario` 场景采样区间；后者从首次启动和登记之后开始，包括负载准备、排空和校验，不包括 fixture 创建、首次启动和采样停止后的 API 清理。零采样意味着未知，瞬时峰值可能高于一秒采样峰值 |
 | `requests-swap.jsonl`、`swap-activity.json` | 每请求按相邻采样区间标记换入、换出或覆盖不足，并单列分组统计。v2 标签用 `line` 关联原始 `requests.jsonl` 的一基行号，字段为 `class/covered/in/out`，同时保存原始文件哈希；旧 v1 文件嵌入完整请求。重叠不能归因于服务端 |
-| `summary.json/csv`、`variation.json` | 独立运行的统计及重复波动；N<100 不报 p95，N<1000 不报 p99，不平均百分位数 |
+| `summary.json/csv`、`variation.json` | 独立运行的统计及重复波动；N<100 不报 p95，N<1000 不报 p99；波动是每轮统计量的分布，不是合并请求的分位数。两轮中位值为两值均值，CV 至少需要三轮 |
 | `objects*.json`、`dataset*.json`、`integrity*.json` | 数据生成依据、逐对象读回、节点引用与只读 SQLite 完整性核对 |
 | `cleanup.json`、`processes.jsonl` | 自有实例、最终 zone 与缓存状态、fixture 是否删除 |
 | `aggregation.json` | 离线聚合器、代码来源与时间；未完成或未清理成功的场景保留原始结果，但不计入重复波动 |
+
+通用 `latencyMS` 包含实际发出的成功和失败请求，未发出请求单列；
+`successLatencyMS` 与 `failedOrCensoredLatencyMS` 分开保留，上传接受延迟使用成功组。
+CSV 的 p50/p95/p99 对应通用组，不能把快速背压响应当成成功上传的延迟。
 
 SQL `exec`、`begin`、`commit` 等耗时含各自调用中的等待；`query_open` 只计打开结果集，
 `row_scan` 只计扫描，不是完整查询生命周期。SQL 错误统计也会包含预期的 `sql.ErrNoRows`，
 须与 BUSY/LOCKED、取消单独解释。读写池 WaitCount/WaitDuration 是 Go 连接池排队，不能当作
 SQLite 引擎锁等待。成功语句内部的 busy 等待不能从总耗时中精确拆分。
+SQL 和连接池计数也包含观测器自己的只读查询。队列采样使用 500 ms 超时；有 `sampleError`
+时该点的队列值未知，不能将默认值当作零。最终报告单列这些缺口，采样峰值始终只是下界。
 L 场景从 `sqlite-samples.json` 内的主机样本生成同样的换页标签。较早运行只在自然窗口采样，
 外部锁注入的覆盖不足仍保留，不推定为零换页；当前工具在整个诊断期间连续采样，执行内存、数据库、
 盘余量、其他测试/服务及记录错误保护，失败或取消时也保存样本。不同运行以来源版本和实际采样范围为准。
@@ -162,6 +137,7 @@ L 场景从 `sqlite-samples.json` 内的主机样本生成同样的换页标签�
 普通构建没有合成 scanner 注入。普通构建的发布时刻只有批次排空/列表观测上界。
 合成 zone 是 SSD 上的普通文件，其扫描、页缓存及介质行为不能代表 HM-SMR。
 CPU/磁盘的原始计数需按采样区间差分；磁盘统计包括宿主其他进程的流量。
+主机换页计数不能定位到被测进程，也不能区分当时使用哪个 swap 后端。
 汇总按 PID 和启动时间区分进程 CPU/I/O 计数；CPU tick 须按原测量主机的 `CLK_TCK` 换算，
 磁盘 sector 固定按 512 字节解释，不能把物理盘、分区和映射层的计数相加。SQL 和连接池只对
 可累加计数相减，不把累计最大值解释成区间最大值。普通构建缺少发布事件时，事件终态计数标为
@@ -202,8 +178,9 @@ SQLite 诊断的 `wholeScenario.byPhase` 按有采样的窗口汇总同进程 CP
 请求与采样留在已忽略的 `build/`；只保存在本机时不得声称已远端归档。测试通过、工具烟测、正式
 测量和用户验收分别记录；未经用户验收批准不合并 `main`、不关闭 Issue。
 
-因工具修正需要重跑时，使用 `-carry-budget-from <已结束运行目录>` 继承累计预扣读写字节和已执行时间，
-保留来源 manifest 哈希。该选项仅继承预算，全部数据与实例重新创建；不复用、覆盖旧测量结果。
-链式重跑从最近一次带累计预算的运行继承，不将各轮累计值重复相加。全量门禁和工具开发时间不计入测量预算。
+累计读写是文件内容请求的保守预扣预算，包含准备、校验、拒绝的上传及深 GC 搬移预留，不是物理设备或网络线上字节。
+元数据 JSON 响应按操作记录实际响应体长度，未计入内容下载预扣；HTTP/TCP 开销未单独计量。
+触限检查在实际发出请求之前；触限的预扣计数可包含未发出的尝试。链式续跑从最近一次累计清单继承，
+不重复相加，也不清零；额外恢复清理计时另计。全量门禁和工具开发时间不计入测量预算。
 
 [工程目录](README.md) · [SQLite 约束](sqlite.md) · [fixture 隔离](sqlite-fixtures.md)

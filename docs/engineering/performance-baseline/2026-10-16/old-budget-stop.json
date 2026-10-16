@@ -1,0 +1,18 @@
+{
+  "recordedUTC": "2026-10-16T03:16:14.352625+00:00",
+  "root": "build/performance-baseline/20261015T220147Z-both-standard",
+  "manifestSHA256": "35d49bcf792b298a60dafd1e5333fd4fe3db47baab9279529d24adfec073ccc1",
+  "status": "partial",
+  "coordinatorExitCode": 1,
+  "reasonEvidence": "context deadline exceeded in stdout; original ten-hour deadline stopped new cases after active cleanup",
+  "validCompletedCases": 164,
+  "cumulativeElapsedHours": 10.018754028297778,
+  "reservedReadBytes": 534981349376,
+  "reservedWriteBytes": 207093600256,
+  "newApprovedBudgets": {
+    "timeHours": 14,
+    "readGiB": 768,
+    "writeGiB": 256
+  },
+  "cleanupProof": "old-budget-cleanup-20261016.json"
+}

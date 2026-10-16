@@ -1,0 +1,1511 @@
+{
+  "observerErrorFiles": [],
+  "queryErrors": [
+    {
+      "case": "synthetic-R-67108864-c16-r3",
+      "file": "samples-267963.jsonl",
+      "line": 80,
+      "ns": 90106001681044,
+      "sampleError": "uploadcache: queue stats: context deadline exceeded\ncontext deadline exceeded",
+      "sql": {
+        "begin": {
+          "Buckets": [
+            36,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 36,
+          "Errors": 0,
+          "MaxNS": 55405,
+          "TotalNS": 557792
+        },
+        "commit": {
+          "Buckets": [
+            0,
+            0,
+            0,
+            28,
+            2,
+            6,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 36,
+          "Errors": 0,
+          "MaxNS": 21780477,
+          "TotalNS": 208175828
+        },
+        "exec": {
+          "Buckets": [
+            1,
+            0,
+            0,
+            109,
+            28,
+            21,
+            2,
+            0,
+            0,
+            0,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 161,
+          "Errors": 0,
+          "MaxNS": 98286059,
+          "TotalNS": 1045820983
+        },
+        "query_open": {
+          "Buckets": [
+            67,
+            20,
+            1,
+            2,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 90,
+          "Errors": 0,
+          "MaxNS": 2949996,
+          "TotalNS": 10186424
+        },
+        "row_scan": {
+          "Buckets": [
+            574,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 2,
+          "Count": 574,
+          "Errors": 96,
+          "MaxNS": 68850,
+          "TotalNS": 5383159
+        },
+        "tx_exec": {
+          "Buckets": [
+            34,
+            4,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 38,
+          "Errors": 0,
+          "MaxNS": 156506,
+          "TotalNS": 2237680
+        }
+      }
+    },
+    {
+      "case": "synthetic-W-67108864-c4-r3",
+      "file": "samples-257245.jsonl",
+      "line": 25,
+      "ns": 83567488566798,
+      "sampleError": "uploadcache: queue stats: context deadline exceeded\ncontext deadline exceeded",
+      "sql": {
+        "begin": {
+          "Buckets": [
+            30,
+            0,
+            1,
+            2,
+            0,
+            0,
+            1,
+            0,
+            1,
+            1,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 36,
+          "Errors": 0,
+          "MaxNS": 1165864043,
+          "TotalNS": 2102409927
+        },
+        "commit": {
+          "Buckets": [
+            0,
+            0,
+            7,
+            7,
+            0,
+            5,
+            0,
+            10,
+            6,
+            1,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 36,
+          "Errors": 0,
+          "MaxNS": 1843574906,
+          "TotalNS": 8059272051
+        },
+        "exec": {
+          "Buckets": [
+            1,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0,
+            1,
+            3,
+            4,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 19,
+          "Errors": 0,
+          "MaxNS": 2272503594,
+          "TotalNS": 8731008209
+        },
+        "query_open": {
+          "Buckets": [
+            10,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 11,
+          "Errors": 0,
+          "MaxNS": 436165,
+          "TotalNS": 621926
+        },
+        "row_scan": {
+          "Buckets": [
+            142,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 2,
+          "Count": 142,
+          "Errors": 12,
+          "MaxNS": 56247,
+          "TotalNS": 1436705
+        },
+        "tx_exec": {
+          "Buckets": [
+            35,
+            3,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 38,
+          "Errors": 0,
+          "MaxNS": 351114,
+          "TotalNS": 2534865
+        }
+      }
+    },
+    {
+      "case": "synthetic-W-67108864-c4-r3",
+      "file": "samples-257245.jsonl",
+      "line": 41,
+      "ns": 83583461573026,
+      "sampleError": "uploadcache: queue stats: context deadline exceeded\ncontext deadline exceeded",
+      "sql": {
+        "begin": {
+          "Buckets": [
+            30,
+            0,
+            1,
+            2,
+            0,
+            0,
+            1,
+            0,
+            1,
+            1,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 36,
+          "Errors": 0,
+          "MaxNS": 1165864043,
+          "TotalNS": 2102409927
+        },
+        "commit": {
+          "Buckets": [
+            0,
+            0,
+            7,
+            7,
+            0,
+            5,
+            0,
+            10,
+            6,
+            1,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 36,
+          "Errors": 0,
+          "MaxNS": 1843574906,
+          "TotalNS": 8059272051
+        },
+        "exec": {
+          "Buckets": [
+            1,
+            0,
+            0,
+            26,
+            1,
+            4,
+            0,
+            1,
+            5,
+            5,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 43,
+          "Errors": 0,
+          "MaxNS": 2272503594,
+          "TotalNS": 11629871649
+        },
+        "query_open": {
+          "Buckets": [
+            12,
+            1,
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 16,
+          "Errors": 0,
+          "MaxNS": 884578384,
+          "TotalNS": 889664177
+        },
+        "row_scan": {
+          "Buckets": [
+            198,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 4,
+          "Count": 198,
+          "Errors": 23,
+          "MaxNS": 56247,
+          "TotalNS": 1880445
+        },
+        "tx_exec": {
+          "Buckets": [
+            35,
+            3,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "Busy": 0,
+          "Canceled": 0,
+          "Count": 38,
+          "Errors": 0,
+          "MaxNS": 351114,
+          "TotalNS": 2534865
+        }
+      }
+    }
+  ],
+  "sampleFiles": 219,
+  "sampleRecords": 37864,
+  "semantics": "观测器每秒发出有 500 ms 超时的只读队列查询；sampleError 对应队列点未知，不能当零队列。SQL 与池计数包含这些观察查询，并非只有用户 HTTP 请求。样本峰值仍是采样下界。",
+  "sourceFiles": [
+    {
+      "case": "real-B-duplicate-r1",
+      "file": "samples-232574.jsonl",
+      "sha256": "dfed23abc9ec79ac36565c28a63a45890d34bd339997231f21129dc320ca52d3"
+    },
+    {
+      "case": "real-B-duplicate-r2",
+      "file": "samples-249926.jsonl",
+      "sha256": "626424354358195b09a58aa1e9f50d87cacd3af576a38009489de215e9a9eb3e"
+    },
+    {
+      "case": "real-B-duplicate-r3",
+      "file": "samples-258163.jsonl",
+      "sha256": "136cd267a9b678c748e2426a1e600e470bfcedc2d50347fd45a6439339e54f77"
+    },
+    {
+      "case": "real-B-unique-r1",
+      "file": "samples-228308.jsonl",
+      "sha256": "abf4380d2ba5ba61d2784da8d1f9dbc7395e0e6ae55e83443c75b264d1429153"
+    },
+    {
+      "case": "real-B-unique-r2",
+      "file": "samples-239715.jsonl",
+      "sha256": "98f1d7358dab2a8ca1d958eb87858e46aa542e9324358bb2ed70ea8dee065853"
+    },
+    {
+      "case": "real-B-unique-r3",
+      "file": "samples-272439.jsonl",
+      "sha256": "fa6e684808d7a72aab6d70b19fdc898173dd9223fec947d77ff18ad3a5e09566"
+    },
+    {
+      "case": "real-G-deep-r1",
+      "file": "samples-232107.jsonl",
+      "sha256": "1c11bffc90da986f200345754025a13d4c6641de91e556ac8475b14da40128ea"
+    },
+    {
+      "case": "real-G-deep-r2",
+      "file": "samples-239212.jsonl",
+      "sha256": "3c25a606ddc54c976fb0470894218f1c382ad94ce82448df1c0f8434ed1d4a59"
+    },
+    {
+      "case": "real-G-deep-r3",
+      "file": "samples-260650.jsonl",
+      "sha256": "5eb160929a7f845902da1fa3a436b06183f1c128b711b75e1343073a0ea49d12"
+    },
+    {
+      "case": "real-G-none-r1",
+      "file": "samples-231108.jsonl",
+      "sha256": "39491ad76611f9755c365e17237421c444463fb156fc5058c3d372a53ed1f984"
+    },
+    {
+      "case": "real-G-none-r2",
+      "file": "samples-251868.jsonl",
+      "sha256": "dffcb7afee7afe0e3b44ff69c65cbeba06cfc43fee86a53372d8a0482673e3dc"
+    },
+    {
+      "case": "real-G-none-r3",
+      "file": "samples-256051.jsonl",
+      "sha256": "f775d421676c864bf3b4ddf7f74eec8f76b346c3cce8edcd9a9502de89f80905"
+    },
+    {
+      "case": "real-G-shallow-r1",
+      "file": "samples-232612.jsonl",
+      "sha256": "1b624cd44c6f1cc303e1284960321cd37dda1c5661c72d915199887a71643c8f"
+    },
+    {
+      "case": "real-G-shallow-r2",
+      "file": "samples-252185.jsonl",
+      "sha256": "bef750ec53ea0c5c2a1af25c7ffb759b38073dc9e4862c100cfcbb56415ded5d"
+    },
+    {
+      "case": "real-G-shallow-r3",
+      "file": "samples-269211.jsonl",
+      "sha256": "ad6dac7f9e3cfd4af0e3cf28d9f4623f3b58cfb3b1c423c8fa8bc20cc349bec6"
+    },
+    {
+      "case": "real-G-slow-r1",
+      "file": "samples-226031.jsonl",
+      "sha256": "460998d39027183fa24fb2840dd1e368480acae668374a988530a08db53505e1"
+    },
+    {
+      "case": "real-G-slow-r2",
+      "file": "samples-245813.jsonl",
+      "sha256": "1f5f20eaa6c443981ebb7c9a2abad28b3c7928dbee7ea2cf666a88909dc10dbe"
+    },
+    {
+      "case": "real-G-slow-r3",
+      "file": "samples-257602.jsonl",
+      "sha256": "9e9bb81b5d3a6ae4cace333d41648e8e02898a3bc06ad045a9ef31f60d026f1b"
+    },
+    {
+      "case": "real-R-1048576-c1-r1",
+      "file": "samples-231819.jsonl",
+      "sha256": "7376ead9cfbabb73d29e6782fc0b1f5b41eb08847a292be94fda78cc09802cdb"
+    },
+    {
+      "case": "real-R-1048576-c1-r2",
+      "file": "samples-253982.jsonl",
+      "sha256": "acdce6a70f4616ec4e1a6834b63020144359cbd41b872f0e72669c7b3e821253"
+    },
+    {
+      "case": "real-R-1048576-c1-r3",
+      "file": "samples-273412.jsonl",
+      "sha256": "e1bfe830882320933923a19405c5dd90a2e03165e60940ba84bb354380e0c964"
+    },
+    {
+      "case": "real-R-1048576-c16-r1",
+      "file": "samples-213788.jsonl",
+      "sha256": "4e558442bc05ab35a83a9164b9b95141a53e5c9f5307cf0524314faad323048c"
+    },
+    {
+      "case": "real-R-1048576-c16-r2",
+      "file": "samples-244324.jsonl",
+      "sha256": "585fca3d5753f63a4e9636f56239043a7bf82b6ffc97a5f720e573f22493c1c4"
+    },
+    {
+      "case": "real-R-1048576-c16-r3",
+      "file": "samples-269011.jsonl",
+      "sha256": "9709948f3887c095ab2294e9b922f268729e8cd2a140c51c4428508b7904164a"
+    },
+    {
+      "case": "real-R-1048576-c4-r1",
+      "file": "samples-225530.jsonl",
+      "sha256": "a5f623e159a07a4eeb158e01c098f80646f1aa2fad9ab3594b04208fc76e49a2"
+    },
+    {
+      "case": "real-R-1048576-c4-r2",
+      "file": "samples-248974.jsonl",
+      "sha256": "d563e190645a7545b1efdb4fd13e12908bb5f0b05eb0a46a4d104d91523107fd"
+    },
+    {
+      "case": "real-R-1048576-c4-r3",
+      "file": "samples-270825.jsonl",
+      "sha256": "737b2c7473058432aee7a328d7e6d7ebe7b451b6b67a2dac5536a59ac60e84ee"
+    },
+    {
+      "case": "real-R-4096-c1-r1",
+      "file": "samples-237798.jsonl",
+      "sha256": "96849a9d8bad58e1ca10593aebc7c8a88b42c536a87c98c409b9453eefaca618"
+    },
+    {
+      "case": "real-R-4096-c1-r2",
+      "file": "samples-255529.jsonl",
+      "sha256": "4d90f7d284fe48c9affdb569d7c92e8deb30783f0dc33c11a9b5fd9457f66081"
+    },
+    {
+      "case": "real-R-4096-c1-r3",
+      "file": "samples-259019.jsonl",
+      "sha256": "38d7f98883fc10309f762e8a1a65ebd07190d6a9700333e7a7d95ec1b3d787aa"
+    },
+    {
+      "case": "real-R-4096-c16-r1",
+      "file": "samples-228400.jsonl",
+      "sha256": "02ce9447ade1bcc87d363a1cad4884530f822ce40ef18df7c6f9a1a47f45a7ee"
+    },
+    {
+      "case": "real-R-4096-c16-r2",
+      "file": "samples-251453.jsonl",
+      "sha256": "02ea218ebd82b344b43e2ff991c069e675db0bb7fa3fe7ec19d4d2667be9b040"
+    },
+    {
+      "case": "real-R-4096-c16-r3",
+      "file": "samples-261003.jsonl",
+      "sha256": "e1353d9937e4e2e87dd7a45fbeee4229c1430cd99a3cb8db670854537339574d"
+    },
+    {
+      "case": "real-R-4096-c4-r1",
+      "file": "samples-230835.jsonl",
+      "sha256": "36b890732f5c1f27e2141901df4448c95ea68ab6862cc2bb7408f61e13402c1a"
+    },
+    {
+      "case": "real-R-4096-c4-r2",
+      "file": "samples-243884.jsonl",
+      "sha256": "2a30c5181e6dc999fd2b54c0293fd1d1f31848e2b0915558514678a74dc02cf8"
+    },
+    {
+      "case": "real-R-4096-c4-r3",
+      "file": "samples-273172.jsonl",
+      "sha256": "cb3e90c34e613d7b15753739057352ce710329846f6767937eb0f1260aeaa5af"
+    },
+    {
+      "case": "real-R-67108864-c1-r1",
+      "file": "samples-220808.jsonl",
+      "sha256": "9ecb3f478eae5bab700753e0f2ea94a9b60260fa989d89d7a1d2732d6ee90ef4"
+    },
+    {
+      "case": "real-R-67108864-c1-r2",
+      "file": "samples-239777.jsonl",
+      "sha256": "590470af198fa143ecf6e980c34343d4bd50547fcd9c2481da240df1b314e348"
+    },
+    {
+      "case": "real-R-67108864-c1-r3",
+      "file": "samples-273658.jsonl",
+      "sha256": "74b07af4fdb47e6e4b245c63f9134d8e6df7be96ecd86dab9b3153925218e488"
+    },
+    {
+      "case": "real-R-67108864-c16-r1",
+      "file": "samples-227656.jsonl",
+      "sha256": "6ef980437f656e12413f39d2736b25e7a75a635799bee05a6630c18984810560"
+    },
+    {
+      "case": "real-R-67108864-c16-r2",
+      "file": "samples-251683.jsonl",
+      "sha256": "c5532e9c96e4ee60749c9f6c1389d6a9e6a24aba65974116a75a772dfc31988f"
+    },
+    {
+      "case": "real-R-67108864-c16-r3",
+      "file": "samples-259293.jsonl",
+      "sha256": "2c877c57aadda48772bcd77be32f9cc1c37d030fef43b52e5dbb9b3475b8ac0e"
+    },
+    {
+      "case": "real-R-67108864-c4-r1",
+      "file": "samples-226517.jsonl",
+      "sha256": "cccd25efbc634c122e67ab287d00a8d73b17958528e42bb1a19041417907883f"
+    },
+    {
+      "case": "real-R-67108864-c4-r2",
+      "file": "samples-255266.jsonl",
+      "sha256": "c779c4603e0eca0b88545249583e5b77c4793f26b30b13edb7887f5e796f643d"
+    },
+    {
+      "case": "real-R-67108864-c4-r3",
+      "file": "samples-266083.jsonl",
+      "sha256": "f8d9bc374d754a1832f399e1db6b45ccfe419c27e52b916f72ab4c6531aafefb"
+    },
+    {
+      "case": "real-R-cross-zone-1GiB-r1",
+      "file": "samples-225974.jsonl",
+      "sha256": "d23eedf6a26c7c9d9d85cb3dbdbcedbeae3e9568656cce7405d88b211fc974bc"
+    },
+    {
+      "case": "real-R-cross-zone-1GiB-r2",
+      "file": "samples-243774.jsonl",
+      "sha256": "f0316bfa1306e7a32955479ac4d6c5965a69c562ca67186c124bc949898623d6"
+    },
+    {
+      "case": "real-R-cross-zone-1GiB-r3",
+      "file": "samples-273748.jsonl",
+      "sha256": "e13e4610071956e5f16c5a35cef73b630cc086cd0268672d4c30a28f04b49979"
+    },
+    {
+      "case": "real-W-1048576-c1-r1",
+      "file": "samples-237749.jsonl",
+      "sha256": "b768294476044cc3976016a2c6956ddd67680a6fa21c87ee4019851201cbb28f"
+    },
+    {
+      "case": "real-W-1048576-c1-r2",
+      "file": "samples-239732.jsonl",
+      "sha256": "5e19c1d71966f26e40d96c646ba26ec6c58ad3a4af486cc8488495fb6c33a5ae"
+    },
+    {
+      "case": "real-W-1048576-c1-r3",
+      "file": "samples-260140.jsonl",
+      "sha256": "0c1c9c39786b4407da9cce89b18d941c5daf0e99d5e07976740bf22fb0c7bef2"
+    },
+    {
+      "case": "real-W-1048576-c16-r1",
+      "file": "samples-219901.jsonl",
+      "sha256": "86595b69d536f7779e2aeffc83e5093e8267dce13d47048e81a0b963794efcb3"
+    },
+    {
+      "case": "real-W-1048576-c16-r2",
+      "file": "samples-254741.jsonl",
+      "sha256": "ba24173704bc618325821a53319ff89e9ea0ee125fc8e86166858f9a1b8c90ef"
+    },
+    {
+      "case": "real-W-1048576-c16-r3",
+      "file": "samples-274585.jsonl",
+      "sha256": "7ea978a1f16d837576508847d704719aa03aa9e3cfa0722bf077e667f3fee3bd"
+    },
+    {
+      "case": "real-W-1048576-c4-r1",
+      "file": "samples-221584.jsonl",
+      "sha256": "fe58afaea2a772ddaa4f99bb16ff002456cfac046f0602781e243842d346f40c"
+    },
+    {
+      "case": "real-W-1048576-c4-r2",
+      "file": "samples-253923.jsonl",
+      "sha256": "c62fd16232619255734516877b78b2d21e5978e1cea4adb89a135e01d9171590"
+    },
+    {
+      "case": "real-W-1048576-c4-r3",
+      "file": "samples-255907.jsonl",
+      "sha256": "bc94987ae3b34407eaaa253e87d376a41e9f48b39b061c56a386a05a079495f4"
+    },
+    {
+      "case": "real-W-4096-c1-r1",
+      "file": "samples-220911.jsonl",
+      "sha256": "5d693d9ab5f15f22b59100cb6ea1db959d7b748b717ec95bdaa3d20726fbdc32"
+    },
+    {
+      "case": "real-W-4096-c1-r2",
+      "file": "samples-250178.jsonl",
+      "sha256": "c6ba8657382e145436d346754bc579b71c6405ed4280defd7f97eb4e97208ad3"
+    },
+    {
+      "case": "real-W-4096-c1-r3",
+      "file": "samples-257365.jsonl",
+      "sha256": "50cff53032f9fb503b1d01e2095c70e8b79a5cf01ba535ba8ac34a153bea66dc"
+    },
+    {
+      "case": "real-W-4096-c16-r1",
+      "file": "samples-226383.jsonl",
+      "sha256": "8df368e210631e5934a8cd82430c04e7792e2e00ca073bb47666083200c921d8"
+    },
+    {
+      "case": "real-W-4096-c16-r2",
+      "file": "samples-254130.jsonl",
+      "sha256": "71885baf5443ccf5b80f4307e78efda6cbf1c03c30bd8b0cf7b4e83f1e236e71"
+    },
+    {
+      "case": "real-W-4096-c16-r3",
+      "file": "samples-260188.jsonl",
+      "sha256": "6e129cfd0fd346dfac9082dcc90934eff148282863d808cc85b2d28040ac6210"
+    },
+    {
+      "case": "real-W-4096-c4-r1",
+      "file": "samples-221707.jsonl",
+      "sha256": "9c87be76d061dad78ddef37ebb39e2ce7174bc66278b6fa4112651b9a4ba8541"
+    },
+    {
+      "case": "real-W-4096-c4-r2",
+      "file": "samples-247689.jsonl",
+      "sha256": "cf2b04415d66164786a0a1f136af2f86f946a33e60daf289e6a84d07022c8abe"
+    },
+    {
+      "case": "real-W-4096-c4-r3",
+      "file": "samples-255812.jsonl",
+      "sha256": "e3affc59b98c75bcf869326bd92033d8e534ca1764d0831d4c121672d65ed520"
+    },
+    {
+      "case": "real-W-67108864-c1-r1",
+      "file": "samples-226683.jsonl",
+      "sha256": "5de7f8356430b814cdc4419fe1a9dc30a8d5c20b7750af6e9d2244a288c5db07"
+    },
+    {
+      "case": "real-W-67108864-c1-r2",
+      "file": "samples-249841.jsonl",
+      "sha256": "006d87ec7080bd78b6665c14bdf89a995041b8fa34fc30d5c280efd196e4945b"
+    },
+    {
+      "case": "real-W-67108864-c1-r3",
+      "file": "samples-271883.jsonl",
+      "sha256": "cda6bef2e7d446ad7e151943a29d2af788182d86c71a87759c2a627400babd0a"
+    },
+    {
+      "case": "real-W-67108864-c16-r1",
+      "file": "samples-213645.jsonl",
+      "sha256": "00255581613a957a0fde17cb41cab9e7cd8bb066b562d3646b98a8950c018923"
+    },
+    {
+      "case": "real-W-67108864-c16-r2",
+      "file": "samples-248655.jsonl",
+      "sha256": "8875d61ea5552f177e069da3f3b081c5d1dccf2bba97772e587a939be1d9ebfd"
+    },
+    {
+      "case": "real-W-67108864-c16-r3",
+      "file": "samples-261398.jsonl",
+      "sha256": "d2b99e1ba40b0e044e655b4394849df81c3c66054aa82790e4bb987bee15fdd1"
+    },
+    {
+      "case": "real-W-67108864-c4-r1",
+      "file": "samples-226621.jsonl",
+      "sha256": "51ff9f4932bb75220a8b1ce7a0a8c8920e3506a0945f89677d7a9da87de20c40"
+    },
+    {
+      "case": "real-W-67108864-c4-r2",
+      "file": "samples-247577.jsonl",
+      "sha256": "f9d0a94d2af3c3a3e8ab033e4a73bce4d523ed841712c08e9111c11cca82684a"
+    },
+    {
+      "case": "real-W-67108864-c4-r3",
+      "file": "samples-258089.jsonl",
+      "sha256": "6d46e6fa2f8e7622c8626beafb5085fb48941977435e8d495b8de03ec92ae195"
+    },
+    {
+      "case": "real-X-1-1-r1",
+      "file": "samples-238805.jsonl",
+      "sha256": "94e5bfd438f04ed68b1e7f206d951d0fe6037ff508e933ca8ebde212176b785e"
+    },
+    {
+      "case": "real-X-1-1-r1",
+      "file": "samples-238821.jsonl",
+      "sha256": "4bfb44d15cf7174608127598f2093593799826dc9b41f18e8d27cf95d172da93"
+    },
+    {
+      "case": "real-X-1-1-r2",
+      "file": "samples-247768.jsonl",
+      "sha256": "cd9f3682a889b60485c2a522e3db61a2d7d267c0c1098eb1115c6db76dc5c80d"
+    },
+    {
+      "case": "real-X-1-1-r2",
+      "file": "samples-247785.jsonl",
+      "sha256": "46a22ecaeffeae33785693ca373e99e84022b36185e2e0b7e56d56109a041dd7"
+    },
+    {
+      "case": "real-X-1-1-r3",
+      "file": "samples-274166.jsonl",
+      "sha256": "381a75ebfd34dab58ec7706e2d7a0118b8c142bd0c637e322c2bff775f2c5b5d"
+    },
+    {
+      "case": "real-X-1-1-r3",
+      "file": "samples-274184.jsonl",
+      "sha256": "a1b0bb894959697f745a94b4571cc0fbb220ee3406c5c74f1abb54a7d66041a4"
+    },
+    {
+      "case": "real-X-4-4-r1",
+      "file": "samples-227826.jsonl",
+      "sha256": "bb0bc66888ec1942ead35112b1271404a689f6bb2a86c3ebe196c01a001d4ef4"
+    },
+    {
+      "case": "real-X-4-4-r1",
+      "file": "samples-227842.jsonl",
+      "sha256": "77de171da2dbf8e8f1b155e53db003a203d7b07279d0946d9c53f63d89d7ea6c"
+    },
+    {
+      "case": "real-X-4-4-r2",
+      "file": "samples-246304.jsonl",
+      "sha256": "df9f653294f490c44bd2bcc119b3205b15af5f04066df1ea1f3a08d97de22d25"
+    },
+    {
+      "case": "real-X-4-4-r2",
+      "file": "samples-246340.jsonl",
+      "sha256": "b3d38e68b5e20f1559a3cba1f6842fe3faec478ea57789e3ce3acf4173b41bac"
+    },
+    {
+      "case": "real-X-4-4-r3",
+      "file": "samples-267422.jsonl",
+      "sha256": "a196d15c3b3db6ff0bcc9c47d0ad73002f6477bdd6b255ca55d7bad251e0467f"
+    },
+    {
+      "case": "real-X-4-4-r3",
+      "file": "samples-267439.jsonl",
+      "sha256": "de9c9bba4d4303113d26a4fe42c6d58009b24158709f582e551c1afdbb36c445"
+    },
+    {
+      "case": "synthetic-B-duplicate-r1",
+      "file": "samples-222724.jsonl",
+      "sha256": "4889b15f97164ad9a7159ed60028b13335770c3d2b2293b92b1d82658d9784b1"
+    },
+    {
+      "case": "synthetic-B-duplicate-r2",
+      "file": "samples-255795.jsonl",
+      "sha256": "4f67502d580531f03dc69ea27cac1c0fd20f0f8c5e71b113cb56fc26483fe8d0"
+    },
+    {
+      "case": "synthetic-B-duplicate-r3",
+      "file": "samples-256385.jsonl",
+      "sha256": "8f88133c0225eb9b452adda0bfc64458f0af3647225cfe479fbe317796a5f0f7"
+    },
+    {
+      "case": "synthetic-B-unique-r1",
+      "file": "samples-228333.jsonl",
+      "sha256": "668075e82c5de8cd2d21a8d1d7eec4c6eb6f0965485865ec3bcf37a2bfacddda"
+    },
+    {
+      "case": "synthetic-B-unique-r2",
+      "file": "samples-246285.jsonl",
+      "sha256": "5f285a5c5ddd4d6d0988448093180467af33d7a5eb6b0910de50e3cb35edc720"
+    },
+    {
+      "case": "synthetic-B-unique-r3",
+      "file": "samples-260273.jsonl",
+      "sha256": "37cd1217c3066808aff1ccf4d67e021d6cccfa26148d288d876a9869605f4ff7"
+    },
+    {
+      "case": "synthetic-G-deep-r1",
+      "file": "samples-220998.jsonl",
+      "sha256": "580c86aeb3ceae5494bf06918dc73a2ad8f101b8bf6bee4f38da3267df041790"
+    },
+    {
+      "case": "synthetic-G-deep-r2",
+      "file": "samples-245458.jsonl",
+      "sha256": "9f513152819fd3dd85eda705a588358b9100536c1b64648892418647423fd0ef"
+    },
+    {
+      "case": "synthetic-G-deep-r3",
+      "file": "samples-260291.jsonl",
+      "sha256": "e99d14d32cfeba28aa324c5cfb22491051b1ef8ecfd48d48a475a291d97f5edb"
+    },
+    {
+      "case": "synthetic-G-none-r1",
+      "file": "samples-238080.jsonl",
+      "sha256": "5be56e7442780d3a2012f066dee37588ed97108b0610221555134aab0cc1cd2e"
+    },
+    {
+      "case": "synthetic-G-none-r2",
+      "file": "samples-245090.jsonl",
+      "sha256": "f6df9f7d80382b21f18479720d1a13aad80cba0c4b912b486bd3415bd2764630"
+    },
+    {
+      "case": "synthetic-G-none-r3",
+      "file": "samples-271933.jsonl",
+      "sha256": "99460d61ee5ae2c8be5e9d62efc1558d329c1e9301be2dde62a60aa9ee571a2b"
+    },
+    {
+      "case": "synthetic-G-shallow-r1",
+      "file": "samples-225595.jsonl",
+      "sha256": "a358521d2b3e9e9cea4d900944d71c6ad252b7a5331c13e0e214bf59acce3757"
+    },
+    {
+      "case": "synthetic-G-shallow-r2",
+      "file": "samples-250902.jsonl",
+      "sha256": "7d7176317f1c1e264b0ceaf0cbb949aa3a0137f4e46b280096e85f2b9eb16aae"
+    },
+    {
+      "case": "synthetic-G-shallow-r3",
+      "file": "samples-271176.jsonl",
+      "sha256": "848ff566684baf7a609c03654c7068310ce15edd8cf8d8fcb42f783a8983eaa9"
+    },
+    {
+      "case": "synthetic-G-slow-r1",
+      "file": "samples-224520.jsonl",
+      "sha256": "dd83e56f1f3e61ca38b30a47414fae309b57d0df87f62946287b487ea3b0cda3"
+    },
+    {
+      "case": "synthetic-G-slow-r2",
+      "file": "samples-246639.jsonl",
+      "sha256": "dcddd209100d7ce14ba035bd3cab31bd0431c8a0a9109f2354bd973f7b97b66d"
+    },
+    {
+      "case": "synthetic-G-slow-r3",
+      "file": "samples-269552.jsonl",
+      "sha256": "7b4481b4103c545151c1ac3ab86ea141adf3ca9cb621141ebd18a958045d681c"
+    },
+    {
+      "case": "synthetic-M-deep32-100000-r1",
+      "file": "samples-221933.jsonl",
+      "sha256": "e6b525aa3c78e9dcf69bf9b1a7e7f0059421a9caa93e8c4054b54ac2c4968ec4"
+    },
+    {
+      "case": "synthetic-M-deep32-100000-r1",
+      "file": "samples-222006.jsonl",
+      "sha256": "56aa4f058a68a6318bc7e9c640346911eed94ddea9f8700614d26b42e2089388"
+    },
+    {
+      "case": "synthetic-M-deep32-100000-r2",
+      "file": "samples-239870.jsonl",
+      "sha256": "a5214807e4f594c3ddfd4e257b01831844181a5b806368483bbf4fd1a30975a9"
+    },
+    {
+      "case": "synthetic-M-deep32-100000-r2",
+      "file": "samples-239920.jsonl",
+      "sha256": "f6e8d8bb1ea2457705077bf6f474c4abb63ef2192b8be0ccd28508e4027576cf"
+    },
+    {
+      "case": "synthetic-M-deep32-100000-r3",
+      "file": "samples-266436.jsonl",
+      "sha256": "c729df016cb4f16f96a92570c562c416defc0e0ac916fdf757c7773ae4b482da"
+    },
+    {
+      "case": "synthetic-M-deep32-100000-r3",
+      "file": "samples-266499.jsonl",
+      "sha256": "bf07d37df186f0ebfa8cdaf9e71e3e37fca62a8d589853ecd7b12f1f63672446"
+    },
+    {
+      "case": "synthetic-M-deep8-100000-r1",
+      "file": "samples-218302.jsonl",
+      "sha256": "7ba29056a8b442175c52584faf61c57c6ac2f47e0476274c1d6397284ec1fd75"
+    },
+    {
+      "case": "synthetic-M-deep8-100000-r1",
+      "file": "samples-218349.jsonl",
+      "sha256": "8c885cc77fc92b3c2abdbb9d44b86509e57e5db76bce0731f710298e9c0aaa13"
+    },
+    {
+      "case": "synthetic-M-deep8-100000-r2",
+      "file": "samples-252922.jsonl",
+      "sha256": "3cc28b44b3b5c865f89731587ed546dee42aa6b6e56f2e1961c79c9158dbcabd"
+    },
+    {
+      "case": "synthetic-M-deep8-100000-r2",
+      "file": "samples-252994.jsonl",
+      "sha256": "8886595bdaa35c58440efe8cec6842d5e51824a978cb8e2a03c69051b3a87933"
+    },
+    {
+      "case": "synthetic-M-deep8-100000-r3",
+      "file": "samples-258180.jsonl",
+      "sha256": "c56ea7116980446a4d6b91ef01f51077466065cfb795a4d6a829ce79ea128eba"
+    },
+    {
+      "case": "synthetic-M-deep8-100000-r3",
+      "file": "samples-258222.jsonl",
+      "sha256": "5ce6c4620220908590991f5ec098e670dac51ccea6ead6af20431de589e6d514"
+    },
+    {
+      "case": "synthetic-M-flat-1000-r1",
+      "file": "samples-236631.jsonl",
+      "sha256": "7816eeec3d079543fb19c742c33dbc5d6374a543fff852380b077ed483e3f4f0"
+    },
+    {
+      "case": "synthetic-M-flat-1000-r1",
+      "file": "samples-236682.jsonl",
+      "sha256": "8e39aee22e9da8bec79b0e8a29779a3701ae5f2ca3279984a5f7e44f31d86162"
+    },
+    {
+      "case": "synthetic-M-flat-1000-r2",
+      "file": "samples-248110.jsonl",
+      "sha256": "267f724ff14b41e207c23280874d37df391477c65c56303566c9607e7ea7fc20"
+    },
+    {
+      "case": "synthetic-M-flat-1000-r2",
+      "file": "samples-248152.jsonl",
+      "sha256": "d2e0b24bb4fa183e88d6415b74aeda4355127b9b1860b2ef6887578c295f9d82"
+    },
+    {
+      "case": "synthetic-M-flat-1000-r3",
+      "file": "samples-272513.jsonl",
+      "sha256": "226c47943f9ddda875775b4b13274d67ed00c11429e9f6c5a4bf8a1dd5b9bb35"
+    },
+    {
+      "case": "synthetic-M-flat-1000-r3",
+      "file": "samples-272569.jsonl",
+      "sha256": "1d8ae27c221e5369bc452c0c6fe76bb455a2e800520f5fd75b09577935b0dfd6"
+    },
+    {
+      "case": "synthetic-M-flat-10000-r1",
+      "file": "samples-237201.jsonl",
+      "sha256": "5ad6a74eb66d9faf067a4d6fbcc6cf3a26f9600870649bdde1dbae2bd712854b"
+    },
+    {
+      "case": "synthetic-M-flat-10000-r1",
+      "file": "samples-237267.jsonl",
+      "sha256": "0728747f35e917bc053b1a82360e3155adc22bad90bc9baa0eb42163fc7e3fe6"
+    },
+    {
+      "case": "synthetic-M-flat-10000-r2",
+      "file": "samples-242695.jsonl",
+      "sha256": "2c4b19bd2daf0cab16e619b2164653edae8430a0ad4cebb45ee4fb262ab263ac"
+    },
+    {
+      "case": "synthetic-M-flat-10000-r2",
+      "file": "samples-242738.jsonl",
+      "sha256": "0e503c91a0e7e0a680718dd8d63ff9e5018b5459fa24878b0e3ae172b81fdd9f"
+    },
+    {
+      "case": "synthetic-M-flat-10000-r3",
+      "file": "samples-270035.jsonl",
+      "sha256": "d9bf4af43704f5516b648fdc5ab95f66b90b1b7f31dff359ac473f33b602b799"
+    },
+    {
+      "case": "synthetic-M-flat-10000-r3",
+      "file": "samples-270113.jsonl",
+      "sha256": "a4249f501060b3c5ffab5c3f9e5e2a65660cca3e1c5303329ebb6f6f056a2636"
+    },
+    {
+      "case": "synthetic-M-flat-100000-r1",
+      "file": "samples-219988.jsonl",
+      "sha256": "2f7e42ce1c575e0b717213df6f83dfdac6e629181da35e6c1a14d5b94578f76b"
+    },
+    {
+      "case": "synthetic-M-flat-100000-r1",
+      "file": "samples-220041.jsonl",
+      "sha256": "6cf34f74e9ee079cb231a4146cb9a4605f627ba6bc37827d150f5f73a79046a3"
+    },
+    {
+      "case": "synthetic-M-flat-100000-r2",
+      "file": "samples-244382.jsonl",
+      "sha256": "e333f14076c621cd1dba985fe807e9f65dec5ecb66b1093896ece0ce90e6fa58"
+    },
+    {
+      "case": "synthetic-M-flat-100000-r2",
+      "file": "samples-244423.jsonl",
+      "sha256": "590a6b44a497ad4d4887fb107abdd63d65b0eaaae738ad300472eeeed2b63aab"
+    },
+    {
+      "case": "synthetic-M-flat-100000-r3",
+      "file": "samples-261452.jsonl",
+      "sha256": "3b4bf0912252fe74fa59c92b1a1639844871cbea000a5cab2cd390a97ec5a73c"
+    },
+    {
+      "case": "synthetic-M-flat-100000-r3",
+      "file": "samples-261497.jsonl",
+      "sha256": "acbbc676e2ad81a4b0555e147d342cf95c8a8eb668f4d35af3a10a5135640985"
+    },
+    {
+      "case": "synthetic-M-tree4-100000-r1",
+      "file": "samples-228894.jsonl",
+      "sha256": "7522d4eb631b74b0b499e91d9342f98bca7eef5827b03f18f811aad894a8a447"
+    },
+    {
+      "case": "synthetic-M-tree4-100000-r1",
+      "file": "samples-228965.jsonl",
+      "sha256": "0c330aa0a725dbcc68b19cfcffe92f62406c657ccec3c9a1b759d41c65a1dfa9"
+    },
+    {
+      "case": "synthetic-M-tree4-100000-r2",
+      "file": "samples-249047.jsonl",
+      "sha256": "a28ebdcc5a9ada085e4ebe54a2b7936de0c7464a4bfd7bcd3981ba5d00369517"
+    },
+    {
+      "case": "synthetic-M-tree4-100000-r2",
+      "file": "samples-249086.jsonl",
+      "sha256": "e3a91862a69a0400ef09dd441ae76b09dc2b56160b3b634b2afdf5216be51ef5"
+    },
+    {
+      "case": "synthetic-M-tree4-100000-r3",
+      "file": "samples-268095.jsonl",
+      "sha256": "d1d529fc676bf10a02e36f7d4d9c69ca0dc07bb684e2a4391d885ce611a598f8"
+    },
+    {
+      "case": "synthetic-M-tree4-100000-r3",
+      "file": "samples-268199.jsonl",
+      "sha256": "eff3e300c516b761a23e7c36191ae03b69dd3ea64998d1237396e819f5d57648"
+    },
+    {
+      "case": "synthetic-R-1048576-c1-r1",
+      "file": "samples-231944.jsonl",
+      "sha256": "9337d0d45f543e47fcda06bc0151f11c9c788b0cc0f2f8fa07a8501a32625eb7"
+    },
+    {
+      "case": "synthetic-R-1048576-c1-r2",
+      "file": "samples-243269.jsonl",
+      "sha256": "6fcd2c32986d5518f6ea6bf08218da45cae9e774285e1009127638a5e1b3d67b"
+    },
+    {
+      "case": "synthetic-R-1048576-c1-r3",
+      "file": "samples-270559.jsonl",
+      "sha256": "3b5202935891c6784171df4a5c6e4e9bfaeb09117eea53f17ece46e813a226db"
+    },
+    {
+      "case": "synthetic-R-1048576-c16-r1",
+      "file": "samples-225253.jsonl",
+      "sha256": "6055b5b41376f0fa3218859e50fd4f19cbb520ff963bd8f112d7a3cfcd68989a"
+    },
+    {
+      "case": "synthetic-R-1048576-c16-r2",
+      "file": "samples-251792.jsonl",
+      "sha256": "d39418cbd11632bbdbcee0b630bb3db1ebc9c72d053f12d70fa48da67562967b"
+    },
+    {
+      "case": "synthetic-R-1048576-c16-r3",
+      "file": "samples-272322.jsonl",
+      "sha256": "50287718179646f195303fb2a8dffc05f2348d5e6ea82c0377a3190e524c19f9"
+    },
+    {
+      "case": "synthetic-R-1048576-c4-r1",
+      "file": "samples-221604.jsonl",
+      "sha256": "46088c18033fbde4275e716470b816eac7fef9265c4bdd8102764ce162f2f374"
+    },
+    {
+      "case": "synthetic-R-1048576-c4-r2",
+      "file": "samples-244137.jsonl",
+      "sha256": "38b49774fb86c4819101d13c213d66e220e9884406a33eb5b9ba84931ccebf62"
+    },
+    {
+      "case": "synthetic-R-1048576-c4-r3",
+      "file": "samples-260060.jsonl",
+      "sha256": "d80c11a42793a71557e09e45e1c873e537850a1754fbc19a4db110722ebebbe9"
+    },
+    {
+      "case": "synthetic-R-4096-c1-r1",
+      "file": "samples-227348.jsonl",
+      "sha256": "37a6b6d1b1cdf7a1669d924f23d5a4fd26a57ba512228a455d1019eb254c388e"
+    },
+    {
+      "case": "synthetic-R-4096-c1-r2",
+      "file": "samples-249942.jsonl",
+      "sha256": "5ff50ab01c10f6b21789d6471511e02809e7ef6af3015f296f5ce81532f40ee2"
+    },
+    {
+      "case": "synthetic-R-4096-c1-r3",
+      "file": "samples-271605.jsonl",
+      "sha256": "727e44e8ae993a8265b8a1f5ed798db34bf1f4a54f0643a325449928d1e0837d"
+    },
+    {
+      "case": "synthetic-R-4096-c16-r1",
+      "file": "samples-224226.jsonl",
+      "sha256": "89c6de513176618648d1285508f01bd7fd338d3b2f413804fb59f97aee73104c"
+    },
+    {
+      "case": "synthetic-R-4096-c16-r2",
+      "file": "samples-250276.jsonl",
+      "sha256": "1379b7b880f435e5f4bb1177c8a4cce06b1c06d5d833e4da886761ff5e04b8d7"
+    },
+    {
+      "case": "synthetic-R-4096-c16-r3",
+      "file": "samples-273820.jsonl",
+      "sha256": "9d6133f299e20bca1d21ec525a9265ad40225f97905c1eca1404f9d23acc3ecb"
+    },
+    {
+      "case": "synthetic-R-4096-c4-r1",
+      "file": "samples-238497.jsonl",
+      "sha256": "f4d44ec55afeb6401a30f9fce1a37d180b7dadd6d386abc128a3aafcec0c86fc"
+    },
+    {
+      "case": "synthetic-R-4096-c4-r2",
+      "file": "samples-248727.jsonl",
+      "sha256": "673b0a4a2f6caa8fca85f8da022abf752170e6a940b6c5905d9921851684bc33"
+    },
+    {
+      "case": "synthetic-R-4096-c4-r3",
+      "file": "samples-270899.jsonl",
+      "sha256": "6bb9f766afc43ebad1ed2ef39612d63d0bb203117d58627486ec3b987df7c540"
+    },
+    {
+      "case": "synthetic-R-67108864-c1-r1",
+      "file": "samples-225324.jsonl",
+      "sha256": "3c16956734fe8ba245e8a66b1854dd2a98e10cafac3e2a3f84b75ddea5e4bc20"
+    },
+    {
+      "case": "synthetic-R-67108864-c1-r2",
+      "file": "samples-254209.jsonl",
+      "sha256": "542dbde37a12f61402d325f8a5bd9808fec610ba9e88f4afce6d0178bd3556ef"
+    },
+    {
+      "case": "synthetic-R-67108864-c1-r3",
+      "file": "samples-267800.jsonl",
+      "sha256": "f56033eeb8da29e09836a26fc84cc987d490fca740d7a3e1feb57c242b087f1f"
+    },
+    {
+      "case": "synthetic-R-67108864-c16-r1",
+      "file": "samples-213702.jsonl",
+      "sha256": "1610d804fb68ebc3e0b943974f30403fbe82a35a5fe8a31cd7277ea38b5e6b2d"
+    },
+    {
+      "case": "synthetic-R-67108864-c16-r2",
+      "file": "samples-254649.jsonl",
+      "sha256": "32544cdeb93d437833360062f26acafef0373618b9b27c807c61097e0c7e7488"
+    },
+    {
+      "case": "synthetic-R-67108864-c16-r3",
+      "file": "samples-267963.jsonl",
+      "sha256": "171d4c6e2fa86140e3783f43bbf17afd67a9c1978b0bd1a4066d0f4bff202b01"
+    },
+    {
+      "case": "synthetic-R-67108864-c4-r1",
+      "file": "samples-229902.jsonl",
+      "sha256": "58e5eff80d0f6f290a590fb3b9a4f5b656ba45195aee4709114983e25b56efa1"
+    },
+    {
+      "case": "synthetic-R-67108864-c4-r2",
+      "file": "samples-248577.jsonl",
+      "sha256": "bbc0c5b177d42e335bad712d5bcfab124bba1ef60df1cd1c0b24f9881282e464"
+    },
+    {
+      "case": "synthetic-R-67108864-c4-r3",
+      "file": "samples-255929.jsonl",
+      "sha256": "d3624b2fb1d84d195986ac6320bbc134630d87dd13aae9b73f0aacab57386050"
+    },
+    {
+      "case": "synthetic-R-cross-zone-1GiB-r1",
+      "file": "samples-231693.jsonl",
+      "sha256": "7fd689846a76d02af890e6eb8f9e640458af9e493eeb12c2106a379dc80716b9"
+    },
+    {
+      "case": "synthetic-R-cross-zone-1GiB-r2",
+      "file": "samples-247623.jsonl",
+      "sha256": "759e27007ac7198202abdfd6e3917049e7c460215fda7fb0b7b992f522c431fd"
+    },
+    {
+      "case": "synthetic-R-cross-zone-1GiB-r3",
+      "file": "samples-270783.jsonl",
+      "sha256": "01142e861f19e22616b2944f7356a9e7d5196cf4addc943efee0c82a091fc0d8"
+    },
+    {
+      "case": "synthetic-W-1048576-c1-r1",
+      "file": "samples-228359.jsonl",
+      "sha256": "8de87f9f41dc7a3ae47ded4e8a03d6720b2cb3167e5240a3aa772232d5489fa9"
+    },
+    {
+      "case": "synthetic-W-1048576-c1-r2",
+      "file": "samples-243814.jsonl",
+      "sha256": "a3500967e6a657bdac29d87cc1426506b188da7bb77c0660df16fb9a28dd2605"
+    },
+    {
+      "case": "synthetic-W-1048576-c1-r3",
+      "file": "samples-267897.jsonl",
+      "sha256": "c31187c430933b43b20d97c3d1133ba7157ff1c8f38ec965f65adaa57b60df9b"
+    },
+    {
+      "case": "synthetic-W-1048576-c16-r1",
+      "file": "samples-226473.jsonl",
+      "sha256": "8a008b173ae82c1bec98828b5646662d417c3b678930a583a37adae81b3419a1"
+    },
+    {
+      "case": "synthetic-W-1048576-c16-r2",
+      "file": "samples-252883.jsonl",
+      "sha256": "ab1d7b7f60538794696d8933cab63e7e15596ca24c52065e84bd9f7b08be01d1"
+    },
+    {
+      "case": "synthetic-W-1048576-c16-r3",
+      "file": "samples-272270.jsonl",
+      "sha256": "29d6cc3ec1877afe652c8684a7bba82b6398aab6a10780dc6be72cd8d72f453b"
+    },
+    {
+      "case": "synthetic-W-1048576-c4-r1",
+      "file": "samples-214239.jsonl",
+      "sha256": "0d74ec62bd6482264a0671525bdd4ead01e67e90a18724155b996a5c8202c6e4"
+    },
+    {
+      "case": "synthetic-W-1048576-c4-r2",
+      "file": "samples-255338.jsonl",
+      "sha256": "2afbdb6c60f4c02f1bc569d0f5d5f1580889a75de3245740d6949a60b84630db"
+    },
+    {
+      "case": "synthetic-W-1048576-c4-r3",
+      "file": "samples-258045.jsonl",
+      "sha256": "68215aca413bc578b47a6ed58098d8e0ed566701ecb25ae3ee57bf526337484f"
+    },
+    {
+      "case": "synthetic-W-4096-c1-r1",
+      "file": "samples-225425.jsonl",
+      "sha256": "bd0c2e3fe41f70f3846c30e37033c2ccd1c5d5d39b8fa7c208b23a7097c2318d"
+    },
+    {
+      "case": "synthetic-W-4096-c1-r2",
+      "file": "samples-247436.jsonl",
+      "sha256": "029c287c63d27218a9f25011d446bb0b1ef61d74d07ff2bc3bfc417dfe18d30e"
+    },
+    {
+      "case": "synthetic-W-4096-c1-r3",
+      "file": "samples-269934.jsonl",
+      "sha256": "9b969dcc6e3540cdf7d688dad75f4ef62db3926012c57665b16f237d4939bff6"
+    },
+    {
+      "case": "synthetic-W-4096-c16-r1",
+      "file": "samples-226722.jsonl",
+      "sha256": "bc3fb65f2bd9db87f48bc3ba44d281452317cf27fad8a70b82f1e69c4e508aaf"
+    },
+    {
+      "case": "synthetic-W-4096-c16-r2",
+      "file": "samples-239603.jsonl",
+      "sha256": "427396bc5195cbe7a6e50c8319ca7837b45a4afef990d41959c918e869c7d0f2"
+    },
+    {
+      "case": "synthetic-W-4096-c16-r3",
+      "file": "samples-266223.jsonl",
+      "sha256": "136cb5489e8572338884ff259e435c8271bc58a0fcb35187c83f28a5c3168894"
+    },
+    {
+      "case": "synthetic-W-4096-c4-r1",
+      "file": "samples-221452.jsonl",
+      "sha256": "18060527c4feba62cac0aa57297e0a818ea1357d67352b4dd0cd33943bde61a6"
+    },
+    {
+      "case": "synthetic-W-4096-c4-r2",
+      "file": "samples-244209.jsonl",
+      "sha256": "b1dc1e6b9a229e87c5df2e501cac889cdd9595b9490bc66bc371cee1bbe76129"
+    },
+    {
+      "case": "synthetic-W-4096-c4-r3",
+      "file": "samples-256402.jsonl",
+      "sha256": "32fba26412e8fa8be3238b8d02dd3d5f78a36b34af30eaa445d25795d41edeb5"
+    },
+    {
+      "case": "synthetic-W-4096-c4-z64-r1",
+      "file": "samples-221434.jsonl",
+      "sha256": "84605d35664f428bebfafbcf57558247677f2986b3c58a2d6f9f18c4082b1dff"
+    },
+    {
+      "case": "synthetic-W-4096-c4-z64-r2",
+      "file": "samples-250885.jsonl",
+      "sha256": "19f0426c452262ca7d49635c25656ea7adefc360d6c7fc861f16c8c0100e88be"
+    },
+    {
+      "case": "synthetic-W-4096-c4-z64-r3",
+      "file": "samples-273791.jsonl",
+      "sha256": "f229cf1f452d6a9620e26de567e8aaca1571f090dceb15897d175d26ef814d8d"
+    },
+    {
+      "case": "synthetic-W-67108864-c1-r1",
+      "file": "samples-227611.jsonl",
+      "sha256": "d8fc7fbc7c6f2710466ca680cd3c246984a3f55add414024c0761cc5de67188a"
+    },
+    {
+      "case": "synthetic-W-67108864-c1-r2",
+      "file": "samples-243165.jsonl",
+      "sha256": "cd2bf42b6c633e93b3a238abcac4b4d633383c14f28f7b6aa5315ae8bd915197"
+    },
+    {
+      "case": "synthetic-W-67108864-c1-r3",
+      "file": "samples-257941.jsonl",
+      "sha256": "e379f04057bfa4e2d90466a09b53ba0e2ec0bad60e4e5db0e697bcb0511e8033"
+    },
+    {
+      "case": "synthetic-W-67108864-c16-r1",
+      "file": "samples-231741.jsonl",
+      "sha256": "46d92194be73583e5c104405b7d908c3685b354e6149a16a781b121217dceee1"
+    },
+    {
+      "case": "synthetic-W-67108864-c16-r2",
+      "file": "samples-255378.jsonl",
+      "sha256": "e9bf41dadbaa8121c2253a7d2e4f9fca6efc38715a364a4dd3f16b8051fe1b77"
+    },
+    {
+      "case": "synthetic-W-67108864-c16-r3",
+      "file": "samples-258895.jsonl",
+      "sha256": "34c6b68123833633a8680a7b416fb194a7572a37afa77d723f7d61b98f040a4b"
+    },
+    {
+      "case": "synthetic-W-67108864-c4-r1",
+      "file": "samples-229765.jsonl",
+      "sha256": "8384aff9404792364ac1deb2456c8d2f9435e2d4a1bd018975ee9b6badb5a023"
+    },
+    {
+      "case": "synthetic-W-67108864-c4-r2",
+      "file": "samples-255151.jsonl",
+      "sha256": "796b46541baacf49f6a83bbf1be62146e663e6bdf769b2b265c64c26a184ee00"
+    },
+    {
+      "case": "synthetic-W-67108864-c4-r3",
+      "file": "samples-257245.jsonl",
+      "sha256": "14cd23a86d46f6aa30ef95a03e4a912f96e9626d2b22fc57a30dd0f0b261dc3a"
+    },
+    {
+      "case": "synthetic-X-1-1-r1",
+      "file": "samples-224900.jsonl",
+      "sha256": "7b5e997a3fafc0b7e59f46f307fd63fe5b13896e10cf1ea25966031fa09f577a"
+    },
+    {
+      "case": "synthetic-X-1-1-r1",
+      "file": "samples-224917.jsonl",
+      "sha256": "a33d8ed3e1fe6d10b6337b8c6e8ed492329b4262b983ef646dad8412c118eecd"
+    },
+    {
+      "case": "synthetic-X-1-1-r2",
+      "file": "samples-254784.jsonl",
+      "sha256": "cfc9e764c6bda4139d37efd8c3b1bd45408ce9f4beb49cc5c91a5f3b89d965ff"
+    },
+    {
+      "case": "synthetic-X-1-1-r2",
+      "file": "samples-254801.jsonl",
+      "sha256": "7ae339bf115f8ddb32b87eb51e0ac05ad7f5ed42f9e6555e2cd486a22d3f683c"
+    },
+    {
+      "case": "synthetic-X-1-1-r3",
+      "file": "samples-256527.jsonl",
+      "sha256": "4bf4b0cd18d1215e098cfdca798170379af94918830043672083a4c044758b98"
+    },
+    {
+      "case": "synthetic-X-1-1-r3",
+      "file": "samples-256545.jsonl",
+      "sha256": "b7018f83343df8c521d194aadf32a669414067a3f635a7a3a140eea518209b2d"
+    },
+    {
+      "case": "synthetic-X-4-4-r1",
+      "file": "samples-230430.jsonl",
+      "sha256": "89a45dd782ba944dc62c916c501a397efeaef5cc2df855aaa17d6cca6419f030"
+    },
+    {
+      "case": "synthetic-X-4-4-r1",
+      "file": "samples-230447.jsonl",
+      "sha256": "7bfe4d0b16b4518e026f9afd7a6d34a6d4d3e37c99eb2c79676fc600b8d30cc5"
+    },
+    {
+      "case": "synthetic-X-4-4-r2",
+      "file": "samples-252546.jsonl",
+      "sha256": "ad20dc53ae64bb182e24f424b8233ec6812c69a693388acca0afa8e262f26d6e"
+    },
+    {
+      "case": "synthetic-X-4-4-r2",
+      "file": "samples-252583.jsonl",
+      "sha256": "4e4a9db33a613fb66738812ade8a69cae0336a0e93e1a96e0c4ca48771cbcb9b"
+    },
+    {
+      "case": "synthetic-X-4-4-r3",
+      "file": "samples-256864.jsonl",
+      "sha256": "12af52123e0e66773623654429d184cb3a9c87a3b9d7b6d9dd44e8c03d892d28"
+    },
+    {
+      "case": "synthetic-X-4-4-r3",
+      "file": "samples-256882.jsonl",
+      "sha256": "79b21518a12cac2a52c221f69f82dc1c689a08c7364db1f60fe189b4c74d18c7"
+    },
+    {
+      "case": "synthetic-X-4-4-z64-r1",
+      "file": "samples-222744.jsonl",
+      "sha256": "720c94797cb2dc9cad09b21c7835d56deaf3ee5e67de8e040f7e4134df767624"
+    },
+    {
+      "case": "synthetic-X-4-4-z64-r1",
+      "file": "samples-222756.jsonl",
+      "sha256": "f96d240a2f4c4372b8a83360eac1326ff060ca80b21c51c558d80af64a3f379f"
+    },
+    {
+      "case": "synthetic-X-4-4-z64-r2",
+      "file": "samples-243437.jsonl",
+      "sha256": "9f49499ab47a33adc2701c2c20e855a5afcf4ceee733f8e9675ff0103edb66d4"
+    },
+    {
+      "case": "synthetic-X-4-4-z64-r2",
+      "file": "samples-243450.jsonl",
+      "sha256": "1e976abd5573e19e08dc92c61db09927f95efdfcbe2f9d2589e8c20152f3f191"
+    },
+    {
+      "case": "synthetic-X-4-4-z64-r3",
+      "file": "samples-259380.jsonl",
+      "sha256": "87e7e0ecfd9c0fc1b6aacde09723d66e96441bfabd4524ef060bbf12cf07322f"
+    },
+    {
+      "case": "synthetic-X-4-4-z64-r3",
+      "file": "samples-259392.jsonl",
+      "sha256": "1f992a803363f4a987e840d76c583087c8f5c1dd679ba266f3d3a68fae599769"
+    }
+  ],
+  "sourceRun": "build/performance-baseline/20261016T031735Z-both-standard"
+}

@@ -1,0 +1,506 @@
+{
+  "synthetic-M-deep32-100000-r1": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 212.598714,
+      "record": {
+        "bytes": 0,
+        "endNS": 54592150307434,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 54591937708720,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.240533,
+      "record": {
+        "bytes": 0,
+        "endNS": 54554163668260,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 54554102427727,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "e60baaca648c760d550fa041ab1516028f4f086cb3cc65a10b5ab528c9431251"
+  },
+  "synthetic-M-deep32-100000-r2": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 212.507612,
+      "record": {
+        "bytes": 0,
+        "endNS": 68382616145390,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 68382403637778,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.281983,
+      "record": {
+        "bytes": 0,
+        "endNS": 68344680622761,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 68344619340778,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "3af1498db863ebc928ebaba750a062fbbdf6ebc6f7ffed9c9214b859889de39c"
+  },
+  "synthetic-M-deep32-100000-r3": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 213.947833,
+      "record": {
+        "bytes": 0,
+        "endNS": 88788689805337,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 88788475857504,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.163866,
+      "record": {
+        "bytes": 0,
+        "endNS": 88750623311706,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 88750562147840,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "ab46093429a59c27b58a72fbf1645619693cd8b5c3b833025a66ce11856e0be3"
+  },
+  "synthetic-M-deep8-100000-r1": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 214.360121,
+      "record": {
+        "bytes": 0,
+        "endNS": 52016357816490,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 52016143456369,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.046566,
+      "record": {
+        "bytes": 0,
+        "endNS": 51978271724330,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 51978210677764,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "86cf4926bdf8ed12533a1828482a5baa37305de75f400a7724e6d429a179eeb4"
+  },
+  "synthetic-M-deep8-100000-r2": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 212.605087,
+      "record": {
+        "bytes": 0,
+        "endNS": 79751482861790,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 79751270256703,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.24889,
+      "record": {
+        "bytes": 0,
+        "endNS": 79713586043954,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 79713524795064,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "a018a9838142b9a9e12615e6c1a75ed831cf15788773f3d4813ad7841734210b"
+  },
+  "synthetic-M-deep8-100000-r3": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 213.168616,
+      "record": {
+        "bytes": 0,
+        "endNS": 84314942077166,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 84314728908550,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.072348,
+      "record": {
+        "bytes": 0,
+        "endNS": 84276973579028,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 84276912506680,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "94032ea5051937319342eb67e2b644b75a94d4acb32e8ff9b0e331b445aad2bd"
+  },
+  "synthetic-M-flat-1000-r1": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 10.37219,
+      "record": {
+        "bytes": 0,
+        "endNS": 65512311100424,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 65512300728234,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.19055,
+      "record": {
+        "bytes": 0,
+        "endNS": 65475280184714,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 65475218994164,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "146fbed0872e6ce20a416cbb27f66e88cb8bc12aeef691b01f1a4dfc25f07d95"
+  },
+  "synthetic-M-flat-1000-r2": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 10.37165,
+      "record": {
+        "bytes": 0,
+        "endNS": 75054077641519,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 75054067269869,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.616445,
+      "record": {
+        "bytes": 0,
+        "endNS": 75017101584654,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 75017039968209,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "e01bdf3b106c879429b4053d7c425347da631ad50d270f9e0554fa5385694b89"
+  },
+  "synthetic-M-flat-1000-r3": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 10.40588,
+      "record": {
+        "bytes": 0,
+        "endNS": 94164108039524,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 94164097633644,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.364534,
+      "record": {
+        "bytes": 0,
+        "endNS": 94127220694765,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 94127159330231,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "838723e8e2a412509f53d86e9127c1b44c298810103dfea6a4114f8ba744a5f9"
+  },
+  "synthetic-M-flat-10000-r1": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 61.143531,
+      "record": {
+        "bytes": 0,
+        "endNS": 66007242762189,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 66007181618658,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.358398,
+      "record": {
+        "bytes": 0,
+        "endNS": 65970670435731,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 65970609077333,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "8c5588a302a17f732a4856cbab3e090eca79b973e35f7b3b3956784028453a2b"
+  },
+  "synthetic-M-flat-10000-r2": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 61.028403,
+      "record": {
+        "bytes": 0,
+        "endNS": 69658672450003,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 69658611421600,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.064051,
+      "record": {
+        "bytes": 0,
+        "endNS": 69620094688311,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 69620033624260,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "8221aceaf0cc6a00e4619d32e7abe6fec3c142f5ebaae795ad194b5580578252"
+  },
+  "synthetic-M-flat-10000-r3": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 113.087716,
+      "record": {
+        "bytes": 0,
+        "endNS": 91864685824693,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 91864572736977,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.418277,
+      "record": {
+        "bytes": 0,
+        "endNS": 91827513251997,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 91827451833720,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "95269f4aaec0fb1c453830caa132236d7b50ba597e62f2170796d67a24e8185e"
+  },
+  "synthetic-M-flat-100000-r1": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 214.298677,
+      "record": {
+        "bytes": 0,
+        "endNS": 52976398400036,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 52976184101359,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.146767,
+      "record": {
+        "bytes": 0,
+        "endNS": 52938380378280,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 52938319231513,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "ce524b44748550817ae4eafa04388d83bd0ef60b268ebc58ccf9272575498595"
+  },
+  "synthetic-M-flat-100000-r2": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 212.847028,
+      "record": {
+        "bytes": 0,
+        "endNS": 71330244582610,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 71330031735582,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.094744,
+      "record": {
+        "bytes": 0,
+        "endNS": 71292294927452,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 71292233832708,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "19b52a96915e71863b74331e72dc6e5047b7a27f0064135ae8658ad622e71d6c"
+  },
+  "synthetic-M-flat-100000-r3": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 212.913863,
+      "record": {
+        "bytes": 0,
+        "endNS": 87471030426419,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 87470817512556,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 60.998169,
+      "record": {
+        "bytes": 0,
+        "endNS": 87433159823300,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 87433098825131,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "602f40117e8b10da79c951784f9c2f9f6d8ac438a8607225c327bc7e31ad5d1c"
+  },
+  "synthetic-M-tree4-100000-r1": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 212.627354,
+      "record": {
+        "bytes": 0,
+        "endNS": 59619955514108,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 59619742886754,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 60.984631,
+      "record": {
+        "bytes": 0,
+        "endNS": 59582079918038,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 59582018933407,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "784c23381ccbc5ede358b3490e8a95bb312dd0915a837108e9cb088c809112de"
+  },
+  "synthetic-M-tree4-100000-r2": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 212.659205,
+      "record": {
+        "bytes": 0,
+        "endNS": 76009356381291,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 76009143722086,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.137957,
+      "record": {
+        "bytes": 0,
+        "endNS": 75971413580959,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 75971352443002,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "05d7fa48d2326a9d583936d69834bab51f0d9b72d08cae264d9f88f071f0493f"
+  },
+  "synthetic-M-tree4-100000-r3": {
+    "afterDatasetSeed": {
+      "line": 68,
+      "milliseconds": 213.674684,
+      "record": {
+        "bytes": 0,
+        "endNS": 90187077658252,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 90186863983568,
+        "status": 200
+      }
+    },
+    "initial": {
+      "line": 1,
+      "milliseconds": 61.623775,
+      "record": {
+        "bytes": 0,
+        "endNS": 90148434834842,
+        "op": "startup",
+        "phase": "startup",
+        "startNS": 90148373211067,
+        "status": 200
+      }
+    },
+    "semantics": "M 的第二条启动事件发生在离线造数后；每次完整矩阵重复得到一次该规模启动。终点为 TCP 可连接，约 50 ms 重试周期，随后登录与数据集核验；不是精确服务内部初始化耗时。通用 startup/startup 组混合初次与造数后启动，不作为规模启动指标。",
+    "sourceSHA256": "573a57da7761d87b7c3b4dedc8d750b254f7324e89070c11d35da0ee8ab959ff"
+  }
+}
