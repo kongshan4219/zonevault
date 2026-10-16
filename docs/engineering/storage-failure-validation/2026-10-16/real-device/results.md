@@ -1,7 +1,7 @@
 # Issue #33 M17/M18 真机验证结果
 
-状态：2026-10-16 已完成 4 项真机自验证及门禁，等待用户验收。分支为
-`test/storage-failure-validation`，基于 M07 修复提交 `3d85b0f`；未合并 main，未关闭 Issue。
+状态：2026-10-16 用户已验收 4 项真机验证、门禁与清理结果；Issue #33 已按用户批准的完成范围关闭，剩余缺口由下列独立 Issue 跟踪。
+分支为 `test/storage-failure-validation`，真机验证提交 `ef29400`，基于 M07 修复提交 `3d85b0f`；尚未推送或合并 main。
 本阶段实际写入已授权 HM-SMR 盘、临时切换 zonefs 只读并恢复、执行显式 GC/Reset；使用独立配置、
 SQLite、缓存、端口和账号。没有读取生产配置或正式库，没有停止或改动用户实例，未操作其它块设备、宿主服务或电源。
 
@@ -90,10 +90,11 @@ env PYTHONDONTWRITEBYTECODE=1 python3 scripts/storage-real-failure-validation.py
 
 ## 仍保留的缺口
 
-- M17 不代表整盘耗尽，也未验证缓存与 SQLite/WAL 所在文件系统的实际 ENOSPC。
-- M18 的 EROFS 不代表 M19 介质/链路 EIO；受控装置和相应隔离条件仍未落实。
-- M20 物理掉电按用户要求继续保留；没有单盘/整机断电证据，不从 O_DIRECT、SQLite 提交或正常重启推断掉电耐久。
-- 前阶段未穷举的 multipart 接收中 SIGKILL、全部系统调用边界及 SQLite COMMIT 回执丢失仍保留。
-- 仍待用户验收及明确批准；不合并 main、不关闭 Issue #33。
+- [Issue #35](https://github.com/kongshan4219/zonevault/issues/35)：缓存与 SQLite/WAL 所在文件系统的实际 ENOSPC。M17 仅证明单区容量边界，不代表整盘耗尽。
+- [Issue #36](https://github.com/kongshan4219/zonevault/issues/36)：M19 介质/链路 EIO；受控装置和相应隔离条件仍未落实，M18 的 EROFS 不能替代。
+- [Issue #37](https://github.com/kongshan4219/zonevault/issues/37)：M20 物理掉电；没有单盘/整机断电证据，不从 O_DIRECT、SQLite 提交或正常重启推断掉电耐久。
+- [Issue #38](https://github.com/kongshan4219/zonevault/issues/38)：前阶段未穷举的 multipart 接收中 SIGKILL、清理系统调用边界及 SQLite COMMIT 回执丢失。
+
+用户已验收当前完成范围并批准 #33 关闭，要求暂不合并 main；以上缺口继续保持未测，后续 Issue 仍开放。
 
 [专项入口](../../../storage-failure-validation.md) · [方案](../../../../design/storage-failure-validation.md) · [Issue #33](https://github.com/kongshan4219/zonevault/issues/33)

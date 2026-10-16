@@ -1,10 +1,12 @@
 # 存储故障专项验证
 
-状态：2026-10-16 用户已确认[验证方案](../design/storage-failure-validation.md)，M07 两项缺陷已复现并修复；
+状态：2026-10-16 用户已验收 M07 两项缺陷修复、34 个模拟故障/SIGKILL 用例、4 个 M17/M18 真机用例
+及其门禁、清理与证据归档。[Issue #33](https://github.com/kongshan4219/zonevault/issues/33) 已获明确批准并按此完成范围关闭，
+实际 ENOSPC、M19、M20 及剩余崩溃边界转入下表的独立 Issue，仍为未测缺口。
 模拟故障和 SIGKILL 见[模拟阶段结果](storage-failure-validation/2026-10-16/results.md)；实际 zonefs 容量及
-只读错误见[M17/M18 真机结果](storage-failure-validation/2026-10-16/real-device/results.md)。跟踪入口为
-[Issue #33](https://github.com/kongshan4219/zonevault/issues/33)，不得据此关闭 Issue。
-分析基线为 `9bbbd70fc2e0b4afa179dc886ff9e95fbc7f316e`，工作分支为 `test/storage-failure-validation`。
+只读错误见[M17/M18 真机结果](storage-failure-validation/2026-10-16/real-device/results.md)。
+分析基线为 `9bbbd70fc2e0b4afa179dc886ff9e95fbc7f316e`，工作分支为 `test/storage-failure-validation`；
+方案、修复和真机验证提交分别为 `283d413`、`3d85b0f`、`ef29400`，尚未推送或合并 main。
 
 ## 现有覆盖与证明范围
 
@@ -95,9 +97,14 @@ runtime PM（当前 `on/active`）和 SATA 链路省电策略（`max_performance
 | 只读环境检查、源码覆盖核对 | 已完成，原始结构化环境证据如上 |
 | 新增确定性模拟故障、精确时点 SIGKILL | 已执行，独立普通文件模拟 zone；逐例结果及判定见[执行结果](storage-failure-validation/2026-10-16/results.md) |
 | 真实 zonefs 容量或只读错误 | M17 + M18 上传/GC 写入/Reset 共 4 项通过；实际 EFBIG/EROFS，见[真机结果](storage-failure-validation/2026-10-16/real-device/results.md) |
-| 镜像文件系统 ENOSPC、受控硬件 I/O 故障 | 分别待隔离方案、硬件条件落实，未执行 |
-| 单盘/整机物理掉电 | 条件未证实、未执行，不能由其它类别替代 |
-| 用户验收、合并、Issue 关闭 | 均未发生 |
+| 实际文件系统 ENOSPC | [Issue #35](https://github.com/kongshan4219/zonevault/issues/35)：缓存及 SQLite/WAL 分开验证，待有界隔离资源与相应授权，未执行 |
+| M19 介质/链路 I/O 故障 | [Issue #36](https://github.com/kongshan4219/zonevault/issues/36)：受控装置及隔离条件待落实，未执行；EROFS 不替代 EIO |
+| M20 单盘/整机物理掉电 | [Issue #37](https://github.com/kongshan4219/zonevault/issues/37)：供电与现场恢复条件未证实、未执行，不能由其它类别替代 |
+| 剩余崩溃边界 | [Issue #38](https://github.com/kongshan4219/zonevault/issues/38)：multipart 接收中 SIGKILL、遗漏的清理系统调用边界及 SQLite COMMIT 回执丢失仍未穷举 |
+| 用户验收、合并、Issue 关闭 | 已完成范围验收通过；#33 按批准范围关闭，#35–#38 保持开放；用户要求暂不合并 main |
+
+本次验收沿用上述执行证据，没有新增故障执行或独立黑盒测试记录。父 Issue 关闭不表示后续缺口通过，
+也不表示修复已进入 main；各后续 Issue 保留故障来源、执行条件、恢复安排及验收标准。
 
 环境分析阶段只做只读查询；模拟阶段使用普通文件 zone 和自有子进程。M17/M18 阶段使用
 授权 HM-SMR 盘、独立配置/SQLite/缓存，实际写入有限顺序区、临时 remount-ro、恢复原挂载并显式 GC/Reset，

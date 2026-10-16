@@ -1,9 +1,9 @@
 # 存储故障验证方案
 
-状态：2026-10-16 用户已确认方案，M07、模拟故障与 SIGKILL 已完成自验证；随后授权的
-M17/M18 真机容量及只读拒绝验证也已完成，见[真机结果](../engineering/storage-failure-validation/2026-10-16/real-device/results.md)。
-已实现的入口、执行结果和未测范围见[专项结果](../engineering/storage-failure-validation/2026-10-16/results.md)；
-物理掉电暂留缺口，用户尚未验收，不合并 main、不关闭 Issue #33。
+状态：2026-10-16 用户已验收 M07 修复、模拟故障与 SIGKILL，以及 M17/M18 真机容量及只读拒绝验证，
+见[模拟结果](../engineering/storage-failure-validation/2026-10-16/results.md)和[真机结果](../engineering/storage-failure-validation/2026-10-16/real-device/results.md)。
+Issue #33 已按用户明确批准的完成范围关闭，实际 ENOSPC、M19、M20 及剩余崩溃边界分别由
+[后续 Issue #35–#38](../engineering/storage-failure-validation.md#证据状态与验收)跟踪，仍未验证；暂不合并 main。
 当前覆盖、静态风险与本机观察以[专项说明](../engineering/storage-failure-validation.md)为准。
 这是现有一致性与启动对账验证，无界面变化，无需原型；不增加备份恢复、冗余或自动 GC。
 
@@ -105,7 +105,8 @@ SQL `RAISE(FAIL)` 不是“提交成功但回执丢失”；后者要在提交�
 6. 证据放 `docs/engineering/storage-failure-validation/<日期>/`，只保留最终判定、失败最小证据、清理证明及必要原始观测。
    每例至少包含 commit/构建 SHA-256、环境/故障来源、精确时点命中、退出信号、前后内容清单、账本/队列/预算、
    zone 状态、错误与清理结果；`pass/fail/blocked/not-run` 独立列出，证据文件加校验和，不提交凭据或整库敏感数据。
-7. Issue #33 链接方案、执行结果、已复现缺陷与修复提交；协议取舍先确认，恢复既定行为的缺陷直接修复。
-   只有实际完成的验收项才更新状态；缺物理掉电条件时保留未测项，最终由用户验收并明确批准合并/关单。
+7. Issue #33 保留已验收范围、执行结果与修复提交，未测范围由 #35–#38 分别跟踪。
+   协议取舍先确认，恢复既定行为的缺陷直接修复；只有实际完成的验收项才更新状态。
+   缺物理掉电条件时保留未测项，用户验收、合并批准与关单批准分别记录。
 
 [返回专项说明](../engineering/storage-failure-validation.md) · [开发流程](../development-workflow.md)
