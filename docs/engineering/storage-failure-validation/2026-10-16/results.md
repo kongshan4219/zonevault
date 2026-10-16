@@ -1,7 +1,7 @@
 # Issue #33 模拟故障与 SIGKILL 结果
 
 状态：2026-10-16 用户已验收本阶段实现与验证结果；Issue #33 已按用户批准的完成范围关闭，剩余缺口由下表的独立 Issue 跟踪。
-分支为 `test/storage-failure-validation`；尚未推送或合并 main。本模拟阶段没有真实 HM-SMR/ZBD 写入、
+开发分支为 `test/storage-failure-validation`；用户已明确批准合并、推送 main，交付状态见 Issue #33。本模拟阶段没有真实 HM-SMR/ZBD 写入、
 挂载变更、物理掉电或用户服务操作。没有新增备份恢复、冗余、自动 GC 或持久化协议。
 
 本页记录模拟阶段；之后完成的实际 zonefs 容量及只读拒写/Reset 验证见[M17/M18 真机结果](real-device/results.md)。
@@ -98,6 +98,6 @@ Python 语法解析、文档路径/章节/入口核对和 `git diff --check` 亦
 | multipart 接收中 SIGKILL、清理每一个系统调用边界、SQLite COMMIT 回执丢失 | [Issue #38](https://github.com/kongshan4219/zonevault/issues/38)：仅保留既有组件回归或相邻提交边界证据，未穷举这些全服务时点；不把触发器失败称为成功提交回执丢失 |
 | 掉电后的内容耐久性 | 随 [Issue #37](https://github.com/kongshan4219/zonevault/issues/37) 跟踪；O_DIRECT 写返回、输入流哈希、SQLite 提交和 SIGKILL 均不证明盘内缓存耐久；当前未增加 fsync 或改变提交/Reset 协议，相关取舍须另行确认 |
 
-用户已验收当前完成范围并批准 #33 关闭，要求暂不合并 main。以上缺口保持未测，不能由模拟通过或父 Issue 关闭抵消。
+用户已验收当前完成范围，批准 #33 关闭及合并、推送 main。以上缺口保持未测，不能由模拟通过或父 Issue 关闭抵消。
 
 [专项入口](../../storage-failure-validation.md) · [方案](../../../design/storage-failure-validation.md) · [Issue #33](https://github.com/kongshan4219/zonevault/issues/33)

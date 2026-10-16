@@ -1,7 +1,7 @@
 # Issue #33 M17/M18 真机验证结果
 
 状态：2026-10-16 用户已验收 4 项真机验证、门禁与清理结果；Issue #33 已按用户批准的完成范围关闭，剩余缺口由下列独立 Issue 跟踪。
-分支为 `test/storage-failure-validation`，真机验证提交 `ef29400`，基于 M07 修复提交 `3d85b0f`；尚未推送或合并 main。
+开发分支为 `test/storage-failure-validation`，真机验证提交 `ef29400`，基于 M07 修复提交 `3d85b0f`；用户已明确批准合并、推送 main，交付状态见 Issue #33。
 本阶段实际写入已授权 HM-SMR 盘、临时切换 zonefs 只读并恢复、执行显式 GC/Reset；使用独立配置、
 SQLite、缓存、端口和账号。没有读取生产配置或正式库，没有停止或改动用户实例，未操作其它块设备、宿主服务或电源。
 
@@ -95,6 +95,6 @@ env PYTHONDONTWRITEBYTECODE=1 python3 scripts/storage-real-failure-validation.py
 - [Issue #37](https://github.com/kongshan4219/zonevault/issues/37)：M20 物理掉电；没有单盘/整机断电证据，不从 O_DIRECT、SQLite 提交或正常重启推断掉电耐久。
 - [Issue #38](https://github.com/kongshan4219/zonevault/issues/38)：前阶段未穷举的 multipart 接收中 SIGKILL、清理系统调用边界及 SQLite COMMIT 回执丢失。
 
-用户已验收当前完成范围并批准 #33 关闭，要求暂不合并 main；以上缺口继续保持未测，后续 Issue 仍开放。
+用户已验收当前完成范围，批准 #33 关闭及合并、推送 main；以上缺口继续保持未测，后续 Issue 仍开放。
 
 [专项入口](../../../storage-failure-validation.md) · [方案](../../../../design/storage-failure-validation.md) · [Issue #33](https://github.com/kongshan4219/zonevault/issues/33)

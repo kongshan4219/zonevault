@@ -3,7 +3,7 @@
 状态：2026-10-16 用户已验收 M07 修复、模拟故障与 SIGKILL，以及 M17/M18 真机容量及只读拒绝验证，
 见[模拟结果](../engineering/storage-failure-validation/2026-10-16/results.md)和[真机结果](../engineering/storage-failure-validation/2026-10-16/real-device/results.md)。
 Issue #33 已按用户明确批准的完成范围关闭，实际 ENOSPC、M19、M20 及剩余崩溃边界分别由
-[后续 Issue #35–#38](../engineering/storage-failure-validation.md#证据状态与验收)跟踪，仍未验证；暂不合并 main。
+[后续 Issue #35–#38](../engineering/storage-failure-validation.md#证据状态与验收)跟踪，仍未验证；用户已明确批准合并、推送 main。
 当前覆盖、静态风险与本机观察以[专项说明](../engineering/storage-failure-validation.md)为准。
 这是现有一致性与启动对账验证，无界面变化，无需原型；不增加备份恢复、冗余或自动 GC。
 
