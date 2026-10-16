@@ -1,0 +1,531 @@
+{
+  "checkedAt": "2026-10-16T17:12:18.725463+00:00",
+  "acceptance": "user-delegated AI acceptance",
+  "result": "pass",
+  "testedCommit": "87c4e6917a755323dc5227366a9176ae8e816641",
+  "sourceSHA256": {
+    "scripts/storage-enospc-validation.py": "982bdf362aec9b4dfacc063547471f87ed15cfdc69173754d16652a5d3d7ddb7",
+    "scripts/storage-enospc-sqlite.go": "2f02946c4c733b0b766364c993ad264e4bc0f3b948b9eafbaf607f6df7c7705b",
+    "scripts/storage-failure-validation.py": "c6e895851ff02baf056f0c7214ffaaeac8efbb5b77a27b6b2be14035093f8e7b",
+    "cmd/zonevaultd/fault_enabled.go": "3e5fe768a7d76171cc2f6848b152dd9cef5ceb79c2b2a7701a2ad496298fccbb",
+    "cmd/zonevaultd/fault_enabled_test.go": "f4d6e7a16573f6f491d5c1db75c90cba4da84eeb390b87fb5c9002fd7e90ba04",
+    "internal/faultprobe/enabled.go": "8a24462447b2e1e4d064bfbd78036781a779f1c3aee4bd3eea10b09a99672f08",
+    "internal/uploadcache/uploadcache.go": "457b3cea7bc53a8c4c3da10dfcb7f834fc033186d0e30f93e9b36e7e1300d21b",
+    "internal/zonewrite/zonewrite.go": "d7c5a3bfd0d186aeb61db7bc0ddf1627d3607cf8cf0aa14c58b5dbc1b0aebd1b"
+  },
+  "binarySHA256": "8d4e32ed83c6d6768223ec12864f6cde0ba412ca7b6f7c6ccefe9a3eba294a4b",
+  "helperSHA256": "43ba4e002bc86d1e8d58fcb8b7c31d2eca8ac86ad94b13d15f443955189b6969",
+  "localEvidenceDirectory": "build/validation/issue35-acceptance",
+  "summarySHA256": "41f44f82c50eac7e068c923da992c9fa9d0071a93c5640a5ae0f8af4acaca631",
+  "counts": {
+    "pass": 6,
+    "fail": 0,
+    "blocked": 0,
+    "not-run": 0
+  },
+  "originalEvidenceFilesVerified": 19,
+  "priorGates": "fault-tests.log, make-test.log and make-build.log passed on unchanged implementation; not rerun for documentation-only acceptance updates",
+  "hostNamespace": "mnt:[4026531832]",
+  "runNamespace": "mnt:[4026532997]",
+  "minHostFreeBytes": 16798449664,
+  "postflightHostFreeBytes": 16866680832,
+  "cacheMount": {
+    "filesystems": [
+      {
+        "target": "/srv/cache",
+        "source": "/dev/sdb1",
+        "fstype": "ext4",
+        "options": "rw,noatime,seclabel"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "case": "cache-stream",
+      "result": "pass",
+      "recordSHA256": "7a65e607a46b88ba3b07e88d5901d86945768ab17107af61bd853c270771500e",
+      "eventsSHA256": "53fde6eae573b55b45c9354ef416dbf5ec9e68d20cf5fc53eb5edece52cd5517",
+      "nativeErrors": [
+        {
+          "action": "",
+          "detail": {
+            "bytes": 65536,
+            "errno": 28,
+            "error": "write /srv/cache/zonevault-sqlite-tests/zvtest-fault-mutxbhvp/cachefs/upload-cache/stage-1929965787: no space left on device",
+            "name": "stage-1929965787",
+            "remaining": 3915463
+          },
+          "id": "",
+          "pid": 421660,
+          "point": "cache.stage.failed",
+          "utc": "2026-10-16T17:10:08.57849077Z"
+        }
+      ],
+      "checks": {
+        "integrityPhases": 9,
+        "baselineContentPhases": 5,
+        "restoredTrashHTTP": true,
+        "recoveredQueueAndCacheEmpty": true,
+        "preRecoveryBundleVerified": true,
+        "heldTasks": 3,
+        "heldCacheBytes": 16386,
+        "cacheOwnershipPreserved": true,
+        "restartBudget": 4177918
+      },
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3,
+        "imageRemoved": true,
+        "loopDetached": true,
+        "unmounted": true
+      },
+      "fixture": "/srv/cache/zonevault-sqlite-tests/zvtest-fault-mutxbhvp",
+      "processes": [
+        {
+          "pid": 421660,
+          "startTicks": "13845134",
+          "exited": true
+        },
+        {
+          "pid": 421689,
+          "startTicks": "13845852",
+          "exited": true
+        },
+        {
+          "pid": 421699,
+          "startTicks": "13845868",
+          "exited": true
+        }
+      ],
+      "bundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "c43fbef2bc4a16745ab00dbbd1b671fbb1d93c96266d40e9d4688d5db7061b79"
+        },
+        "metadata.db-wal": {
+          "bytes": 576832,
+          "sha256": "be38df5160f9b126d7a7c21ae86ba3080242ee5361b693e747e50f486eb229ed"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "2fe9396b0a47e0adda035555b612b193b8057b06c7c821134c20283ad67b283d"
+        }
+      },
+      "hostVerifiedNoFixtureMountOrLoop": true
+    },
+    {
+      "case": "wal-write",
+      "result": "pass",
+      "recordSHA256": "e2b213c7617cb0a8128843ddcc2a40346970a956ed26e5cface846436cf9b8fd",
+      "eventsSHA256": "37d88fbafbddc8680e0bba4e30aa727a8c5ea4f26fe760331d41272ee4bfdc48",
+      "nativeErrors": [
+        {
+          "after": {
+            "metadata.db": 258048,
+            "metadata.db-shm": 32768,
+            "metadata.db-wal": 0
+          },
+          "case": "wal-write",
+          "error": "database or disk is full (13)",
+          "phase": "failed",
+          "sqliteCode": 13
+        }
+      ],
+      "checks": {
+        "integrityPhases": 7,
+        "baselineContentPhases": 4,
+        "restoredTrashHTTP": true,
+        "recoveredQueueAndCacheEmpty": true,
+        "preRecoveryBundleVerified": true,
+        "transactionBeforeAndAfterRecovery": {
+          "control": "committed-control",
+          "rows": [],
+          "integrity": "ok"
+        }
+      },
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3,
+        "imageRemoved": true,
+        "loopDetached": true,
+        "unmounted": true
+      },
+      "fixture": "/srv/cache/zonevault-sqlite-tests/zvtest-fault-4flxg3xz",
+      "processes": [
+        {
+          "pid": 421739,
+          "startTicks": "13845896",
+          "exited": true
+        },
+        {
+          "pid": 421772,
+          "startTicks": "13846522",
+          "exited": true
+        },
+        {
+          "pid": 421780,
+          "startTicks": "13846538",
+          "exited": true
+        },
+        {
+          "pid": 421766,
+          "startTicks": "13846520",
+          "exited": true
+        }
+      ],
+      "bundle": {
+        "metadata.db": {
+          "bytes": 258048,
+          "sha256": "05641ca36896a5115116d18891f46552d6e0ecfb5e214ac524365ed92a29df0a"
+        },
+        "metadata.db-wal": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "0387784cefa50ab4c0c0307cccdd41682d82b5e6c3a242f328a2ea02c0ddec2a"
+        }
+      },
+      "hostVerifiedNoFixtureMountOrLoop": true
+    },
+    {
+      "case": "wal-commit",
+      "result": "pass",
+      "recordSHA256": "99e7aba92c0c3adf9fc3690cff147c51c8287559b87723084c823d2a98f4780d",
+      "eventsSHA256": "bc7706b4813323e0eb348c35b64bfc58f9823cbc5edf983faec4377d2603b5b4",
+      "nativeErrors": [
+        {
+          "after": {
+            "metadata.db": 258048,
+            "metadata.db-shm": 32768,
+            "metadata.db-wal": 0
+          },
+          "case": "wal-commit",
+          "error": "database or disk is full (13)",
+          "phase": "failed",
+          "sqliteCode": 13
+        }
+      ],
+      "checks": {
+        "integrityPhases": 7,
+        "baselineContentPhases": 4,
+        "restoredTrashHTTP": true,
+        "recoveredQueueAndCacheEmpty": true,
+        "preRecoveryBundleVerified": true,
+        "transactionBeforeAndAfterRecovery": {
+          "control": "committed-control",
+          "rows": [],
+          "integrity": "ok"
+        }
+      },
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3,
+        "imageRemoved": true,
+        "loopDetached": true,
+        "unmounted": true
+      },
+      "fixture": "/srv/cache/zonevault-sqlite-tests/zvtest-fault-axhiguzz",
+      "processes": [
+        {
+          "pid": 421817,
+          "startTicks": "13846560",
+          "exited": true
+        },
+        {
+          "pid": 421866,
+          "startTicks": "13847178",
+          "exited": true
+        },
+        {
+          "pid": 421874,
+          "startTicks": "13847194",
+          "exited": true
+        },
+        {
+          "pid": 421860,
+          "startTicks": "13847176",
+          "exited": true
+        }
+      ],
+      "bundle": {
+        "metadata.db": {
+          "bytes": 258048,
+          "sha256": "2ed871fff00929c830778646b7e347d2e0c3b5038585e8d62ff91f09f9b21405"
+        },
+        "metadata.db-wal": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "a20caaeda1739a31e2a8901fb4c2e7de4bfa788118f7c5d3348051070117daed"
+        }
+      },
+      "hostVerifiedNoFixtureMountOrLoop": true
+    },
+    {
+      "case": "checkpoint-main",
+      "result": "pass",
+      "recordSHA256": "abbe1633343591ecd55578aac4675841145cd784d47f9b222a1500faaa646449",
+      "eventsSHA256": "004183792c3a520943cefc9cff27554755afbb0c24d2e4d6350cc184abd6ff1f",
+      "nativeErrors": [
+        {
+          "after": {
+            "metadata.db": 258048,
+            "metadata.db-shm": 32768,
+            "metadata.db-wal": 2117712
+          },
+          "case": "checkpoint-main",
+          "error": "database or disk is full (13)",
+          "phase": "failed",
+          "sqliteCode": 13
+        }
+      ],
+      "checks": {
+        "integrityPhases": 7,
+        "baselineContentPhases": 4,
+        "restoredTrashHTTP": true,
+        "recoveredQueueAndCacheEmpty": true,
+        "preRecoveryBundleVerified": true,
+        "transactionBeforeAndAfterRecovery": {
+          "control": "committed-control",
+          "rows": [
+            {
+              "id": 1,
+              "bytes": 2097152,
+              "sha256": "5647f05ec18958947d32874eeb788fa396a05d0bab7c1b71f112ceb7e9b31eee"
+            }
+          ],
+          "integrity": "ok"
+        }
+      },
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3,
+        "imageRemoved": true,
+        "loopDetached": true,
+        "unmounted": true
+      },
+      "fixture": "/srv/cache/zonevault-sqlite-tests/zvtest-fault-ub32n6h1",
+      "processes": [
+        {
+          "pid": 421914,
+          "startTicks": "13847220",
+          "exited": true
+        },
+        {
+          "pid": 421928,
+          "startTicks": "13847842",
+          "exited": true
+        },
+        {
+          "pid": 421936,
+          "startTicks": "13847861",
+          "exited": true
+        },
+        {
+          "pid": 421922,
+          "startTicks": "13847838",
+          "exited": true
+        }
+      ],
+      "bundle": {
+        "metadata.db": {
+          "bytes": 258048,
+          "sha256": "e895134152cc783f4df694456ee33a234b4ee7c615fc993fe16096f13011879f"
+        },
+        "metadata.db-wal": {
+          "bytes": 2117712,
+          "sha256": "d69761fdba330ded5ca1f4cb399dd3946bd2b02914cf506d819c5e17898ce706"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "d4fb6522e5d8c11bc3c51d42f5107877f1ac9e062b9b665bf078636ee4c35fb3"
+        }
+      },
+      "hostVerifiedNoFixtureMountOrLoop": true
+    },
+    {
+      "case": "queue-commit",
+      "result": "pass",
+      "recordSHA256": "b44b4c20c9d221dab2a7f6540e3ebe2b6f2623418145398dcdd124c69c3aa4d2",
+      "eventsSHA256": "2bda50e4f73c433159d8cd3533858f654041af8cea50c3ca70e409ab741d5a39",
+      "nativeErrors": [
+        {
+          "action": "",
+          "detail": {
+            "error": "database or disk is full (13)",
+            "path": "/rejected-0.bin",
+            "sqliteCode": 13
+          },
+          "id": "",
+          "pid": 421976,
+          "point": "queue.insert.failed",
+          "utc": "2026-10-16T17:10:36.004498699Z"
+        },
+        {
+          "action": "",
+          "detail": {
+            "error": "database or disk is full (13)",
+            "path": "/rejected-1.bin",
+            "sqliteCode": 13
+          },
+          "id": "",
+          "pid": 421976,
+          "point": "queue.insert.failed",
+          "utc": "2026-10-16T17:10:36.0052503Z"
+        }
+      ],
+      "checks": {
+        "integrityPhases": 9,
+        "baselineContentPhases": 5,
+        "restoredTrashHTTP": true,
+        "recoveredQueueAndCacheEmpty": true,
+        "preRecoveryBundleVerified": true,
+        "heldTasks": 3,
+        "heldCacheBytes": 16386,
+        "cacheOwnershipPreserved": true,
+        "restartBudget": 4177918
+      },
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3,
+        "imageRemoved": true,
+        "loopDetached": true,
+        "unmounted": true
+      },
+      "fixture": "/srv/cache/zonevault-sqlite-tests/zvtest-fault-gp50oyee",
+      "processes": [
+        {
+          "pid": 421976,
+          "startTicks": "13847882",
+          "exited": true
+        },
+        {
+          "pid": 422021,
+          "startTicks": "13848595",
+          "exited": true
+        },
+        {
+          "pid": 422029,
+          "startTicks": "13848613",
+          "exited": true
+        }
+      ],
+      "bundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "a8a419c15700f5b4e3a27ef5c1393f8e1a1c207ff1b1d0513f8528dc3d5b303c"
+        },
+        "metadata.db-wal": {
+          "bytes": 577536,
+          "sha256": "b64e4363721e386f77650c357f36c25935d1c43b6cbd472e7ebac67541830cea"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "b4d5a534473ff5f3cb3326a1ffce04cf2a977372ee16c79417f3062596a6ee63"
+        }
+      },
+      "hostVerifiedNoFixtureMountOrLoop": true
+    },
+    {
+      "case": "content-commit",
+      "result": "pass",
+      "recordSHA256": "9d2047b4bc257759e6a0ebc0354d36ae6ae054cdd890fdc0ee4653a0b2c79223",
+      "eventsSHA256": "58512fdbcf83c740b1d4c34cda5a4f80369d6ed0f238d6493222c5aa7d60f0ad",
+      "nativeErrors": [
+        {
+          "action": "",
+          "detail": {
+            "error": "database or disk is full (13)",
+            "id": "01a145b1-d035-7d21-b2b9-02abf1bf1a69",
+            "sqliteCode": 13
+          },
+          "id": "",
+          "pid": 422066,
+          "point": "content.commit.failed",
+          "utc": "2026-10-16T17:10:43.518370897Z"
+        }
+      ],
+      "checks": {
+        "integrityPhases": 9,
+        "baselineContentPhases": 5,
+        "restoredTrashHTTP": true,
+        "recoveredQueueAndCacheEmpty": true,
+        "preRecoveryBundleVerified": true,
+        "heldTasks": 1,
+        "heldCacheBytes": 8193,
+        "cacheOwnershipPreserved": true,
+        "restartBudget": 4186111,
+        "unledgeredBytesUntilFinalCleanup": 12288
+      },
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3,
+        "imageRemoved": true,
+        "loopDetached": true,
+        "unmounted": true
+      },
+      "fixture": "/srv/cache/zonevault-sqlite-tests/zvtest-fault-lpespbp2",
+      "processes": [
+        {
+          "pid": 422066,
+          "startTicks": "13848634",
+          "exited": true
+        },
+        {
+          "pid": 422086,
+          "startTicks": "13849348",
+          "exited": true
+        },
+        {
+          "pid": 422094,
+          "startTicks": "13849365",
+          "exited": true
+        }
+      ],
+      "bundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "373ebf1c120222ee7d3ecb86052c889cdbc6fe0666252731b5d01c77779fa372"
+        },
+        "metadata.db-wal": {
+          "bytes": 565248,
+          "sha256": "461adc9239589716c151625e47d229f5becfa1fbde7e4ee25b793a544a6d5a8c"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "7acaf8f9095e3d6d8894727af357578ad2bf75dad8f1bba6f05ae29010bdb529"
+        }
+      },
+      "hostVerifiedNoFixtureMountOrLoop": true
+    }
+  ],
+  "scope": "actual bounded ext4 ENOSPC; synthetic zones; no physical media, power-loss or lost-commit-receipt claim"
+}
