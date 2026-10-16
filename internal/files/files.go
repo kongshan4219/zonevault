@@ -770,18 +770,8 @@ func (s *Service) PurgeExpiredTrash(ctx context.Context) *Error {
 		return nil
 	}
 
-	placeholders := make([]string, len(doomed))
-	args := make([]any, len(doomed))
-	for i, id := range doomed {
-		placeholders[i] = "?"
-		args[i] = id[:]
-	}
-	query := fmt.Sprintf("DELETE FROM `%s` WHERE id IN (%s)", cfg.trashTable, strings.Join(placeholders, ","))
-	if _, err := cfg.db.ExecContext(ctx, query, args...); err != nil {
+	if err := s.purgeTrashRows(ctx, cfg, doomed); err != nil {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("purge expired trash: %w", err)}
-	}
-	for _, id := range doomed {
-		delete(s.trash, id)
 	}
 	return nil
 }
@@ -1590,21 +1580,13 @@ func (s *Service) trashOne(ctx context.Context, cfg *resolved, ownerID uuid.UUID
 		rows[i].ID = id
 	}
 
-	placeholders := make([]string, len(doomed))
-	args := make([]any, len(doomed))
-	for i, id := range doomed {
-		placeholders[i] = "?"
-		args[i] = id[:]
-	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id IN (%s)",
-		cfg.filesTable, strings.Join(placeholders, ",")), args...); err != nil {
+	if err := deleteRowsByID(ctx, tx, cfg.filesTable, "id", doomed); err != nil {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete: %w", err)}
 	}
 	// 分享记录跟着一起清理(docs/slices/33-file-share-links.md §5.3):
 	// file_shares 没有外键,靠这里在同一个事务里手动删除,无条件删——不管
 	// doomed 里的每个 id 当初有没有分享过。
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE file_id IN (%s)",
-		cfg.sharesTable, strings.Join(placeholders, ",")), args...); err != nil {
+	if err := deleteRowsByID(ctx, tx, cfg.sharesTable, "file_id", doomed); err != nil {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("delete: clear shares: %w", err)}
 	}
 
@@ -1826,14 +1808,7 @@ func (s *Service) Restore(ctx context.Context, ownerID uuid.UUID, ids []uuid.UUI
 		}
 	}
 
-	placeholders := make([]string, len(consumed))
-	args := make([]any, len(consumed))
-	for i, id := range consumed {
-		placeholders[i] = "?"
-		args[i] = id[:]
-	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id IN (%s)",
-		cfg.trashTable, strings.Join(placeholders, ",")), args...); err != nil {
+	if err := deleteRowsByID(ctx, tx, cfg.trashTable, "id", consumed); err != nil {
 		return nil, &Error{Code: CodeInternal, Err: fmt.Errorf("restore: clear trash rows: %w", err)}
 	}
 
@@ -1888,18 +1863,8 @@ func (s *Service) PurgeDeleted(ctx context.Context, ownerID uuid.UUID, ids []uui
 		return nil
 	}
 
-	placeholders := make([]string, len(doomed))
-	args := make([]any, len(doomed))
-	for i, id := range doomed {
-		placeholders[i] = "?"
-		args[i] = id[:]
-	}
-	query := fmt.Sprintf("DELETE FROM `%s` WHERE id IN (%s)", cfg.trashTable, strings.Join(placeholders, ","))
-	if _, err := cfg.db.ExecContext(ctx, query, args...); err != nil {
+	if err := s.purgeTrashRows(ctx, cfg, doomed); err != nil {
 		return &Error{Code: CodeInternal, Err: fmt.Errorf("purge: %w", err)}
-	}
-	for _, id := range doomed {
-		delete(s.trash, id)
 	}
 	return nil
 }
