@@ -89,7 +89,7 @@
     "published": 57624,
     "unfinished": 0
   },
-  "issue31Closed": false,
+  "issue31Closed": true,
   "limitations": [
     "HTTP 计数包括 measure/ 与 measure-boundary/；自然 SQLite 和人工锁注入另列。",
     "终态计数来自全部阶段的观测构建；普通构建的终态以内容、队列、账本校验为依据。",
@@ -106,7 +106,7 @@
     "notIssued": 484,
     "success": 7160538
   },
-  "mergedMain": false,
+  "mergedMain": true,
   "naturalSQLiteDiagnosticRequests": {
     "failed": 0,
     "n": 1521043,
@@ -129,6 +129,6 @@
       "metadata.db-wal": 333262712
     }
   },
-  "userAcceptance": "pending",
+  "userAcceptance": "accepted",
   "validCompletedClean": 201
 }

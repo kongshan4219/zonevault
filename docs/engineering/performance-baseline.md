@@ -2,8 +2,8 @@
 
 状态：标准矩阵、资源预算和测试观测方式已获确认，脚本、项目门禁以及合成/真机测量已执行。
 本轮的实际覆盖、累计预算和未关闭事项以 [2026-10-16 结果](performance-baseline/2026-10-16/README.md)
-为准。用户验收未完成，Issue 保持开放；[用户验收清单](performance-baseline/2026-10-16/acceptance.md)
-列出交付要求、证据与后续批准边界。
+为准。用户已接受验收结果，已合并本地 main 并关闭 Issue #31；
+[用户验收结论](performance-baseline/2026-10-16/acceptance.md)列出交付要求、证据与批准范围。
 
 跟踪 [Issue #31](https://github.com/kongshan4219/zonevault/issues/31)。
 [负载方案](../design/workload-performance-baseline.md)定义矩阵和预算，

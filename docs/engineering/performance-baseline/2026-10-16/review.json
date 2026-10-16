@@ -1,4 +1,5 @@
 {
+  "acceptanceBasis": "用户于 2026-10-16 明确接受现有验收结果，并批准合并到本地 main、关闭已完成的 Issue #31；不表示用户亲自执行真机复测。",
   "csvLineEndings": "LF; normalized CRLF without changing any parsed cell",
   "csvRowsWithConsistentColumns": 1572,
   "deepAndSlowGCTerminalsVerified": [
@@ -58,15 +59,15 @@
     }
   },
   "instrumentedDeepAndSlowResetChecks": 12,
-  "localLinksAndAnchorsChecked": 136,
-  "mainUnchanged": "8d92a53efc72fb6e960b1475ed22b72c0802491f",
+  "localLinksAndAnchorsChecked": 137,
+  "mainAtHandoffReview": "8d92a53efc72fb6e960b1475ed22b72c0802491f",
   "markdownFilesReviewed": 11,
   "newDependencies": false,
   "productionBehaviorOptimization": false,
-  "reviewedUTC": "2026-10-16T06:08:34.957807+00:00",
+  "reviewedUTC": "2026-10-16T06:22:11.271426+00:00",
   "scope": "复核指标与来源、数值与单位、三轮差异、GC 实际迁移、隔离清理、缺陷与未测场景；不替代用户验收。",
   "sourceCommit": "dd99095fc0376d76d8fc8fab633efc1d31e7281c",
-  "userAcceptance": "pending",
+  "userAcceptance": "accepted",
   "validCasesByRepetition": {
     "1": 67,
     "2": 67,
