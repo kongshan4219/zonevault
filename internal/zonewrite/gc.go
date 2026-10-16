@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zonevault/internal/faultprobe"
 	"zonevault/internal/storage"
 )
 
@@ -200,6 +201,9 @@ func (cfg *resolved) reclaimDeadContentLedger(ctx context.Context, deviceRowID u
 		if err := cfg.deleteContent(ctx, id); err != nil {
 			return touched, err
 		}
+		if faultprobe.Enabled {
+			faultprobe.Hit("gc.dead-deleted", map[string]any{"id": id})
+		}
 	}
 	return touched, nil
 }
@@ -214,6 +218,9 @@ func (cfg *resolved) zoneIsEmpty(ctx context.Context, deviceRowID uuid.UUID, zon
 		cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), zone, deviceRowID[:])
 	if err := row.Scan(&count); err != nil {
 		return false, fmt.Errorf("count zone %d segments: %w", zone, err)
+	}
+	if faultprobe.Enabled {
+		faultprobe.Hit("gc.zone-references", map[string]any{"zone": zone, "count": count})
 	}
 	return count == 0, nil
 }

@@ -1,0 +1,459 @@
+{
+  "cases": [
+    {
+      "id": "01-M02-cache.staged-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      }
+    },
+    {
+      "id": "02-M02-cache.renamed-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      }
+    },
+    {
+      "id": "03-M03-queue.committed-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      }
+    },
+    {
+      "id": "04-M05-content.pending-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      }
+    },
+    {
+      "id": "05-M05-segment.inserted-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      }
+    },
+    {
+      "id": "06-M05-segment.inserted-kill-2",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 6
+      }
+    },
+    {
+      "id": "07-M06-zone.write-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 6
+      }
+    },
+    {
+      "id": "08-M06-zone.appended-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 7
+      }
+    },
+    {
+      "id": "09-M06-zone.appended-kill-2",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 7
+      }
+    },
+    {
+      "id": "10-M08-content.committed-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      }
+    },
+    {
+      "id": "11-M08-file.published-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      }
+    },
+    {
+      "id": "12-M09-cache.removed-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      }
+    },
+    {
+      "id": "13-M14-zone.write-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      }
+    },
+    {
+      "id": "14-M14-gc.before-switch-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      }
+    },
+    {
+      "id": "15-M15-gc.switched-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      }
+    },
+    {
+      "id": "16-M15-gc.switched-kill-2",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      }
+    },
+    {
+      "id": "17-M16-gc.dead-deleted-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      }
+    },
+    {
+      "id": "18-M16-zone.reset-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 4
+      }
+    },
+    {
+      "id": "19-M16-zone.reset.done-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      }
+    },
+    {
+      "id": "20-M01-cache.write-enospc-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      }
+    },
+    {
+      "id": "21-M01-cache.write-eio-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      }
+    },
+    {
+      "id": "22-M06-zone.write-eio-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 4
+      }
+    },
+    {
+      "id": "23-M06-zone.write-eio-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 6
+      }
+    },
+    {
+      "id": "24-M06-zone.write-eio-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 6
+      }
+    },
+    {
+      "id": "25-M06-zone.write-short-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 6
+      }
+    },
+    {
+      "id": "26-M06-zone.write-eio-2",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 6
+      }
+    },
+    {
+      "id": "27-M14-zone.write-eio-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      }
+    },
+    {
+      "id": "28-M15-gc.before-switch-eio-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      }
+    },
+    {
+      "id": "29-M16-zone.reset-eio-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 4
+      }
+    },
+    {
+      "id": "30-M14-zone.read-eio-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      }
+    },
+    {
+      "id": "31-M03-content.pending-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      }
+    },
+    {
+      "id": "32-M10-cache.orphan-remove-eio-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      }
+    },
+    {
+      "id": "33-M06-zone.write-eio-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 7
+      }
+    },
+    {
+      "id": "34-M14-zone.write-eio-2",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      }
+    }
+  ],
+  "debugFixtures": [
+    {
+      "fixture": "zvtest-fault-ykjtlbtz",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 0
+      }
+    },
+    {
+      "fixture": "zvtest-fault-z6py9t0u",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 2
+      }
+    },
+    {
+      "fixture": "zvtest-fault-2g9pksu8",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 2
+      }
+    },
+    {
+      "fixture": "zvtest-fault-d8uxllmt",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      }
+    }
+  ],
+  "allOwnFixturesRemoved": true
+}

@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 
 	"zonevault/internal/database"
+	"zonevault/internal/faultprobe"
 	"zonevault/internal/idgen"
 )
 
@@ -228,7 +229,11 @@ func (s *Service) StageFile(r io.Reader, limit uint64) (tmpPath, sha256Hex, md5H
 
 	sh, mh := sha256.New(), md5.New()
 	limited := io.LimitReader(r, int64(limit)+1)
-	n, copyErr := io.Copy(io.MultiWriter(tmp, sh, mh), limited)
+	var dst io.Writer = tmp
+	if faultprobe.Enabled {
+		dst = faultprobe.StageWriter{File: tmp}
+	}
+	n, copyErr := io.Copy(io.MultiWriter(dst, sh, mh), limited)
 	closeErr := tmp.Close()
 	if copyErr == nil {
 		copyErr = closeErr
@@ -244,6 +249,9 @@ func (s *Service) StageFile(r io.Reader, limit uint64) (tmpPath, sha256Hex, md5H
 		s.discardOwnedLocked(tmpPath, uint64(n), "", uuid.Nil)
 		s.filesMu.Unlock()
 		return "", "", "", 0, ErrSizeExceeded
+	}
+	if faultprobe.Enabled {
+		faultprobe.Hit("cache.staged", map[string]any{"bytes": n, "remaining": s.Remaining()})
 	}
 	return tmpPath, hex.EncodeToString(sh.Sum(nil)), hex.EncodeToString(mh.Sum(nil)), uint64(n), nil
 }
@@ -415,6 +423,11 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	for name := range present {
 		if matched[name] {
 			continue
+		}
+		if faultprobe.Enabled {
+			if err := faultprobe.Check("cache.orphan-remove", map[string]any{"name": name}); err != nil {
+				return err
+			}
 		}
 		if err := os.Remove(filepath.Join(s.Dir, name)); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("uploadcache: remove orphaned cache file %q: %w", name, err)

@@ -1,0 +1,96 @@
+//go:build zvfault
+
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"zonevault/internal/config"
+	"zonevault/internal/devices"
+	"zonevault/internal/faultprobe"
+	"zonevault/internal/storage"
+)
+
+// faultRoot 拒绝生产配置、软链接和真实设备；本轮故障构建仅允许普通文件模拟 zone。
+func faultRoot(cfg *config.Config) (string, error) {
+	root := os.Getenv("ZV_FAULT_ROOT")
+	if root == "" {
+		return "", nil
+	}
+	bad := errors.New("fault mode requires a canonical dedicated synthetic fixture")
+	if filepath.Dir(root) != "/srv/cache/zonevault-sqlite-tests" || !strings.HasPrefix(filepath.Base(root), "zvtest-fault-") || cfg.SQLite.Path != filepath.Join(root, "metadata.db") || cfg.UploadCache.Dir != filepath.Join(root, "upload-cache") || !strings.HasPrefix(cfg.ListenAddr, "127.0.0.1:") || cfg.S3.ListenAddr != "" {
+		return "", bad
+	}
+	b, err := os.ReadFile(filepath.Join(root, "fixture.owner"))
+	if err != nil || string(b) != "zonevault-sqlite-fixture-v1\n" {
+		return "", bad
+	}
+	for _, sub := range []string{"", "sys", "zones", "zones/seq", "mounts", "upload-cache"} {
+		p := filepath.Join(root, sub)
+		canonical, err := filepath.EvalSymlinks(p)
+		if err != nil || canonical != p {
+			return "", bad
+		}
+	}
+	if i, err := os.Lstat(cfg.SQLite.Path); err == nil && (!i.Mode().IsRegular() || i.Mode()&os.ModeSymlink != 0) {
+		return "", bad
+	} else if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	b, err = os.ReadFile(filepath.Join(root, "mounts"))
+	if err != nil || strings.TrimSpace(string(b)) != "/dev/zvfault "+filepath.Join(root, "zones")+" zonefs rw 0 0" {
+		return "", bad
+	}
+	// 递归拒绝设备文件及软链接，防止合成扫描器间接指向授权外路径。
+	for _, sub := range []string{"sys", "zones"} {
+		err := filepath.Walk(filepath.Join(root, sub), func(_ string, i os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if !i.IsDir() && !i.Mode().IsRegular() {
+				return bad
+			}
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+	}
+	return root, nil
+}
+
+func configureFault(cfg *config.Config) error {
+	root, err := faultRoot(cfg)
+	if err != nil || root == "" {
+		return err
+	}
+	var fds []*os.File
+	for _, key := range []string{"ZV_FAULT_NOTIFY_FD", "ZV_FAULT_GATE_FD"} {
+		n, err := strconv.Atoi(os.Getenv(key))
+		if err != nil || n < 3 {
+			return errors.New("fault mode requires parent pipes")
+		}
+		f := os.NewFile(uintptr(n), key)
+		i, err := f.Stat()
+		if err != nil || i.Mode()&os.ModeNamedPipe == 0 {
+			return errors.New("fault descriptors must be pipes")
+		}
+		fds = append(fds, f)
+	}
+	return faultprobe.Open(root, fds[0], fds[1])
+}
+
+func startFault(dev *devices.Service) {
+	root := os.Getenv("ZV_FAULT_ROOT")
+	if root == "" {
+		return
+	}
+	dev.Storage = &storage.Scanner{SysBlockRoot: filepath.Join(root, "sys"), ProcMountsPath: filepath.Join(root, "mounts"), RunCommand: func(context.Context, string, ...string) ([]byte, error) {
+		return nil, errors.New("device commands disabled in fault fixture")
+	}}
+}

@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"syscall"
 	"unsafe"
+	"zonevault/internal/faultprobe"
 )
 
 // ZoneFS 是某个已挂载 zonefs 的顺序 zone 区访问入口。零值不可用,
@@ -112,12 +113,20 @@ func (z ZoneFS) AppendFrom(zone uint64, src io.Reader, length uint64) error {
 	}
 	// buf[length:] 保留 make 时的零值,就是对齐补零,不需要再单独写。
 
-	n, err := f.Write(buf)
+	var n int
+	if faultprobe.Enabled {
+		n, err = faultprobe.Write(f, buf)
+	} else {
+		n, err = f.Write(buf)
+	}
 	if err != nil {
 		return fmt.Errorf("storage: write zone %d: %w", zone, err)
 	}
 	if uint64(n) != physical {
 		return fmt.Errorf("storage: short write to zone %d: wrote %d, want %d", zone, n, physical)
+	}
+	if faultprobe.Enabled {
+		faultprobe.Hit("zone.appended", map[string]any{"zone": zone, "physical": physical, "length": length})
 	}
 	return nil
 }
@@ -126,8 +135,16 @@ func (z ZoneFS) AppendFrom(zone uint64, src io.Reader, length uint64) error {
 // 层面的 Zone Reset(整个 zone 回到空闲);非 0 时是把写指针回退到某个对齐
 // 边界,用于丢弃一次没写完的追加。标准 os.Truncate,不引入外部工具。
 func (z ZoneFS) Truncate(zone, offset uint64) error {
+	if faultprobe.Enabled {
+		if err := faultprobe.Check("zone.reset", map[string]any{"zone": zone, "offset": offset}); err != nil {
+			return err
+		}
+	}
 	if err := os.Truncate(z.zonePath(zone), int64(offset)); err != nil {
 		return fmt.Errorf("storage: truncate zone %d to %d: %w", zone, offset, err)
+	}
+	if faultprobe.Enabled {
+		faultprobe.Hit("zone.reset.done", map[string]any{"zone": zone, "offset": offset})
 	}
 	return nil
 }
@@ -136,6 +153,11 @@ func (z ZoneFS) Truncate(zone, offset uint64) error {
 // 读走普通缓冲 I/O(AppendFrom 的 O_DIRECT 限制只对写生效),调用方用完
 // 必须 Close。
 func (z ZoneFS) OpenSection(zone, offset, length uint64) (io.ReadCloser, error) {
+	if faultprobe.Enabled {
+		if err := faultprobe.Check("zone.read", map[string]any{"zone": zone, "offset": offset, "length": length}); err != nil {
+			return nil, err
+		}
+	}
 	f, err := os.Open(z.zonePath(zone))
 	if err != nil {
 		return nil, fmt.Errorf("storage: open zone %d: %w", zone, err)

@@ -26,6 +26,7 @@ import (
 
 	"zonevault/internal/database"
 	"zonevault/internal/devices"
+	"zonevault/internal/faultprobe"
 	"zonevault/internal/files"
 	"zonevault/internal/idgen"
 	"zonevault/internal/messages"
@@ -70,6 +71,9 @@ type Service struct {
 	// mu 是决策 7 的全局写锁:ConsumeOne 整个方法(查重判断 + 可能的真实
 	// 写入 + 收尾)都在这把锁里,任意时刻最多一次真实 zone 写入在进行。
 	mu sync.Mutex
+	// pendingRecovery 由 mu 保护，仅记录本进程写入中可能遗留的意图。
+	// 启动始终完整对账；正常空闲/消费不反复扫描没有 status 索引的内容表。
+	pendingRecovery bool
 	// contentReads 保护内容定位与读取；GC 先获取独占保护再获取 mu，
 	// 避免等待慢速读取期间把正常上传消费也堵在 mu 后面。
 	contentReads contentReadGuard
@@ -163,13 +167,17 @@ func (s *Service) resolve() (*resolved, error) {
 // 决策 4 的崩溃回滚;对应的 upload_tasks 行原样留在队列里,下一轮
 // ConsumeOne 会重新处理它(内容之前没写完,这次重新走一遍分配/写入)。
 func (s *Service) Reconcile(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	cfg, err := s.resolve()
 	if err != nil {
 		return err
 	}
+	s.pendingRecovery = true
 	if err := cfg.rollbackPendingContents(ctx); err != nil {
 		return fmt.Errorf("zonewrite: reconcile pending contents: %w", err)
 	}
+	s.pendingRecovery = false
 	return nil
 }
 
@@ -223,8 +231,9 @@ func (cfg *resolved) rollbackPendingContents(ctx context.Context) error {
 			return err
 		}
 		if ok {
-			if terr := truncateSegments(mountPoint, segments); terr != nil {
-				log.Printf("zonewrite: reconcile: truncate 遗留内容行 %s 失败: %v", p.id, terr)
+			if terr := cfg.rollbackSegments(ctx, p.id, mountPoint, segments); terr != nil {
+				// 账本检查失败时不能继续删意图，否则下一轮无法重试安全核对。
+				return terr
 			}
 		} else {
 			log.Printf("zonewrite: reconcile: 设备 %s 当前定位不到或状态不是 ok,遗留 zone_contents 行 %s 的物理空间无法 truncate 回滚,只清理数据库记录", p.deviceID, p.id)
@@ -233,6 +242,39 @@ func (cfg *resolved) rollbackPendingContents(ctx context.Context) error {
 			return err
 		}
 		log.Printf("zonewrite: reconcile: 回滚了遗留的 pending 内容行 %s", p.id)
+	}
+	return nil
+}
+
+// rollbackSegments 只有在同设备、同 zone 没有其它内容账本时才允许整区 Reset。
+// 旧 pending 可能在清理 SQL 失败后留下，而其零偏移位置已被后来成功的写入复用。
+// 不能只凭 Offset == 0 判定安全，也不能依赖启动时尚未 LoadAll 的文件树。
+// 检查失败保留意图供重试；物理 Reset 失败仍沿用既有孤儿占用、手动 GC 语义。
+func (cfg *resolved) rollbackSegments(ctx context.Context, contentID uuid.UUID, mountPoint string, segments []Segment) error {
+	var deviceID uuid.UUID
+	if err := cfg.db.QueryRowContext(ctx, fmt.Sprintf("SELECT device_id FROM `%s` WHERE id = ?", cfg.zoneContentsTable), contentID[:]).Scan(&deviceID); err != nil {
+		return fmt.Errorf("rollback content identity: %w", err)
+	}
+	for _, seg := range segments {
+		if seg.Offset == 0 {
+			var occupied bool
+			if err := cfg.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT EXISTS (
+				SELECT 1 FROM %s s LEFT JOIN %s c ON c.id = s.content_id
+				WHERE s.zone = ? AND s.content_id <> ? AND (c.device_id = ? OR c.id IS NULL)
+			)`, cfg.zoneContentSegmentsTable, cfg.zoneContentsTable), seg.Zone, contentID[:], deviceID[:]).Scan(&occupied); err != nil {
+				return fmt.Errorf("rollback zone references: %w", err)
+			}
+			if occupied {
+				log.Printf("zonewrite: 回滚内容 %s 时 zone %d 仍有其它账本引用,保留物理字节", contentID, seg.Zone)
+				continue
+			}
+			if faultprobe.Enabled {
+				faultprobe.Hit("rollback.zone-references", map[string]any{"zone": seg.Zone, "otherReferences": occupied, "content": contentID})
+			}
+		}
+		if terr := truncateSegments(mountPoint, []Segment{seg}); terr != nil {
+			log.Printf("zonewrite: 回滚内容 %s 的物理字节失败: %v", contentID, terr)
+		}
 	}
 	return nil
 }
@@ -325,6 +367,9 @@ func (cfg *resolved) insertPendingContent(ctx context.Context, sha256Hex string,
 	if err != nil {
 		return uuid.UUID{}, fmt.Errorf("insert pending content: %w", err)
 	}
+	if faultprobe.Enabled {
+		faultprobe.Hit("content.pending", map[string]any{"id": contentID})
+	}
 	if err := cfg.insertSegments(ctx, contentID, segments); err != nil {
 		return uuid.UUID{}, err
 	}
@@ -339,6 +384,9 @@ func (cfg *resolved) insertSegments(ctx context.Context, contentID uuid.UUID, se
 			cfg.zoneContentSegmentsTable), id[:], contentID[:], i, seg.Zone, seg.Offset, seg.Length); err != nil {
 			return fmt.Errorf("insert content segment: %w", err)
 		}
+		if faultprobe.Enabled {
+			faultprobe.Hit("segment.inserted", map[string]any{"id": contentID, "order": i, "zone": seg.Zone, "offset": seg.Offset, "length": seg.Length})
+		}
 	}
 	return nil
 }
@@ -351,6 +399,9 @@ func (cfg *resolved) commitContent(ctx context.Context, contentID uuid.UUID, md5
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET status = 'committed', md5 = ? WHERE id = ?", cfg.zoneContentsTable), md5Hex, contentID[:]); err != nil {
 		return fmt.Errorf("commit content: %w", err)
+	}
+	if faultprobe.Enabled {
+		faultprobe.Hit("content.committed", map[string]any{"id": contentID})
 	}
 	return nil
 }
@@ -422,6 +473,14 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 	if err := s.UploadCache.RetryCleanup(ctx); err != nil {
 		return false, err
 	}
+	// INSERT/committed UPDATE 或失败清理可能只完成一部分；先重试既有回滚，
+	// 再分配新位置，避免瞬时 SQL 故障解除后仍被 pending 唯一键永久阻塞。
+	if s.pendingRecovery {
+		if err := cfg.rollbackPendingContents(ctx); err != nil {
+			return false, fmt.Errorf("recover pending contents: %w", err)
+		}
+		s.pendingRecovery = false
+	}
 	task, found, err := cfg.nextTask(ctx)
 	if err != nil {
 		return false, err
@@ -462,6 +521,7 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 			// 再读一遍缓存文件确认(2026-09-13 真机定位:旧逻辑强行按 1
 			// 字节分配空间,再从本来就是 0 字节的缓存文件里读这 1 字节,
 			// 必然 EOF,任何空文件上传都会 100% 走到写入失败分支)。
+			s.pendingRecovery = true
 			newContentID, ierr := cfg.insertPendingContent(ctx, task.SHA256, 0, device.ID, nil)
 			if ierr != nil {
 				return false, ierr
@@ -469,6 +529,7 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 			if cerr := cfg.commitContent(ctx, newContentID, emptyMD5Hex()); cerr != nil {
 				return false, cerr
 			}
+			s.pendingRecovery = false
 			contentID = newContentID
 			freshlyWritten = true
 		} else {
@@ -479,6 +540,7 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 				return false, nil
 			}
 
+			s.pendingRecovery = true
 			newContentID, ierr := cfg.insertPendingContent(ctx, task.SHA256, task.SizeBytes, device.ID, segments)
 			if ierr != nil {
 				return false, ierr
@@ -486,11 +548,12 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 
 			md5Hex, werr := cfg.writeAndVerify(mountPoint, segments, task.SHA256, s.UploadCache, task.UserID)
 			if werr != nil {
-				if terr := truncateSegments(mountPoint, segments); terr != nil {
-					log.Printf("zonewrite: 任务 %s 回滚 truncate 失败: %v", task.ID, terr)
-				}
-				if derr := cfg.deleteContent(ctx, newContentID); derr != nil {
+				if terr := cfg.rollbackSegments(ctx, newContentID, mountPoint, segments); terr != nil {
+					log.Printf("zonewrite: 任务 %s 回滚账本核对失败: %v", task.ID, terr)
+				} else if derr := cfg.deleteContent(ctx, newContentID); derr != nil {
 					log.Printf("zonewrite: 清理任务 %s 的失败内容行 %s 失败: %v", task.ID, newContentID, derr)
+				} else {
+					s.pendingRecovery = false
 				}
 				log.Printf("zonewrite: 任务 %s 写入失败,静默丢弃: %v", task.ID, werr)
 				cfg.recordFailureMessage(ctx, task)
@@ -500,6 +563,7 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 			if cerr := cfg.commitContent(ctx, newContentID, md5Hex); cerr != nil {
 				return false, cerr
 			}
+			s.pendingRecovery = false
 			contentID = newContentID
 			freshlyWritten = true
 		}
@@ -537,10 +601,9 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 	if ferr != nil {
 		log.Printf("zonewrite: 任务 %s 无法按路径 %q 落地为可见文件,静默丢弃: %v", task.ID, task.Path, ferr)
 		if freshlyWritten {
-			if terr := truncateSegments(mountPoint, segments); terr != nil {
-				log.Printf("zonewrite: 任务 %s 回滚 truncate 失败: %v", task.ID, terr)
-			}
-			if derr := cfg.deleteContent(ctx, contentID); derr != nil {
+			if terr := cfg.rollbackSegments(ctx, contentID, mountPoint, segments); terr != nil {
+				log.Printf("zonewrite: 任务 %s 回滚账本核对失败: %v", task.ID, terr)
+			} else if derr := cfg.deleteContent(ctx, contentID); derr != nil {
 				log.Printf("zonewrite: 清理任务 %s 的内容行 %s 失败: %v", task.ID, contentID, derr)
 			}
 		}
@@ -550,6 +613,9 @@ func (s *Service) ConsumeOne(ctx context.Context) (processed bool, err error) {
 
 	if perftrace.Enabled {
 		perftrace.Event("file_published", task.ID.String(), task.Path, task.SizeBytes, "")
+	}
+	if faultprobe.Enabled {
+		faultprobe.Hit("file.published", map[string]any{"id": contentID, "path": task.Path})
 	}
 	return true, cfg.cleanupTask(ctx, s, task)
 }

@@ -166,9 +166,8 @@ func writeSegments(mountPoint string, segments []Segment, src io.Reader) (sha256
 	return hex.EncodeToString(sh.Sum(nil)), hex.EncodeToString(mh.Sum(nil)), nil
 }
 
-// truncateSegments 是决策 4 的崩溃/失败回滚:把每个段涉及的 zone 文件
-// truncate 回它记录的起始 Offset,丢弃这次写入(可能只写了一部分)留下的
-// 全部字节,和参考项目 operations.go 的 RecoverPendingWrites 是同一个技术。
+// truncateSegments 执行受限物理回滚。生产路径必须先由 rollbackSegments
+// 核对同设备、同 zone 的其它账本引用，不能仅凭历史零偏移调用整区 Reset。
 //
 // 只对 Offset == 0 的段真的调用 Truncate:真实 zonefs 只支持 truncate 到 0
 // (触发 Zone Reset)或 zone 满容量(触发 Finish),截断到其它任意偏移会被

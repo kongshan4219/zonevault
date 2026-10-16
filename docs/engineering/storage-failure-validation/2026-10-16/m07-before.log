@@ -1,0 +1,27 @@
+=== RUN   TestFailureCommitRetryRecovers
+=== RUN   TestFailureCommitRetryRecovers/0
+    failure_recovery_test.go:97: consume: processed=false err=insert pending content: constraint failed: UNIQUE constraint failed: zvtest_351794_zone_contents.sha256, zvtest_351794_zone_contents.size_bytes (2067)
+=== RUN   TestFailureCommitRetryRecovers/4097
+    failure_recovery_test.go:97: consume: processed=false err=insert pending content: constraint failed: UNIQUE constraint failed: zvtest_351794_zone_contents.sha256, zvtest_351794_zone_contents.size_bytes (2067)
+--- FAIL: TestFailureCommitRetryRecovers (0.08s)
+    --- FAIL: TestFailureCommitRetryRecovers/0 (0.07s)
+    --- FAIL: TestFailureCommitRetryRecovers/4097 (0.01s)
+=== RUN   TestFailureCleanupThenRestartPreservesPublishedContent
+=== RUN   TestFailureCleanupThenRestartPreservesPublishedContent/later-trash-false
+2026/10/16 17:34:51 zonewrite: 清理任务 01a14410-7460-7ccf-868e-9a5174586b73 的失败内容行 01a14410-7463-72d8-b260-95a53a25ea52 失败: delete content segments: constraint failed: M07 injected SQL failure (1811)
+2026/10/16 17:34:51 zonewrite: 任务 01a14410-7460-7ccf-868e-9a5174586b73 写入失败,静默丢弃: sha256 mismatch after write: expected e80a5e10823e01b0571a3f66b7e20c91ced58c67808c116dbfe22a81183eed9c, got aec4533c44ccdbf18b661f53e9cf21cf10cbad67cb3a4c5158240ee0504f6aa3
+    failure_recovery_test.go:135: content verified: bytes=4097 sha256=f0d84a35d473c71ada55170d94b0fdf96b9d96088353309899d80f245f310ee5
+2026/10/16 17:34:51 zonewrite: reconcile: 回滚了遗留的 pending 内容行 01a14410-7463-72d8-b260-95a53a25ea52
+    failure_recovery_test.go:145: content verified: bytes=4097 sha256=6b19cd93af977de1d6fe43c42bfb3f166c695e5108acdc6ff6482defa5422b27
+    failure_recovery_test.go:146: read 01a14410-7468-7420-a38d-6b12daa8599a: read zone 1: EOF (got 0, want 4097 bytes)
+=== RUN   TestFailureCleanupThenRestartPreservesPublishedContent/later-trash-true
+2026/10/16 17:34:51 zonewrite: 清理任务 01a14410-747f-7c30-8128-904818ee7169 的失败内容行 01a14410-7481-7c30-8000-efdbccce22b4 失败: delete content segments: constraint failed: M07 injected SQL failure (1811)
+2026/10/16 17:34:51 zonewrite: 任务 01a14410-747f-7c30-8128-904818ee7169 写入失败,静默丢弃: sha256 mismatch after write: expected e80a5e10823e01b0571a3f66b7e20c91ced58c67808c116dbfe22a81183eed9c, got aec4533c44ccdbf18b661f53e9cf21cf10cbad67cb3a4c5158240ee0504f6aa3
+    failure_recovery_test.go:135: content verified: bytes=4097 sha256=f0d84a35d473c71ada55170d94b0fdf96b9d96088353309899d80f245f310ee5
+2026/10/16 17:34:51 zonewrite: reconcile: 回滚了遗留的 pending 内容行 01a14410-7481-7c30-8000-efdbccce22b4
+    failure_recovery_test.go:145: content verified: bytes=4097 sha256=6b19cd93af977de1d6fe43c42bfb3f166c695e5108acdc6ff6482defa5422b27
+    failure_recovery_test.go:146: read 01a14410-7486-7e0a-b4c0-81bb16c7baf7: read zone 1: EOF (got 0, want 4097 bytes)
+--- FAIL: TestFailureCleanupThenRestartPreservesPublishedContent (0.06s)
+    --- FAIL: TestFailureCleanupThenRestartPreservesPublishedContent/later-trash-false (0.03s)
+    --- FAIL: TestFailureCleanupThenRestartPreservesPublishedContent/later-trash-true (0.03s)
+FAIL

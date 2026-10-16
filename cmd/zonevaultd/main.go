@@ -22,6 +22,7 @@ import (
 	"zonevault/internal/config"
 	"zonevault/internal/database"
 	"zonevault/internal/devices"
+	"zonevault/internal/faultprobe"
 	"zonevault/internal/files"
 	"zonevault/internal/httpapi"
 	"zonevault/internal/messages"
@@ -63,6 +64,9 @@ func run(args []string, stdin io.Reader, out io.Writer) error {
 		return err
 	}
 	if err := validatePerformanceConfiguration(cfg); err != nil {
+		return err
+	}
+	if err := configureFault(cfg); err != nil {
 		return err
 	}
 	// docs/slices/47-single-instance-lock.md:同一个缓存目录同时只允许一个实例。
@@ -151,6 +155,7 @@ func serve(cfg *config.Config, out io.Writer) error {
 	// devicesService 既服务 /api/v1/admin/devices,也是 zonewrite 问"哪个设备
 	// 可写、挂在哪"的唯一出口——设备表的列名只有 internal/devices 知道。
 	devicesService := &devices.Service{DB: db}
+	startFault(devicesService)
 	messagesService := &messages.Service{DB: db}
 	s3Service := &s3.Service{DB: db, Files: filesService}
 	// docs/slices/39-s3-multipart-upload.md §3.3:分段上传会话不跨服务重启
@@ -205,6 +210,9 @@ func serve(cfg *config.Config, out io.Writer) error {
 	}
 	if err := filesService.LoadAll(reconcileCtx); err != nil {
 		return fmt.Errorf("load files tree: %w", err)
+	}
+	if faultprobe.Enabled {
+		faultprobe.Hit("startup.ready", map[string]any{"remaining": uploadCache.Remaining(), "max": uploadCache.MaxBytes})
 	}
 
 	// 后台消费 upload_tasks 的 goroutine,进程存活期间持续跑,和 HTTP 监听

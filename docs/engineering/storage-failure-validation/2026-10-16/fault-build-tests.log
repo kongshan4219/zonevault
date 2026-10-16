@@ -1,0 +1,4 @@
+ok  	zonevault/cmd/zonevaultd	0.669s
+ok  	zonevault/internal/zonewrite	1.463s
+ok  	zonevault/internal/uploadcache	0.224s
+ok  	zonevault/internal/storage	0.007s

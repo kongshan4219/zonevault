@@ -1,15 +1,16 @@
 # 存储故障专项验证
 
-状态：2026-10-16 已完成现状分析、只读环境检查和[验证方案](../design/storage-failure-validation.md)，
-方案待审阅；本专项尚未实现新增测试或执行故障注入。跟踪入口为
+状态：2026-10-16 用户已确认[验证方案](../design/storage-failure-validation.md)，M07 两项缺陷已复现并修复；
+模拟故障、SIGKILL、门禁和清理状态见[执行结果](storage-failure-validation/2026-10-16/results.md)。跟踪入口为
 [Issue #33](https://github.com/kongshan4219/zonevault/issues/33)，不得据此关闭 Issue。
 分析基线为 `9bbbd70fc2e0b4afa179dc886ff9e95fbc7f316e`，工作分支为 `test/storage-failure-validation`。
 
 ## 现有覆盖与证明范围
 
-下表是源码及既有验收记录核对，**不是本轮重新运行通过的测试清单**。
+下表保留分析基线的覆盖定位。已补充部分及仍未执行的场景以[执行结果](storage-failure-validation/2026-10-16/results.md)为准，
+不能把基线缺口列直接当作当前未测清单。
 
-| 机制 | 已有测试或记录 | 尚缺的专项证据 |
+| 机制 | 分析基线已有测试或记录 | 当时识别的专项缺口 |
 | :--- | :--- | :--- |
 | 缓存接收、交接、清理 | [lifecycle_test.go](../../internal/uploadcache/lifecycle_test.go) 的 INSERT/DELETE 触发器、权限失败、取消和清理重试；[receipt_lifecycle_test.go](../../internal/uploadcache/receipt_lifecycle_test.go) 的事务回执 | rename、队列提交、预算交接、删除之间的真实进程中断；实际文件系统耗尽 |
 | 启动缓存对账 | [uploadcache_test.go](../../internal/uploadcache/uploadcache_test.go) 的孤儿文件/任务和锁文件保留；[reconcile_budget_test.go](../../internal/uploadcache/reconcile_budget_test.go) 的共享计费 | 子进程重启全链路、截短缓存与声明大小差异、孤儿删除失败时不监听 |
@@ -24,15 +25,13 @@
 1. [ConsumeOne](../../internal/zonewrite/zonewrite.go) 在唯一设备不满足或分配失败时保留队列；
    写入/发布失败通常通知并丢弃任务，清理失败另行重试。内容提交 SQL 失败则返回错误并保留任务，
    不等同于写入失败的丢弃路径。用例必须区分这些结果，不能统一期待“自动重传”。
-2. 内容行及各段 INSERT 分别执行；`commitContent` 失败后 pending 账本和已写字节可能保留。
-   [唯一索引](../schema/zone_contents.md)覆盖 pending/committed，下一轮同任务不能直接再插一份账本，
-   应优先验证瞬时故障解除后仍被 pending 唯一键阻塞的队列行为。
-   另一个静态风险序列为：写入失败并完成零偏移回滚 → `deleteContent` 删除段时 SQL 失败、旧 pending
-   仍在 → 任务清理成功 → 另一任务在空出的同一 zone 成功发布 → 重启按旧 pending 段零偏移 Reset。
-   [rollbackPendingContents](../../internal/zonewrite/zonewrite.go) 直接调用
-   [truncateSegments](../../internal/zonewrite/alloc.go)，未复用 GC 的存活引用检查。
-   这是**待复现的高优先级风险**，不是已确认缺陷；先执行方案 M07，证明后再按既定不丢存活内容
-   的契约修复和补回归。不能把绕过队列或唯一索引人为拼出的状态写成已证明的生产可达路径。
+2. 内容行及各段 INSERT 仍分别执行；`commitContent` 失败可能留下 pending 及物理字节。
+   M07 已确认旧实现会被 pending 唯一键持续阻塞，且段 DELETE 失败留下的旧零偏移 pending
+   会在重启时误 Reset 后来发布的活动/回收站内容。[修复回归](../../internal/zonewrite/failure_recovery_test.go)
+   保留真实消费路径复现，也覆盖历史共区残留。写入/清理可能遗留 pending 时，在下一轮分配前重试回滚；
+   启动始终完整对账，正常消费与空闲不反复扫描内容表。所有生产回滚先核对
+   同设备共区的其它账本引用（含 pending、committed，缺失内容行的段也保守保留）。核对 SQL 失败不 Reset、
+   不删回滚意图；有其它引用则只清理失败内容账本，物理残留由手动 GC 处理。该保护不依赖启动后才加载的文件树。
 3. [AppendFrom](../../internal/storage/zonefs.go) 使用 `O_DIRECT|O_APPEND`，检查 Write 错误与短写，
    当前没有显式 Sync，延迟 Close 的错误未参与返回值。
    [writeAndVerify/writeSegments](../../internal/zonewrite/alloc.go) 对缓存输入流计算哈希，没有落盘读回；
@@ -93,13 +92,14 @@ runtime PM（当前 `on/active`）和 SATA 链路省电策略（`max_performance
 | 证据类别 | 本专项状态 |
 | :--- | :--- |
 | 只读环境检查、源码覆盖核对 | 已完成，原始结构化环境证据如上 |
-| 新增确定性模拟故障、精确时点 SIGKILL | 方案完成，测试未实现/未执行 |
+| 新增确定性模拟故障、精确时点 SIGKILL | 已执行，独立普通文件模拟 zone；逐例结果及判定见[执行结果](storage-failure-validation/2026-10-16/results.md) |
 | 真实 zonefs 容量或只读错误 | 方案完成，未执行 |
 | 镜像文件系统 ENOSPC、受控硬件 I/O 故障 | 分别待隔离方案、硬件条件落实，未执行 |
 | 单盘/整机物理掉电 | 条件未证实、未执行，不能由其它类别替代 |
 | 用户验收、合并、Issue 关闭 | 均未发生 |
 
-本轮未启动服务或创建测试数据；仅对授权盘执行身份、占用、容量及健康只读查询。
-未写盘、Reset、格式化、改挂载、断电，未读取生产配置/正式数据库，未停止或改动用户活动实例。
+环境分析阶段仅对授权盘执行身份、占用、容量及健康只读查询。实施阶段只启动自有模拟实例，
+创建独立 SQLite/缓存/普通文件 zone，执行软件注入、SIGKILL、模拟文件 Reset 和显式 GC。
+未写真实 HM-SMR/ZBD 设备、改挂载或断电；未读取生产配置/正式数据库，未停止或改动用户活动实例。
 
 [工程目录](README.md) · [缓存所有权](upload-cache-ownership.md) · [SQLite 约束](sqlite.md)

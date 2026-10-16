@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"zonevault/internal/database"
+	"zonevault/internal/faultprobe"
 )
 
 // Upload 独占请求的预留和暂存文件。请求必须 defer Close；成功入队在同一
@@ -65,6 +66,9 @@ func (u *Upload) closeLocked() {
 	}
 	u.release(0)
 	u.closed = true
+	if faultprobe.Enabled {
+		faultprobe.Hit("cache.closed", map[string]any{"remaining": u.cache.Remaining()})
+	}
 }
 
 // Commit 将文件提交、入队和计费交接放在同一临界区，worker 无法在去重命中
@@ -96,6 +100,9 @@ func (u *Upload) CommitWithReceipt(ctx context.Context, task Task, receipt func(
 			return fmt.Errorf("uploadcache: commit staged file: %w", err)
 		}
 		u.path = dest
+		if faultprobe.Enabled {
+			faultprobe.Hit("cache.renamed", map[string]any{"bytes": u.size, "remaining": s.Remaining()})
+		}
 	}
 	if err := s.InsertTaskWithReceipt(ctx, task, receipt); err != nil {
 		if !existed {
@@ -106,6 +113,9 @@ func (u *Upload) CommitWithReceipt(ctx context.Context, task Task, receipt func(
 		}
 		u.closeLocked()
 		return err
+	}
+	if faultprobe.Enabled {
+		faultprobe.Hit("queue.committed", map[string]any{"bytes": u.size, "remaining": s.Remaining()})
 	}
 	if existed {
 		// 待清理内容被新任务重新引用：转交现有计费，不能再由清理器删除。
@@ -278,11 +288,17 @@ func (s *Service) finishTaskLocked(ctx context.Context, id uuid.UUID, task Task)
 		if removed {
 			s.Release(task.SizeBytes)
 		}
+		if faultprobe.Enabled {
+			faultprobe.Hit("cache.removed", map[string]any{"removed": removed, "remaining": s.Remaining()})
+		}
 	}
 	if _, err = cfg.db.ExecContext(ctx, fmt.Sprintf("DELETE FROM `%s` WHERE id = ?", cfg.tasksTable), id[:]); err != nil {
 		return err
 	}
 	delete(s.cleanupTasks, id)
+	if faultprobe.Enabled {
+		faultprobe.Hit("queue.removed", map[string]any{"remaining": s.Remaining()})
+	}
 	return nil
 }
 

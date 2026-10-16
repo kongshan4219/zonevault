@@ -36,6 +36,10 @@ HTTP 202 表示已接受请求，不表示持久内容已可读。
 
 清理遗留 pending 内容账本，不再维护 `target_file_id` 及不存在的 pending 文件节点。
 启动加锁顺序见[实例锁](../engineering/instance-lock.md)。
+写入/清理可能遗留 pending 时，消费循环在下一轮分配前重试回滚，使瞬时 SQL 故障解除后能继续；
+启动始终完整对账，正常空闲不反复扫描内容表。
+零偏移 Reset 前必须核对同设备共区的其它内容账本；存在引用则保留物理字节，核对失败则保留意图并退避。
+不能依赖尚未加载的文件树，不能把历史 pending 的零偏移等同于整区无人使用。
 
 ### 3.5 GC 引用
 
@@ -66,9 +70,10 @@ SQLite 当前结构由[切片 54](54-sqlite-metadata.md)建立基线；下列旧
 ## 6. 维护约束与验证边界
 
 - 0 字节内容不分配或写入 zone，记录零段内容账本，仍进行唯一可写设备的前置检查。
-- 真实 zonefs 不能截断到任意非零偏移；回滚仅对 `Offset == 0` 的段 Reset，其余残留由手动 GC 处理。
+- 真实 zonefs 不能截断到任意非零偏移；回滚仅对 `Offset == 0` 且共区账本检查通过的段 Reset，其余残留由手动 GC 处理。
 - `cleanupTask` 使用原子 `FinishTask`；引用查询、文件删除或任务删除失败时保留可恢复所有者。
 - 内容发布失败不得破坏去重命中的已有内容。写入失败不重试，并通过[切片 24](24-write-failure-notifications.md)记录站内消息。
 - 相关回归位于 `internal/zonewrite/alloc_test.go` 与 `service_test.go`；原始修复已完成用户真机验收。
+- M07 的运行期重试、旧 pending 共区保护及故障边界见[存储故障专项](../engineering/storage-failure-validation.md)；新增修复尚待用户验收。
 
 [当前接口](../HTTP_API.md) · [当前表结构](../SCHEMA.md) · [返回切片目录](README.md)

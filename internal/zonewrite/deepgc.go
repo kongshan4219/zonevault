@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zonevault/internal/faultprobe"
 	"zonevault/internal/storage"
 )
 
@@ -394,11 +395,19 @@ func (cfg *resolved) migrateOneSegment(ctx context.Context, mountPoint string, o
 	if closeErr != nil {
 		return fmt.Errorf("zonewrite: close source zone %d after read: %w", oldZone, closeErr)
 	}
+	if faultprobe.Enabled {
+		if err := faultprobe.Check("gc.before-switch", map[string]any{"segment": seg.ID, "oldZone": oldZone, "newZone": newSeg.Zone, "offset": newSeg.Offset}); err != nil {
+			return err
+		}
+	}
 
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET zone = ?, `offset` = ? WHERE id = ?", cfg.zoneContentSegmentsTable),
 		newSeg.Zone, newSeg.Offset, seg.ID[:]); err != nil {
 		return fmt.Errorf("zonewrite: switch segment %s to new location: %w", seg.ID, err)
+	}
+	if faultprobe.Enabled {
+		faultprobe.Hit("gc.switched", map[string]any{"segment": seg.ID, "oldZone": oldZone, "newZone": newSeg.Zone, "offset": newSeg.Offset})
 	}
 	return nil
 }

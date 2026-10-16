@@ -1,0 +1,185 @@
+=== RUN   TestCrashRecovery
+--- PASS: TestCrashRecovery (0.07s)
+=== RUN   TestConnectionSettingsTimeAndReadOnly
+--- PASS: TestConnectionSettingsTimeAndReadOnly (0.01s)
+=== RUN   TestBusyCancellationAndRollback
+--- PASS: TestBusyCancellationAndRollback (0.05s)
+=== RUN   TestFullDatabaseDoesNotCommitPartialWrite
+--- PASS: TestFullDatabaseDoesNotCommitPartialWrite (0.01s)
+=== RUN   TestReadOnlyDirectoryRejectsNewDatabase
+--- PASS: TestReadOnlyDirectoryRejectsNewDatabase (0.00s)
+PASS
+ok  	zonevault/internal/database	0.143s
+=== RUN   TestLifecycleCommitAndCleanupAreAtomic
+--- PASS: TestLifecycleCommitAndCleanupAreAtomic (0.08s)
+=== RUN   TestLifecycleRollbackAndCleanupRetry
+=== RUN   TestLifecycleRollbackAndCleanupRetry/unlink_failure
+=== RUN   TestLifecycleRollbackAndCleanupRetry/query_failure
+=== RUN   TestLifecycleRollbackAndCleanupRetry/shared_reference
+=== RUN   TestLifecycleRollbackAndCleanupRetry/canceled
+--- PASS: TestLifecycleRollbackAndCleanupRetry (0.01s)
+    --- PASS: TestLifecycleRollbackAndCleanupRetry/unlink_failure (0.00s)
+    --- PASS: TestLifecycleRollbackAndCleanupRetry/query_failure (0.00s)
+    --- PASS: TestLifecycleRollbackAndCleanupRetry/shared_reference (0.00s)
+    --- PASS: TestLifecycleRollbackAndCleanupRetry/canceled (0.00s)
+=== RUN   TestLifecycleDeleteTaskFailureAndDuplicateCleanup
+--- PASS: TestLifecycleDeleteTaskFailureAndDuplicateCleanup (0.01s)
+=== RUN   TestLifecycleFastCommitRechecksExistence
+--- PASS: TestLifecycleFastCommitRechecksExistence (0.00s)
+=== RUN   TestLifecyclePartialStageFailureIsAccountedAndRetryable
+--- PASS: TestLifecyclePartialStageFailureIsAccountedAndRetryable (0.00s)
+=== RUN   TestLifecycleRenamedRollbackCanBeAdopted
+--- PASS: TestLifecycleRenamedRollbackCanBeAdopted (0.01s)
+=== RUN   TestLifecycleRestartRecoversPendingCleanup
+2026/10/16 17:50:03 uploadcache: startup reconcile: removed cache file "stage-4129072019" with no matching task row
+--- PASS: TestLifecycleRestartRecoversPendingCleanup (0.00s)
+=== RUN   TestLifecycleAfterInsertFailureRollsBackTransaction
+--- PASS: TestLifecycleAfterInsertFailureRollsBackTransaction (0.00s)
+=== RUN   TestLifecycleWorkerWinsUncertainRollbackAccounting
+--- PASS: TestLifecycleWorkerWinsUncertainRollbackAccounting (0.00s)
+=== RUN   TestLifecycleDedupDiscardFailureRetainsOnlyExtraPhysicalCharge
+--- PASS: TestLifecycleDedupDiscardFailureRetainsOnlyExtraPhysicalCharge (0.01s)
+=== RUN   TestReconcileCountsSharedPhysicalFilesOncePerUser
+--- PASS: TestReconcileCountsSharedPhysicalFilesOncePerUser (0.01s)
+=== RUN   TestReconcileQueryFailurePreservesCounter
+--- PASS: TestReconcileQueryFailurePreservesCounter (0.00s)
+=== RUN   TestReconcileDropsOrphanedTaskRow
+2026/10/16 17:50:03 uploadcache: startup reconcile: removed task row 01a1441e-5f2f-78c6-bc72-8a70884a8619 (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa), backing file "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_c4efcfc7-5a98-4017-9642-beb5d26bf896" missing
+--- PASS: TestReconcileDropsOrphanedTaskRow (0.00s)
+=== RUN   TestReconcileRemovesOrphanedCacheFile
+2026/10/16 17:50:03 uploadcache: startup reconcile: removed cache file "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb_9f195d56-47f5-4b99-bc39-c3bb31fd5e7d" with no matching task row
+--- PASS: TestReconcileRemovesOrphanedCacheFile (0.00s)
+=== RUN   TestReconcileKeepsInstanceLockFile
+2026/10/16 17:50:03 uploadcache: startup reconcile: removed cache file "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc_e3c0de75-524d-4b82-bbfe-9d630220bbfe" with no matching task row
+--- PASS: TestReconcileKeepsInstanceLockFile (0.00s)
+PASS
+ok  	zonevault/internal/uploadcache	0.145s
+=== RUN   TestDeepGCCandidatesFiltersBySurvivalThresholdAndFullOnly
+--- PASS: TestDeepGCCandidatesFiltersBySurvivalThresholdAndFullOnly (0.08s)
+=== RUN   TestDeepGCCandidatesUnavailableWhenZeroActiveDevices
+--- PASS: TestDeepGCCandidatesUnavailableWhenZeroActiveDevices (0.01s)
+=== RUN   TestDeepGCCandidatesUnavailableWhenMultipleActiveDevices
+--- PASS: TestDeepGCCandidatesUnavailableWhenMultipleActiveDevices (0.01s)
+=== RUN   TestDeepGCQueryAndExecuteCandidateCountsMatch
+--- PASS: TestDeepGCQueryAndExecuteCandidateCountsMatch (0.02s)
+=== RUN   TestDeepGCCandidatesIncludesOrphanZoneRegardlessOfThreshold
+--- PASS: TestDeepGCCandidatesIncludesOrphanZoneRegardlessOfThreshold (0.01s)
+=== RUN   TestDeepGCSortsOrphanZonesBeforeThresholdCandidates
+--- PASS: TestDeepGCSortsOrphanZonesBeforeThresholdCandidates (0.02s)
+=== RUN   TestFailureCommitRetryRecovers
+=== RUN   TestFailureCommitRetryRecovers/0
+2026/10/16 17:50:03 zonewrite: reconcile: 回滚了遗留的 pending 内容行 01a1441e-6040-788c-bc5b-337c1d7aa03d
+    failure_recovery_test.go:99: content verified: bytes=0 sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+=== RUN   TestFailureCommitRetryRecovers/4097
+2026/10/16 17:50:03 zonewrite: reconcile: 回滚了遗留的 pending 内容行 01a1441e-6051-7331-880a-bcbe2eb53f8c
+    failure_recovery_test.go:99: content verified: bytes=4097 sha256=225e68d4d9603bdfca93fe3896ba95ab8a10e6505172d8a386af21c5525b950a
+--- PASS: TestFailureCommitRetryRecovers (0.04s)
+    --- PASS: TestFailureCommitRetryRecovers/0 (0.02s)
+    --- PASS: TestFailureCommitRetryRecovers/4097 (0.02s)
+=== RUN   TestFailureCleanupThenRestartPreservesPublishedContent
+=== RUN   TestFailureCleanupThenRestartPreservesPublishedContent/later-trash-false
+2026/10/16 17:50:03 zonewrite: 清理任务 01a1441e-606c-75ff-9561-2d18afbe0b90 的失败内容行 01a1441e-606e-7ad4-a30d-8c0b53d504af 失败: delete content segments: constraint failed: M07 injected SQL failure (1811)
+2026/10/16 17:50:03 zonewrite: 任务 01a1441e-606c-75ff-9561-2d18afbe0b90 写入失败,静默丢弃: sha256 mismatch after write: expected e80a5e10823e01b0571a3f66b7e20c91ced58c67808c116dbfe22a81183eed9c, got aec4533c44ccdbf18b661f53e9cf21cf10cbad67cb3a4c5158240ee0504f6aa3
+2026/10/16 17:50:03 zonewrite: reconcile: 回滚了遗留的 pending 内容行 01a1441e-606e-7ad4-a30d-8c0b53d504af
+    failure_recovery_test.go:135: content verified: bytes=4097 sha256=f0d84a35d473c71ada55170d94b0fdf96b9d96088353309899d80f245f310ee5
+    failure_recovery_test.go:145: content verified: bytes=4097 sha256=6b19cd93af977de1d6fe43c42bfb3f166c695e5108acdc6ff6482defa5422b27
+    failure_recovery_test.go:146: content verified: bytes=4097 sha256=f0d84a35d473c71ada55170d94b0fdf96b9d96088353309899d80f245f310ee5
+=== RUN   TestFailureCleanupThenRestartPreservesPublishedContent/later-trash-true
+2026/10/16 17:50:03 zonewrite: 清理任务 01a1441e-608a-7140-8f52-aa0d0230324d 的失败内容行 01a1441e-608c-71f0-aca8-a8741e9f3f2b 失败: delete content segments: constraint failed: M07 injected SQL failure (1811)
+2026/10/16 17:50:03 zonewrite: 任务 01a1441e-608a-7140-8f52-aa0d0230324d 写入失败,静默丢弃: sha256 mismatch after write: expected e80a5e10823e01b0571a3f66b7e20c91ced58c67808c116dbfe22a81183eed9c, got aec4533c44ccdbf18b661f53e9cf21cf10cbad67cb3a4c5158240ee0504f6aa3
+2026/10/16 17:50:03 zonewrite: reconcile: 回滚了遗留的 pending 内容行 01a1441e-608c-71f0-aca8-a8741e9f3f2b
+    failure_recovery_test.go:135: content verified: bytes=4097 sha256=f0d84a35d473c71ada55170d94b0fdf96b9d96088353309899d80f245f310ee5
+    failure_recovery_test.go:145: content verified: bytes=4097 sha256=6b19cd93af977de1d6fe43c42bfb3f166c695e5108acdc6ff6482defa5422b27
+    failure_recovery_test.go:146: content verified: bytes=4097 sha256=f0d84a35d473c71ada55170d94b0fdf96b9d96088353309899d80f245f310ee5
+--- PASS: TestFailureCleanupThenRestartPreservesPublishedContent (0.06s)
+    --- PASS: TestFailureCleanupThenRestartPreservesPublishedContent/later-trash-false (0.03s)
+    --- PASS: TestFailureCleanupThenRestartPreservesPublishedContent/later-trash-true (0.03s)
+=== RUN   TestFailureLegacyPendingDoesNotResetLiveZone
+=== RUN   TestFailureLegacyPendingDoesNotResetLiveZone/trash-false
+2026/10/16 17:50:03 zonewrite: 回滚内容 01a1441e-60a7-7012-8a76-75c68e73d0c4 时 zone 0 仍有其它账本引用,保留物理字节
+2026/10/16 17:50:03 zonewrite: reconcile: 回滚了遗留的 pending 内容行 01a1441e-60a7-7012-8a76-75c68e73d0c4
+    failure_recovery_test.go:177: content verified: bytes=4097 sha256=4e369b5618643c3abddd027b650bfa54810be3b418028a7c9d82299a59d008e8
+=== RUN   TestFailureLegacyPendingDoesNotResetLiveZone/trash-true
+2026/10/16 17:50:03 zonewrite: 回滚内容 01a1441e-60ba-75f1-86f5-ebab97b5585d 时 zone 0 仍有其它账本引用,保留物理字节
+2026/10/16 17:50:03 zonewrite: reconcile: 回滚了遗留的 pending 内容行 01a1441e-60ba-75f1-86f5-ebab97b5585d
+    failure_recovery_test.go:177: content verified: bytes=4097 sha256=4e369b5618643c3abddd027b650bfa54810be3b418028a7c9d82299a59d008e8
+--- PASS: TestFailureLegacyPendingDoesNotResetLiveZone (0.04s)
+    --- PASS: TestFailureLegacyPendingDoesNotResetLiveZone/trash-false (0.02s)
+    --- PASS: TestFailureLegacyPendingDoesNotResetLiveZone/trash-true (0.02s)
+=== RUN   TestFailurePartialIntentRetriesWithoutResettingExistingData
+=== RUN   TestFailurePartialIntentRetriesWithoutResettingExistingData/content
+    failure_recovery_test.go:206: content verified: bytes=1 sha256=68aa2e2ee5dff96e3355e6c7ee373e3d6a4e17f75f9518d843709c0c9bc3e3d4
+    failure_recovery_test.go:209: content verified: bytes=1 sha256=68aa2e2ee5dff96e3355e6c7ee373e3d6a4e17f75f9518d843709c0c9bc3e3d4
+    failure_recovery_test.go:211: content verified: bytes=8193 sha256=9e12c7b5aa5c8582a4796ae57ebc42f82d07826f5ee69ea7715c2bf02c8f84ae
+=== RUN   TestFailurePartialIntentRetriesWithoutResettingExistingData/first-segment
+    failure_recovery_test.go:206: content verified: bytes=1 sha256=68aa2e2ee5dff96e3355e6c7ee373e3d6a4e17f75f9518d843709c0c9bc3e3d4
+2026/10/16 17:50:04 zonewrite: reconcile: 回滚了遗留的 pending 内容行 01a1441e-60fb-7580-b8ba-c78bf49ca805
+    failure_recovery_test.go:209: content verified: bytes=1 sha256=68aa2e2ee5dff96e3355e6c7ee373e3d6a4e17f75f9518d843709c0c9bc3e3d4
+    failure_recovery_test.go:211: content verified: bytes=8193 sha256=9e12c7b5aa5c8582a4796ae57ebc42f82d07826f5ee69ea7715c2bf02c8f84ae
+=== RUN   TestFailurePartialIntentRetriesWithoutResettingExistingData/second-segment
+    failure_recovery_test.go:206: content verified: bytes=1 sha256=68aa2e2ee5dff96e3355e6c7ee373e3d6a4e17f75f9518d843709c0c9bc3e3d4
+2026/10/16 17:50:04 zonewrite: zone 0 的回滚目标偏移 4096 非零,真实 zonefs 不支持截断到非零偏移,跳过(残留物理空间留给深度 GC 处理)
+2026/10/16 17:50:04 zonewrite: reconcile: 回滚了遗留的 pending 内容行 01a1441e-6116-708e-bed5-99b13019fcad
+    failure_recovery_test.go:209: content verified: bytes=1 sha256=68aa2e2ee5dff96e3355e6c7ee373e3d6a4e17f75f9518d843709c0c9bc3e3d4
+    failure_recovery_test.go:211: content verified: bytes=8193 sha256=9e12c7b5aa5c8582a4796ae57ebc42f82d07826f5ee69ea7715c2bf02c8f84ae
+--- PASS: TestFailurePartialIntentRetriesWithoutResettingExistingData (0.10s)
+    --- PASS: TestFailurePartialIntentRetriesWithoutResettingExistingData/content (0.04s)
+    --- PASS: TestFailurePartialIntentRetriesWithoutResettingExistingData/first-segment (0.03s)
+    --- PASS: TestFailurePartialIntentRetriesWithoutResettingExistingData/second-segment (0.03s)
+=== RUN   TestFailureRollbackCheckErrorPreservesBytesAndIntent
+2026/10/16 17:50:04 zonewrite: reconcile: 回滚了遗留的 pending 内容行 01a1441e-6153-7e55-9f3e-310b608724ca
+--- PASS: TestFailureRollbackCheckErrorPreservesBytesAndIntent (0.06s)
+=== RUN   TestFailureTruncatedCacheIsRejectedAfterReconcile
+    failure_recovery_test.go:268: M10: actual cache=17 bytes, declared/charged=8193 bytes; Reconcile is not a content verifier
+2026/10/16 17:50:04 zonewrite: zone 0 的回滚目标偏移 8192 非零,真实 zonefs 不支持截断到非零偏移,跳过(残留物理空间留给深度 GC 处理)
+2026/10/16 17:50:04 zonewrite: 任务 01a1441e-616b-7b41-b075-e7d8cd8098a8 写入失败,静默丢弃: zonewrite: storage: read content for zone 0: unexpected EOF
+    failure_recovery_test.go:270: content verified: bytes=4097 sha256=225e68d4d9603bdfca93fe3896ba95ab8a10e6505172d8a386af21c5525b950a
+--- PASS: TestFailureTruncatedCacheIsRejectedAfterReconcile (0.02s)
+=== RUN   TestFailureFullZonesRetainQueueAndCache
+2026/10/16 17:50:04 zonewrite: 跳过任务 01a1441e-617c-7230-837a-35071910792e:分配 zone 空间失败: zonewrite: not enough seq zone space available: need 4 more byte(s)
+    failure_recovery_test.go:296: content verified: bytes=32768 sha256=b8477ce911c65588b1ee7a9862e0efb954be85b149f2f7127bde4e261364cdb8
+    failure_recovery_test.go:308: content verified: bytes=4 sha256=716ecabb45ac6a88a049398fde2d3d5225c6dd3121ae9bbc5af457eb4baf056a
+--- PASS: TestFailureFullZonesRetainQueueAndCache (0.02s)
+=== RUN   TestFailureGCPositionSQLPreservesActiveAndTrash
+    failure_recovery_test.go:334: content verified: bytes=4097 sha256=b6de68d3de2f0197fb07695fbd2c3a807b40d6b6e8cfa311c600c1664132001c
+    failure_recovery_test.go:335: content verified: bytes=5003 sha256=f1b2bd30a55ebd2b7fc4e9f45e88ccd6381e3c1ae1f7b2a93dcf6ec3a3282d90
+    failure_recovery_test.go:344: content verified: bytes=4097 sha256=b6de68d3de2f0197fb07695fbd2c3a807b40d6b6e8cfa311c600c1664132001c
+    failure_recovery_test.go:345: content verified: bytes=5003 sha256=f1b2bd30a55ebd2b7fc4e9f45e88ccd6381e3c1ae1f7b2a93dcf6ec3a3282d90
+--- PASS: TestFailureGCPositionSQLPreservesActiveAndTrash (0.02s)
+=== RUN   TestLegacyDetachedIdentityStopsAllGCBeforeMutation
+=== RUN   TestLegacyDetachedIdentityStopsAllGCBeforeMutation/live/candidates
+=== RUN   TestLegacyDetachedIdentityStopsAllGCBeforeMutation/live/deep
+=== RUN   TestLegacyDetachedIdentityStopsAllGCBeforeMutation/live/shallow
+=== RUN   TestLegacyDetachedIdentityStopsAllGCBeforeMutation/trash/candidates
+=== RUN   TestLegacyDetachedIdentityStopsAllGCBeforeMutation/trash/deep
+=== RUN   TestLegacyDetachedIdentityStopsAllGCBeforeMutation/trash/shallow
+--- PASS: TestLegacyDetachedIdentityStopsAllGCBeforeMutation (0.07s)
+    --- PASS: TestLegacyDetachedIdentityStopsAllGCBeforeMutation/live/candidates (0.01s)
+    --- PASS: TestLegacyDetachedIdentityStopsAllGCBeforeMutation/live/deep (0.01s)
+    --- PASS: TestLegacyDetachedIdentityStopsAllGCBeforeMutation/live/shallow (0.01s)
+    --- PASS: TestLegacyDetachedIdentityStopsAllGCBeforeMutation/trash/candidates (0.01s)
+    --- PASS: TestLegacyDetachedIdentityStopsAllGCBeforeMutation/trash/deep (0.01s)
+    --- PASS: TestLegacyDetachedIdentityStopsAllGCBeforeMutation/trash/shallow (0.01s)
+=== RUN   TestGCIntegrityMissingContentLedgerBlocksReset
+--- PASS: TestGCIntegrityMissingContentLedgerBlocksReset (0.03s)
+=== RUN   TestGCIntegrityChecksEveryOwnerAndKeepsKnownInactiveIdentity
+--- PASS: TestGCIntegrityChecksEveryOwnerAndKeepsKnownInactiveIdentity (0.01s)
+=== RUN   TestGCIntegritySQLFailureDoesNotMutate
+=== RUN   TestGCIntegritySQLFailureDoesNotMutate/devices
+=== RUN   TestGCIntegritySQLFailureDoesNotMutate/zone_contents
+--- PASS: TestGCIntegritySQLFailureDoesNotMutate (0.02s)
+    --- PASS: TestGCIntegritySQLFailureDoesNotMutate/devices (0.01s)
+    --- PASS: TestGCIntegritySQLFailureDoesNotMutate/zone_contents (0.01s)
+=== RUN   TestDeepGCMovesContentOnlyAfterProtectedRead
+--- PASS: TestDeepGCMovesContentOnlyAfterProtectedRead (0.01s)
+=== RUN   TestReconcileRollsBackPendingContent
+2026/10/16 17:50:04 zonewrite: reconcile: 回滚了遗留的 pending 内容行 01a1441e-6232-7e36-9b01-a2b8ee31155b
+--- PASS: TestReconcileRollsBackPendingContent (0.01s)
+=== RUN   TestDeepGCPartialSourceExcluded
+=== RUN   TestDeepGCPartialSourceExcluded/external-target
+=== RUN   TestDeepGCPartialSourceExcluded/no-target
+--- PASS: TestDeepGCPartialSourceExcluded (0.02s)
+    --- PASS: TestDeepGCPartialSourceExcluded/external-target (0.01s)
+    --- PASS: TestDeepGCPartialSourceExcluded/no-target (0.01s)
+PASS
+ok  	zonevault/internal/zonewrite	0.687s

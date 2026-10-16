@@ -1,0 +1,9 @@
+{
+  "ordinaryFaultProbeSymbolCheck": "pass: ordinary ELF has no enabled probe symbols",
+  "ordinaryFaultEnvironmentTest": "pass: TestOrdinaryBuildIgnoresFaultEnvironment in make test",
+  "pythonSyntax": "pass",
+  "modifiedDocumentationLocalLinks": 131,
+  "modifiedDocumentationHeadingReferences": 5,
+  "sourceSHA256Verification": "pass",
+  "gitDiffCheck": "pass"
+}

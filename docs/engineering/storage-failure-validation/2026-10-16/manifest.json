@@ -1,0 +1,92 @@
+{
+  "recordedUTC": "2026-10-16T09:54:23.776540+00:00",
+  "branch": "test/storage-failure-validation",
+  "baseCommit": "9bbbd70fc2e0b4afa179dc886ff9e95fbc7f316e",
+  "planningCommit": "283d413d9a62942be63fad5c8645e1a8fc76b46f",
+  "sourceState": "tested working tree; exact changed source files identified by SHA-256; final commit is recorded in Issue #33",
+  "sourceSHA256": {
+    "cmd/zonevaultd/fault_disabled.go": "2a074379a0951aba043da0c3593d2ddbd4b97227fa2900edced60483319bed62",
+    "cmd/zonevaultd/fault_disabled_test.go": "e62cbcc8c85fadd2fcbbc412d691a80bb379030784ea5fd214e41e3eea236f47",
+    "cmd/zonevaultd/fault_enabled.go": "cf541a34402242aa64b996447bbec0749089b39acd10a61e155f7458abc8f1c9",
+    "cmd/zonevaultd/fault_enabled_test.go": "55d2969cfecc5043904989f3e384259797e1dca57a6735935dcc3bfcbc22222c",
+    "cmd/zonevaultd/main.go": "24de49e6863854294c05eff8404353d46bdb97a0d598fcda735a82027e416f2f",
+    "internal/faultprobe/disabled.go": "739f16a164081d1b616ffda5933c6471acc1e705aec7897acce6b4c83731b586",
+    "internal/faultprobe/enabled.go": "25d7e5df7ad552defbf350bf33e7e5a831925603ccf7a2b98e32960fb8bdfb8f",
+    "internal/storage/zonefs.go": "d95235196533a0fd3e634ac088b1871b3f1ee0dde61f35b3e905e7d7979adc81",
+    "internal/uploadcache/lifecycle.go": "74ff1bbf9b50ccb79318b6161457774273d4e4e9b6916c1b0cc10bb24b4be2eb",
+    "internal/uploadcache/uploadcache.go": "09ea3fefb316d07cebaf4ab6d383ca6442326efd686fc5a495deeda267ed35f9",
+    "internal/zonewrite/alloc.go": "3f8205f7ded7f989c74468ab8aa2bca3f665a284928331429418a1f50ee07d7b",
+    "internal/zonewrite/deepgc.go": "f50a9a325b98110d3fb976fd7b67524bd720971320581d5da92d615f6cc9e5cc",
+    "internal/zonewrite/failure_recovery_test.go": "ca1da12adbc2f77e3706ad7fd7ae8e26b6306b491cfd94fe617a9d290be39d26",
+    "internal/zonewrite/gc.go": "95c0af41ff51ee3ed9c4d0288d893fa9bc46416a114c6cf724f238d7c9c0aec5",
+    "internal/zonewrite/zonewrite.go": "875b22a529c7eac324c2fc166a1703274b90d7b610bc0be88b80465a6bbc7c51",
+    "scripts/storage-failure-validation.py": "10eacef2aebf2baf68722ef8b3d7e1098170a0749f9e4d0b5ac3a7b3c0a40202"
+  },
+  "goVersion": "go version go1.26.6-X:nodwarf5 linux/amd64",
+  "binaries": {
+    "fault": {
+      "path": "build/zonevaultd-fault-final",
+      "sha256": "bb1efeb65623b0c2e40d21e4f6d8281dc03e175d3911687fbf99c09093b1fb30",
+      "flags": "-buildvcs=false -tags zvfault"
+    },
+    "ordinary": {
+      "path": "build/zonevaultd",
+      "sha256": "5467a027258b77b0e753e63520351fc8ad033314d3533d8f4b05d65c4066d532",
+      "flags": "-buildvcs=false"
+    },
+    "m07Before": {
+      "path": "build/storage-failure-validation/m07-baseline.test",
+      "sha256": "8282939861176d5f9dd3696d66a3f983fd77052867ff83de8bf42f774f65ff27",
+      "productionSource": "git archive 9bbbd70fc2e0b4afa179dc886ff9e95fbc7f316e",
+      "testPatch": "m07-reproducer.patch",
+      "expectedExitCode": 1,
+      "observedExitCode": 1
+    }
+  },
+  "environment": {
+    "data": "ordinary files on local ext4, synthetic zonefs scanner",
+    "zoneCount": 16,
+    "zoneBytes": 65536,
+    "cacheMaxBytes": 4194304,
+    "testRoot": "/srv/cache/zonevault-sqlite-tests/zvtest-fault-*",
+    "hardwareWrites": false,
+    "hostServiceChanges": false,
+    "newDependencies": false
+  },
+  "gates": [
+    {
+      "command": "go test ./internal/zonewrite ./internal/uploadcache ./cmd/zonevaultd -p 1 -count=1 -timeout 120s",
+      "exitCode": 0,
+      "note": "storage also covered by make test and tagged tests"
+    },
+    {
+      "command": "go test ./internal/database ./internal/uploadcache ./internal/zonewrite -run <fault/ownership/GC coverage> -p 1 -count=1 -v -timeout 120s",
+      "exitCode": 0,
+      "log": "component-tests.log",
+      "topLevelTests": 41
+    },
+    {
+      "command": "make test",
+      "exitCode": 0,
+      "log": "make-test.log"
+    },
+    {
+      "command": "make build",
+      "exitCode": 0,
+      "log": "make-build.log"
+    },
+    {
+      "command": "go test -tags zvfault ./cmd/zonevaultd ./internal/zonewrite ./internal/uploadcache ./internal/storage -p 1 -count=1 -timeout 120s",
+      "exitCode": 0,
+      "log": "fault-build-tests.log"
+    },
+    {
+      "command": "python3 scripts/storage-failure-validation.py --binary build/zonevaultd-fault-final --out build/storage-failure-validation/final-v2",
+      "exitCode": 0,
+      "cases": 34,
+      "processSIGKILL": 20,
+      "softwareError": 14,
+      "guardedResetAttempts": 159
+    }
+  ]
+}
