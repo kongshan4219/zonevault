@@ -1,0 +1,18 @@
+{
+  "binarySHA256": "8d4e32ed83c6d6768223ec12864f6cde0ba412ca7b6f7c6ccefe9a3eba294a4b",
+  "source": "software injection and real process SIGKILL; no hardware fault or power loss",
+  "cases": [
+    {
+      "id": "01-M02-cache.staged-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      }
+    }
+  ]
+}

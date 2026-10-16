@@ -65,6 +65,10 @@ func RecordError(point string, err error, detail map[string]any) {
 	if errors.As(err, &errno) {
 		detail["errno"] = int(errno)
 	}
+	var coded interface{ Code() int }
+	if errors.As(err, &coded) {
+		detail["sqliteCode"] = coded.Code()
+	}
 	detail["error"] = err.Error()
 	emit(point, arm{}, detail)
 }

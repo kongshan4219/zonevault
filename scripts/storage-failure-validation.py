@@ -85,6 +85,14 @@ class Fixture:
     def zone_root(self):
         return self.root / "zones"
 
+    @property
+    def database_path(self):
+        return self.root / "metadata.db"
+
+    @property
+    def cache_root(self):
+        return self.root / "upload-cache"
+
     def __init__(self, binary, out):
         ROOT.mkdir(parents=True, exist_ok=True)
         assert shutil.disk_usage(ROOT).free >= 8 * 1024**3, "preserve 8 GiB cache headroom"
@@ -188,7 +196,7 @@ class Fixture:
         return event
 
     def db(self, path=None):
-        db = sqlite3.connect("file:" + str(path or self.root / "metadata.db") + "?mode=ro", uri=True)
+        db = sqlite3.connect("file:" + str(path or self.database_path) + "?mode=ro", uri=True)
         db.row_factory = sqlite3.Row
         return db
 
@@ -236,7 +244,7 @@ class Fixture:
             snap = self.root / "crash-snapshot"
             snap.mkdir()
             for name in ["metadata.db", "metadata.db-wal", "metadata.db-shm"]:
-                p = self.root / name
+                p = self.database_path.parent / name
                 if p.exists():
                     b = p.read_bytes()
                     (snap / name).write_bytes(b)
@@ -292,7 +300,7 @@ class Fixture:
                 total += max(0, stop-start)
                 end = max(end, stop)
             orphan[n] = physical[n] - total
-        cache = {p.name:p.stat().st_size for p in (self.root / "upload-cache").iterdir() if p.is_file() and p.name != "zonevaultd.lock"}
+        cache = {p.name:p.stat().st_size for p in self.cache_root.iterdir() if p.is_file() and p.name != "zonevaultd.lock"}
         def safe(v):
             if isinstance(v, bytes): return v.hex()
             if isinstance(v, dict): return {k:safe(x) for k,x in v.items()}
@@ -320,7 +328,7 @@ class Fixture:
         self.disarm()
         self.drain()
 
-    def cleanup(self):
+    def cleanup(self, remove=True):
         self.disarm()
         if self.proc is None:
             self.start()
@@ -358,8 +366,9 @@ class Fixture:
             elif point == "zone.reset":
                 assert guards.pop(detail["zone"], False), "Reset lacks an immediately preceding safe reference check"
                 resets += 1
-        shutil.rmtree(self.root)
-        self.lock.close()
+        if remove:
+            shutil.rmtree(self.root)
+            self.lock.close()
         return {"fixtureRemoved":not self.root.exists(), "queue":0, "cacheBytes":0, "zoneBytes":0, "cacheRemaining":self.cache_budget, "guardedResetAttempts":resets}
 
 

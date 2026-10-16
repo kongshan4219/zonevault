@@ -2,8 +2,9 @@
 
 状态：2026-10-16 用户已验收 M07 修复、模拟故障与 SIGKILL，以及 M17/M18 真机容量及只读拒绝验证，
 见[模拟结果](../engineering/storage-failure-validation/2026-10-16/results.md)和[真机结果](../engineering/storage-failure-validation/2026-10-16/real-device/results.md)。
-Issue #33 已按用户明确批准的完成范围关闭，实际 ENOSPC、M19、M20 及剩余崩溃边界分别由
-[后续 Issue #35–#38](../engineering/storage-failure-validation.md#证据状态与验收)跟踪，仍未验证；用户已明确批准合并、推送 main。
+Issue #33 已按用户明确批准的完成范围关闭并合并。Issue #35 的限容 ext4 实际 ENOSPC 已获单独执行授权，
+[六项自验证](../engineering/storage-failure-validation/2026-10-17/filesystem-enospc/results.md)通过，待用户验收。
+M19、M20 及剩余崩溃边界分别由 [Issue #36–#38](../engineering/storage-failure-validation.md#证据状态与验收)跟踪，仍未验证。
 当前覆盖、静态风险与本机观察以[专项说明](../engineering/storage-failure-validation.md)为准。
 这是现有一致性与启动对账验证，无界面变化，无需原型；不增加备份恢复、冗余或自动 GC。
 
@@ -16,7 +17,7 @@ Issue #33 已按用户明确批准的完成范围关闭，实际 ENOSPC、M19、
 | :--- | :--- |
 | A：授权内可实施 | 独立 SQLite、缓存及普通文件合成 zone；测试内 SQL 触发器、短读/短写/EIO 注入、自己创建的子进程 SIGKILL。先实现测试及命中证据，再执行 |
 | B：授权盘可实施 | 稳定身份与空 zone 重查、无其它进程使用、专项锁及独立配置就绪后执行；无需再次申请设备授权。软件注入与 SIGKILL即使用真盘也沿用原故障分类 |
-| C：隔离条件待落实 | 仅新建有界镜像内制造 ext4 ENOSPC，缓存与 SQLite 分开测；指定镜像、loop 编号、私有 mount namespace、容量/空间预算和恢复命令后核对权限边界。不得填满共享 `/srv/cache` 或操作其底层磁盘；涉及新增宿主资源操作先取得相应批准 |
+| C：本次隔离验证已获批准并执行 | 仅新建 64 MiB 镜像内制造 ext4 ENOSPC，缓存与 SQLite 分开测；私有 mount namespace、loop 所有权、8 GiB 宿主空闲下限及恢复安排见[执行说明](../engineering/storage-failure-validation/filesystem-enospc.md)。不得填满共享 `/srv/cache` 或操作其底层磁盘；超出本次批准的宿主资源操作仍须取得相应批准 |
 | D：硬件条件待落实 | 实际链路/介质 EIO、单盘电源控制需确认装置、仅该盘的供电范围和在场恢复人员；单盘专项授权不扩展到整机、其它盘或宿主服务。涉及后者必须提交确切目标、影响和恢复安排并获批准 |
 
 普通回归使用已有测试 fixture。全服务时点使用单独 `zvfault` 构建标签、默认空实现的内部探针，
@@ -30,7 +31,7 @@ Issue #33 已按用户明确批准的完成范围关闭，实际 ENOSPC、M19、
 
 错误注入要记录调用前后、实际成功字节数和 errno；“写入部分字节后返回 EIO”和“零字节拒绝”分开。
 SQL `RAISE(FAIL)` 不是“提交成功但回执丢失”；后者要在提交完成后、调用者收到结果前设置屏障。
-原生 SQLite WAL 错误暂由页数上限及 C 组文件系统耗尽覆盖，不把应用层伪造错误称为驱动/介质错误。
+原生 SQLite WAL 错误由页数上限及 C 组实际文件系统耗尽分别取证，不把应用层伪造错误称为驱动/介质错误。
 
 ## 故障时点矩阵
 
@@ -89,7 +90,8 @@ SQL `RAISE(FAIL)` 不是“提交成功但回执丢失”；后者要在提交�
 1. 先补 M07、部分账本失败及 GC 位置/Reset 安全断言，运行相关包，再补确定性时点的子进程重启。
    已提供 `scripts/storage-failure-validation.py`（仅 Python 标准库）及 `internal/faultprobe`。
    该入口只运行 A；B 的 M17/M18 由 `scripts/storage-real-failure-validation.py` 独立执行，
-   真盘构建不会接受模拟目录或普通配置。C/D 仍无已验证执行入口。
+   真盘构建不会接受模拟目录或普通配置。C 组由 `scripts/storage-enospc-validation.py` 在独立限容 ext4 中执行；
+   D 组仍无已验证执行入口。
 2. 每次用随机 `run_id` 和带 marker 的 `/srv/cache/zonevault-sqlite-tests/zvtest-*`，独立 SQLite、缓存、
    端口、账号、日志及 PID；持有 fixture 锁和专项设备锁。兼容已有性能脚本的
    `/srv/cache/zonevault-performance.lock` 以避免两个验证器并行，仍须检查用户实例/挂载占用。
@@ -105,7 +107,7 @@ SQL `RAISE(FAIL)` 不是“提交成功但回执丢失”；后者要在提交�
 6. 证据放 `docs/engineering/storage-failure-validation/<日期>/`，只保留最终判定、失败最小证据、清理证明及必要原始观测。
    每例至少包含 commit/构建 SHA-256、环境/故障来源、精确时点命中、退出信号、前后内容清单、账本/队列/预算、
    zone 状态、错误与清理结果；`pass/fail/blocked/not-run` 独立列出，证据文件加校验和，不提交凭据或整库敏感数据。
-7. Issue #33 保留已验收范围、执行结果与修复提交，未测范围由 #35–#38 分别跟踪。
+7. Issue #33 保留已验收范围、执行结果与修复提交；#35 的新执行证据与待验收状态单独记录，未测范围由 #36–#38 跟踪。
    协议取舍先确认，恢复既定行为的缺陷直接修复；只有实际完成的验收项才更新状态。
    缺物理掉电条件时保留未测项，用户验收、合并批准与关单批准分别记录。
 

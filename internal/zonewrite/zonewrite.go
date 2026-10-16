@@ -398,6 +398,9 @@ func (cfg *resolved) insertSegments(ctx context.Context, contentID uuid.UUID, se
 func (cfg *resolved) commitContent(ctx context.Context, contentID uuid.UUID, md5Hex string) error {
 	if _, err := cfg.db.ExecContext(ctx, fmt.Sprintf(
 		"UPDATE `%s` SET status = 'committed', md5 = ? WHERE id = ?", cfg.zoneContentsTable), md5Hex, contentID[:]); err != nil {
+		if faultprobe.Enabled {
+			faultprobe.RecordError("content.commit.failed", err, map[string]any{"id": contentID})
+		}
 		return fmt.Errorf("commit content: %w", err)
 	}
 	if faultprobe.Enabled {

@@ -239,6 +239,9 @@ func (s *Service) StageFile(r io.Reader, limit uint64) (tmpPath, sha256Hex, md5H
 		copyErr = closeErr
 	}
 	if copyErr != nil {
+		if faultprobe.Enabled {
+			faultprobe.RecordError("cache.stage.failed", copyErr, map[string]any{"bytes": n, "name": filepath.Base(tmpPath), "remaining": s.Remaining()})
+		}
 		s.filesMu.Lock()
 		s.discardOwnedLocked(tmpPath, uint64(n), "", uuid.Nil)
 		s.filesMu.Unlock()
@@ -289,7 +292,14 @@ func (s *Service) InsertTask(ctx context.Context, t Task) error {
 
 // InsertTaskWithReceipt 将任务和调用方的持久回执在同一事务内创建，不获取缓存所有权锁。
 // 生产调用必须位于 CommitWithReceipt/EnqueueCached 的所有权锁内；receipt 仅使用传入事务执行 SQL。
-func (s *Service) InsertTaskWithReceipt(ctx context.Context, t Task, receipt func(*database.Tx, uuid.UUID) error) error {
+func (s *Service) InsertTaskWithReceipt(ctx context.Context, t Task, receipt func(*database.Tx, uuid.UUID) error) (result error) {
+	if faultprobe.Enabled {
+		defer func() {
+			if result != nil {
+				faultprobe.RecordError("queue.insert.failed", result, map[string]any{"path": t.Path})
+			}
+		}()
+	}
 	cfg, err := s.resolveDB()
 	if err != nil {
 		return err

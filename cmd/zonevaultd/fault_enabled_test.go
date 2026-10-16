@@ -53,6 +53,26 @@ func TestFaultRequiresIsolatedSyntheticConfiguration(t *testing.T) {
 			t.Fatal("accepted unisolated configuration")
 		}
 	}
+	for _, sub := range []string{"sqlite", "cachefs/upload-cache"} {
+		if err := os.MkdirAll(filepath.Join(root, sub), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bounded := cfg
+	bounded.SQLite.Path = filepath.Join(root, "sqlite", "metadata.db")
+	bounded.UploadCache.Dir = filepath.Join(root, "cachefs", "upload-cache")
+	if _, err := faultRoot(&bounded); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "sqlite")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "sqlite")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := faultRoot(&bounded); err == nil {
+		t.Fatal("accepted symlinked bounded database directory")
+	}
 	if err := os.Symlink(t.TempDir(), filepath.Join(root, "zones/seq/0")); err != nil {
 		t.Fatal(err)
 	}

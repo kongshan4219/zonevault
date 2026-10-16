@@ -92,12 +92,13 @@ Python 语法解析、文档路径/章节/入口核对和 `git diff --check` 亦
 
 | 未测范围 | 状态与所需条件 |
 | :--- | :--- |
-| 缓存与 SQLite/WAL 实际文件系统 ENOSPC | [Issue #35](https://github.com/kongshan4219/zonevault/issues/35)：未运行镜像/loop/mount 压力；不得填满共享缓存 SSD，需先落实隔离资源及相应授权 |
+| 缓存与 SQLite/WAL 实际文件系统 ENOSPC | 本阶段未覆盖；[Issue #35 的独立验证](../2026-10-17/filesystem-enospc/results.md)已补齐限容镜像实际 ENOSPC，6/6 自验证通过，待用户验收 |
 | M19 实际介质/链路 EIO | [Issue #36](https://github.com/kongshan4219/zonevault/issues/36)：未具备受控故障装置，未执行；文件权限、软件 EIO、只读挂载都不能替代 |
 | M20 单盘或整机物理掉电 | [Issue #37](https://github.com/kongshan4219/zonevault/issues/37)：供电控制与现场恢复条件未证实。单盘授权不扩展到整机或共享控制器上的其它磁盘 |
 | multipart 接收中 SIGKILL、清理每一个系统调用边界、SQLite COMMIT 回执丢失 | [Issue #38](https://github.com/kongshan4219/zonevault/issues/38)：仅保留既有组件回归或相邻提交边界证据，未穷举这些全服务时点；不把触发器失败称为成功提交回执丢失 |
 | 掉电后的内容耐久性 | 随 [Issue #37](https://github.com/kongshan4219/zonevault/issues/37) 跟踪；O_DIRECT 写返回、输入流哈希、SQLite 提交和 SIGKILL 均不证明盘内缓存耐久；当前未增加 fsync 或改变提交/Reset 协议，相关取舍须另行确认 |
 
-用户已验收当前完成范围，批准 #33 关闭及合并、推送 main。以上缺口保持未测，不能由模拟通过或父 Issue 关闭抵消。
+用户已验收本阶段完成范围，批准 #33 关闭及合并、推送 main。#35 状态以其独立结果为准；#36–#38 仍未测，
+不能由模拟通过或父 Issue 关闭抵消。
 
 [专项入口](../../storage-failure-validation.md) · [方案](../../../design/storage-failure-validation.md) · [Issue #33](https://github.com/kongshan4219/zonevault/issues/33)

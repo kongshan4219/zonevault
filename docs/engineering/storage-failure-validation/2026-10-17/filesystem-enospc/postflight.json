@@ -1,0 +1,176 @@
+{
+  "checkedAt": "2026-10-16T16:04:52Z",
+  "hostNamespace": "mnt:[4026531832]",
+  "loopMappings": [],
+  "ownMountsRemaining": [],
+  "cases": [
+    {
+      "case": "cache-stream",
+      "fixtureRemoved": true,
+      "processes": [
+        {
+          "pid": 415170,
+          "startTicks": "13442180",
+          "exited": true
+        },
+        {
+          "pid": 415209,
+          "startTicks": "13442897",
+          "exited": true
+        },
+        {
+          "pid": 415217,
+          "startTicks": "13442917",
+          "exited": true
+        }
+      ]
+    },
+    {
+      "case": "checkpoint-main",
+      "fixtureRemoved": true,
+      "processes": [
+        {
+          "pid": 415388,
+          "startTicks": "13444243",
+          "exited": true
+        },
+        {
+          "pid": 415404,
+          "startTicks": "13444859",
+          "exited": true
+        },
+        {
+          "pid": 415412,
+          "startTicks": "13444877",
+          "exited": true
+        },
+        {
+          "pid": 415398,
+          "startTicks": "13444855",
+          "exited": true
+        }
+      ]
+    },
+    {
+      "case": "content-commit",
+      "fixtureRemoved": true,
+      "processes": [
+        {
+          "pid": 415527,
+          "startTicks": "13445653",
+          "exited": true
+        },
+        {
+          "pid": 415557,
+          "startTicks": "13446366",
+          "exited": true
+        },
+        {
+          "pid": 415564,
+          "startTicks": "13446383",
+          "exited": true
+        }
+      ]
+    },
+    {
+      "case": "queue-commit",
+      "fixtureRemoved": true,
+      "processes": [
+        {
+          "pid": 415455,
+          "startTicks": "13444902",
+          "exited": true
+        },
+        {
+          "pid": 415480,
+          "startTicks": "13445614",
+          "exited": true
+        },
+        {
+          "pid": 415490,
+          "startTicks": "13445632",
+          "exited": true
+        }
+      ]
+    },
+    {
+      "case": "wal-commit",
+      "fixtureRemoved": true,
+      "processes": [
+        {
+          "pid": 415319,
+          "startTicks": "13443593",
+          "exited": true
+        },
+        {
+          "pid": 415340,
+          "startTicks": "13444206",
+          "exited": true
+        },
+        {
+          "pid": 415348,
+          "startTicks": "13444222",
+          "exited": true
+        },
+        {
+          "pid": 415334,
+          "startTicks": "13444204",
+          "exited": true
+        }
+      ]
+    },
+    {
+      "case": "wal-write",
+      "fixtureRemoved": true,
+      "processes": [
+        {
+          "pid": 415257,
+          "startTicks": "13442941",
+          "exited": true
+        },
+        {
+          "pid": 415274,
+          "startTicks": "13443555",
+          "exited": true
+        },
+        {
+          "pid": 415282,
+          "startTicks": "13443572",
+          "exited": true
+        },
+        {
+          "pid": 415267,
+          "startTicks": "13443554",
+          "exited": true
+        }
+      ]
+    }
+  ],
+  "componentFixtureCleanup": [
+    {
+      "fixture": "/srv/cache/zonevault-sqlite-tests/zvtest-1992945913",
+      "pid": 409846,
+      "processExited": true,
+      "exclusiveLockObtained": true,
+      "removed": true
+    },
+    {
+      "fixture": "/srv/cache/zonevault-sqlite-tests/zvtest-2651934197",
+      "pid": 412075,
+      "processExited": true,
+      "exclusiveLockObtained": true,
+      "removed": true
+    }
+  ],
+  "cacheMount": {
+    "filesystems": [
+      {
+        "target": "/srv/cache",
+        "source": "/dev/sdb1",
+        "fstype": "ext4",
+        "options": "rw,noatime,seclabel"
+      }
+    ]
+  },
+  "hostFreeBytes": 16866680832
+}

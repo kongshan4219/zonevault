@@ -1,0 +1,96 @@
+{
+  "plan": {
+    "cases": [
+      "cache-stream",
+      "wal-write",
+      "wal-commit",
+      "checkpoint-main",
+      "queue-commit",
+      "content-commit"
+    ],
+    "imageBytes": 67108864,
+    "maxConcurrentImages": 1,
+    "hostFreeMinimum": 8589934592,
+    "workspaceBudgetBytes": 536870912,
+    "fixturePattern": "/srv/cache/zonevault-sqlite-tests/zvtest-fault-<random>",
+    "image": "<fixture>/bounded.ext4",
+    "mount": "<fixture>/cachefs OR <fixture>/sqlite",
+    "fill": "<mount>/enospc-fill",
+    "locks": [
+      "/srv/cache/zonevault-performance.lock",
+      "<fixture>/fixture.lock"
+    ],
+    "commands": [
+      "sudo -n unshare --mount --propagation private --fork setpriv --reuid <caller> --regid <caller> --init-groups python3 <this-script> --namespace ...",
+      "mkfs.ext4 -q -F -m 0 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 <new-image>",
+      "sudo -n mount -t ext4 -o loop,nosuid,nodev,noexec,nodelalloc <new-image> <new-mount>",
+      "sudo -n chown <caller-uid>:<caller-gid> <verified-new-mount>"
+    ],
+    "recovery": [
+      "stop only recorded child processes",
+      "copy DB/WAL/SHM together before releasing filler",
+      "remove only this fixture's enospc-fill",
+      "restart own instance; integrity/reference/HTTP/queue/budget checks",
+      "delete own data via HTTP and explicitly GC synthetic zones",
+      "stop own instance",
+      "sudo -n umount <verified-new-mount>",
+      "verify autoclear loop detached; if needed detach only matching owned loop",
+      "delete own image and fixture; keep evidence outside bounded filesystem"
+    ],
+    "scope": "bounded ext4 exhaustion; ordinary-file synthetic zones; no physical disk exhaustion or power-loss claim"
+  },
+  "hostNamespace": "mnt:[4026531832]",
+  "namespace": "mnt:[4026533218]",
+  "commit": "4500d7f31a212a0bf04e8364596a8a604aff4919",
+  "binarySHA256": "8d4e32ed83c6d6768223ec12864f6cde0ba412ca7b6f7c6ccefe9a3eba294a4b",
+  "helperSHA256": "43ba4e002bc86d1e8d58fcb8b7c31d2eca8ac86ad94b13d15f443955189b6969",
+  "kernel": [
+    "Linux",
+    "fedora.lan",
+    "7.1.9-200.fc44.x86_64",
+    "#1 SMP PREEMPT_DYNAMIC Wed Aug 19 17:41:40 UTC 2026",
+    "x86_64"
+  ],
+  "sourceSHA256": {
+    "scripts/storage-enospc-validation.py": "982bdf362aec9b4dfacc063547471f87ed15cfdc69173754d16652a5d3d7ddb7",
+    "scripts/storage-enospc-sqlite.go": "2f02946c4c733b0b766364c993ad264e4bc0f3b948b9eafbaf607f6df7c7705b",
+    "scripts/storage-failure-validation.py": "c6e895851ff02baf056f0c7214ffaaeac8efbb5b77a27b6b2be14035093f8e7b",
+    "cmd/zonevaultd/fault_enabled.go": "3e5fe768a7d76171cc2f6848b152dd9cef5ceb79c2b2a7701a2ad496298fccbb",
+    "cmd/zonevaultd/fault_enabled_test.go": "f4d6e7a16573f6f491d5c1db75c90cba4da84eeb390b87fb5c9002fd7e90ba04",
+    "internal/faultprobe/enabled.go": "8a24462447b2e1e4d064bfbd78036781a779f1c3aee4bd3eea10b09a99672f08",
+    "internal/uploadcache/uploadcache.go": "457b3cea7bc53a8c4c3da10dfcb7f834fc033186d0e30f93e9b36e7e1300d21b",
+    "internal/zonewrite/zonewrite.go": "d7c5a3bfd0d186aeb61db7bc0ddf1627d3607cf8cf0aa14c58b5dbc1b0aebd1b"
+  },
+  "cases": [
+    {
+      "case": "cache-stream",
+      "result": "pass"
+    },
+    {
+      "case": "wal-write",
+      "result": "pass"
+    },
+    {
+      "case": "wal-commit",
+      "result": "pass"
+    },
+    {
+      "case": "checkpoint-main",
+      "result": "pass"
+    },
+    {
+      "case": "queue-commit",
+      "result": "pass"
+    },
+    {
+      "case": "content-commit",
+      "result": "pass"
+    }
+  ],
+  "counts": {
+    "pass": 6,
+    "fail": 0,
+    "blocked": 0,
+    "not-run": 0
+  }
+}

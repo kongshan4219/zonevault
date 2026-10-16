@@ -1,0 +1,4 @@
+ok  	zonevault/internal/faultprobe	0.012s
+ok  	zonevault/cmd/zonevaultd	0.553s
+ok  	zonevault/internal/uploadcache	0.188s
+ok  	zonevault/internal/zonewrite	1.301s
