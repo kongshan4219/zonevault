@@ -7,6 +7,8 @@ import "os"
 
 const Enabled = false
 
+func RecordError(string, error, map[string]any) {}
+
 func Hit(string, map[string]any)              {}
 func Check(string, map[string]any) error      { return nil }
 func Write(f *os.File, p []byte) (int, error) { return f.Write(p) }

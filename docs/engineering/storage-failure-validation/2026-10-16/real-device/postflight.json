@@ -1,0 +1,29 @@
+{
+  "host": {
+    "utc": "2026-10-16T10:22:36Z",
+    "device": "/dev/sda",
+    "stableIdentity": {
+      "device/wwid": "naa.5000cca274c1e7e1",
+      "device/serial": "VFG45YYC",
+      "device/model": "HSH721414ALN6M0",
+      "queue/zoned": "host-managed",
+      "queue/chunk_sectors": "524288",
+      "queue/nr_zones": "52156"
+    },
+    "mount": [
+      "/dev/sda",
+      "/mnt/smr/sda",
+      "zonefs",
+      "rw,noatime,errors=remount-ro",
+      "0",
+      "0"
+    ],
+    "processes": [],
+    "handles": []
+  },
+  "remainingRealFixtures": [],
+  "nonemptySequentialZones": [],
+  "cacheFreeBytes": 16859676672,
+  "smartOverallHealth": "PASSED",
+  "kernelRelevantMessages": ""
+}

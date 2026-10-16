@@ -99,8 +99,14 @@ func (z ZoneFS) List() ([]ZoneState, error) {
 // 一次写完。用 O_APPEND 而不是先 Seek 再写:顺序 zone 就是追加语义;调用方
 // 需要自己保证同一时刻只有一个写入者(zonewrite 用全局锁保证)。
 func (z ZoneFS) AppendFrom(zone uint64, src io.Reader, length uint64) error {
+	if faultprobe.Enabled {
+		faultprobe.Hit("zone.open", map[string]any{"zone": zone, "length": length})
+	}
 	f, err := os.OpenFile(z.zonePath(zone), os.O_WRONLY|os.O_APPEND|syscall.O_DIRECT, 0)
 	if err != nil {
+		if faultprobe.Enabled {
+			faultprobe.RecordError("zone.open.failed", err, map[string]any{"zone": zone})
+		}
 		return fmt.Errorf("storage: open zone %d: %w", zone, err)
 	}
 	defer f.Close()
@@ -141,6 +147,9 @@ func (z ZoneFS) Truncate(zone, offset uint64) error {
 		}
 	}
 	if err := os.Truncate(z.zonePath(zone), int64(offset)); err != nil {
+		if faultprobe.Enabled {
+			faultprobe.RecordError("zone.reset.failed", err, map[string]any{"zone": zone, "offset": offset})
+		}
 		return fmt.Errorf("storage: truncate zone %d to %d: %w", zone, offset, err)
 	}
 	if faultprobe.Enabled {

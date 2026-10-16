@@ -1,0 +1,22 @@
+{
+  "localMarkdownLinks": 130,
+  "headingReferences": 6,
+  "documents": [
+    "docs/design/storage-failure-validation.md",
+    "docs/engineering/README.md",
+    "docs/engineering/sqlite.md",
+    "docs/engineering/storage-failure-validation.md",
+    "docs/engineering/storage-failure-validation/2026-10-16/real-device/results.md",
+    "docs/engineering/storage-failure-validation/2026-10-16/results.md",
+    "docs/slices/10-zone-write.md",
+    "docs/slices/17-deep-gc.md"
+  ],
+  "pythonAST": "pass",
+  "testedSourceSHA256": "pass",
+  "binarySHA256": "pass",
+  "jsonAndJsonl": "pass",
+  "gitDiffCheck": "pass",
+  "applicableGates": "passed; see manifest.json",
+  "acceptance": "pending",
+  "mainUnchanged": true
+}

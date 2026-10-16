@@ -22,6 +22,7 @@ var state struct {
 	trace, notify, gate *os.File
 	id                  string
 	count               int
+	barriersOnly        bool
 }
 
 type arm struct {
@@ -47,6 +48,27 @@ func Open(root string, notify, gate *os.File) error {
 	return nil
 }
 
+// OpenBarriersOnly 用于单独的真盘专项构建，只允许调用前和启动屏障，禁止软件错误或部分写注入。
+func OpenBarriersOnly(root string, notify, gate *os.File) error {
+	if err := Open(root, notify, gate); err != nil {
+		return err
+	}
+	state.Lock()
+	state.barriersOnly = true
+	state.Unlock()
+	return nil
+}
+
+// RecordError 保留实际系统调用返回的 errno，不生成或替换错误。
+func RecordError(point string, err error, detail map[string]any) {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		detail["errno"] = int(errno)
+	}
+	detail["error"] = err.Error()
+	emit(point, arm{}, detail)
+}
+
 func selected(point string) arm {
 	state.Lock()
 	defer state.Unlock()
@@ -60,6 +82,9 @@ func selected(point string) arm {
 	var a arm
 	if err != nil || json.Unmarshal(b, &a) != nil || a.ID == "" || a.Hit < 1 {
 		panic("invalid fault control file")
+	}
+	if state.barriersOnly && (a.Action != "kill" || (a.Point != "zone.open" && a.Point != "zone.reset" && a.Point != "startup.ready")) {
+		panic("real-device probe permits only pre-call and startup barriers")
 	}
 	if a.Point != point {
 		return arm{}

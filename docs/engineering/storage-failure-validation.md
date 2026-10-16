@@ -1,7 +1,8 @@
 # 存储故障专项验证
 
 状态：2026-10-16 用户已确认[验证方案](../design/storage-failure-validation.md)，M07 两项缺陷已复现并修复；
-模拟故障、SIGKILL、门禁和清理状态见[执行结果](storage-failure-validation/2026-10-16/results.md)。跟踪入口为
+模拟故障和 SIGKILL 见[模拟阶段结果](storage-failure-validation/2026-10-16/results.md)；实际 zonefs 容量及
+只读错误见[M17/M18 真机结果](storage-failure-validation/2026-10-16/real-device/results.md)。跟踪入口为
 [Issue #33](https://github.com/kongshan4219/zonevault/issues/33)，不得据此关闭 Issue。
 分析基线为 `9bbbd70fc2e0b4afa179dc886ff9e95fbc7f316e`，工作分支为 `test/storage-failure-validation`。
 
@@ -80,8 +81,8 @@ runtime PM（当前 `on/active`）和 SATA 链路省电策略（`max_performance
 **当前未找到已验证、可由软件独立切断该盘供电的手段**。操作系统无法确认机箱电源线分支、未接入的外部
 继电器/电源控制器或现场人员；仍需现场核实独立供电装置及恢复流程，不能推断为硬件绝对不支持。
 
-模拟故障和自己创建子进程的 SIGKILL 在既有授权内可实施；授权盘上的独立数据验证具备初步条件，
-必须先通过 M07 等保护用例。挂载只读制造 EROFS 可验证实际文件系统错误，但不能称作介质 EIO。
+模拟故障和自己创建子进程的 SIGKILL 在既有授权内可实施；M07 保护回归通过后，授权盘上的独立 M17/M18 验证已完成，
+执行前重核身份、空区与进程占用，具体结果见下表。挂载只读制造 EROFS 可验证实际文件系统错误，但不能称作介质 EIO。
 受控硬件 EIO、整盘容量耗尽和物理掉电当前仍无专项证据。
 
 ## 证据、状态与验收
@@ -93,13 +94,15 @@ runtime PM（当前 `on/active`）和 SATA 链路省电策略（`max_performance
 | :--- | :--- |
 | 只读环境检查、源码覆盖核对 | 已完成，原始结构化环境证据如上 |
 | 新增确定性模拟故障、精确时点 SIGKILL | 已执行，独立普通文件模拟 zone；逐例结果及判定见[执行结果](storage-failure-validation/2026-10-16/results.md) |
-| 真实 zonefs 容量或只读错误 | 方案完成，未执行 |
+| 真实 zonefs 容量或只读错误 | M17 + M18 上传/GC 写入/Reset 共 4 项通过；实际 EFBIG/EROFS，见[真机结果](storage-failure-validation/2026-10-16/real-device/results.md) |
 | 镜像文件系统 ENOSPC、受控硬件 I/O 故障 | 分别待隔离方案、硬件条件落实，未执行 |
 | 单盘/整机物理掉电 | 条件未证实、未执行，不能由其它类别替代 |
 | 用户验收、合并、Issue 关闭 | 均未发生 |
 
-环境分析阶段仅对授权盘执行身份、占用、容量及健康只读查询。实施阶段只启动自有模拟实例，
-创建独立 SQLite/缓存/普通文件 zone，执行软件注入、SIGKILL、模拟文件 Reset 和显式 GC。
-未写真实 HM-SMR/ZBD 设备、改挂载或断电；未读取生产配置/正式数据库，未停止或改动用户活动实例。
+环境分析阶段只做只读查询；模拟阶段使用普通文件 zone 和自有子进程。M17/M18 阶段使用
+授权 HM-SMR 盘、独立配置/SQLite/缓存，实际写入有限顺序区、临时 remount-ro、恢复原挂载并显式 GC/Reset，
+完成精确内容及写指针核对后清理本轮数据和实例。未读取生产配置/正式数据库，未停止或改动用户活动实例，
+未操作其它块设备、宿主服务或电源。只读期间 HTTP 按现有设备状态契约返回 `503 CONTENT_UNAVAILABLE`；
+内容保留由账本直接读取核对，恢复可写后再以 HTTP 下载验证，不把暂不可下载误判为物理内容损坏。
 
 [工程目录](README.md) · [缓存所有权](upload-cache-ownership.md) · [SQLite 约束](sqlite.md)

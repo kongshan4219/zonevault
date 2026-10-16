@@ -89,4 +89,7 @@ SQLite 当前结构由[切片 54](54-sqlite-metadata.md)建立基线；下列旧
 
 写入真实顺序 zone 使用 `O_DIRECT`，缓冲区地址、长度与偏移均须对齐。合成普通文件验证不能证明真实 zonefs 允许缓冲写。非零偏移不能通过 truncate 回退；恢复边界见[切片 16](16-defer-file-commit.md)。
 
+实际单区容量 EFBIG、上传调用前只读 EROFS、队列保留与恢复后的精确读回证据，见
+[M17/M18 真机验证](../engineering/storage-failure-validation/2026-10-16/real-device/results.md)；不代表整盘耗尽、介质 EIO 或掉电耐久通过。
+
 [当前接口](../HTTP_API.md) · [当前表结构](../SCHEMA.md) · [返回切片目录](README.md)

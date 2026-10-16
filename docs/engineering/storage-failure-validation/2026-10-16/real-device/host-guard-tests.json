@@ -1,0 +1,27 @@
+[
+  {
+    "case": "own-read",
+    "accepted": true,
+    "result": "pass"
+  },
+  {
+    "case": "own-write",
+    "accepted": false,
+    "result": "pass"
+  },
+  {
+    "case": "own-readwrite",
+    "accepted": false,
+    "result": "pass"
+  },
+  {
+    "case": "foreign-read",
+    "accepted": false,
+    "result": "pass"
+  },
+  {
+    "case": "own-block-device",
+    "accepted": false,
+    "result": "pass"
+  }
+]

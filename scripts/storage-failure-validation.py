@@ -78,6 +78,13 @@ class Client:
 
 
 class Fixture:
+    device_id = "zvfault-independent-device"
+    zone_size, zone_numbers, cache_budget = ZONE_SIZE, range(ZONES), CACHE
+
+    @property
+    def zone_root(self):
+        return self.root / "zones"
+
     def __init__(self, binary, out):
         ROOT.mkdir(parents=True, exist_ok=True)
         assert shutil.disk_usage(ROOT).free >= 8 * 1024**3, "preserve 8 GiB cache headroom"
@@ -250,11 +257,11 @@ class Fixture:
         for row in rows:
             cid = bytes(row["content_id"]).hex()
             content = contents[cid]
-            assert content["status"] == "committed" and devices[bytes(content["device_id"]).hex()] == "zvfault-independent-device"
+            assert content["status"] == "committed" and devices[bytes(content["device_id"]).hex()] == self.device_id
             data = b""
             for s in segments:
                 if bytes(s["content_id"]).hex() == cid:
-                    with open(self.root / f'zones/seq/{s["zone"]}', "rb") as f:
+                    with open(self.zone_root / f'seq/{s["zone"]}', "rb") as f:
                         f.seek(s["offset"])
                         part = f.read(s["length"])
                     assert len(part) == s["length"], (phase, row["name"], "short content", s["zone"],s["offset"],len(part),s["length"])
@@ -265,7 +272,7 @@ class Fixture:
             known.add(row["name"])
             checks.append({"name":row["name"], "bytes":len(data), "sha256":digest(data)})
         assert set(self.baseline) - {"new.bin","sibling.bin","other.bin"} <= known, (phase, "missing baseline", known)
-        physical = {n:(self.root / f"zones/seq/{n}").stat().st_size for n in range(ZONES)}
+        physical = {n:(self.zone_root / f"seq/{n}").stat().st_size for n in self.zone_numbers}
         covered = {n:[] for n in physical}
         for cid, content in contents.items():
             ss = [s for s in segments if bytes(s["content_id"]).hex() == cid]
@@ -273,7 +280,7 @@ class Fixture:
                 assert sum(s["length"] for s in ss) == content["size_bytes"]
             for s in ss:
                 end = s["offset"] + (s["length"]+4095)//4096*4096
-                assert 0 <= s["offset"] < end <= ZONE_SIZE
+                assert 0 <= s["offset"] < end <= self.zone_size
                 if content["status"] == "committed":
                     assert end <= physical[s["zone"]]
                 covered[s["zone"]].append((s["offset"], min(end, physical[s["zone"]])))
@@ -337,7 +344,7 @@ class Fixture:
         self.stop()
         self.restart()
         budget = next(o["event"]["detail"] for o in reversed(self.observations) if o["phase"] == "startup-budget")
-        assert budget["remaining"] == budget["max"] == CACHE
+        assert budget["remaining"] == budget["max"] == self.cache_budget
         self.stop()
         shutil.copyfile(self.root / "fault-events.jsonl", self.out / "fault-events.jsonl")
         guards, resets = {}, 0
@@ -353,7 +360,7 @@ class Fixture:
                 resets += 1
         shutil.rmtree(self.root)
         self.lock.close()
-        return {"fixtureRemoved":not self.root.exists(), "queue":0, "cacheBytes":0, "zoneBytes":0, "cacheRemaining":CACHE, "guardedResetAttempts":resets}
+        return {"fixtureRemoved":not self.root.exists(), "queue":0, "cacheBytes":0, "zoneBytes":0, "cacheRemaining":self.cache_budget, "guardedResetAttempts":resets}
 
 
 def cases():

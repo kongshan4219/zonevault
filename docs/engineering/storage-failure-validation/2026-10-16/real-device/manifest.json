@@ -1,0 +1,82 @@
+{
+  "recordedUTC": "2026-10-16T10:22:36.741129+00:00",
+  "branch": "test/storage-failure-validation",
+  "baseCommit": "3d85b0f0be132d02568f018bca0cdf63cd02e088",
+  "sourceState": "tested working tree; final commit reported in Issue #33",
+  "sourceSHA256": {
+    "cmd/zonevaultd/fault_enabled.go": "7b661d247cda9e87d9b5478d77f52217518983d30fbaff8471607a975975a84c",
+    "cmd/zonevaultd/fault_enabled_test.go": "f79abe63c90d692a7cb4c4caf84b4b37d323daef783b92306ee97fd39fc08bf2",
+    "cmd/zonevaultd/fault_real.go": "d663487fdd1e80d7a4c61c6a8002240756cddc6c50e4674918284c270f621697",
+    "cmd/zonevaultd/fault_real_test.go": "dae71b1ef363aa33f7e76a33503a609becf198add34fb5bf4410058828716486",
+    "internal/faultprobe/barriers_test.go": "aec52e714658868726ee06e589c394d970db802aa7a6151a792b73fefc862020",
+    "internal/faultprobe/disabled.go": "aae813a626f2f4e3f08d09a3d4eedf27a6a37574eb978f25d300cbc01761c541",
+    "internal/faultprobe/enabled.go": "9c1e6017d9cc429e1d03405f3e92a28cf11e361de2ca82ffac6eac9ef49eac01",
+    "internal/realfault/guard.go": "32b8fe0795ce883e7b981548b5c3f30381d134c9adb34477e10821c9983b3ddf",
+    "internal/realfault/guard_test.go": "8d4a5ba0fd87c664d8df993e23303ea71ed2b4e307c309fea5812fc0ba822846",
+    "internal/storage/zonefs.go": "1f046ef79f1a978d7479bab6ffa414534ef614b2ba9f63d99bbb709b33eeefea",
+    "scripts/storage-failure-validation.py": "107b73065766e3128b183e8582de1ee57cd6fa8fecdbfae4539efe97488fe6ac",
+    "scripts/storage-real-append.go": "9dced42fab7951de21d6b2a08748f465535626d9c557ea03e2139afc9c3f946e",
+    "scripts/storage-real-failure-validation.py": "58db1c8941b9a16e32393e01c99627f1399f0e327715fe20ae5d8a00685568b1"
+  },
+  "binaries": {
+    "real": {
+      "path": "build/zonevaultd-real-fault",
+      "sha256": "5f55c3cb3382445a6c627159e98ab04ac950b7a03b91f9afe9a9b6bb2f5b7bea"
+    },
+    "m17Append": {
+      "path": "build/storage-real-append",
+      "sha256": "42a9270a9a0aeaae4b6ebca2b5c5b89a140e241d85a3f3877f0acf065472541b"
+    },
+    "ordinary": {
+      "path": "build/zonevaultd",
+      "sha256": "0314aedc9b3a507ea5d7adf47d83201ace64cdb9b06d1bc97afa59b8bff733a4"
+    },
+    "synthetic": {
+      "path": "build/zonevaultd-fault-m1718",
+      "sha256": "f93def634824f02527d3aded37c4bcdb2e39ce83ab53f89dbe9121e84f564c4b"
+    }
+  },
+  "ordinaryFaultAndRealGuardSymbolsAbsent": true,
+  "finalRealCases": 4,
+  "guardedResetAttempts": 14,
+  "maximumObservedPhysicalBytes": 805314560,
+  "gates": [
+    {
+      "command": "make test",
+      "exitCode": 0,
+      "log": "make-test.log"
+    },
+    {
+      "command": "make build",
+      "exitCode": 0,
+      "log": "make-build.log"
+    },
+    {
+      "command": "go test -tags zvfault ./internal/faultprobe ./internal/storage ./internal/zonewrite ./cmd/zonevaultd ./internal/realfault -p 1 -count=1 -timeout=120s",
+      "exitCode": 0,
+      "log": "relevant-tests.log"
+    },
+    {
+      "command": "go test -tags zvfault,zvreal ./cmd/zonevaultd -run TestRealBuildRejectsImplicitConfiguration -count=1",
+      "exitCode": 0,
+      "log": "relevant-tests.log"
+    },
+    {
+      "command": "synthetic M06 zone.write SIGKILL regression",
+      "exitCode": 0,
+      "log": "synthetic-regression.log"
+    },
+    {
+      "command": "five parent ownership/read-handle checks",
+      "exitCode": 0,
+      "log": "host-guard-tests.json"
+    }
+  ],
+  "realFaultSource": "actual kernel zonefs EFBIG/EROFS; no software errno injection, no SIGKILL in these four cases",
+  "remainingGaps": [
+    "actual cache/SQLite-WAL filesystem ENOSPC",
+    "actual media/link EIO",
+    "physical power interruption",
+    "power-loss durability"
+  ]
+}

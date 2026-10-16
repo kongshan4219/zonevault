@@ -1,0 +1,18 @@
+{
+  "binarySHA256": "f93def634824f02527d3aded37c4bcdb2e39ce83ab53f89dbe9121e84f564c4b",
+  "source": "software injection and real process SIGKILL; no hardware fault or power loss",
+  "cases": [
+    {
+      "id": "07-M06-zone.write-kill-1",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 6
+      }
+    }
+  ]
+}

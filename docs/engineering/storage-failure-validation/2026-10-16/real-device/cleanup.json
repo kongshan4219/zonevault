@@ -1,0 +1,316 @@
+{
+  "finalCases": 4,
+  "allRealFixtures": 9,
+  "runs": [
+    {
+      "run": "m17-initial/M17-capacity",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 536870912,
+        "guardedResetAttempts": 4
+      },
+      "processes": [
+        {
+          "pid": 359751,
+          "startTicks": "11310671",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 359870,
+          "startTicks": "11312702",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 359885,
+          "startTicks": "11313000",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        }
+      ]
+    },
+    {
+      "run": "final/M17-capacity",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 536870912,
+        "guardedResetAttempts": 4
+      },
+      "processes": [
+        {
+          "pid": 361646,
+          "startTicks": "11342390",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 361732,
+          "startTicks": "11344305",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 361762,
+          "startTicks": "11344590",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        }
+      ]
+    },
+    {
+      "run": "final/M18-upload",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 536870912,
+        "guardedResetAttempts": 3
+      },
+      "processes": [
+        {
+          "pid": 361785,
+          "startTicks": "11344706",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 361904,
+          "startTicks": "11346782",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 361932,
+          "startTicks": "11347086",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        }
+      ]
+    },
+    {
+      "run": "final-v2/M17-capacity",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 536870912,
+        "guardedResetAttempts": 4
+      },
+      "processes": [
+        {
+          "pid": 362402,
+          "startTicks": "11363889",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 362496,
+          "startTicks": "11365860",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 362531,
+          "startTicks": "11366346",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        }
+      ]
+    },
+    {
+      "run": "final-v2/M18-gc-write",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 536870912,
+        "guardedResetAttempts": 3
+      },
+      "processes": [
+        {
+          "pid": 362700,
+          "startTicks": "11369442",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 362766,
+          "startTicks": "11371214",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 362799,
+          "startTicks": "11371746",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        }
+      ]
+    },
+    {
+      "run": "final-v2/M18-reset",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 536870912,
+        "guardedResetAttempts": 4
+      },
+      "processes": [
+        {
+          "pid": 362855,
+          "startTicks": "11371843",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 362939,
+          "startTicks": "11373706",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 362989,
+          "startTicks": "11374148",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        }
+      ]
+    },
+    {
+      "run": "final-v2/M18-upload",
+      "result": "pass",
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 536870912,
+        "guardedResetAttempts": 3
+      },
+      "processes": [
+        {
+          "pid": 362553,
+          "startTicks": "11366461",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 362623,
+          "startTicks": "11368744",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 362675,
+          "startTicks": "11369327",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        }
+      ]
+    },
+    {
+      "run": "m18-upload-initial/M18-upload",
+      "result": "harness-assertion-failed",
+      "reason": "AssertionError()",
+      "observedDataChecks": 6,
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 536870912,
+        "guardedResetAttempts": 3
+      },
+      "cleanupProcesses": [
+        {
+          "pid": 360535,
+          "startTicks": "11333184",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 360568,
+          "startTicks": "11333433",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        }
+      ],
+      "fixtureOnlyCredentialReset": true,
+      "baselineReverifiedBeforeCleanup": true
+    },
+    {
+      "run": "final/M18-gc-write",
+      "result": "harness-assertion-failed",
+      "reason": "AssertionError(('expected no open zone handles at barrier', [{'pid': 361958, 'fd': '18', 'target': '/mnt/smr/sda/seq/0', 'info': 'pos:\\t0\\nflags:\\t02100000\\nmnt_id:\\t202\\nino:\\t524\\n'}]))",
+      "observedDataChecks": 6,
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 536870912,
+        "guardedResetAttempts": 3
+      },
+      "cleanupProcesses": [
+        {
+          "pid": 362192,
+          "startTicks": "11356724",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        },
+        {
+          "pid": 362234,
+          "startTicks": "11356943",
+          "requestedSignal": 15,
+          "exitSignal": 15,
+          "returncode": -15
+        }
+      ],
+      "fixtureOnlyCredentialReset": false,
+      "baselineReverifiedBeforeCleanup": true
+    }
+  ],
+  "note": "two controller assertion corrections; no confirmed storage defect; failed fixtures independently reverified and cleaned"
+}

@@ -1,0 +1,3 @@
+                     USER        PID ACCESS COMMAND
+/mnt/smr/sda:        root     kernel mount /mnt/smr/sda
+/dev/sda:            root     kernel mount /mnt/smr/sda

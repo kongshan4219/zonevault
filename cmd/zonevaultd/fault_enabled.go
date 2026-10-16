@@ -1,4 +1,4 @@
-//go:build zvfault
+//go:build zvfault && !zvreal
 
 package main
 

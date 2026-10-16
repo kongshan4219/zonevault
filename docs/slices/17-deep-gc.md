@@ -83,7 +83,10 @@
 覆盖候选重新计算、跨段内容读回、部分孤儿源的有/无外部目标、空间不足、Reset 失败、并发互斥和断线后的执行生命周期。
 无外部目标、空间不足、Reset 失败及历史身份断链等错误注入使用独立 SQLite 与合成 zone；
 这些路径未进行真实硬件故障注入。
-故障时点、模拟故障/SIGKILL 结果及真实 I/O/物理掉电缺口统一见 [Issue #33 存储故障专项](../engineering/storage-failure-validation.md)。
+2026-10-16 的[M17/M18 真机专项](../engineering/storage-failure-validation/2026-10-16/real-device/results.md)
+补充了目标打开及 Reset 的实际 zonefs EROFS：迁移失败保留源映射，Reset 失败不虚报回收，恢复后
+手动 GC 与活动/回收站内容精确读回通过。介质/链路 EIO 和物理掉电仍未测试。
+故障分类与其它验证结果统一见 [Issue #33 存储故障专项](../engineering/storage-failure-validation.md)。
 
 2026-10-15 在[已授权本机设备](../development.md#本机真实设备)上，使用独立配置、SQLite、缓存
 和当前构建产物的真实后端 HTTP 接口完成 AI 黑盒复验：一个 256 MiB 满 zone 中保留 64 MiB 活动文件及

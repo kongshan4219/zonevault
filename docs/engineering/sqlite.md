@@ -34,7 +34,8 @@
 只读打开、SIGKILL 后恢复、时间与 UUID、真实 SQL 基线和权限边界。空间上限模拟不等于填满
 真实磁盘；SIGKILL 不等于设备断电。上述连接层性能测试只说明对应合成场景。
 应用写入/GC 联动的模拟故障与 SIGKILL 结果见[存储故障验证](storage-failure-validation.md)；
-SQLite 页数上限不等于文件系统实际 ENOSPC，实际空间错误及物理掉电继续保留缺口。
+已完成的 M17/M18 是内容盘 zonefs 容量及只读错误；SQLite 页数上限仍不等于
+元数据库/WAL 文件系统实际 ENOSPC，该项及物理掉电继续保留缺口。
 另有[实际负载性能基线](performance-baseline/2026-10-16/README.md)，分别记录三轮合成与授权 HM-SMR
 端到端结果、独立 SQLite 竞争诊断及共享主机限制；用户已接受该基线及其限制，不能当作性能承诺。
 
