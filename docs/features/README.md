@@ -25,7 +25,7 @@
 | :--- | :--- |
 | 设备管理 | [发现与登记](../slices/06-device-discovery.md)、[格式化](../slices/07-device-format.md)、[部署与设备要求](../deployment/devices.md) |
 | 上传与落地 | [上传缓存](../slices/09-upload-cache.md)、[zone 写入](../slices/10-zone-write.md)、[文件延迟落库](../slices/16-defer-file-commit.md)、[落地轮询](../slices/46-upload-poll-timeout.md) |
-| 故障与消息 | [缓存所有权与恢复](../engineering/upload-cache-ownership.md)、[写入失败消息](../slices/24-write-failure-notifications.md) |
+| 故障与消息 | [缓存所有权与恢复](../engineering/upload-cache-ownership.md)、[写入失败消息](../slices/24-write-failure-notifications.md)、[存储故障专项验证](../engineering/storage-failure-validation.md) |
 | 用量与可见性 | [后台看板](../slices/11-admin-dashboard.md)、[Zone 用量](../slices/14-zone-usage.md)、[无效数据](../slices/32-zone-invalid-data-visibility.md)、[存储统计与回收站保留](../slices/44-storage-stats-and-trash-retention.md) |
 | 手动 GC | [浅 GC](../slices/13-shallow-gc.md)、[深 GC](../slices/17-deep-gc.md)、[孤儿 zone](../slices/18-orphan-zone-reclaim.md)、[执行进度](../slices/45-gc-execution-progress.md) |
 

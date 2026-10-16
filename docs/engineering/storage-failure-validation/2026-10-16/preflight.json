@@ -1,0 +1,158 @@
+{
+  "issue": "https://github.com/kongshan4219/zonevault/issues/33",
+  "source_commit": "9bbbd70fc2e0b4afa179dc886ff9e95fbc7f316e",
+  "branch": "test/storage-failure-validation",
+  "status": "read-only-preflight-complete; fault-tests-not-run",
+  "observed_at_utc": "2026-10-16T08:43:59.434529+00:00",
+  "observed_at_local": "2026-10-16T16:43:59+08:00",
+  "host": "fedora.lan",
+  "kernel": "Linux 7.1.9-200.fc44.x86_64",
+  "inspection_context": "unsandboxed host; sandbox mount flags and process visibility were not used to infer host state",
+  "device": {
+    "path": "/dev/sda",
+    "sysfs": {
+      "device/model": "HSH721414ALN6M0",
+      "device/serial": "VFG45YYC",
+      "device/wwid": "naa.5000cca274c1e7e1",
+      "queue/zoned": "host-managed",
+      "queue/chunk_sectors": "524288",
+      "queue/logical_block_size": "4096",
+      "queue/physical_block_size": "4096",
+      "queue/write_cache": "write back",
+      "queue/fua": "0",
+      "size": "27344764928",
+      "ro": "0"
+    },
+    "zonefs": {
+      "count": 51632,
+      "nonempty": [],
+      "capacity_bytes_distinct": [
+        268435456
+      ],
+      "owner_modes": [
+        [
+          1000,
+          1000,
+          "0o640"
+        ]
+      ],
+      "stat_errors": []
+    },
+    "mount": [
+      {
+        "source": "/dev/sda",
+        "target": "/mnt/smr/sda",
+        "fstype": "zonefs",
+        "options": "rw,noatime,errors=remount-ro"
+      }
+    ],
+    "block_holders": [],
+    "block_slaves": [],
+    "zone_report": {
+      "observed_at_utc": "2026-10-16T08:46:02.315028+00:00",
+      "command": [
+        "blkzone",
+        "report",
+        "/dev/sda"
+      ],
+      "exit_code": 0,
+      "condition_counts": {
+        "CONVENTIONAL:nw": 524,
+        "SEQ_WRITE_REQUIRED:em": 51632
+      },
+      "first_sequential_start_sector": 274726912,
+      "sequential_length_sectors": 524288,
+      "sequential_capacity_sectors": 524288,
+      "nonempty_sequential": [],
+      "unparsed_count": 0
+    },
+    "smart": {
+      "observed_at_local": "2026-10-16T16:46:14+08:00",
+      "command": [
+        "sudo",
+        "-n",
+        "smartctl",
+        "-d",
+        "ata",
+        "-i",
+        "-H",
+        "-g",
+        "wcache",
+        "/dev/sda"
+      ],
+      "exit_code": 0,
+      "output": "smartctl 7.5 2025-04-30 r5714 [x86_64-linux-7.1.9-200.fc44.x86_64] (local build)\nCopyright (C) 2002-25, Bruce Allen, Christian Franke, www.smartmontools.org\n\n=== START OF INFORMATION SECTION ===\nDevice Model:     HSH721414ALN6M0\nSerial Number:    VFG45YYC\nLU WWN Device Id: 5 000cca 274c1e7e1\nFirmware Version: T108\nUser Capacity:    14,000,519,643,136 bytes [14.0 TB]\nSector Size:      4096 bytes logical/physical\nRotation Rate:    7200 rpm\nForm Factor:      3.5 inches\nDevice is:        Not in smartctl database 7.5/6204\nATA Version is:   ACS-2, ATA8-ACS T13/1699-D revision 4\nSATA Version is:  SATA 3.2, 6.0 Gb/s (current: 6.0 Gb/s)\nLocal Time is:    Fri Oct 16 16:46:14 2026 CST\nSMART support is: Available - device has SMART capability.\nSMART support is: Enabled\nWrite cache is:   Enabled\n\n=== START OF READ SMART DATA SECTION ===\nSMART overall-health self-assessment test result: PASSED"
+    }
+  },
+  "occupancy": {
+    "matching_processes": [],
+    "process_selection": "ps comm: zonevaultd/go/fio/dd/blkzone/mkzonefs/smartctl/dmsetup or *.test; complemented by privileged mount/device holder check",
+    "matching_locks": [],
+    "lock_selection": "paths containing zonevault, /mnt/smr, or /srv/cache",
+    "privileged_holders": {
+      "command": [
+        "sudo",
+        "-n",
+        "fuser",
+        "-vm",
+        "/mnt/smr/sda",
+        "/dev/sda"
+      ],
+      "exit_code": 0,
+      "stdout": "kernelkernel",
+      "stderr": "USER        PID ACCESS COMMAND\n/mnt/smr/sda:        root      mount /mnt/smr/sda\n/dev/sda:            root      mount /mnt/smr/sda"
+    },
+    "scope": "instantaneous observation, not an exclusive reservation; recheck immediately before execution"
+  },
+  "cache_filesystem": {
+    "mount": [
+      {
+        "source": "/dev/sdb1",
+        "target": "/srv/cache",
+        "fstype": "ext4",
+        "options": "rw,noatime,seclabel"
+      }
+    ],
+    "available_bytes": 17056059392,
+    "total_bytes": 62694166528,
+    "write_access": true,
+    "reserve_bytes_proposed": 8589934592
+  },
+  "tools": {
+    "go": "/usr/bin/go",
+    "python3": "/usr/bin/python3",
+    "lsblk": "/usr/bin/lsblk",
+    "findmnt": "/usr/bin/findmnt",
+    "fuser": "/usr/bin/fuser",
+    "lsof": "/usr/bin/lsof",
+    "blkzone": "/usr/bin/blkzone",
+    "smartctl": "/usr/bin/smartctl",
+    "unshare": "/usr/bin/unshare",
+    "losetup": "/usr/bin/losetup",
+    "mkfs.ext4": "/usr/bin/mkfs.ext4",
+    "dmsetup": "/usr/bin/dmsetup",
+    "strace": null,
+    "timeout": "/usr/bin/timeout",
+    "flock": "/usr/bin/flock",
+    "gh": "/usr/bin/gh",
+    "ipmitool": null,
+    "upsc": null,
+    "powerhub": null,
+    "pdu": null
+  },
+  "physical_power": {
+    "status": "unconfirmed",
+    "comment": "No controlled power fixture, supply topology, operator or recovery procedure has been established; tool absence does not prove hardware absence."
+  },
+  "mutation_summary": {
+    "device_write": false,
+    "reset": false,
+    "format": false,
+    "mount_change": false,
+    "power_action": false,
+    "production_config_read": false,
+    "production_database_opened": false,
+    "service_started_or_stopped": false,
+    "test_data_created": false
+  }
+}
