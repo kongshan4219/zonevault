@@ -196,7 +196,7 @@ func (s *Service) gatherSyncContext(ctx context.Context, cfg *resolved, ownerID,
 		return nil, &Error{Code: CodeInternal, Err: ffErr}
 	}
 
-	client := buildClient(target.Endpoint, target.AccessKeyID, target.SecretAccessKey, target.Region)
+	client := buildClient(target.Endpoint, target.AccessKeyID, target.SecretAccessKey, target.Region, s.ClientOptions...)
 	remoteObjects, ferr := s.listRemoteObjects(ctx, client, target.RemoteBucket)
 	if ferr != nil {
 		return nil, ferr
@@ -457,17 +457,19 @@ func (s *Service) commitRun(ctx context.Context, cfg *resolved, targetID uuid.UU
 // 避免函数签名爆炸。
 type decideCtx struct {
 	trackPublication bool
-	targetID         uuid.UUID
-	expectedLocal    *localObject
-	downloadETag     string
-	ownerID          uuid.UUID
-	bucketRootID     uuid.UUID
-	bucketRootPath   string
-	remoteBucket     string
-	client           *awss3.Client
-	uploader         *manager.Uploader
-	cfg              *resolved
-	now              time.Time
+	// 冲突副本也使用发布回执，但确认的是原 key 的两侧版本。
+	publicationKey string
+	baselineMD5    string
+	targetID       uuid.UUID
+	expectedLocal  *localObject
+	ownerID        uuid.UUID
+	bucketRootID   uuid.UUID
+	bucketRootPath string
+	remoteBucket   string
+	client         *awss3.Client
+	uploader       *manager.Uploader
+	cfg            *resolved
+	now            time.Time
 }
 
 // planKind 是 decideKey 对一个 key 算出来的"计划动作"分类,Run(执行)和
@@ -527,11 +529,7 @@ func decideKey(hasLocal bool, local localObject, hasRemote bool, remote remoteOb
 
 	case hasLocal && !hasRemote:
 		if wasRemote {
-			// 远端在上次同步后删除了这个 key,镜像删除本地(§1.4 完全
-			// 镜像)。本地相对基线是否也发生了改动不再单独判断——两侧
-			// 一边已经不存在,没有"第二份内容"可以对比生成冲突副本,
-			// 按"存在的一方跟随对方的删除"处理,这是设计文档没有覆盖到
-			// 的一种边界情况的简化,已经在交付报告里说明。
+			// §1.4.3 已确认修改与删除采用删除优先；即使本地修改也镜像删除。
 			return planAction{kind: planDeleteLocal}
 		}
 		// 远端从未见过这个 key(含首次同步):本地独有,推到远端。
@@ -563,12 +561,14 @@ func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *
 
 	case planConflict:
 		copyKey := conflictCopyKey(key, dc.now)
+		dc.trackPublication = true
+		dc.publicationKey = key
+		dc.baselineMD5 = local.md5
 		if _, ferr := s.downloadToLocal(ctx, dc, key, copyKey, false); ferr != nil {
 			state.fail(key, "生成冲突副本失败: "+ferr.Error())
 			return
 		}
 		state.result.Conflicts = append(state.result.Conflicts, ConflictEntry{Key: key, ConflictCopyKey: copyKey})
-		state.setBaseline(key, strPtr(local.md5), strPtr(remote.etag))
 
 	case planUpload:
 		etag, ferr := s.uploadToRemote(ctx, dc, key, local.contentID)
@@ -581,7 +581,6 @@ func (s *Service) decideAndExecuteKey(ctx context.Context, dc decideCtx, state *
 
 	case planDownload:
 		dc.trackPublication = true
-		dc.downloadETag = remote.etag
 		if hasLocal {
 			copy := local
 			dc.expectedLocal = &copy
@@ -700,7 +699,12 @@ func (s *Service) downloadToLocal(ctx context.Context, dc decideCtx, remoteKey, 
 	task := uploadcache.Task{UserID: dc.ownerID, SHA256: sha256Hex, Path: targetPath, SizeBytes: size, Overwrite: overwrite}
 	var insertErr error
 	if dc.trackPublication {
-		insertErr = s.enqueueDownload(ctx, dc, localKey, md5Hex, dc.downloadETag, task, dc.expectedLocal, upload)
+		publicationKey, baselineMD5 := localKey, md5Hex
+		if dc.publicationKey != "" {
+			publicationKey, baselineMD5 = dc.publicationKey, dc.baselineMD5
+		}
+		// 列举和 GET 之间可能发生远端编辑，回执必须关联实际读取的版本。
+		insertErr = s.enqueueDownload(ctx, dc, publicationKey, baselineMD5, aws.ToString(out.ETag), task, dc.expectedLocal, upload)
 	} else {
 		insertErr = upload.Commit(ctx, task)
 	}

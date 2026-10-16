@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "countsOrder": [
+    "uploaded",
+    "downloaded",
+    "deletedLocal",
+    "deletedRemote",
+    "conflicts",
+    "failed"
+  ],
+  "runs": [
+    {
+      "name": "full-01",
+      "commit": "b4e30eef9e64eee0020c0ee0dd4c68d0433ab694",
+      "dirty": true,
+      "faultSource": "test-client-or-fixture",
+      "initialMultipart": 0,
+      "initialObjects": 0,
+      "listMaxKeys": 2,
+      "prefix": "zonevault-r2-fault-e151a57a-55bc-4d97-91a1-b27ca5f2d8d7-",
+      "sdkMaxAttempts": 2,
+      "startedAt": "2026-10-16T07:19:29.00311403Z",
+      "cleanup": {
+        "finishedAt": "2026-10-16T08:04:53.197141051Z",
+        "multipart": null,
+        "objects": [],
+        "passed": true,
+        "readable": true
+      },
+      "sourceFilesSHA256": {
+        "internal/httpapi/public_r2_faults_test.go": "5b9cf48b5c29cde689cea2fba6d8885410ee1b64729d9072d2b896d0cd3959f4",
+        "internal/httpapi/public_s3_e2e_test.go": "6159b0e067b34474d58ddc44f4aa1f68b0a8cd07a0968f05f409a2927036ef49",
+        "internal/httpapi/r2_conflict_cases_test.go": "c521d44bc6e0c60346c33ff2443d0a19bc2903988a2d27fefc01aa425b7f934b",
+        "internal/httpapi/r2_fault_fixture_test.go": "9f028ef24b0f4988553a409bde98bd19df5fadba586df94a4239c9eda7c13717",
+        "internal/httpapi/r2_fault_transport_test.go": "69d493cc802878059fb61144af5bebe852b47afcee09b6eae672ab022ed4acd2",
+        "internal/httpapi/r2_publication_cases_test.go": "cf16cc363c770035787daea88d75bc8525aee34b83f5be19fec8568b767c1d5a",
+        "internal/s3sync/client.go": "8a98ffb401eb633e563144556e5be52ec4fa743738d5505b734928dfd7dd0d23",
+        "internal/s3sync/publication.go": "3ec56296647bb89bb426af3943a0524b3166b522ef42019d6a34c51beed4af25",
+        "internal/s3sync/publication_test.go": "b05155fa9aa1ad8cf1f5ebcf7e726a39d57f55d13bc1f576c53d36e79e5f2366",
+        "internal/s3sync/remote_version_test.go": "287335ca5d035d3cb69af90512f4a68cd0d89bab77423a340bf0c6ab2cb4838f",
+        "internal/s3sync/run.go": "1a3c14320f396e8b6d679e7b068ede644a146124cf296da755050e7e8b8656aa",
+        "internal/s3sync/s3sync.go": "f161a00d822f5bf74370d1e1b9bfa2947d2edf8eefe3d19dd206b6a76176d522"
+      },
+      "manifestSHA256": "f2f22a814cfb878aa16eca35e181eda6680c409142ffc42f6b16bf9ac23a21df"
+    },
+    {
+      "name": "detail-01",
+      "commit": "b4e30eef9e64eee0020c0ee0dd4c68d0433ab694",
+      "dirty": true,
+      "faultSource": "test-client-or-fixture",
+      "initialMultipart": 0,
+      "initialObjects": 0,
+      "listMaxKeys": 2,
+      "prefix": "zonevault-r2-fault-cea1b21d-2b23-4f55-b900-2aaf02415ba7-",
+      "sdkMaxAttempts": 2,
+      "startedAt": "2026-10-16T08:05:35.820179773Z",
+      "cleanup": {
+        "finishedAt": "2026-10-16T08:11:00.249154488Z",
+        "multipart": null,
+        "objects": [],
+        "passed": true,
+        "readable": true
+      },
+      "sourceFilesSHA256": {
+        "internal/httpapi/public_r2_faults_test.go": "5b9cf48b5c29cde689cea2fba6d8885410ee1b64729d9072d2b896d0cd3959f4",
+        "internal/httpapi/public_s3_e2e_test.go": "1fa9a07fae0b004e55cf6cb1d46e8d8beec29627d093d812d7304fb784a522a2",
+        "internal/httpapi/r2_conflict_cases_test.go": "c1ade1a94815de81f2030c4adcca477070e5cac6f31dc1df9d44f92022e15b6f",
+        "internal/httpapi/r2_fault_fixture_test.go": "0f6a6a6af4434918d138982dc6df97308ebb62774534befeb2759d6dac62dc20",
+        "internal/httpapi/r2_fault_transport_test.go": "c5bdc76f2da08cd800b0d77ed0e699da3a1475539a7f8c52c2bb50d353c60e02",
+        "internal/httpapi/r2_publication_cases_test.go": "cf16cc363c770035787daea88d75bc8525aee34b83f5be19fec8568b767c1d5a",
+        "internal/s3sync/client.go": "8a98ffb401eb633e563144556e5be52ec4fa743738d5505b734928dfd7dd0d23",
+        "internal/s3sync/publication.go": "3ec56296647bb89bb426af3943a0524b3166b522ef42019d6a34c51beed4af25",
+        "internal/s3sync/publication_test.go": "b05155fa9aa1ad8cf1f5ebcf7e726a39d57f55d13bc1f576c53d36e79e5f2366",
+        "internal/s3sync/remote_version_test.go": "19556aecd7ac1de336c7600d7eef783d256226b3bd71276b51b1e76a84530484",
+        "internal/s3sync/run.go": "8e6bb3ddf7a7dc2c3113984db38fdcfa994c3175ea4b15e24b1c90cb758bd620",
+        "internal/s3sync/s3sync.go": "f161a00d822f5bf74370d1e1b9bfa2947d2edf8eefe3d19dd206b6a76176d522"
+      },
+      "manifestSHA256": "eaeaed083f44aa7d80cc612d8fee56de00ddffb6f9166d4d1950a4eaeeaada63"
+    }
+  ],
+  "caseRuns": 160,
+  "uniqueVariants": 70,
+  "matrixCoverage": {
+    "A1": 4,
+    "A2": 3,
+    "A3": 4,
+    "A4": 4,
+    "A5": 4,
+    "A6": 4,
+    "A7": 6,
+    "A8": 4,
+    "A9": 3,
+    "A10": 6,
+    "B1": 6,
+    "B2": 6,
+    "B3": 6,
+    "B4": 6,
+    "B5": 9,
+    "B6": 4,
+    "C1": 2,
+    "C2": 1,
+    "C3": 3,
+    "C4": 3,
+    "C5": 2,
+    "C6": 32,
+    "C7": 32,
+    "C8": 6
+  },
+  "contentChecks": {
+    "local-http": 197,
+    "independent-aws-cli": 179
+  },
+  "faultSource": "test-client-or-fixture; no R2 service outage claimed",
+  "boundary": "C8 characterizes unconditional retry; no concurrent-version protection claimed",
+  "casesSHA256": "d0faa8df38d4dabe4efe627a8eafa4d8a5cf874f11025237de126efd7d184255"
+}

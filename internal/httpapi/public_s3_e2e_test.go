@@ -82,6 +82,18 @@ func (c publicS3CLI) keys() ([]string, error) {
 	return keys, nil
 }
 
+func (c publicS3CLI) multipart() ([]struct{ Key, UploadID string }, error) {
+	data, err := c.run("s3api", "list-multipart-uploads", "--bucket", c.cfg.Bucket)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Uploads []struct{ Key, UploadID string }
+	}
+	err = json.Unmarshal(data, &out)
+	return out.Uploads, err
+}
+
 func (c publicS3CLI) put(t *testing.T, key string, data []byte) {
 	t.Helper()
 	path := filepath.Join(c.dir, "upload.bin")
@@ -165,9 +177,9 @@ func (c publicS3CLI) cleanup(t *testing.T, prefix string) {
 	t.Logf("public S3 cleanup checked; bucket objects remaining=%d", len(keys))
 }
 
-// TestPublicS3SyncHTTP 是显式启用的公网集成验证工具。默认 make test 不访问公网；
-// 使用真实 HTTP 路由、SQLite 迁移、缓存和写入 worker，本地设备为合成 zone。
-func TestPublicS3SyncHTTP(t *testing.T) {
+// newPublicS3CLI 复用私有配置与独立 CLI 装配，不主动创建或清理远端对象。
+func newPublicS3CLI(t *testing.T) publicS3CLI {
+	t.Helper()
 	configPath := os.Getenv("ZONEVAULT_PUBLIC_S3_CONFIG")
 	if configPath == "" {
 		t.Skip("set ZONEVAULT_PUBLIC_S3_CONFIG to an authorized private test configuration")
@@ -207,12 +219,24 @@ func TestPublicS3SyncHTTP(t *testing.T) {
 	cli.env = append(cli.env, "AWS_ACCESS_KEY_ID="+cfg.AccessKeyID, "AWS_SECRET_ACCESS_KEY="+cfg.SecretAccessKey,
 		"AWS_CONFIG_FILE="+cliConfig, "AWS_SHARED_CREDENTIALS_FILE="+filepath.Join(dir, "no-credentials"),
 		"AWS_REQUEST_CHECKSUM_CALCULATION=when_required", "AWS_EC2_METADATA_DISABLED=true", "AWS_PAGER=")
+	return cli
+}
+
+// TestPublicS3SyncHTTP 是显式启用的公网集成验证工具。默认 make test 不访问公网；
+// 使用真实 HTTP 路由、SQLite 迁移、缓存和写入 worker，本地设备为合成 zone。
+func TestPublicS3SyncHTTP(t *testing.T) {
+	cli := newPublicS3CLI(t)
+	cfg := cli.cfg
 	keys, err := cli.keys()
 	if err != nil {
 		t.Fatal(err)
 	}
 	// 生产同步覆盖整桶；空桶前置检查避免将其他测试的数据纳入本轮基线。
-	if len(keys) != 0 {
+	uploads, err := cli.multipart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 0 || len(uploads) != 0 {
 		t.Fatal("public test bucket is not empty; leave all existing data untouched")
 	}
 	runPrefix := "zonevault-e2e-" + uuid.NewString() + "-"

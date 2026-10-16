@@ -127,6 +127,12 @@ func (s *Service) refreshLocalState(ctx context.Context, cfg *resolved, sc *sync
 			if err != nil {
 				return err
 			}
+			// 冲突副本任务的路径与原 key 不同，仍须在队列清理前保护原 key。
+			queued, err = s.UploadCache.TaskQueued(ctx, taskID)
+			if err != nil {
+				return err
+			}
+			sc.pendingKeys[key] = sc.pendingKeys[key] || queued
 			if state == 1 {
 				sc.baseline[key] = baselineRow{localMD5: strPtr(md5), remoteETag: strPtr(etag)}
 				sc.publications[key] = taskID

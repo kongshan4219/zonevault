@@ -59,10 +59,11 @@ AWS CLI 独立预置和下载远端对象。公网测试按需启用，默认 `m
 本轮没有修改同步算法、HTTP 契约或数据库结构，没有增加运行依赖或内容指纹回退。
 ETag 专项原始证据保存在 Git 忽略目录 `build/validation/r2/`；双向同步复验日志和开始、结束
 时的整桶只读检查保存在 `build/validation/parallel-acceptance/r2/`。凭据仅保存在私有配置文件中。
-结果限该桶、当前服务及上述样本，不代表全部 S3 API、超过 5 GiB 对象、网络故障恢复、
-冲突场景的公网验收或未来服务版本。相关冲突及错误路径仍由既有离线回归覆盖。
-新增异常专项由 [Issue #32](https://github.com/kongshan4219/zonevault/issues/32) 跟踪，
-[验证方案与场景矩阵](../design/r2-failure-validation.md)已整理，尚待确认和执行，不扩大上述已通过范围。
+结果限该桶、当前服务及上述样本，不代表全部 S3 API、超过 5 GiB 对象或未来服务版本。
+异常与冲突另由 [Issue #32](https://github.com/kongshan4219/zonevault/issues/32) 跟踪；
+2026-10-16 [异常专项](r2-failure-validation.md)完成 24 类、70 个变体的 160 次 AI 验证，覆盖
+客户端故障、发布/缓存交接及冲突/版本竞争，并修复 GET 版本回执和冲突副本失败重试两处缺陷。
+该专项尚待用户验收，不扩大上述已有用户验收；方法、证据、清理及未测范围统一见专项说明。
 未操作真实 HM-SMR/ZBD 设备、生产配置、正式数据库或用户活动服务；用户接受结果不扩大上述 AI 验证的证据范围。
 
 [同步行为与验收状态](../slices/36-s3-bucket-sync.md) · [同步部署要求](../deployment/s3-sync.md) · [返回功能目录](README.md)

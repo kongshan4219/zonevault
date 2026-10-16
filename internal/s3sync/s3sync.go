@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/google/uuid"
 
 	"zonevault/internal/database"
@@ -97,6 +98,10 @@ type Service struct {
 	// 推送到远端那一侧不受这个值约束——那是 manager.Uploader 自动分段上传
 	// 的范围。
 	MaxObjectBytes uint64
+
+	// ClientOptions 是实例级客户端装配选项，供隔离集成验证注入 HTTP 故障。
+	// 生产装配留空，保持 SDK 的默认传输、签名与重试行为；不读取运行配置。
+	ClientOptions []func(*awss3.Options)
 
 	// running/runningTargets 是 docs/slices/36-s3-bucket-sync.md §3.2 确认
 	// 的进程内并发保护:同一个 targetID 同时只允许一次 Run,不落库、不跨

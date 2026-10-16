@@ -43,7 +43,7 @@ func resolveRegion(region string) string { return defaultOr(region, defaultRegio
 // 和"单个 key 的一次性传输失败就转入按 key 记录的失败列表,不是隐藏
 // 数十秒的默认重试"(Run 内部逐 key 上传/下载),不需要 SDK 默认的 3 次
 // 标准重试策略。
-func buildClient(endpoint, accessKeyID, secretAccessKey, region string) *awss3.Client {
+func buildClient(endpoint, accessKeyID, secretAccessKey, region string, options ...func(*awss3.Options)) *awss3.Client {
 	return awss3.New(awss3.Options{
 		Region:           resolveRegion(region),
 		Credentials:      credentials.NewStaticCredentialsProvider(accessKeyID, secretAccessKey, ""),
@@ -54,7 +54,7 @@ func buildClient(endpoint, accessKeyID, secretAccessKey, region string) *awss3.C
 		// 尤其分段上传可能返回成功却改变内容。只在协议要求时计算请求校验和；
 		// SigV4 签名及 SDK 默认响应校验仍然保留。
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
-	})
+	}, options...)
 }
 
 // buildUploader 显式同步 manager 的独立校验和策略；它不会继承 client 选项。

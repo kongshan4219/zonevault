@@ -1,0 +1,115 @@
+{
+  "checkedAt": "2026-10-16T08:13:09.326754+00:00",
+  "branch": "test/r2-network-conflicts",
+  "baseCommit": "b4e30eef9e64eee0020c0ee0dd4c68d0433ab694",
+  "goVersion": "go version go1.26.6-X:nodwarf5 linux/amd64",
+  "awsCLI": "aws-cli/1.46.1 Python/3.14.7 Linux/7.1.9-200.fc44.x86_64 botocore/1.43.62",
+  "gates": [
+    {
+      "check": "go test ./internal/s3sync ./internal/uploadcache ./internal/zonewrite -count=1",
+      "passed": true,
+      "rawLog": "related-packages.log",
+      "sha256": "e2189657cf4e1b11bc036549a1caac8d14a5d365a7d75adb9ac560b373c675e0"
+    },
+    {
+      "check": "新增缺陷回归与注入器边界",
+      "passed": true,
+      "rawLog": "preflight.log",
+      "sha256": "6afe291bab5aa0ef78534197f28c6ce99e835726a7539f2f76b0a143d03cf218"
+    },
+    {
+      "check": "冲突回执在途、清理失败与服务重建",
+      "passed": true,
+      "rawLog": "receipt-regression.log",
+      "sha256": "f97a9d5fab6ed489b746bb08fdd063e24dd8ff02c64fcca31e4700238de4b04f"
+    },
+    {
+      "check": "原 key 双侧删除后的回执收尾",
+      "passed": true,
+      "rawLog": "removed-key-review.log",
+      "sha256": "60afd1aaa0e82318a5f67f8ef3ac66f3de4333429580b1762cf77a1f8ebb9a6e"
+    },
+    {
+      "check": "外来 key 清单整体拒绝",
+      "passed": true,
+      "rawLog": "guard-review.log",
+      "sha256": "3b156cd4414af4797d588d2a6550e2141eb8de019d10d3d86e30de5731c459d6"
+    },
+    {
+      "check": "env -u ZONEVAULT_PUBLIC_S3_CONFIG -u ZONEVAULT_R2_FAULTS make test",
+      "passed": true,
+      "rawLog": "make-test-final.log",
+      "sha256": "ef90ba0313a872f676d0ff8cf549dc54fe9ef457a2512f0107f848501f6c07ac"
+    },
+    {
+      "check": "make build",
+      "passed": true,
+      "rawLog": "make-build-final.log",
+      "sha256": "77d8de09c953caa09464f5377572c59c72d94e935bcbee175d994817f994997f"
+    },
+    {
+      "check": "新增回归与注入器定向 go test -race",
+      "passed": true,
+      "rawLog": "race-final.log",
+      "sha256": "69c44c621d089b3c88bb241be36ef3bcae83f3d9da0876cc4130314284563ad7"
+    },
+    {
+      "check": "TestPublicR2Faults 完整矩阵",
+      "passed": true,
+      "rawLog": "full-01.log",
+      "sha256": "c277e3f0878d385844cef8721e451f2016c1e6c614d3280114b028229f23d5b0"
+    },
+    {
+      "check": "C6/C7 预览与 ETag 补验，每变体 r1",
+      "passed": true,
+      "rawLog": "detail-01.log",
+      "sha256": "0c988adb66674a87ad61ed410460632dd94e2f6d64713a07b9c5f365ee45b267"
+    },
+    {
+      "check": "TestPublicS3SyncHTTP 正常流程复验",
+      "passed": true,
+      "rawLog": "normal-public-final.log",
+      "sha256": "42c9eb74787d34245b702a8b7d17052583157d1fcbd7484b429959434493cb36"
+    }
+  ],
+  "negativeControls": {
+    "expectedFailingTests": [
+      "TestDownloadReceiptUsesGetVersion",
+      "TestConflictCopyPublicationFailureRemainsRetryable"
+    ],
+    "observedFailures": 2,
+    "rawLogSHA256": "2dc84e46c22521d4a5a77784c96ee768105f09277d826c5800b681d7c21d8328",
+    "findings": [
+      "GET V2 的 MD5 配上 List V1 ETag",
+      "副本发布失败后下一轮 conflicts=[]"
+    ]
+  },
+  "independentCleanup": {
+    "auditedAt": "2026-10-16T08:13:09.326754+00:00",
+    "method": "fresh independent AWS CLI process; read only; automatic pagination, page-size=2",
+    "objects": 0,
+    "multipart": 0,
+    "empty": true
+  },
+  "privacyCheck": {
+    "filesChecked": 220,
+    "credentialLeaks": 0,
+    "signedHeaderOrCookieLeaks": 0
+  },
+  "scope": {
+    "physicalDevices": false,
+    "productionConfig": false,
+    "productionDatabase": false,
+    "userActiveService": false,
+    "dependenciesAdded": false,
+    "mergeApproved": false,
+    "issueClosed": false
+  },
+  "documentation": {
+    "linksChecked": 69,
+    "brokenLinks": 0,
+    "contractReview": "API、回执字段、删除优先与未测范围已对照实现核对"
+  },
+  "testedWorktree": true,
+  "finalSourceMatchesDetailBatch": true
+}

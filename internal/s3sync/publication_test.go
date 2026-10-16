@@ -92,7 +92,17 @@ func TestMultipartDownloadPublicationNoReverseUpload(t *testing.T) {
 	wrapRemote(t, env, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Query().Get("list-type") != "2" {
-				next.ServeHTTP(w, r)
+				rec := httptest.NewRecorder()
+				next.ServeHTTP(rec, r)
+				for k, v := range rec.Header() {
+					w.Header()[k] = v
+				}
+				// 同一个远端版本的 LIST 和 GET 必须返回一致的分段 ETag。
+				if r.Method == "GET" && rec.Code == http.StatusOK {
+					w.Header().Set("ETag", `"0123456789abcdef0123456789abcdef-2"`)
+				}
+				w.WriteHeader(rec.Code)
+				_, _ = w.Write(rec.Body.Bytes())
 				return
 			}
 			rec := httptest.NewRecorder()
