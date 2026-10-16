@@ -91,7 +91,8 @@
 
 浏览器回归：构建后运行 `node scripts/test-password-form.mjs`，使用环境已有的 Playwright/Chromium
 （可通过 `PLAYWRIGHT_MODULE`、`CHROMIUM_PATH` 指定），不增加产品依赖。真实构建覆盖两个入口
-的普通、纯空白、首尾空白及空值旧密码，核对按钮、原样 JSON 和成功态；API 为 mock，不代表真实
-后端端到端验收。后端 CLI/API 与 SQLite 回归另行运行。
+的普通、ASCII 纯空格、全角纯空格（U+3000）、首尾空白及空值旧密码，共 10 个场景，核对按钮、
+原样 JSON、成功态及页面无未捕获异常；指定证据目录时保留两类纯空格场景的截图。
+API 为 mock，不代表真实后端端到端验收。后端 CLI/API 与 SQLite 回归另行运行。
 
 [当前接口](../HTTP_API.md) · [当前表结构](../SCHEMA.md) · [返回切片目录](README.md)

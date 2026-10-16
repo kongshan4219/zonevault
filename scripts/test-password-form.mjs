@@ -23,9 +23,17 @@ let failures = 0;
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] });
   for (const forced of [false, true]) {
-    for (const [kind, current] of [['normal','ordinary-password'],['spaces','        '],['padded',' padded-password '],['empty','']]) {
+    for (const [kind, current] of [
+      ['normal','ordinary-password'],
+      ['spaces','        '],
+      ['unicode-spaces','\u3000'.repeat(8)],
+      ['padded',' padded-password '],
+      ['empty',''],
+    ]) {
       const page = await browser.newPage({ viewport: {width: 1280, height: 960} });
       const calls = [];
+      const pageErrors = [];
+      page.on('pageerror', error => pageErrors.push(error.message));
       try {
         await page.route('**/api/v1/**', async route => {
           const url = new URL(route.request().url());
@@ -34,7 +42,8 @@ try {
           else if (url.pathname === '/api/v1/auth/change-password') calls.push(route.request().postDataJSON());
           else if (url.pathname === '/api/v1/files/stats') body = {usedBytes:0};
           else if (url.pathname === '/api/v1/messages') body = {items:[],unreadCount:0};
-          else if (url.pathname === '/api/v1/files') body = {folder:null,items:[],total:0};
+          else if (url.pathname === '/api/v1/files') body = {folder:null,breadcrumbs:[],items:[],total:0};
+          else if (url.pathname === '/api/v1/s3/buckets') body = {items:[]};
           await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
         });
         await page.goto(`http://127.0.0.1:${server.address().port}/`);
@@ -49,13 +58,14 @@ try {
         if (!forced) {
           assert(await submit.evaluate(el => {const r=el.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el;}), 'dialog submit is not topmost');
         }
-        if (evidence && kind === 'spaces') await page.screenshot({path:resolve(evidence, `${forced?'forced':'dialog'}-spaces.png`)});
+        if (evidence && (kind === 'spaces' || kind === 'unicode-spaces')) await page.screenshot({path:resolve(evidence, `${forced?'forced':'dialog'}-${kind}.png`)});
         assert.equal(await submit.isEnabled(), current !== '', 'password byte semantics disagree with button state');
         if (current !== '') {
           await submit.click();
           await page.waitForFunction(() => !document.querySelector('#changePwCurrent, #fcpCurrentPassword'));
           assert.deepEqual(calls, [{currentPassword:current,newPassword:' new-password '}]);
         } else assert.equal(calls.length,0);
+        assert.deepEqual(pageErrors, [], 'page raised an uncaught error');
         console.log(`PASS ${forced?'forced':'dialog'} ${kind}`);
       } catch (error) {
         failures++;
