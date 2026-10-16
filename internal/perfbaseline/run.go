@@ -114,7 +114,7 @@ func Run(args []string) error {
 	summaryRoot := fs.String("summarize", "", "从已有证据目录重算汇总，不启动服务")
 	carryFrom := fs.String("carry-budget-from", "", "继承已结束运行的累计读写和时间预算，不复用数据或测试实例")
 	resumeFrom := fs.String("resume-from", "", "继承累计预算及同矩阵、同服务构建的已完成且清理成功的场景证据")
-	cleanupTime := fs.Duration("accounted-cleanup-time", 0, "额外恢复清理的实际耗时，计入累计十小时预算")
+	cleanupTime := fs.Duration("accounted-cleanup-time", 0, "额外恢复清理的实际耗时，计入累计十四小时预算")
 	cleanupRetained := fs.String("cleanup-retained", "", "经标记与锁核对后清理本工具已停止的残留场景，须同时 -execute")
 	if e := fs.Parse(args); e != nil {
 		return e
@@ -190,7 +190,7 @@ func Run(args []string) error {
 			return e
 		}
 	}
-	if *cleanupTime < 0 || carried.ElapsedNS+*cleanupTime >= 10*time.Hour {
+	if *cleanupTime < 0 || carried.ElapsedNS+*cleanupTime >= budgetDuration {
 		return fmt.Errorf("invalid or exhausted cleanup time budget")
 	}
 	carried.ElapsedNS += *cleanupTime
@@ -228,7 +228,7 @@ func Run(args []string) error {
 	if e != nil {
 		return e
 	}
-	manifest := map[string]any{"startedUTC": time.Now().UTC(), "status": "preflight", "mode": o.mode, "profile": o.profile, "plain": o.plain, "repetitions": o.repeat, "cases": cases, "commit": commandOutput("git", "rev-parse", "HEAD"), "gitStatus": commandOutput("git", "status", "--porcelain"), "binary": o.binary, "binarySHA256": shaFile(o.binary), "go": runtime.Version(), "goBuildInfo": commandOutput("go", "version", "-m", o.binary), "kernel": readText("/proc/version"), "cpuInfo": readText("/proc/cpuinfo"), "mounts": readText("/proc/mounts"), "clock": "CLOCK_MONOTONIC", "payload": "AES-256-CTR(key=SHA256(seed),initial counter=0)", "budgets": map[string]any{"timeHours": 10, "incrementalCacheGiB": 8, "minimumFreeGiB": 8, "minimumAvailableMemoryGiB": 2, "writeGiB": 256, "readGiB": 512, "serverAndClientRSSGiB": 1}, "samplingSeconds": 1, "cacheScanSeconds": 10}
+	manifest := map[string]any{"startedUTC": time.Now().UTC(), "status": "preflight", "mode": o.mode, "profile": o.profile, "plain": o.plain, "repetitions": o.repeat, "cases": cases, "commit": commandOutput("git", "rev-parse", "HEAD"), "gitStatus": commandOutput("git", "status", "--porcelain"), "binary": o.binary, "binarySHA256": shaFile(o.binary), "go": runtime.Version(), "goBuildInfo": commandOutput("go", "version", "-m", o.binary), "kernel": readText("/proc/version"), "cpuInfo": readText("/proc/cpuinfo"), "mounts": readText("/proc/mounts"), "clock": "CLOCK_MONOTONIC", "payload": "AES-256-CTR(key=SHA256(seed),initial counter=0)", "budgets": map[string]any{"timeHours": budgetDuration.Hours(), "incrementalCacheGiB": 8, "minimumFreeGiB": 8, "minimumAvailableMemoryGiB": 2, "writeGiB": budgetWriteBytes / GiB, "readGiB": budgetReadBytes / GiB, "serverAndClientRSSGiB": 1}, "samplingSeconds": 1, "cacheScanSeconds": 10}
 	manifest["ordinaryBinary"] = o.ordinaryBinary
 	manifest["requestEvidence"] = map[string]any{"format": "streamed complete JSONL; swap labels v2 reference source line numbers", "rawLimitMiB": 512, "swapLabelLimitMiB": 384, "auxiliaryReserveMiB": 128}
 	manifest["swapPolicy"] = swapPolicy
@@ -259,7 +259,7 @@ func Run(args []string) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
-	ctx, deadline := context.WithTimeout(ctx, 10*time.Hour-carried.ElapsedNS)
+	ctx, deadline := context.WithTimeout(ctx, budgetDuration-carried.ElapsedNS)
 	defer deadline()
 	var reads, writes atomic.Int64
 	reads.Store(carried.ReservedReadBytes)

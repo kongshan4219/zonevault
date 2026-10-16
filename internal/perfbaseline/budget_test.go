@@ -17,7 +17,7 @@ func TestCarryBudgetPreservesCumulativeCosts(t *testing.T) {
 	if e != nil || b.ElapsedNS != 15*time.Minute || b.ReservedReadBytes != 22*GiB || b.ReservedWriteBytes != 4*GiB || len(b.ManifestSHA256) != 64 {
 		t.Fatalf("budget=%+v error=%v", b, e)
 	}
-	for _, change := range []map[string]any{{"status": "preflight"}, {"finishedUTC": time.Time{}}, {"reservedReadBytes": 512 * GiB}, {"reservedWriteBytes": -1}, {"carriedBudget": budgetCarry{ElapsedNS: 10 * time.Hour}}, {"carriedBudget": budgetCarry{ElapsedNS: -time.Second}}} {
+	for _, change := range []map[string]any{{"status": "preflight"}, {"finishedUTC": time.Time{}}, {"reservedReadBytes": budgetReadBytes}, {"reservedWriteBytes": budgetWriteBytes}, {"reservedWriteBytes": -1}, {"carriedBudget": budgetCarry{ElapsedNS: budgetDuration}}, {"carriedBudget": budgetCarry{ElapsedNS: -time.Second}}} {
 		bad := map[string]any{}
 		for k, v := range m {
 			bad[k] = v
@@ -31,6 +31,19 @@ func TestCarryBudgetPreservesCumulativeCosts(t *testing.T) {
 		if _, e := carryBudget(dir); e == nil {
 			t.Fatalf("invalid budget accepted: %v", change)
 		}
+	}
+}
+
+func TestCarryBudgetAfterApprovedExtensionPreservesOldLimitCosts(t *testing.T) {
+	dir := t.TempDir()
+	start := time.Now().UTC()
+	m := map[string]any{"status": "partial", "startedUTC": start, "finishedUTC": start.Add(5*time.Hour + 15*time.Minute), "reservedReadBytes": 513 * GiB, "reservedWriteBytes": 200 * GiB, "carriedBudget": budgetCarry{ElapsedNS: 5 * time.Hour, ReservedReadBytes: 256 * GiB, ReservedWriteBytes: 100 * GiB}}
+	if e := writeJSON(filepath.Join(dir, "manifest.json"), m); e != nil {
+		t.Fatal(e)
+	}
+	b, e := carryBudget(dir)
+	if e != nil || b.ElapsedNS != 10*time.Hour+15*time.Minute || b.ReservedReadBytes != 513*GiB || b.ReservedWriteBytes != 200*GiB {
+		t.Fatalf("approved extension lost carried costs: budget=%+v error=%v", b, e)
 	}
 }
 

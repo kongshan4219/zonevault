@@ -6,6 +6,13 @@ import (
 	"time"
 )
 
+// 专项总预算已获用户确认；所有请求、清单与续跑共用上限，续跑不得重置消耗。
+const (
+	budgetDuration   = 14 * time.Hour
+	budgetReadBytes  = 768 * GiB
+	budgetWriteBytes = 256 * GiB
+)
+
 type budgetCarry struct {
 	ManifestSHA256     string        `json:"manifestSHA256"`
 	ReservedReadBytes  int64         `json:"reservedReadBytes"`
@@ -31,7 +38,7 @@ func carryBudget(dir string) (budgetCarry, error) {
 		return budgetCarry{}, fmt.Errorf("budget source is unfinished or has no workload execution")
 	}
 	used := v.CarriedBudget.ElapsedNS + v.FinishedUTC.Sub(v.StartedUTC)
-	if v.CarriedBudget.ElapsedNS < 0 || used <= 0 || used >= 10*time.Hour || v.ReservedReadBytes < v.CarriedBudget.ReservedReadBytes || v.ReservedReadBytes < 0 || v.ReservedReadBytes >= 512*GiB || v.ReservedWriteBytes < v.CarriedBudget.ReservedWriteBytes || v.ReservedWriteBytes < 0 || v.ReservedWriteBytes >= 256*GiB {
+	if v.CarriedBudget.ElapsedNS < 0 || used <= 0 || used >= budgetDuration || v.ReservedReadBytes < v.CarriedBudget.ReservedReadBytes || v.ReservedReadBytes < 0 || v.ReservedReadBytes >= budgetReadBytes || v.ReservedWriteBytes < v.CarriedBudget.ReservedWriteBytes || v.ReservedWriteBytes < 0 || v.ReservedWriteBytes >= budgetWriteBytes {
 		return budgetCarry{}, fmt.Errorf("invalid or exhausted carried budget")
 	}
 	return budgetCarry{shaFile(p), v.ReservedReadBytes, v.ReservedWriteBytes, used}, nil

@@ -31,7 +31,7 @@ func TestSlowReaderRespectsReadBudgetAndRecordsFailure(t *testing.T) {
 	c.readBytes = &reads
 	f := &fixture{r: r, clients: []*client{nil, c}}
 	o := object{ID: "test", Name: "slow", Size: 64 << 20}
-	reads.Store(512 * GiB)
+	reads.Store(budgetReadBytes)
 	if e = f.slowGC(context.Background(), o); e == nil || requests.Load() != 0 || len(recorded(t, r)) != 0 {
 		t.Fatalf("exhausted budget issued network I/O: requests=%d error=%v", requests.Load(), e)
 	}

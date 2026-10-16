@@ -79,7 +79,7 @@ func (c *client) folder(ctx context.Context, name, parent string) (string, error
 
 // upload 流式 multipart，声明准确 Content-Length；不自动重试背压。
 func (c *client) upload(ctx context.Context, o *object, phase string, scheduled int64) error {
-	if c.writeBytes != nil && c.writeBytes.Add(o.Size) > 256<<30 {
+	if c.writeBytes != nil && c.writeBytes.Add(o.Size) > budgetWriteBytes {
 		return c.budgetError("cumulative write budget exceeded")
 	}
 	if c.fixtureWrites != nil && c.fixtureWrites.Add(o.Size) > c.fixtureLimit {
@@ -142,7 +142,7 @@ func (c *client) download(ctx context.Context, o object, phase string, offset, l
 	if length == 0 {
 		length = o.Size
 	}
-	if c.readBytes != nil && c.readBytes.Add(length) > 512<<30 {
+	if c.readBytes != nil && c.readBytes.Add(length) > budgetReadBytes {
 		return c.budgetError("cumulative read budget exceeded")
 	}
 	path := "/api/v1/files/" + o.ID + "/content"

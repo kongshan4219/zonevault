@@ -22,7 +22,7 @@ func (f *fixture) gc(ctx context.Context, kind, phase string) error {
 	if kind == "deep" {
 		path = "/api/v1/admin/gc/deep/run"
 		body = bytes.NewBufferString(`{"threshold":50,"count":2}`)
-		if f.writeBytes.Add(512<<20) > 256*GiB {
+		if f.writeBytes.Add(512<<20) > budgetWriteBytes {
 			return fmt.Errorf("GC move budget exhausted")
 		}
 	}
@@ -117,7 +117,7 @@ func (f *fixture) waitGC(ctx context.Context) error {
 }
 func (f *fixture) slowGC(ctx context.Context, o object) (err error) {
 	c := f.clients[1]
-	if c.readBytes != nil && c.readBytes.Add(o.Size) > 512*GiB {
+	if c.readBytes != nil && c.readBytes.Add(o.Size) > budgetReadBytes {
 		return c.budgetError("cumulative read budget exceeded")
 	}
 	// 慢读诊断同样预扣读预算；总耗时包含持有响应、读回和等待 GC 收尾，单列为诊断。
