@@ -1,0 +1,7 @@
+--- FAIL: TestRunRefusesBeforeDatabaseWhenInstanceLockHeld (0.00s)
+    lock_test.go:44: run with the lock held = real fault fixture or authorized device identity mismatch, want ErrInstanceLocked before any database access
+--- FAIL: TestRunRefusesSharedDatabaseBeforeInitialization (0.00s)
+    lock_test.go:85: database instance lock: real fault fixture or authorized device identity mismatch
+FAIL
+FAIL	zonevault/cmd/zonevaultd	0.002s
+FAIL

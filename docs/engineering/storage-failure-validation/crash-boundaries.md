@@ -3,6 +3,7 @@
 [Issue #38](https://github.com/kongshan4219/zonevault/issues/38) 补充既有 M01–M03、M07–M11、M15–M16 的全服务时点。
 本项沿用已批准的普通文件 zone、独立 SQLite/缓存和自有子进程验证，不改变产品行为、HTTP 契约、
 数据库结构或持久化协议。无新依赖、无界面变化，不需要原型。用户验收与合并批准单独记录。
+66 个场景的正式自验证及剩余限制见[执行结果](2026-10-17/crash-boundaries/results.md)。
 
 ## 执行与隔离
 

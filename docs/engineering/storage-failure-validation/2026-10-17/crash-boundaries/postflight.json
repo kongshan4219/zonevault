@@ -1,0 +1,58 @@
+{
+  "utc": "2026-10-17T13:55:57.737940+00:00",
+  "evidenceRuns": 146,
+  "ownServiceIdentitiesChecked": 479,
+  "ownControllerIdentitiesChecked": 5,
+  "ownProcessesStillRunning": [],
+  "cleanedOwnDebugFixtures": [
+    {
+      "path": "/srv/cache/zonevault-sqlite-tests/zvtest-fault-_4zkfci1",
+      "markerVerified": true,
+      "exclusiveLockAcquired": true,
+      "modifiedUTC": "2026-10-17T13:32:47.122595+00:00",
+      "bytes": 966179,
+      "removed": true
+    },
+    {
+      "path": "/srv/cache/zonevault-sqlite-tests/zvtest-1097106670",
+      "markerVerified": true,
+      "exclusiveLockAcquired": true,
+      "modifiedUTC": "2026-10-17T13:37:52.443435+00:00",
+      "bytes": 111091,
+      "removed": true
+    },
+    {
+      "path": "/srv/cache/zonevault-sqlite-tests/zvtest-2440934576",
+      "markerVerified": true,
+      "exclusiveLockAcquired": true,
+      "modifiedUTC": "2026-10-17T13:38:11.070992+00:00",
+      "bytes": 111091,
+      "removed": true
+    },
+    {
+      "path": "/srv/cache/zonevault-sqlite-tests/zvtest-150160729",
+      "markerVerified": true,
+      "exclusiveLockAcquired": true,
+      "modifiedUTC": "2026-10-17T13:42:32.718067+00:00",
+      "bytes": 111091,
+      "removed": true
+    }
+  ],
+  "remainingFixtureDirectories": [
+    "zvtest-2219687780",
+    "zvtest-2315342566",
+    "zvtest-3208088055",
+    "zvtest-3348197054",
+    "zvtest-3776230917",
+    "zvtest-4003624106",
+    "zvtest-4049156794",
+    "zvtest-4218193423",
+    "zvtest-681591499",
+    "zvtest-817911477",
+    "zvtest-856696212"
+  ],
+  "cacheFreeBytes": 16733851648,
+  "realDevicesTouched": false,
+  "productionConfigOrDatabaseTouched": false,
+  "userServicesChanged": false
+}
