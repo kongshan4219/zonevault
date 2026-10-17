@@ -1,5 +1,5 @@
 {
-  "status": "partial; issue 36 remains open",
+  "status": "executed firmware-UNC scope accepted; user authorized issue 36 closure; four hardware gaps remain blocked",
   "baselineCommit": "6bf7980324ccbab8f0cfdf6a1c64a956a1867c26",
   "sourceSHA256": {
     "scripts/storage-media-io-validation.py": "fd34fc688e9bf632a7c6ba5ead2e8ef731c6654116f9f03df768e94ab4cabc3a",
@@ -119,5 +119,6 @@
     "omittedSuccessfulCacheWrites": 279561,
     "retainedEvents": 192,
     "rule": "Omit only cache.write with writeErrno=0 and written=requested; retain every other event unchanged"
-  }
+  },
+  "acceptance": "acceptance.json"
 }

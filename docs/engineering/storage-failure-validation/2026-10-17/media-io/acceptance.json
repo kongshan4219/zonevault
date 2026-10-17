@@ -1,0 +1,296 @@
+{
+  "date": "2026-10-17",
+  "timezone": "Asia/Shanghai",
+  "result": "pass for the two executed device-firmware UNC read cases",
+  "implementationCommit": "b762dccc0d2565dedf8f0196545cc0f91bf165bb",
+  "delegatedAcceptance": true,
+  "userAuthorizedActions": [
+    "merge main after passing",
+    "push main",
+    "close issue 36",
+    "clean this test branch"
+  ],
+  "executedCounts": {
+    "pass": 2,
+    "fail": 0,
+    "blocked": 0,
+    "not-run": 0
+  },
+  "unverifiedHardwareGapCounts": {
+    "pass": 0,
+    "fail": 0,
+    "blocked": 4,
+    "not-run": 0
+  },
+  "scope": "firmware-flagged UNC only; physical-link/natural-media reads and upload-write/GC-target-write/Reset faults remain unverified",
+  "sourceSHA256": {
+    "scripts/storage-media-io-validation.py": "fd34fc688e9bf632a7c6ba5ead2e8ef731c6654116f9f03df768e94ab4cabc3a",
+    "scripts/storage-real-failure-validation.py": "58db1c8941b9a16e32393e01c99627f1399f0e327715fe20ae5d8a00685568b1",
+    "scripts/storage-failure-validation.py": "c6e895851ff02baf056f0c7214ffaaeac8efbb5b77a27b6b2be14035093f8e7b",
+    "internal/storage/zonefs.go": "8dae5d3955b3c3360802574f5431ee512caaa6ed9efee3d7d5f219df3c127d57",
+    "internal/faultprobe/enabled.go": "8a24462447b2e1e4d064bfbd78036781a779f1c3aee4bd3eea10b09a99672f08",
+    "internal/realfault/guard.go": "32b8fe0795ce883e7b981548b5c3f30381d134c9adb34477e10821c9983b3ddf",
+    "cmd/zonevaultd/fault_real.go": "d663487fdd1e80d7a4c61c6a8002240756cddc6c50e4674918284c270f621697"
+  },
+  "binarySHA256": "020a5bbea94335155d108ba8287a8d0f3ad85e567726fff578b436fbbf2090b2",
+  "previousArchiveFilesVerified": 60,
+  "originalFullGates": "related tests, make test and make build passed; implementation unchanged; original logs retained",
+  "nativeErrors": {
+    "directReadErrno": 61,
+    "gcReadErrno": 5,
+    "successfulReadBytes": 0
+  },
+  "downloads": {
+    "beforeRestart": {
+      "status": 200,
+      "declaredBytes": "4096",
+      "bytes": 0,
+      "error": "IncompleteRead",
+      "missingBytes": 4096
+    },
+    "afterRestart": {
+      "status": 200,
+      "declaredBytes": "4096",
+      "bytes": 0,
+      "error": "IncompleteRead",
+      "missingBytes": 4096
+    }
+  },
+  "controlContentVerified": [
+    {
+      "name": "active.bin",
+      "bytes": 67108864,
+      "sha256": "dbfaca2662cb70b69dfefd5ac95d1f54a73663092d46cefdc9609dc695a12c98"
+    },
+    {
+      "name": "tail.bin",
+      "bytes": 4097,
+      "sha256": "d839ad01419719228569d9824a9fff8cfcab4df7a82725ff99e93c86bd2b82f1"
+    },
+    {
+      "name": "empty.bin",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "shared.bin",
+      "bytes": 67108864,
+      "sha256": "dbfaca2662cb70b69dfefd5ac95d1f54a73663092d46cefdc9609dc695a12c98"
+    },
+    {
+      "name": "cross-zone.bin",
+      "bytes": 268439553,
+      "sha256": "ae75fa7652d7eaee7dbd397aca78882ea15e2f0c91dea46301d94405beec05e0"
+    },
+    {
+      "name": "trash.bin",
+      "bytes": 8388731,
+      "sha256": "9dc9c75e127bc101f5d1b2a037e196d7f5d44ccb604bade2a2c00b99d21faec2"
+    }
+  ],
+  "sqliteCopyInspection": {
+    "integrity": "ok",
+    "fileReferences": 7,
+    "liveContents": 6,
+    "liveSegments": 6,
+    "liveMappingsUnchangedAfterFailedGC": true,
+    "allLiveContentsCommittedOnAuthorizedDevice": true,
+    "queue": 0,
+    "copyRemovedAfterRead": true
+  },
+  "gc": {
+    "failedRunReclaimedBytes": 0,
+    "failedRunPositionSwitches": 0,
+    "failedRunResets": 0,
+    "cleanupResetsWithZeroReferenceGuard": 6
+  },
+  "cleanup": {
+    "fixtureRemoved": true,
+    "queue": 0,
+    "cacheBytes": 0,
+    "zoneBytes": 0,
+    "cacheRemaining": 536870912,
+    "guardedResetAttempts": 6
+  },
+  "postflight": {
+    "host": {
+      "utc": "2026-10-17T04:09:15Z",
+      "device": "/dev/sda",
+      "stableIdentity": {
+        "device/wwid": "naa.5000cca274c1e7e1",
+        "device/serial": "VFG45YYC",
+        "device/model": "HSH721414ALN6M0",
+        "queue/zoned": "host-managed",
+        "queue/chunk_sectors": "524288",
+        "queue/nr_zones": "52156"
+      },
+      "mount": [
+        "/dev/sda",
+        "/mnt/smr/sda",
+        "zonefs",
+        "rw,noatime,errors=remount-ro",
+        "0",
+        "0"
+      ],
+      "processes": [],
+      "handles": []
+    },
+    "nonemptySeqZones": {},
+    "seqZoneCount": 51632,
+    "firstEightZones": [
+      {
+        "zone": 0,
+        "start512": 274726912,
+        "logicalLBA": 34340864,
+        "writtenBytes": 0,
+        "condition": 1,
+        "report": "  start: 0x010600000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+      },
+      {
+        "zone": 1,
+        "start512": 275251200,
+        "logicalLBA": 34406400,
+        "writtenBytes": 0,
+        "condition": 1,
+        "report": "  start: 0x010680000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+      },
+      {
+        "zone": 2,
+        "start512": 275775488,
+        "logicalLBA": 34471936,
+        "writtenBytes": 0,
+        "condition": 1,
+        "report": "  start: 0x010700000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+      },
+      {
+        "zone": 3,
+        "start512": 276299776,
+        "logicalLBA": 34537472,
+        "writtenBytes": 0,
+        "condition": 1,
+        "report": "  start: 0x010780000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+      },
+      {
+        "zone": 4,
+        "start512": 276824064,
+        "logicalLBA": 34603008,
+        "writtenBytes": 0,
+        "condition": 1,
+        "report": "  start: 0x010800000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+      },
+      {
+        "zone": 5,
+        "start512": 277348352,
+        "logicalLBA": 34668544,
+        "writtenBytes": 0,
+        "condition": 1,
+        "report": "  start: 0x010880000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+      },
+      {
+        "zone": 6,
+        "start512": 277872640,
+        "logicalLBA": 34734080,
+        "writtenBytes": 0,
+        "condition": 1,
+        "report": "  start: 0x010900000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+      },
+      {
+        "zone": 7,
+        "start512": 278396928,
+        "logicalLBA": 34799616,
+        "writtenBytes": 0,
+        "condition": 1,
+        "report": "  start: 0x010980000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+      }
+    ],
+    "fixtureNamesUnchanged": [
+      "zvtest-2219687780",
+      "zvtest-2315342566",
+      "zvtest-3208088055",
+      "zvtest-3348197054",
+      "zvtest-3776230917",
+      "zvtest-4003624106",
+      "zvtest-4049156794",
+      "zvtest-4218193423",
+      "zvtest-681591499",
+      "zvtest-817911477",
+      "zvtest-856696212"
+    ],
+    "processes": [
+      {
+        "pid": 32910,
+        "startTicks": "421599",
+        "requestedSignal": 15,
+        "exitSignal": 15,
+        "returncode": -15,
+        "sameProcessAlive": false
+      },
+      {
+        "pid": 33061,
+        "startTicks": "424598",
+        "requestedSignal": 15,
+        "exitSignal": 15,
+        "returncode": -15,
+        "sameProcessAlive": false
+      },
+      {
+        "pid": 33129,
+        "startTicks": "425440",
+        "requestedSignal": 15,
+        "exitSignal": 15,
+        "returncode": -15,
+        "sameProcessAlive": false
+      }
+    ],
+    "smartPassed": true,
+    "smartCriticalRaw": {
+      "5": 0,
+      "197": 0,
+      "198": 0,
+      "199": 0
+    },
+    "hostFreeBytes": 16826556416
+  },
+  "rawArtifacts": {
+    "build/validation/issue36-acceptance/app/before-cleanup-bundle/metadata.db": {
+      "bytes": 249856,
+      "sha256": "f31b55f2d8d7253a29015c9382dec8d55dfcaf6dd39b9658267327da908da4e1"
+    },
+    "build/validation/issue36-acceptance/app/before-cleanup-bundle/metadata.db-shm": {
+      "bytes": 32768,
+      "sha256": "ebb8d195ecfb4393efb622b6c65586dfa7c0731aa50d99a1e68d83a5fddc0585"
+    },
+    "build/validation/issue36-acceptance/app/before-cleanup-bundle/metadata.db-wal": {
+      "bytes": 955872,
+      "sha256": "978004d53cf2c4e5f95602f820a13868a1d2d4e4ada54a91b9c98d8346945fe5"
+    },
+    "build/validation/issue36-acceptance/app/fault-events.jsonl": {
+      "bytes": 49791508,
+      "sha256": "9c2e0737e8da5f179ef32d160f4a086a72d276bce2b5621c52428c6fc12a4711"
+    },
+    "build/validation/issue36-acceptance/app/manifest.json": {
+      "bytes": 1202,
+      "sha256": "c214e3dc2a016040b696ca8560c4cf3dbe18ff7bf24bce07182076ecdf9c9557"
+    },
+    "build/validation/issue36-acceptance/app/result.json": {
+      "bytes": 188138,
+      "sha256": "5f6b0f5915e42a79c4ac76afef6b28b1e89c9e4767092487d0634184cd558370"
+    },
+    "build/validation/issue36-acceptance/app/server.log": {
+      "bytes": 787,
+      "sha256": "1f72a8270be38ef769b66dde2ba24bb0054680848904ef563a8bbd419432c820"
+    },
+    "build/validation/issue36-acceptance/smoke/manifest.json": {
+      "bytes": 1116,
+      "sha256": "6907261e68e83d51c6fff4b2789b1dda402625dcc10abb9f777640b1a2e55ce5"
+    },
+    "build/validation/issue36-acceptance/smoke/result.json": {
+      "bytes": 149888,
+      "sha256": "b8655c727a67eeba192be95de11fce8e94160047aa7bc670b05e64ed772c4901"
+    },
+    "build/validation/issue36-acceptance/precheck.json": {
+      "bytes": 10858,
+      "sha256": "e80d124af8c05b648aebe74c89699d35748c1ab0e5a35d42866f4feeae0dceb7"
+    }
+  }
+}
