@@ -40,6 +40,8 @@ func TestRealBarriersCannotInjectWritesOrErrno(t *testing.T) {
 		{ID: "error", Point: "zone.write", Action: "eio", Hit: 1, Bytes: 4096},
 		{ID: "partial", Point: "zone.write", Action: "kill", Hit: 1, Bytes: 4096},
 		{ID: "wrong-boundary", Point: "zone.read", Action: "kill", Hit: 1},
+		{ID: "sql-receipt", Point: "sqlite.commit.return", Action: "kill", Hit: 1},
+		{ID: "deferred-error", Point: "zone.open", Action: "pause-eio", Hit: 1},
 	} {
 		b, _ := json.Marshal(a)
 		if err := os.WriteFile(filepath.Join(root, "fault.json"), b, 0600); err != nil {

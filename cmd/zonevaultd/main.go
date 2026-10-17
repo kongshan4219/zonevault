@@ -164,7 +164,7 @@ func serve(cfg *config.Config, out io.Writer) error {
 	if err := s3Service.ResetAllMultipartUploads(reconcileCtx); err != nil {
 		return fmt.Errorf("reset multipart uploads: %w", err)
 	}
-	if err := os.RemoveAll(filepath.Join(cfg.UploadCache.Dir, "multipart")); err != nil {
+	if err := faultprobe.RemoveAll("multipart.startup-remove", filepath.Join(cfg.UploadCache.Dir, "multipart")); err != nil {
 		return fmt.Errorf("clear multipart staging dir: %w", err)
 	}
 	// internal/files 不能直接依赖 internal/s3(方向相反会成环),改成在组装层

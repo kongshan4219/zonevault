@@ -125,7 +125,7 @@ class Fixture:
                    "upload_cache":{"dir":str(self.root / "upload-cache"), "max_bytes":CACHE}})
         self.clients = [Client("http://" + addr) for _ in range(2)]
 
-    def start(self, initial=False, barrier=False):
+    def start(self, initial=False, barrier=False, wait=True):
         assert self.proc is None
         r, w = os.pipe()
         gr, gw = os.pipe()
@@ -138,6 +138,8 @@ class Fixture:
         os.close(w)
         os.close(gr)
         self.processes.append({"pid":self.proc.pid, "startTicks":Path(f"/proc/{self.proc.pid}/stat").read_text().split()[21]})
+        if not wait:
+            return
         if barrier:
             event = self.hit()
             assert event["point"] == "startup.ready"
@@ -281,11 +283,16 @@ class Fixture:
             checks.append({"name":row["name"], "bytes":len(data), "sha256":digest(data)})
         assert set(self.baseline) - {"new.bin","sibling.bin","other.bin"} <= known, (phase, "missing baseline", known)
         physical = {n:(self.zone_root / f"seq/{n}").stat().st_size for n in self.zone_numbers}
+        referenced = {bytes(row["content_id"]).hex() for row in rows}
+        assert all(bytes(s["content_id"]).hex() in contents for s in segments), (phase, "segment without content")
+        incomplete_unreferenced = []
         covered = {n:[] for n in physical}
         for cid, content in contents.items():
             ss = [s for s in segments if bytes(s["content_id"]).hex() == cid]
-            if content["status"] == "committed":
-                assert sum(s["length"] for s in ss) == content["size_bytes"]
+            if content["status"] == "committed" and sum(s["length"] for s in ss) != content["size_bytes"]:
+                # 死账本按 segments→content 两次幂等 DELETE；中间窗口可有无引用的残行。
+                assert cid not in referenced, (phase, "incomplete live content", cid)
+                incomplete_unreferenced.append(cid)
             for s in ss:
                 end = s["offset"] + (s["length"]+4095)//4096*4096
                 assert 0 <= s["offset"] < end <= self.zone_size
@@ -307,7 +314,8 @@ class Fixture:
             if isinstance(v, list): return [safe(x) for x in v]
             return v
         result = safe({"phase":phase, "integrity":"ok", "verified":checks, "contents":list(contents.values()),
-            "segments":segments, "queue":tasks, "cache":cache, "failureMessages":messages, "zoneBytes":physical, "unledgeredBytes":orphan, "sqliteBundle":bundle})
+            "segments":segments, "queue":tasks, "cache":cache, "failureMessages":messages, "zoneBytes":physical, "unledgeredBytes":orphan, "sqliteBundle":bundle,
+            "incompleteUnreferencedContents":incomplete_unreferenced})
         self.observations.append(result)
         return result
 

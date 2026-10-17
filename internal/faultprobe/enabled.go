@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -31,6 +32,7 @@ type arm struct {
 	Action string `json:"action"`
 	Hit    int    `json:"hit"`
 	Bytes  int    `json:"bytes"`
+	Match  string `json:"match"`
 }
 
 // Open 由已验证独立配置的组装层调用；管道属于父控制器，无网络故障入口。
@@ -73,7 +75,7 @@ func RecordError(point string, err error, detail map[string]any) {
 	emit(point, arm{}, detail)
 }
 
-func selected(point string) arm {
+func selected(point string, statements ...string) arm {
 	state.Lock()
 	defer state.Unlock()
 	if state.root == "" {
@@ -91,6 +93,9 @@ func selected(point string) arm {
 		panic("real-device probe permits only pre-call and startup barriers")
 	}
 	if a.Point != point {
+		return arm{}
+	}
+	if a.Match != "" && !strings.Contains(strings.Join(statements, "\n"), a.Match) {
 		return arm{}
 	}
 	if state.id != a.ID {
@@ -128,7 +133,7 @@ func finish(point string, a arm, detail map[string]any) error {
 	if detail == nil {
 		detail = make(map[string]any)
 	}
-	if a.Action == "eio" {
+	if a.Action == "eio" || a.Action == "pause-eio" {
 		detail["injectedErrno"] = int(syscall.EIO)
 	}
 	if a.Action == "enospc" {
@@ -138,10 +143,13 @@ func finish(point string, a arm, detail map[string]any) error {
 	switch a.Action {
 	case "", "short":
 		return nil
-	case "kill":
+	case "kill", "pause-eio":
 		var b [1]byte
 		if _, err := io.ReadFull(state.gate, b[:]); err != nil {
 			os.Exit(125)
+		}
+		if a.Action == "pause-eio" {
+			return syscall.EIO
 		}
 		return nil
 	case "eio":
@@ -164,6 +172,43 @@ func Hit(point string, detail map[string]any) {
 
 // Check 在执行调用之前注入软件 errno，也可阻塞以检查 Reset 前的位置账本。
 func Check(point string, detail map[string]any) error { return finish(point, selected(point), detail) }
+
+// SQLBoundary 只记录选中的 SQL，不记录参数。返回屏障在驱动成功返回后、业务调用者获知前，
+// 允许独立连接证明提交已可见，再由父控制器中断进程；不伪造提交失败或硬件耐久性。
+func SQLBoundary(point, statement string) error {
+	a := selected(point, statement)
+	if a.ID == "" {
+		return nil
+	}
+	committed := point != "sqlite.exec.before"
+	if committed && a.Action != "kill" {
+		panic("committed SQL boundary only permits process interruption")
+	}
+	return finish(point, a, map[string]any{"sql": statement, "committed": committed, "callerReturned": false})
+}
+
+// Remove 为实际删除调用的前后提供屏障，成功后的屏障早于调用者释放配额。
+func Remove(point, path string) error {
+	return remove(point, path, os.Remove)
+}
+
+// RemoveAll 包围整个目录清理调用，不声称覆盖标准库内部每一次 unlinkat。
+func RemoveAll(point, path string) error {
+	return remove(point, path, os.RemoveAll)
+}
+
+func remove(point, path string, call func(string) error) error {
+	detail := map[string]any{"name": filepath.Base(path)}
+	if err := Check(point, detail); err != nil {
+		return err
+	}
+	if err := call(path); err != nil {
+		RecordError(point+".failed", err, detail)
+		return err
+	}
+	Hit(point+".done", detail)
+	return nil
+}
 
 // StageWriter 为普通缓存写调用提供部分字节和软件 errno 注入。
 type StageWriter struct{ File *os.File }
