@@ -9,7 +9,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+	"zonevault/internal/faultprobe"
 	"zonevault/internal/perftrace"
 
 	"modernc.org/sqlite"
@@ -140,7 +142,16 @@ func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (resul
 	if db.write == nil {
 		return nil, errors.New("sqlite database is read-only")
 	}
-	return db.write.ExecContext(ctx, query, values(args)...)
+	if faultprobe.Enabled {
+		if err := faultprobe.SQLBoundary("sqlite.exec.before", query); err != nil {
+			return nil, err
+		}
+	}
+	result, err = db.write.ExecContext(ctx, query, values(args)...)
+	if faultprobe.Enabled && err == nil {
+		_ = faultprobe.SQLBoundary("sqlite.exec.return", query)
+	}
+	return result, err
 }
 
 // QueryContext 在读连接执行查询；调用方必须及时关闭结果集。
@@ -178,14 +189,20 @@ func (db *DB) BeginTx(ctx context.Context, opts *sql.TxOptions) (result *Tx, err
 	if err != nil {
 		return nil, err
 	}
-	return &Tx{tx}, nil
+	return &Tx{Tx: tx}, nil
 }
 
 // Tx 保证事务内的读取与写入使用同一个连接。
-type Tx struct{ *sql.Tx }
+type Tx struct {
+	*sql.Tx
+	faultStatements []string
+}
 
 // ExecContext 在事务内执行并转换时间参数。
 func (tx *Tx) ExecContext(ctx context.Context, query string, args ...any) (result sql.Result, err error) {
+	if faultprobe.Enabled {
+		tx.faultStatements = append(tx.faultStatements, query)
+	}
 	if perftrace.Enabled {
 		start := perftrace.Now()
 		defer func() { perftrace.SQL("tx_exec", start, err) }()
@@ -225,13 +242,17 @@ func (r *Row) Scan(dest ...any) (err error) {
 	return r.Row.Scan(destinations(dest)...)
 }
 
-// Commit 保持事务提交语义，仅在测试构建聚合耗时。
+// Commit 保持事务提交语义；专项构建可在实际提交成功后、向调用者返回前暂停。
 func (tx *Tx) Commit() (err error) {
 	if perftrace.Enabled {
 		start := perftrace.Now()
 		defer func() { perftrace.SQL("commit", start, err) }()
 	}
-	return tx.Tx.Commit()
+	err = tx.Tx.Commit()
+	if faultprobe.Enabled && err == nil {
+		_ = faultprobe.SQLBoundary("sqlite.commit.return", strings.Join(tx.faultStatements, "\n"))
+	}
+	return err
 }
 
 func values(args []any) []any {

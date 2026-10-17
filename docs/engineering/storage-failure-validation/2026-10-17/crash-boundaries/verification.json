@@ -1,0 +1,119 @@
+{
+  "sourceCommit": "9e9f07a38eb7e6669213a875807044511fbf8804",
+  "checks": [
+    {
+      "name": "related zvfault packages",
+      "command": "env GOCACHE=/srv/cache/zonevault-go-build-cache GOTMPDIR=/srv/cache/zonevault-go-tmp TMPDIR=/srv/cache/zonevault-go-tmp go test -p 1 -tags zvfault ./internal/faultprobe ./internal/database ./internal/uploadcache ./internal/s3api ./internal/zonewrite ./internal/s3sync ./cmd/zonevaultd -timeout 3600s",
+      "exitCode": 0,
+      "result": "pass",
+      "evidence": "Observed tool output; all seven packages passed"
+    },
+    {
+      "name": "ordinary full gate",
+      "command": "make test",
+      "exitCode": 0,
+      "result": "pass",
+      "evidence": "make-test.log"
+    },
+    {
+      "name": "ordinary build",
+      "command": "make build",
+      "exitCode": 0,
+      "result": "pass",
+      "evidence": "make-build.log"
+    },
+    {
+      "name": "real mode isolation",
+      "command": "go test -p 1 -tags zvfault,zvreal ./internal/faultprobe ./cmd/zonevaultd -run 'TestRealBarriersCannotInjectWritesOrErrno|TestRealBuildRejectsImplicitConfiguration' -count=1",
+      "exitCode": 0,
+      "result": "pass",
+      "evidence": "real-isolation-tests.log"
+    },
+    {
+      "name": "formal full-service matrix",
+      "command": "python3 scripts/storage-crash-boundaries.py --binary build/zonevaultd-fault-final --out build/validation/issue38-final",
+      "exitCode": 0,
+      "result": "pass",
+      "cases": 66,
+      "evidence": "cases.jsonl"
+    },
+    {
+      "name": "original representative regressions",
+      "cases": [
+        "01-M02-cache.staged-kill-1",
+        "15-M15-gc.switched-kill-1",
+        "31-M03-content.pending-kill-1",
+        "32-M10-cache.orphan-remove-eio-1"
+      ],
+      "result": "pass",
+      "evidence": "original-regressions.jsonl"
+    },
+    {
+      "name": "Python AST and optimized-mode rejection",
+      "result": "pass"
+    },
+    {
+      "name": "source hashes match final working tree",
+      "result": "pass"
+    },
+    {
+      "name": "relative documentation paths",
+      "result": "pass",
+      "checkedLinks": 113
+    },
+    {
+      "name": "git diff --check",
+      "result": "pass"
+    },
+    {
+      "name": "credential field scan of archived case/event data",
+      "result": "pass"
+    },
+    {
+      "name": "user-delegated acceptance rerun and independent evidence audit",
+      "result": "pass",
+      "exitCode": 0,
+      "cases": 66,
+      "reviewedCommit": "c802aff51b35a49a25ac4bd924ec987478665216",
+      "evidence": "acceptance.json"
+    }
+  ],
+  "extraKnownBaselineFailure": {
+    "command": "go test -p 1 -tags zvfault,zvreal ./internal/faultprobe ./cmd/zonevaultd",
+    "exitCode": 1,
+    "failedTests": [
+      "TestRunRefusesBeforeDatabaseWhenInstanceLockHeld",
+      "TestRunRefusesSharedDatabaseBeforeInitialization"
+    ],
+    "baseline": "e88329b9ea93a99b340b4e97b37e396185f31f18",
+    "baselineReproductionExitCode": 1,
+    "cause": "Generic lock fixtures rejected by unchanged real-device configuration guard before lock acquisition",
+    "result": "fail; reproduced unchanged baseline; not counted as a passing gate"
+  },
+  "userAcceptance": {
+    "mode": "user-delegated AI acceptance",
+    "date": "2026-10-17",
+    "result": "pass",
+    "evidence": "acceptance.json",
+    "notUserPerformedBlackBoxOrHardwareAcceptance": true
+  },
+  "mergeApproval": {
+    "status": "explicitly approved after successful acceptance",
+    "acceptancePassed": true,
+    "authorization": "你进行验收，通过后合并然后关闭对应 issue，清理这次的测试分支。",
+    "pullRequest": 39
+  },
+  "physicalDeviceOrPowerLossValidation": "not-run; outside this matrix",
+  "issueClosureApproval": {
+    "issue": 38,
+    "status": "explicitly approved after acceptance and merge"
+  },
+  "branchCleanupApproval": {
+    "branch": "test/storage-crash-boundaries",
+    "status": "explicitly approved after acceptance and merge",
+    "scope": [
+      "local",
+      "remote"
+    ]
+  }
+}

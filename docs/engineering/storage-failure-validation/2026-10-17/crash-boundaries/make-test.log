@@ -1,0 +1,25 @@
+go test -p 1 ./... -timeout 3600s
+?   	zonevault/build/validation/etag-audit	[no test files]
+ok  	zonevault/cmd/zonevaultd	0.639s
+ok  	zonevault/internal/auth	5.478s
+ok  	zonevault/internal/config	(cached)
+ok  	zonevault/internal/database	0.308s
+ok  	zonevault/internal/devices	0.075s
+?   	zonevault/internal/faultprobe	[no test files]
+ok  	zonevault/internal/files	35.626s
+ok  	zonevault/internal/httpapi	118.542s
+?   	zonevault/internal/idgen	[no test files]
+?   	zonevault/internal/instancelock	[no test files]
+ok  	zonevault/internal/messages	0.040s
+ok  	zonevault/internal/migrate	0.326s
+ok  	zonevault/internal/perfbaseline	0.790s
+?   	zonevault/internal/perftrace	[no test files]
+ok  	zonevault/internal/realfault	(cached)
+ok  	zonevault/internal/s3	0.411s
+ok  	zonevault/internal/s3api	2.400s
+ok  	zonevault/internal/s3sync	7.779s
+ok  	zonevault/internal/storage	0.005s
+ok  	zonevault/internal/testdb	(cached)
+ok  	zonevault/internal/uploadcache	0.248s
+ok  	zonevault/internal/webui	(cached)
+ok  	zonevault/internal/zonewrite	1.529s

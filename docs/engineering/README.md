@@ -7,7 +7,7 @@
 - [单实例锁与启动顺序](instance-lock.md)：为什么端口占用不能代替启动互斥。
 - [SQLite fixture 隔离](sqlite-fixtures.md)：文件库、前缀、清行与残留目录清理边界。
 - [上传缓存所有权与故障恢复](upload-cache-ownership.md)：请求、队列与失败清理的交接和计费。
-- [存储故障专项验证](storage-failure-validation.md)：Issue #33 已验收的 M07 修复、模拟故障、SIGKILL 与 M17/M18 真机证据，#35 有界文件系统 ENOSPC 和 #36 固件 UNC 读取验收，以及 M19–M20 与剩余崩溃边界的未测项。
+- [存储故障专项验证](storage-failure-validation.md)：M07 修复、模拟故障、SIGKILL、M17/M18 真机证据，#35 有界文件系统 ENOSPC、#36 固件 UNC 读取、#38 接收/清理/提交回执，以及 M19–M20 等未测范围。
 - [浏览器验证证据](browser-verification.md)：真实构建、鼠标事件、浮层与 mock 的证明范围。
 - [实际负载性能基线](performance-baseline.md)：Issue #31 的复现入口、测试观测、三轮合成/真机结果及适用范围；用户已接受验收结果，已合并本地 main 并完成关单。
 

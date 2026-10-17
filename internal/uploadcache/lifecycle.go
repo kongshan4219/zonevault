@@ -201,7 +201,7 @@ func (s *Service) retainCleanupLocked(path string, size uint64, sha string, user
 	s.mu.Unlock()
 }
 func (s *Service) discardOwnedLocked(path string, size uint64, sha string, user uuid.UUID) {
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if err := faultprobe.Remove("cache.discard-remove", path); err != nil && !os.IsNotExist(err) {
 		s.retainCleanupLocked(path, size, sha, user)
 	}
 }
@@ -224,7 +224,7 @@ func (s *Service) RetryCleanup(ctx context.Context) error {
 				continue
 			}
 		}
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		if err := faultprobe.Remove("cache.retry-remove", path); err != nil && !os.IsNotExist(err) {
 			result = errors.Join(result, err)
 			continue
 		}

@@ -11,6 +11,9 @@ func RecordError(string, error, map[string]any) {}
 
 func Hit(string, map[string]any)              {}
 func Check(string, map[string]any) error      { return nil }
+func SQLBoundary(string, string) error        { return nil }
+func Remove(_ string, path string) error      { return os.Remove(path) }
+func RemoveAll(_ string, path string) error   { return os.RemoveAll(path) }
 func Write(f *os.File, p []byte) (int, error) { return f.Write(p) }
 
 type StageWriter struct{ File *os.File }

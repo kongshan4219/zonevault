@@ -152,7 +152,7 @@ func (s *Service) OpenCached(sha256Hex string, userID uuid.UUID) (*os.File, erro
 // 被多行 upload_tasks 共享,调用方据此只在真的删除时才调用 Release,避免
 // 同一份缓存占用被重复释放。
 func (s *Service) RemoveFileIfExists(sha256Hex string, userID uuid.UUID) (removed bool, err error) {
-	err = os.Remove(s.Path(sha256Hex, userID))
+	err = faultprobe.Remove("cache.file-remove", s.Path(sha256Hex, userID))
 	if err == nil {
 		return true, nil
 	}
@@ -434,12 +434,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		if matched[name] {
 			continue
 		}
-		if faultprobe.Enabled {
-			if err := faultprobe.Check("cache.orphan-remove", map[string]any{"name": name}); err != nil {
-				return err
-			}
-		}
-		if err := os.Remove(filepath.Join(s.Dir, name)); err != nil && !os.IsNotExist(err) {
+		if err := faultprobe.Remove("cache.orphan-remove", filepath.Join(s.Dir, name)); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("uploadcache: remove orphaned cache file %q: %w", name, err)
 		}
 		log.Printf("uploadcache: startup reconcile: removed cache file %q with no matching task row", name)

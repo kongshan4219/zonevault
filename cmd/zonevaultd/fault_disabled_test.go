@@ -21,4 +21,7 @@ func TestOrdinaryBuildIgnoresFaultEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	faultprobe.Hit("zone.write", nil)
+	if err := faultprobe.SQLBoundary("sqlite.commit.return", "INSERT INTO upload_tasks"); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -26,7 +27,7 @@ func faultRoot(cfg *config.Config) (string, error) {
 	// ENOSPC 专项把单独的有界文件系统挂在固定子目录，另一端仍在正常文件系统。
 	dbPathOK := cfg.SQLite.Path == filepath.Join(root, "metadata.db") || cfg.SQLite.Path == filepath.Join(root, "sqlite", "metadata.db")
 	cachePathOK := cfg.UploadCache.Dir == filepath.Join(root, "upload-cache") || cfg.UploadCache.Dir == filepath.Join(root, "cachefs", "upload-cache")
-	if filepath.Dir(root) != "/srv/cache/zonevault-sqlite-tests" || !strings.HasPrefix(filepath.Base(root), "zvtest-fault-") || !dbPathOK || !cachePathOK || !strings.HasPrefix(cfg.ListenAddr, "127.0.0.1:") || cfg.S3.ListenAddr != "" {
+	if filepath.Dir(root) != "/srv/cache/zonevault-sqlite-tests" || !strings.HasPrefix(filepath.Base(root), "zvtest-fault-") || !dbPathOK || !cachePathOK || !faultLoopback(cfg.ListenAddr) || (cfg.S3.ListenAddr != "" && (!faultLoopback(cfg.S3.ListenAddr) || cfg.S3.ListenAddr == cfg.ListenAddr)) {
 		return "", bad
 	}
 	b, err := os.ReadFile(filepath.Join(root, "fixture.owner"))
@@ -71,6 +72,13 @@ func faultRoot(cfg *config.Config) (string, error) {
 		}
 	}
 	return root, nil
+}
+
+// faultLoopback 只允许模拟实例在本机非零端口监听，S3 multipart 复用已有协议入口。
+func faultLoopback(addr string) bool {
+	host, port, err := net.SplitHostPort(addr)
+	n, e := strconv.Atoi(port)
+	return err == nil && e == nil && host == "127.0.0.1" && n > 0 && n <= 65535
 }
 
 func configureFault(cfg *config.Config) error {

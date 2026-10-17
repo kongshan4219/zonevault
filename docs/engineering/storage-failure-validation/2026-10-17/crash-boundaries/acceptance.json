@@ -1,0 +1,5716 @@
+{
+  "date": "2026-10-17",
+  "kind": "user-delegated AI acceptance",
+  "result": "pass",
+  "authorization": "你进行验收，通过后合并然后关闭对应 issue，清理这次的测试分支。",
+  "reviewedCommit": "c802aff51b35a49a25ac4bd924ec987478665216",
+  "sourceManifestSHA256": "334a9a3c1f9ca0c9d8de4f4dbc01944001d0b6cabc7381969b4308d7a5db048c",
+  "binarySHA256": "4ec480a5f16cc3c0dec9b1ed08bab7da27ff7d78f148aad267fb1f2ffe4be8b5",
+  "preflight": {
+    "reviewedCommit": "c802aff51b35a49a25ac4bd924ec987478665216",
+    "sourceFilesVerified": 243,
+    "priorEvidenceSHA256": {
+      "cases.jsonl": "43c4d83f455c7c9b6d44ae44ea90548765c20a87a351a24a9542759165f77297",
+      "events.jsonl": "20c7c85f80df3dc73874fddc8aa746a10e18cd5548b5799aab506d9d6800e7e0",
+      "make-build.log": "d7aa0a3556e02b0879e2edd79e2572e2617dbcdee8138d0913978015fc2c8828",
+      "make-test.log": "d72037b533b264e95a19b0a2f49eae01631f805529a4e678671bd8116d65f039",
+      "original-regressions.jsonl": "835b3a33dc804a9a5459d2db381de03a71e4b6e4cb9dc1fbc345235b43c89175",
+      "postflight.json": "afa9349861a79f6576a98381c3d49e97eadfe225ae07335473c82e785613a62f",
+      "processes.json": "3608c37db8a3535d2171f34b2e223f2bb39c22c19374299b1e94a08bf1d4db6a",
+      "real-isolation-tests.log": "bd6b78fb155cc480ab2a4a457bbc30ab8556fe8a0981296330585093a8138c59",
+      "real-label-baseline-reproduction.log": "0701d6e6695170f46d98ef869e5252cb55d9efcc50617aa2a9490bb3170f18c1",
+      "real-label-full-baseline-limit.log": "75366bdfa8eb5121eb8d1a8c93fce35feb7691b0ab0412f0d7dab583b67d961a",
+      "results.md": "820fdebb1bee0750a39b43f9ee35e426ac0bac68b34ccae2d51308945290ad44",
+      "summary.json": "02ff88fe86a78a3aa36b98e307d76839b09a9111e837b9e984d4c261f3ab1080",
+      "verification.json": "2178e65481eecf3cac8ca2f887cb411e046a6a121d95bda8bcee145c12fe8508"
+    },
+    "priorBinarySHA256": "4ec480a5f16cc3c0dec9b1ed08bab7da27ff7d78f148aad267fb1f2ffe4be8b5",
+    "preexistingFixtureDirectories": [
+      "zvtest-2219687780",
+      "zvtest-2315342566",
+      "zvtest-3208088055",
+      "zvtest-3348197054",
+      "zvtest-3776230917",
+      "zvtest-4003624106",
+      "zvtest-4049156794",
+      "zvtest-4218193423",
+      "zvtest-681591499",
+      "zvtest-817911477",
+      "zvtest-856696212"
+    ]
+  },
+  "command": "python3 scripts/storage-crash-boundaries.py --binary build/zonevaultd-fault-acceptance --out build/validation/issue38-acceptance",
+  "exitCode": 0,
+  "casesPassed": 66,
+  "casesFailed": 0,
+  "primaryActions": {
+    "kill": 59,
+    "eio": 7
+  },
+  "firstEventUTC": "2026-10-17T14:50:37.363548603Z",
+  "lastEventUTC": "2026-10-17T14:58:16.408855658Z",
+  "eventCount": 13255,
+  "guardedResetAttempts": 258,
+  "httpDownloads": 1251,
+  "freshIsolationGates": {
+    "ordinary-isolation.log": {
+      "result": "pass",
+      "exitCode": 0,
+      "output": "ok  \tzonevault/cmd/zonevaultd\t0.002s\n",
+      "bytes": 37,
+      "sha256": "13488abb78172b08e2ed8e506bd3137e25dbf1111cef3e5dddd252d7c6091b98"
+    },
+    "synthetic-isolation.log": {
+      "result": "pass",
+      "exitCode": 0,
+      "output": "ok  \tzonevault/cmd/zonevaultd\t0.002s\n",
+      "bytes": 37,
+      "sha256": "13488abb78172b08e2ed8e506bd3137e25dbf1111cef3e5dddd252d7c6091b98"
+    },
+    "real-isolation.log": {
+      "result": "pass",
+      "exitCode": 0,
+      "output": "ok  \tzonevault/internal/faultprobe\t0.001s\nok  \tzonevault/cmd/zonevaultd\t0.004s\n",
+      "bytes": 79,
+      "sha256": "702c60714997680597729269c68046ac62848b260b87461a82d1abb645128c57"
+    }
+  },
+  "priorGates": {
+    "make test": "passed; retained after source and binary hash comparison",
+    "make build": "passed; retained after source and binary hash comparison",
+    "four original regressions": "passed; retained after source and binary hash comparison"
+  },
+  "knownBaselineFailure": {
+    "command": "go test -p 1 -tags zvfault,zvreal ./internal/faultprobe ./cmd/zonevaultd",
+    "exitCode": 1,
+    "failedTests": [
+      "TestRunRefusesBeforeDatabaseWhenInstanceLockHeld",
+      "TestRunRefusesSharedDatabaseBeforeInitialization"
+    ],
+    "baseline": "e88329b9ea93a99b340b4e97b37e396185f31f18",
+    "baselineReproductionExitCode": 1,
+    "cause": "Generic lock fixtures rejected by unchanged real-device configuration guard before lock acquisition",
+    "result": "fail; reproduced unchanged baseline; not counted as a passing gate"
+  },
+  "cases": [
+    {
+      "id": "receive-http",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "requested": 3622,
+          "writeErrno": 0,
+          "written": 1024,
+          "zone": "stage-1876412927"
+        },
+        "id": "bc14ceeb-c007-43ff-8d8a-b58f7734c537",
+        "pid": 130231,
+        "point": "cache.write",
+        "utc": "2026-10-17T14:50:43.504024109Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 170,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "9bb34e3ba3b95f3e273a030908475d3b710713dcbb26e43022774766a8a1c9f9"
+        },
+        "metadata.db-wal": {
+          "bytes": 527392,
+          "sha256": "365c3301087d5b49b67da023f7403f5141ea777c7b382eae21f3ab0b5eb89bdd"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "439cd1497fa107a006e3ebc8d3db27b6ab9b9d564ac3157f713e319d61547b39"
+        }
+      }
+    },
+    {
+      "id": "receive-s3",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "requested": 3586,
+          "writeErrno": 0,
+          "written": 1024,
+          "zone": "stage-3909635354"
+        },
+        "id": "22641372-ddf2-474b-b413-706a50c8c3ed",
+        "pid": 130411,
+        "point": "cache.write",
+        "utc": "2026-10-17T14:50:50.055455541Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 176,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "e40090344e5d05d21a0bfea723ad5bf08a98dcf0e20b5bd216c321b97202d00c"
+        },
+        "metadata.db-wal": {
+          "bytes": 613912,
+          "sha256": "09e8c55ad9d15a76f9f3210a4e4ca0a89cfe22dd8c6c8378a67e019962ac43b4"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "30b8a0fda99a3e92734e413cb0cfde6d72c640693fe49223ab3448795fea8b3d"
+        }
+      }
+    },
+    {
+      "id": "cache-file-1-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "ab98ec06dfb42de5a1d14abdb29fd7ead6d79d57d0ae32d025bd3a11d4d6d541_01a14a58-1ad7-72f3-8d87-7903a76eeb6b"
+        },
+        "id": "4b1ca202-9230-4946-ab84-0ce276e2dbfa",
+        "pid": 130525,
+        "point": "cache.file-remove",
+        "utc": "2026-10-17T14:50:57.570690572Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 20,
+      "eventCount": 228,
+      "guardedResetAttempts": 5,
+      "failureMessages": [
+        {
+          "kind": "write_failure",
+          "path": "/new.bin",
+          "detail": null
+        }
+      ],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "b7793d50faa7e3f9beea3c5704ec3bd98aa0737402b73fd93ec6ed0fc29e1af3"
+        },
+        "metadata.db-wal": {
+          "bytes": 593312,
+          "sha256": "698523167f5b568b6cad4e4a9350d2528b9193d0590a68f224c6da41707e4855"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "9eb3ea1011f51fd39d54c5a13de82c52af4df63c15e170a79f3cf8bf3aea032b"
+        }
+      }
+    },
+    {
+      "id": "cache-file-1-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "ab98ec06dfb42de5a1d14abdb29fd7ead6d79d57d0ae32d025bd3a11d4d6d541_01a14a58-3839-73c7-8fbe-6e674febaa4e"
+        },
+        "id": "24429e13-ab28-41ca-93d2-436850b3185f",
+        "pid": 130566,
+        "point": "cache.file-remove.done",
+        "utc": "2026-10-17T14:51:05.135751972Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 20,
+      "eventCount": 225,
+      "guardedResetAttempts": 5,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "3970001f46ec1a0b2ce196b9fa3ae1218f470b71b928ed036ab5fbeaec12b0ab"
+        },
+        "metadata.db-wal": {
+          "bytes": 593312,
+          "sha256": "e6c05dcda52111be76553775b7a7a4fc4b78c9bd125a20efb56178653d006952"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "62faa4ed8da34b5b76b3195f4b69572c375e9d568b941cc057f07ebfca8cdbee"
+        }
+      }
+    },
+    {
+      "id": "cache-discard-1-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "stage-717487545"
+        },
+        "id": "027ae383-adb6-44d8-8765-de2d298357e3",
+        "pid": 130661,
+        "point": "cache.discard-remove",
+        "utc": "2026-10-17T14:51:11.676836531Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 173,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "285126d280386c8fa6175dbf29f4611f9b65cb126c1252dca2749203378c934e"
+        },
+        "metadata.db-wal": {
+          "bytes": 527392,
+          "sha256": "c4028bfeae8c052e65aa5aea06e69b70611acfd7ab11523e45dee1587541770a"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "ae37a342e2bfae2f40ff060bab4a7fb91ee63d645175bda7264e3b0ec865fe91"
+        }
+      }
+    },
+    {
+      "id": "cache-discard-1-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "stage-1877933720"
+        },
+        "id": "a25fe532-c10f-4e73-b218-890e8b0fd432",
+        "pid": 130720,
+        "point": "cache.discard-remove.done",
+        "utc": "2026-10-17T14:51:18.204202486Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 172,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "1f0019fb11656d7e35d0aa179a5be7818b4c3d5545e6f3056fe87af41ae4c6d2"
+        },
+        "metadata.db-wal": {
+          "bytes": 527392,
+          "sha256": "9b88b76b79ecb6907fc8accd528bca0582476b311ed63f2713fe721b5b894907"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "b237ef7b4d7222e55f7ce6b4dd9a1a3d648e8bd86c8214f328ed18c2aa9c8466"
+        }
+      }
+    },
+    {
+      "id": "cache-retry-1-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "stage-1588513681"
+        },
+        "id": "330d3639-33bf-43e6-ae90-19463b7afbf2",
+        "pid": 130789,
+        "point": "cache.retry-remove",
+        "utc": "2026-10-17T14:51:25.706954206Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 175,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "fdba39235f85eb43560667c81a56449938a80a87f056faa0848934dda927f2c4"
+        },
+        "metadata.db-wal": {
+          "bytes": 527392,
+          "sha256": "1eb8f8f57766493dd2d2f1cfaf7fc877416bddf021477f4a73184f437b371106"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "c5c5ff55c9bdf5a8808fa2e3ce47eb9beaa6c10862270dfafcb770de6d8fc806"
+        }
+      }
+    },
+    {
+      "id": "cache-retry-1-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "stage-426038231"
+        },
+        "id": "3f3c3f0d-577e-4263-89a0-e2ad0e6d937a",
+        "pid": 130824,
+        "point": "cache.retry-remove.done",
+        "utc": "2026-10-17T14:51:33.21174398Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 174,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "c4ebfb552df1eb261e8171d1a586ab3b34a73c779ec7ab95d27d850f9c57f6a0"
+        },
+        "metadata.db-wal": {
+          "bytes": 527392,
+          "sha256": "72a6354d329e3972bd44d4e83019bf48895f3817bc28546677eae33ec3621447"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "c2b95a5f2e9b76279e27caaffbb57e0aa3f793d8cf07e93cf8b67c4646c16975"
+        }
+      }
+    },
+    {
+      "id": "queue-delete-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "sql": "DELETE FROM `upload_tasks` WHERE id = ?"
+        },
+        "id": "836c5f05-8a20-4278-8b2a-edd479a9b8d0",
+        "pid": 130886,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:51:40.828944248Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 20,
+      "eventCount": 227,
+      "guardedResetAttempts": 5,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "68fba73d3208bac49ed07532e6391be1c2bcfb4c74a8d1e909ddae2be9efdc5c"
+        },
+        "metadata.db-wal": {
+          "bytes": 593312,
+          "sha256": "5951e31c1e6a99ec485448c888b5e100e2a93394bdddfd4f8eeca5b8770ad1be"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "7bcaecd84f90af1e2e176ddca00dbb4c180e3eff97d6d2b90f98101e06820a4e"
+        }
+      }
+    },
+    {
+      "id": "queue-delete-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "DELETE FROM `upload_tasks` WHERE id = ?"
+        },
+        "id": "41adafb4-b118-4a11-9cfa-f66886b828e1",
+        "pid": 131168,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:51:48.348371907Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 20,
+      "eventCount": 227,
+      "guardedResetAttempts": 5,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "8cfd45a8aaf23bb95caa999f76e44cc00d94d00c734392ca2c72b25ba9df6944"
+        },
+        "metadata.db-wal": {
+          "bytes": 605672,
+          "sha256": "6eedb48927a6eb8b8c84bfd5fd94d0d1bc6dcbf0b27c0549f721ec51900d09e1"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "4728f929eb8e5bc999f1022d88bf4d2cbd00b974c2451b85a08294847ebb62c2"
+        }
+      }
+    },
+    {
+      "id": "shared-cache-file-1-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "ab98ec06dfb42de5a1d14abdb29fd7ead6d79d57d0ae32d025bd3a11d4d6d541_01a14a58-feab-78e0-82e3-8fd19043bb06"
+        },
+        "id": "7666bc6b-186f-4905-9259-f1a931104416",
+        "pid": 131297,
+        "point": "cache.file-remove",
+        "utc": "2026-10-17T14:51:55.885036462Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 26,
+      "eventCount": 289,
+      "guardedResetAttempts": 5,
+      "failureMessages": [
+        {
+          "kind": "write_failure",
+          "path": "/sibling.bin",
+          "detail": null
+        }
+      ],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "473518e3f45d425d98d1c4144140529f9f14ea92e79dd81e9fdec52acb07031f"
+        },
+        "metadata.db-wal": {
+          "bytes": 642752,
+          "sha256": "d37b0a0d328e61dd5e001d18aad29d2022eb60dacc1c17771c8a42a446b65f62"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "0f4bc958420fbc0ebc47452d694986c29147e67ce7debd7da750c7318475a53f"
+        }
+      }
+    },
+    {
+      "id": "shared-cache-file-1-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "ab98ec06dfb42de5a1d14abdb29fd7ead6d79d57d0ae32d025bd3a11d4d6d541_01a14a59-1c0a-7af9-82f2-fd11fc863381"
+        },
+        "id": "8b3f0349-d0c5-482b-b278-275895b3a097",
+        "pid": 131328,
+        "point": "cache.file-remove.done",
+        "utc": "2026-10-17T14:52:03.419632187Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 26,
+      "eventCount": 286,
+      "guardedResetAttempts": 5,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "9a60397c17dcc8970d6a9d8266057be26444ad2807c1c8384958b89a21b9b27b"
+        },
+        "metadata.db-wal": {
+          "bytes": 642752,
+          "sha256": "d69c59a6fca5bbc8c393cd20edbb07a370b08a098a11dd491787ea05d47d5b21"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "53c0708ceb646397bc30615a20d4c4de9390d060085fcd96e9efaca8e4ed1b7d"
+        }
+      }
+    },
+    {
+      "id": "shared-queue-delete-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "sql": "DELETE FROM `upload_tasks` WHERE id = ?"
+        },
+        "id": "81a555eb-d37b-4ea4-bc44-584951f71f93",
+        "pid": 131402,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:52:11.137439452Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 26,
+      "eventCount": 289,
+      "guardedResetAttempts": 5,
+      "failureMessages": [
+        {
+          "kind": "write_failure",
+          "path": "/new.bin",
+          "detail": null
+        }
+      ],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "ec9817e1743e07c3fdbc7d7f573a868c8b4f9a29064fc56ae63ebd4aaf8346b8"
+        },
+        "metadata.db-wal": {
+          "bytes": 618032,
+          "sha256": "d81fa87dc739b830cb1bc8e967474a9e4dd21d8554d7fc7bf5c56fdd0f5cf2fc"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "eaaecd0c596119d1c3525bb8c82b1ad801c08431e1e65d2b88787191a11bcacd"
+        }
+      }
+    },
+    {
+      "id": "shared-queue-delete-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "DELETE FROM `upload_tasks` WHERE id = ?"
+        },
+        "id": "59a03d23-4ebc-45bb-9ea6-fbcf2aaee341",
+        "pid": 131428,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:52:18.690183816Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 26,
+      "eventCount": 288,
+      "guardedResetAttempts": 5,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "422b53e48b5836b778660d40b36e5294d218732d4d4ec72ef77e31d9ce126870"
+        },
+        "metadata.db-wal": {
+          "bytes": 630392,
+          "sha256": "1356cf8caf8c6afa14de52aeec7a51498a588eaaa1b51c653190c54c48fa4249"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "d9a351578167df8e2987c8d69217282b89c930a9d369b21d44f915b883708417"
+        }
+      }
+    },
+    {
+      "id": "startup-orphan-1-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "stage-orphan"
+        },
+        "id": "33e32a5a-c572-411a-80df-cde03e48781b",
+        "pid": 131469,
+        "point": "cache.orphan-remove",
+        "utc": "2026-10-17T14:52:25.290419762Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 170,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "4c7fdce40c40edb2d75f310be5d634f11fb5d340a7a75f9282fb97ef0658b5f4"
+        },
+        "metadata.db-wal": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb"
+        }
+      }
+    },
+    {
+      "id": "startup-orphan-1-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "stage-orphan"
+        },
+        "id": "94c393e1-b1df-4fa8-bc3a-f8eab4f7fe38",
+        "pid": 131520,
+        "point": "cache.orphan-remove.done",
+        "utc": "2026-10-17T14:52:31.860420944Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 169,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "dc007a1a067631d0670b247c8836599c3d985c0882ecea7a841610c179df1eb7"
+        },
+        "metadata.db-wal": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb"
+        }
+      }
+    },
+    {
+      "id": "startup-orphan-error",
+      "result": "pass",
+      "hit": {
+        "action": "eio",
+        "detail": {
+          "injectedErrno": 5,
+          "name": "stage-orphan"
+        },
+        "id": "85d2672d-2699-4e04-8d4d-a277ff1b89d1",
+        "pid": 131570,
+        "point": "cache.orphan-remove",
+        "utc": "2026-10-17T14:52:38.392544816Z"
+      },
+      "integrityChecks": 7,
+      "httpDownloads": 17,
+      "eventCount": 170,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "3edea16382bc1f97f852453e2d6f71657cd1054a2ed2c7a3ad960a0633dd9d5a"
+        }
+      }
+    },
+    {
+      "id": "startup-queue-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "sql": "DELETE FROM `upload_tasks` WHERE id = ?"
+        },
+        "id": "502e3fec-cfa4-432c-bb84-5d3d84825810",
+        "pid": 131704,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:52:45.894322835Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 227,
+      "guardedResetAttempts": 5,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "3be5296a5c0078f4b471aa63d7692ad6d183b89506680d67ad4dec1ceed889ad"
+        },
+        "metadata.db-wal": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb"
+        }
+      }
+    },
+    {
+      "id": "startup-queue-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "DELETE FROM `upload_tasks` WHERE id = ?"
+        },
+        "id": "add33481-befd-406e-aabc-40f5f6388cd6",
+        "pid": 131740,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:52:53.462117435Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 227,
+      "guardedResetAttempts": 5,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "24404597414dcd3d9017c984511f315039317df253a56d2b274aed70e241391f"
+        },
+        "metadata.db-wal": {
+          "bytes": 12392,
+          "sha256": "1fe8d868fc0418a0ad26ea7111d2bc4a9bdb319e996dd5d8fe1300b1862f88f9"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "52c79afceb0db58adcd0265c6b1d0ef8bed0737c554060800788ca62517d998e"
+        }
+      }
+    },
+    {
+      "id": "startup-queue-error",
+      "result": "pass",
+      "hit": {
+        "action": "eio",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "injectedErrno": 5,
+          "sql": "DELETE FROM `upload_tasks` WHERE id = ?"
+        },
+        "id": "25c80fca-1314-4005-99f2-98feb0ae8be3",
+        "pid": 131773,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:53:00.977247309Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 20,
+      "eventCount": 227,
+      "guardedResetAttempts": 5,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "1787e4dec006a0c7526dc6953e5fd53591e5def4bfd0078ebfe2788d44915e80"
+        }
+      }
+    },
+    {
+      "id": "gc-zone_content_segments-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "sql": "DELETE FROM `zone_content_segments` WHERE content_id = ?"
+        },
+        "id": "e6a06109-72b7-4a8b-b912-2ad98303f2b5",
+        "pid": 131815,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:53:07.528718703Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 168,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "c99b488e7a778da9ecdcf991a72cb58505ca19b38f350638841031956cf604b5"
+        },
+        "metadata.db-wal": {
+          "bytes": 527392,
+          "sha256": "06556d59a6d05c5f86013566020b8d21230a7ff70dd0b9bacc1e910c07e4e411"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "d09cc4e009cae0dc6bcebd2d092adfc68fc68dc0ebb5be578a4f08f0887d3829"
+        }
+      }
+    },
+    {
+      "id": "gc-zone_content_segments-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "DELETE FROM `zone_content_segments` WHERE content_id = ?"
+        },
+        "id": "af25f407-9296-482f-9f43-c023646b7264",
+        "pid": 131842,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:53:14.029252404Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 167,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "a8b2a0b5b472cb8b0171725eabbf6d6d0ab379dd65a0a8538c7551388eeeecf9"
+        },
+        "metadata.db-wal": {
+          "bytes": 539752,
+          "sha256": "809df0c4a09a8079dab5e262830a7bf320f193707233651a426fee4ebe972886"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "2f703336f926ceb4e454a2a90a7eb00b38ff4a140fa45b0eb132bbd7f9ab01c3"
+        }
+      }
+    },
+    {
+      "id": "gc-zone_contents-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "sql": "DELETE FROM `zone_contents` WHERE id = ?"
+        },
+        "id": "c221d54a-a34b-4a94-b728-0a483bb067f7",
+        "pid": 131868,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:53:20.55108506Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 167,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "aee4adde150dce291bae82b505a9a78cbad839c5ff8dfc659772140f7e201819"
+        },
+        "metadata.db-wal": {
+          "bytes": 539752,
+          "sha256": "de9248eec4197441b104613da0db85db990e4beb1c59b40f5c02bfc8e276a170"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "4b5bb3be0b40f09a649c3bf7fd4e4ceab87618e7a0b1ba7f0c43df3205e77fe9"
+        }
+      }
+    },
+    {
+      "id": "gc-zone_contents-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "DELETE FROM `zone_contents` WHERE id = ?"
+        },
+        "id": "27579374-821f-46f5-977f-0373808cf047",
+        "pid": 131909,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:53:27.130467717Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 166,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "c586cb559fe994e207c2bb5f05c27ebb69bed80485b8a290a08260fe69489e8c"
+        },
+        "metadata.db-wal": {
+          "bytes": 552112,
+          "sha256": "cf521adf2adb6d58df8514ce80f4ae64be60f4517a512c0dc44c89647edca37d"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "555123a931cc4eda0a69eb3d0ba6924a033ca40cf3dd05144dc55584f66bb074"
+        }
+      }
+    },
+    {
+      "id": "startup-pending-zone_content_segments-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "sql": "DELETE FROM `zone_content_segments` WHERE content_id = ?"
+        },
+        "id": "2277bb34-e8d9-4ecb-95a8-804b1c182b3c",
+        "pid": 132007,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:53:34.780279401Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 242,
+      "guardedResetAttempts": 8,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 8
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "31935ed90a9c1495d691b5637321ed21e4c0060c2d1f263283b50492da59829c"
+        },
+        "metadata.db-wal": {
+          "bytes": 16512,
+          "sha256": "a9a884bfe3ee5dd9f44f9ee2d001720bd58b3b5e9e3f99cfc99e13099fe9e9b7"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "c44b06c50745c2dcc3dd8cce9aa1456790e86dc37d4b31ad73b1ad2554878e3b"
+        }
+      }
+    },
+    {
+      "id": "startup-pending-zone_content_segments-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "DELETE FROM `zone_content_segments` WHERE content_id = ?"
+        },
+        "id": "b213e805-9e03-45cd-88b7-2f355eb96f68",
+        "pid": 132061,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:53:42.358560187Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 239,
+      "guardedResetAttempts": 7,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 7
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "17c9927665cd6ea3d412b8bbdd5384c388c366a1664cd051d0def728813bae8e"
+        },
+        "metadata.db-wal": {
+          "bytes": 28872,
+          "sha256": "76b458ed88b67d1a9474eaf4d93e09569593e5dd1a242514358438d47d8c55cf"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "c799b82dfee82721ebff99a618068eb068539b80103a6590e1689ed613259947"
+        }
+      }
+    },
+    {
+      "id": "startup-pending-zone_content_segments-error",
+      "result": "pass",
+      "hit": {
+        "action": "eio",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "injectedErrno": 5,
+          "sql": "DELETE FROM `zone_content_segments` WHERE content_id = ?"
+        },
+        "id": "07446dc5-6a67-46d5-b2e5-d1aa71d8035e",
+        "pid": 132232,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:53:50.030540181Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 20,
+      "eventCount": 242,
+      "guardedResetAttempts": 8,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 8
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "370a79faad08eaff51602cc8e7e66ae614c18c6e7781e71166962212c392b54e"
+        }
+      }
+    },
+    {
+      "id": "startup-pending-zone_contents-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "sql": "DELETE FROM `zone_contents` WHERE id = ?"
+        },
+        "id": "e36d7635-c950-425c-9faf-c3c5a6e1c218",
+        "pid": 132269,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:53:57.561772534Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 239,
+      "guardedResetAttempts": 7,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 7
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "e3df6af3cfe7ba416d26c91149df7cfe72ccec403b76d6329c78155409cdeb4d"
+        },
+        "metadata.db-wal": {
+          "bytes": 28872,
+          "sha256": "289fe44026e02124564ed0166edd7718a463775fdebb74c57f38a336e44dd7cc"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "a579b3c7be84c08a9df34d4ebae3396a463857eac995f1fd27024bc7d8e3fb2e"
+        }
+      }
+    },
+    {
+      "id": "startup-pending-zone_contents-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "DELETE FROM `zone_contents` WHERE id = ?"
+        },
+        "id": "c6512999-1e02-41cf-b741-8041b5e57b7a",
+        "pid": 132340,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:54:05.161529033Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 239,
+      "guardedResetAttempts": 7,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 7
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "2b6b04dcfdffcd42ac365c03ce8836b0537ee490896f279e5e2a663970608150"
+        },
+        "metadata.db-wal": {
+          "bytes": 41232,
+          "sha256": "8039687f3cf36989ff692abed5812bad893157cf2c72e5d149eab4d25b3043d0"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "d9439c5cb688e14c2ffe431db26f0cfc905737eb9241b0e0aa9c277b4e4002b3"
+        }
+      }
+    },
+    {
+      "id": "startup-pending-zone_contents-error",
+      "result": "pass",
+      "hit": {
+        "action": "eio",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "injectedErrno": 5,
+          "sql": "DELETE FROM `zone_contents` WHERE id = ?"
+        },
+        "id": "276ab005-87ed-4795-b18a-ce031b42f9bc",
+        "pid": 132375,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:54:12.834738005Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 20,
+      "eventCount": 239,
+      "guardedResetAttempts": 7,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 7
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "ca4cf652cf178eeafd483d22a1e95918a36b4ed3cea2be1241b7ccfb4f7ac15a"
+        }
+      }
+    },
+    {
+      "id": "abort-part-1-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "1"
+        },
+        "id": "c020ed4e-7c1e-4509-bc4a-fac89654e84a",
+        "pid": 132397,
+        "point": "multipart.part-remove",
+        "utc": "2026-10-17T14:54:19.401046679Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 173,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "c9be11df5c8c10034368b6e09b3de47bd745931d47dcd6f257635415840448fc"
+        },
+        "metadata.db-wal": {
+          "bytes": 613912,
+          "sha256": "7db31c6e9d0713954e1ea8f252f63196ea4cced3751a48bc01572564804c0812"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "e26a2dce9efbc1232aee32c30b112dd4f82ec7d63c3c92cf3255a28e6335bc24"
+        }
+      }
+    },
+    {
+      "id": "abort-part-1-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "1"
+        },
+        "id": "41f26be5-0759-41ed-9d1a-ffc8051b6aaa",
+        "pid": 132427,
+        "point": "multipart.part-remove.done",
+        "utc": "2026-10-17T14:54:25.966515722Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 175,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "4edb38f2c3002785dd9fabc04ef3e6aa812c8cc50c9bc0e84df44c6b65afeb13"
+        },
+        "metadata.db-wal": {
+          "bytes": 613912,
+          "sha256": "d1953b4c4396f6f80829837c312810daca57a822357062b37ecd2c4284852162"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "b627d2d70c3335f03ba8b34bf173cea66b9d12c4d3135427bcca3f50368df7e1"
+        }
+      }
+    },
+    {
+      "id": "abort-part-2-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "2"
+        },
+        "id": "910d6db2-416d-4f64-99e3-2830a31e3983",
+        "pid": 132479,
+        "point": "multipart.part-remove",
+        "utc": "2026-10-17T14:54:32.466859788Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 176,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "adc409a5a0f7dcb8bab62eb59e01bd3ed376ad19a9693c670b7c58eb76d16865"
+        },
+        "metadata.db-wal": {
+          "bytes": 613912,
+          "sha256": "cab31f1d38a77c49e4b67a8e5829b64cc5bf8888c4deb8a53c5899cbbfd4bf4f"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "6d67a4dbf065877aff1c12d7854b6d40b08ff6a313451803e03a817ed8158461"
+        }
+      }
+    },
+    {
+      "id": "abort-part-2-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "2"
+        },
+        "id": "739ecae2-9716-4470-bc2e-59ea5943273d",
+        "pid": 132524,
+        "point": "multipart.part-remove.done",
+        "utc": "2026-10-17T14:54:39.015478646Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 177,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "257a116e9e04a2208e2944967aee9e71875c272a5e0e5e162d48adfbd8a96780"
+        },
+        "metadata.db-wal": {
+          "bytes": 613912,
+          "sha256": "7b2a0ff6ebe344226aca923a0907f58d2b59151930023e515f7638df8aef94c2"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "57c3b7a950a889b90d847e4ca5fe4ccf6d9ddee3cc97d088aa5d421cff05ed04"
+        }
+      }
+    },
+    {
+      "id": "abort-directory-1-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "01a14a5b-b145-7b97-bc6a-09f5da6d1663"
+        },
+        "id": "297ecc9c-e0eb-4a71-885a-e117db9d93c6",
+        "pid": 132568,
+        "point": "multipart.dir-remove",
+        "utc": "2026-10-17T14:54:45.581068294Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 178,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "13ef3a9038eb4a99906d9edcbc555454ec5adbf80ce5b995fedd52621eff0857"
+        },
+        "metadata.db-wal": {
+          "bytes": 613912,
+          "sha256": "2d93083802b6925d79c5e5dac773e7965ed3c86e1c87c772eb9908eaff2af999"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "c675d04da13d4d48d063939f4b24f1c910d3a4984f5f7d94f2d7e941acd4df60"
+        }
+      }
+    },
+    {
+      "id": "abort-directory-1-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "01a14a5b-cae1-7ebd-aa01-c14d7695d6ba"
+        },
+        "id": "87d815b1-ebfc-49e7-9b7b-4ec77973b92d",
+        "pid": 132699,
+        "point": "multipart.dir-remove.done",
+        "utc": "2026-10-17T14:54:52.137224467Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 179,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "e28b6362be1632804c9b9a7008f2c871ec6c7161e6aeca1f3f0a700d805b9575"
+        },
+        "metadata.db-wal": {
+          "bytes": 613912,
+          "sha256": "9f5ea6453d5b275588ae885e81e6450fe84168d18c5d307662c4c67650d36b59"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "3964c822b8ad1645bcfce91ae916578b47c92815f8d0b60365ddb96b7779a383"
+        }
+      }
+    },
+    {
+      "id": "abort-s3_multipart_parts-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "sql": "DELETE FROM `s3_multipart_parts` WHERE upload_id = ?"
+        },
+        "id": "ff53a1f7-4ecf-44f0-9077-24572b924bbd",
+        "pid": 132744,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:54:58.726906808Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 180,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "b5bfaab378eed2ece07b3c15553eb2e7376847e2b0e2e1afb5211fa232d005ab"
+        },
+        "metadata.db-wal": {
+          "bytes": 613912,
+          "sha256": "db35802127cada7d8f17f3d0f9fac379f73e3c36bc583df3757bcf7552102e5d"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "9da24773900c179714c954b566d4ec20f413d34e8ebe44f4178311d6338b405d"
+        }
+      }
+    },
+    {
+      "id": "abort-s3_multipart_parts-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "DELETE FROM `s3_multipart_parts` WHERE upload_id = ?"
+        },
+        "id": "3e751496-6e92-49e3-9c53-46f7ffd26a23",
+        "pid": 132773,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:55:05.265485735Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 180,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "38a927d040058000f0713aa1001f6786336a9477d75a40572f1f7a377997f609"
+        },
+        "metadata.db-wal": {
+          "bytes": 622152,
+          "sha256": "401c4d035008c5d9f8cce1623453e0bba5df0af314284cbfb2ba49589d640d01"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "44fe4b3021c42cf8a7324323f1624e996b707a01a73e8a094a251ff46b564880"
+        }
+      }
+    },
+    {
+      "id": "abort-s3_multipart_uploads-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "sql": "DELETE FROM `s3_multipart_uploads` WHERE id = ?"
+        },
+        "id": "9c6655d8-544f-4553-9192-b9fcd468b7bb",
+        "pid": 132819,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:55:11.73475098Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 180,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "561812f0ad1e8fcde4525d8ad25374d73fd0b712fd6e4282afcf374116a63c7f"
+        },
+        "metadata.db-wal": {
+          "bytes": 622152,
+          "sha256": "7fb4816ef2640ea47ff7a7a3b6894dc72c3894c28737e0a5f6a4800fb684465a"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "fe9a04243b0d597d29c5bef6f6c7ff1f97d72fd67ee62c8d34f4a993559a9943"
+        }
+      }
+    },
+    {
+      "id": "abort-s3_multipart_uploads-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "DELETE FROM `s3_multipart_uploads` WHERE id = ?"
+        },
+        "id": "343d3950-3a53-4964-8907-8a0b0cb0f416",
+        "pid": 132845,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:55:18.303850133Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 180,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "855643e82a80f34dfa4325e706c7994d4280f20618a9fe06d73f300fac450b69"
+        },
+        "metadata.db-wal": {
+          "bytes": 630392,
+          "sha256": "5137bd73881eca4dadd2c71e5a6541e513f32b8af19677b9829db6c8d67790c4"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "9491c0b649b357d5ed1f6eff5c507642b16100b7df1bfdfb3979412cfd75c6b3"
+        }
+      }
+    },
+    {
+      "id": "complete-part-1-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "1"
+        },
+        "id": "0ab76fac-d8c8-4e06-906f-e1c7da22c439",
+        "pid": 132872,
+        "point": "multipart.part-remove",
+        "utc": "2026-10-17T14:55:24.858898105Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 193,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "93f9be4f2f4ad2cad203f9b55baa271f9891218ab29863a6448b60044a4654bb"
+        },
+        "metadata.db-wal": {
+          "bytes": 626272,
+          "sha256": "28584b6dce0b393e11c1139407caa646915f9ce4c71d7b8cfed42cc03d36410e"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "fc6f8ba0a734fabb6076d89b7a34b6caa3259791f03fa79694dde7c05d70c54d"
+        }
+      }
+    },
+    {
+      "id": "complete-part-1-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "1"
+        },
+        "id": "f228e071-0751-440a-91f4-9a0761f3c8cb",
+        "pid": 132905,
+        "point": "multipart.part-remove.done",
+        "utc": "2026-10-17T14:55:31.395555399Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 194,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "71521329c1e6801aa108ab04970e1cba61320ec3bf65eefed51b54a5f9c12066"
+        },
+        "metadata.db-wal": {
+          "bytes": 626272,
+          "sha256": "d4096d6f067011f2681fa39a2493adaa05a815a13c242a289c20345a2b0c7895"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "26810d5b89f32c7dd4d7f5a0f4633be7c4f4b72f4dff323af7f78e7814a0b66c"
+        }
+      }
+    },
+    {
+      "id": "complete-part-2-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "2"
+        },
+        "id": "d326b9d6-8bed-4157-bef1-ce6d3dfcabf8",
+        "pid": 132952,
+        "point": "multipart.part-remove",
+        "utc": "2026-10-17T14:55:38.000432667Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 195,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "b823d171fb029355967a0a2169a31f7837604cf8e0c44a04d3388ce93598f5f1"
+        },
+        "metadata.db-wal": {
+          "bytes": 626272,
+          "sha256": "e00e79383e7b87a0d220cfb7b658def35b0d5edc5a87c047196e7b07d29e44f6"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "cf4538698a1bb1c62e1a6ee9c6f16dbdd86efd2377adf27a200b4e671e92ea44"
+        }
+      }
+    },
+    {
+      "id": "complete-part-2-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "2"
+        },
+        "id": "20178ad3-1316-44ea-b91f-59b138f4af4e",
+        "pid": 133000,
+        "point": "multipart.part-remove.done",
+        "utc": "2026-10-17T14:55:44.578218364Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 196,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "5c3678269b80e6f8b1cd21f39697f2ca24b0cfeb7d3217ad83af7f0ea2b32d01"
+        },
+        "metadata.db-wal": {
+          "bytes": 626272,
+          "sha256": "cf9e16f2ac377a9874b107c8fed4b90036906130651023f2014f92eabc88be62"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "f970d17a100786fdd8492e2f7b3fdbcf5f585d9d5f6a7fe1eb8dcf597ee29b0a"
+        }
+      }
+    },
+    {
+      "id": "complete-directory-1-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "01a14a5c-b14c-72d6-8305-2751ec183e00"
+        },
+        "id": "3893b97a-1cbc-419b-91f8-46cd93876bcf",
+        "pid": 133072,
+        "point": "multipart.dir-remove",
+        "utc": "2026-10-17T14:55:51.124807404Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 197,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "ffc3692bb13136e8f3e0b628e62f529e5d92883843c31f687b52db065eaef806"
+        },
+        "metadata.db-wal": {
+          "bytes": 626272,
+          "sha256": "a07520ee4d2e65c99a042002795aaf4d705cea05cb7d01236f7b26b54c1fe33c"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "b906d07f97904d857411f243f8d802826a89147e1828088dbffa24ea92f533d7"
+        }
+      }
+    },
+    {
+      "id": "complete-directory-1-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "01a14a5c-cafe-7142-a1c2-47b2b52c5b32"
+        },
+        "id": "e45ed5de-50a0-4e4f-a16b-56ad2b050ba2",
+        "pid": 133179,
+        "point": "multipart.dir-remove.done",
+        "utc": "2026-10-17T14:55:57.702387542Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 198,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "4c47103efb150ef8454c1d046913c8812ea1a26ae9b804e8adae20c982bbdfd6"
+        },
+        "metadata.db-wal": {
+          "bytes": 626272,
+          "sha256": "159eca4a5936a7d02af5bcc4285d75c1d19521b44cbcbaf33a9bb757350b184d"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "d43f46aadad610fe12520450d088806035a2bec9b0ed8a264f449b7300d54c7c"
+        }
+      }
+    },
+    {
+      "id": "complete-s3_multipart_parts-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "sql": "DELETE FROM `s3_multipart_parts` WHERE upload_id = ?"
+        },
+        "id": "47e4af73-42dc-4174-8d49-26c139bb87c6",
+        "pid": 133212,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:56:04.277198111Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 199,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "b528fc39df2ca5f119e0f0b97d51669d9d7c5a1481c1bf773f5a8adcbba77a65"
+        },
+        "metadata.db-wal": {
+          "bytes": 626272,
+          "sha256": "360ba8426fb6fa4041a39c1c2e7386353d05d6b08d53fc791c9c4b70972dab50"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "45ce78e91ea47dc5202bc7afd444882f837e80bad5f49ef2cc710f849d0c7d7d"
+        }
+      }
+    },
+    {
+      "id": "complete-s3_multipart_parts-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "DELETE FROM `s3_multipart_parts` WHERE upload_id = ?"
+        },
+        "id": "34a6a505-2081-462e-bd45-b97ef431fb33",
+        "pid": 133258,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:56:10.922563261Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 199,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "e8094a766373bc931b370f89abc937d4de5c5af739315834f1882f3d0d454a59"
+        },
+        "metadata.db-wal": {
+          "bytes": 634512,
+          "sha256": "e2bdccea1ed85665c8a0636612bedec4c7feedb4b0c7ada87ffb0b989416f1e5"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "cfccc417282366445e656a4008dc49318a51b729b0a192ba21babfb3c755caa1"
+        }
+      }
+    },
+    {
+      "id": "complete-s3_multipart_uploads-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "sql": "DELETE FROM `s3_multipart_uploads` WHERE id = ?"
+        },
+        "id": "50521f75-4526-42a0-abfe-ad4ef49b4324",
+        "pid": 133287,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:56:17.521891414Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 199,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "3bfe7ba0223d2851235e785c5251e94c4c4018be4819b3ca12e993b13ee73079"
+        },
+        "metadata.db-wal": {
+          "bytes": 634512,
+          "sha256": "10afca5d0305edabb1a3a9ed42b0bd0865d2d4842f52b09b40aa5276be6e241c"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "7143b1290d3c6407a7b905f2031056dd341e614c0ce80f7a413a5b186e47220f"
+        }
+      }
+    },
+    {
+      "id": "complete-s3_multipart_uploads-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "DELETE FROM `s3_multipart_uploads` WHERE id = ?"
+        },
+        "id": "cee586f6-1f8c-4164-a73e-46cdec781582",
+        "pid": 133313,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:56:24.077696673Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 20,
+      "eventCount": 199,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "d44726ee9f75b9974fed9506e7ca72cce982b17c4f2d894c98243bb7e806eac0"
+        },
+        "metadata.db-wal": {
+          "bytes": 642752,
+          "sha256": "01b8751d49ca186ed61a3f20fd252f7e91701f237ab1e2e44bc06e6e82dbd58f"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "1bb637d36b5ea434b798f93de3db83bc12a2d3f7b93ecd2d028818c8cc6dd5fa"
+        }
+      }
+    },
+    {
+      "id": "startup-s3_multipart_parts-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "sql": "DELETE FROM `s3_multipart_parts`"
+        },
+        "id": "9d359426-4a97-4dd3-9d71-7197391267c8",
+        "pid": 133355,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:56:30.694236389Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 174,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "66608d8ecbc86a23c963c2b612ec0bbfc24f693f1e35eb1adc8faabb2cbd44b2"
+        },
+        "metadata.db-wal": {
+          "bytes": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb"
+        }
+      }
+    },
+    {
+      "id": "startup-s3_multipart_parts-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "DELETE FROM `s3_multipart_parts`"
+        },
+        "id": "f14cedab-f190-46f9-b219-e85534be9c29",
+        "pid": 133423,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:56:37.240190655Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 174,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "83eecf7264b96f60ee8864c4ff495a394bf02044c249d3bf6ecd687c7f4b0494"
+        },
+        "metadata.db-wal": {
+          "bytes": 8272,
+          "sha256": "680b4ee19b57ac8fe61722a3aba8e74a625118fb873da20d75bb79dd07923bd1"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "2151ab5d69966cb931916f1a18d56a1254e839bcc1557b77d980b914b5ca4cd1"
+        }
+      }
+    },
+    {
+      "id": "startup-s3_multipart_parts-error",
+      "result": "pass",
+      "hit": {
+        "action": "eio",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "injectedErrno": 5,
+          "sql": "DELETE FROM `s3_multipart_parts`"
+        },
+        "id": "37dd5da4-efbd-4b8a-86e1-f46ce09655e2",
+        "pid": 133454,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:56:43.813438706Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 174,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "36fbb8426d1661d86ae3710149b52b08c9372c38cc85915038deaa91501a1673"
+        }
+      }
+    },
+    {
+      "id": "startup-s3_multipart_uploads-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "sql": "DELETE FROM `s3_multipart_uploads`"
+        },
+        "id": "379ddba7-5b66-44ef-b1e9-d997a14cbcff",
+        "pid": 133594,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:56:50.434201158Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 174,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "8bcb35a674eb242a942f484f2f35e499aaf4cc351e1bb1038a24ba61b4d51408"
+        },
+        "metadata.db-wal": {
+          "bytes": 8272,
+          "sha256": "91c1847005f0f6bced19b0a9858cc8e0cb6ce3f50f1e65b38bfc319a1fef093e"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "7b6f6176770605719280513b7b8aed801fc547de81f0da73b8c2b93a17faa88c"
+        }
+      }
+    },
+    {
+      "id": "startup-s3_multipart_uploads-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "DELETE FROM `s3_multipart_uploads`"
+        },
+        "id": "2b3a8c01-4016-4549-8108-7be2ddbf7327",
+        "pid": 133651,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:56:56.996784437Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 174,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "67dc3614abcab91154a876d1c7cdec70ad1f69cc9b06879356d12e971dcaa262"
+        },
+        "metadata.db-wal": {
+          "bytes": 16512,
+          "sha256": "5bba5f664a4f484933e3883e38ab380fc35c2c5975a76d2616f6d901130981bb"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "0bf9bea70b95f91b7fd33348b8a38d51cc43a676ccc5b8bc0cb2699a72c370f0"
+        }
+      }
+    },
+    {
+      "id": "startup-s3_multipart_uploads-error",
+      "result": "pass",
+      "hit": {
+        "action": "eio",
+        "detail": {
+          "callerReturned": false,
+          "committed": false,
+          "injectedErrno": 5,
+          "sql": "DELETE FROM `s3_multipart_uploads`"
+        },
+        "id": "447c94b4-3e18-41e1-9f74-afc7a707a0ff",
+        "pid": 133703,
+        "point": "sqlite.exec.before",
+        "utc": "2026-10-17T14:57:03.591530711Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 174,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "3dac69d90af7a9d44d64aa101315db6d5a63a8e7385d17044980b0c34183a613"
+        }
+      }
+    },
+    {
+      "id": "startup-multipart-directory-1-before",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "multipart"
+        },
+        "id": "97c296a4-6e1e-4309-9281-7ce345fc9a74",
+        "pid": 133734,
+        "point": "multipart.startup-remove",
+        "utc": "2026-10-17T14:57:10.201777608Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 174,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "26188b41bab24d19f790c7b2569f06e7279a123081aaee2e65a43fb9e089ff09"
+        },
+        "metadata.db-wal": {
+          "bytes": 16512,
+          "sha256": "af9b827ad9ff8de1ab3acfdfd48f541ea598288a283a365f30a211c9ddb82bad"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "8aa73267cd2d9e97bec2613e8701bfffa42320d229cc0a663dd51277787536f1"
+        }
+      }
+    },
+    {
+      "id": "startup-multipart-directory-1-after",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "name": "multipart"
+        },
+        "id": "d3b34fb5-e130-45f9-a0e1-18d61813aac1",
+        "pid": 133798,
+        "point": "multipart.startup-remove.done",
+        "utc": "2026-10-17T14:57:16.773417769Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 17,
+      "eventCount": 175,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "ef22f34da2950ad2c3bca0fc9cb8ab1f904f31f3522ee26846494349ae6164b9"
+        },
+        "metadata.db-wal": {
+          "bytes": 16512,
+          "sha256": "2d1987e3dda9a4f6c3a9d6f266dcd15917c7b338964f5950f33ebd775588f1d7"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "05cb566c61b5ca2037327bc7a6226780111407b95b30616489673724dd653634"
+        }
+      }
+    },
+    {
+      "id": "startup-multipart-directory-error",
+      "result": "pass",
+      "hit": {
+        "action": "eio",
+        "detail": {
+          "injectedErrno": 5,
+          "name": "multipart"
+        },
+        "id": "c77323f8-e52a-4af9-9d68-8458014f5469",
+        "pid": 133857,
+        "point": "multipart.startup-remove",
+        "utc": "2026-10-17T14:57:23.382429588Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 174,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "1da23a543f50063628489e11ba6616f705cae905e9465a75de66222099197eb8"
+        }
+      }
+    },
+    {
+      "id": "receipt-queue",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "INSERT INTO `upload_tasks` (id, user_id, sha256, path, overwrite, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        },
+        "id": "9e6b9e74-308c-4747-a26a-8ec8c9774a18",
+        "pid": 133879,
+        "point": "sqlite.commit.return",
+        "utc": "2026-10-17T14:57:29.913002693Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 20,
+      "eventCount": 227,
+      "guardedResetAttempts": 5,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "6fedee920dd9d1bb46417ee60c447f3e9c82f07d7d97ab2e696ffcfbcb35d05e"
+        },
+        "metadata.db-wal": {
+          "bytes": 539752,
+          "sha256": "da7102c9624bd685bbd471e578cb8ba55d5f9a536273f7c6d33214a746a8bc91"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "ecacca4f4fda45f9c5fb420cef59831422b97daf866f90a0ba6b671e57d5d829"
+        }
+      }
+    },
+    {
+      "id": "receipt-content",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "UPDATE `zone_contents` SET status = 'committed', md5 = ? WHERE id = ?"
+        },
+        "id": "5410f40b-ca3d-46db-b349-c8406e7a2c8e",
+        "pid": 133907,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:57:37.434999698Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 20,
+      "eventCount": 227,
+      "guardedResetAttempts": 5,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "3096e9f540e6cf2d60a49b781c3aa87843a059d41ffd926d56a1362f6e28136d"
+        },
+        "metadata.db-wal": {
+          "bytes": 580952,
+          "sha256": "73e3836f8de0c581c0e68383b97626da3fff5a10bb9ac389fadf2be42a754d44"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "4d3342141d70e47ec949c2dbbed1e7eeb27e77b719d56339e144ef11d66d2de8"
+        }
+      }
+    },
+    {
+      "id": "receipt-file",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "INSERT INTO `files` (id, owner_id, parent_id, name, type, size_bytes, content_id, created_at, modified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        },
+        "id": "d590f84d-a790-4ae2-bd6a-01d3c485a504",
+        "pid": 133973,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:57:44.980971342Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 20,
+      "eventCount": 227,
+      "guardedResetAttempts": 5,
+      "failureMessages": [
+        {
+          "kind": "write_failure",
+          "path": "/new.bin",
+          "detail": null
+        }
+      ],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "05c8df4f8a787425261d35a58286635bf024b346c7389964b2e75153ecf28230"
+        },
+        "metadata.db-wal": {
+          "bytes": 593312,
+          "sha256": "033440e382722d0c99a2d9c0a9361f31e98bc910e7c5833bfd0543710f8799a5"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "8a8a0b35acf0fff4f4f9ab67221aee5a40357e09cbf713329b27f32e6e81a55e"
+        }
+      }
+    },
+    {
+      "id": "receipt-overwrite",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "UPDATE `files` SET size_bytes = ?, content_id = ?, modified_at = ? WHERE id = ?"
+        },
+        "id": "fe1499ac-35f9-49a9-972b-13e8ccc16f72",
+        "pid": 133999,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:57:53.548665212Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 20,
+      "eventCount": 231,
+      "guardedResetAttempts": 5,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "c4cc8917739a9c454b9ff34269e7c6e70d257b0849800ee6f588b94e60254930"
+        },
+        "metadata.db-wal": {
+          "bytes": 704552,
+          "sha256": "14155ca096e32af8e163d9297cfe7b7067bd5eae30b443f0d2ba7d2c579ed6a2"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "221ac2187030e280460b87c81e5260ca9f999b2f9cf9a395f7f52ba843d22aba"
+        }
+      }
+    },
+    {
+      "id": "receipt-gc",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "UPDATE `zone_content_segments` SET zone = ?, `offset` = ? WHERE id = ?"
+        },
+        "id": "bcd192c1-8d81-4310-b3b7-3864f7b86051",
+        "pid": 134131,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:58:00.040005098Z"
+      },
+      "integrityChecks": 8,
+      "httpDownloads": 17,
+      "eventCount": 167,
+      "guardedResetAttempts": 3,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 3
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "0f4170c91d7758ffc8857812da4f0efbbb798c8da8883dc7d3a7ab732d3fe812"
+        },
+        "metadata.db-wal": {
+          "bytes": 556232,
+          "sha256": "9294052dc511f4383ab61969042be9fc50048b47e6d82d6056796dc3f6b97d3b"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "422dfd46093c3f643f19047110d150e1391595351219bdcabc7f2ea9c367ab9c"
+        }
+      }
+    },
+    {
+      "id": "receipt-sync-queue",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "INSERT INTO `upload_tasks` (id, user_id, sha256, path, overwrite, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)\nINSERT INTO `s3_sync_publications` (task_id,target_id,object_key,local_md5,remote_etag,expected_id,expected_content_id,state) VALUES (?,?,?,?,?,?,?,0) ON CONFLICT (target_id,object_key) DO UPDATE SET task_id=excluded.task_id,local_md5=excluded.local_md5,remote_etag=excluded.remote_etag,expected_id=excluded.expected_id,expected_content_id=excluded.expected_content_id,state=0"
+        },
+        "id": "7c191a63-ca82-46ac-91ff-93487873bb0e",
+        "pid": 134159,
+        "point": "sqlite.commit.return",
+        "utc": "2026-10-17T14:58:07.60803612Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 23,
+      "eventCount": 232,
+      "guardedResetAttempts": 5,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "5b6238e4e269856c90e199cc807706603cfc42a8262e3edd083a2947381209a0"
+        },
+        "metadata.db-wal": {
+          "bytes": 733392,
+          "sha256": "994974776919a73a28af73f71d3c237e7ef38c0d9cce0a927e7bdc2007be52d5"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "c6daaad8d404643416e2d68426b2c25d8e58960a42e16c84c5afd0cbde94e1ac"
+        }
+      }
+    },
+    {
+      "id": "receipt-sync-file",
+      "result": "pass",
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "INSERT INTO `files` (id, owner_id, parent_id, name, type, size_bytes, content_id, created_at, modified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)\nUPDATE `s3_sync_publications` SET state = 1 WHERE task_id = ? AND state = 0 AND EXISTS (SELECT 1 FROM `s3_sync_targets` t WHERE t.id = target_id)"
+        },
+        "id": "cff12d8c-893b-4c78-94d3-ad1a9113ddd8",
+        "pid": 134238,
+        "point": "sqlite.commit.return",
+        "utc": "2026-10-17T14:58:16.129895431Z"
+      },
+      "integrityChecks": 9,
+      "httpDownloads": 23,
+      "eventCount": 233,
+      "guardedResetAttempts": 5,
+      "failureMessages": [],
+      "cleanup": {
+        "fixtureRemoved": true,
+        "queue": 0,
+        "cacheBytes": 0,
+        "zoneBytes": 0,
+        "cacheRemaining": 4194304,
+        "guardedResetAttempts": 5
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "7329557bd6c6f2fe36569c7c5995561b00ac707471cfd23cb9949e7eafa44231"
+        },
+        "metadata.db-wal": {
+          "bytes": 753992,
+          "sha256": "3327e40bbe88dcf06e9c0412a8de99b9af3d0349675782a9529ffc966d1f38f0"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "44cd985f05ed7922d6b1536de5b1b3d0a5dd5f170b950f1c30c93f4eeb96e46d"
+        }
+      }
+    }
+  ],
+  "receiptEvidence": {
+    "receipt-queue": {
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "INSERT INTO `upload_tasks` (id, user_id, sha256, path, overwrite, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        },
+        "id": "9e6b9e74-308c-4747-a26a-8ec8c9774a18",
+        "pid": 133879,
+        "point": "sqlite.commit.return",
+        "utc": "2026-10-17T14:57:29.913002693Z"
+      },
+      "commitProof": {
+        "separateConnection": true,
+        "queueRows": 1,
+        "publishedCopies": 0
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "6fedee920dd9d1bb46417ee60c447f3e9c82f07d7d97ab2e696ffcfbcb35d05e"
+        },
+        "metadata.db-wal": {
+          "bytes": 539752,
+          "sha256": "da7102c9624bd685bbd471e578cb8ba55d5f9a536273f7c6d33214a746a8bc91"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "ecacca4f4fda45f9c5fb420cef59831422b97daf866f90a0ba6b671e57d5d829"
+        }
+      }
+    },
+    "receipt-content": {
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "UPDATE `zone_contents` SET status = 'committed', md5 = ? WHERE id = ?"
+        },
+        "id": "5410f40b-ca3d-46db-b349-c8406e7a2c8e",
+        "pid": 133907,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:57:37.434999698Z"
+      },
+      "commitProof": {
+        "separateConnection": true,
+        "queueRows": 1,
+        "publishedCopies": 0
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "3096e9f540e6cf2d60a49b781c3aa87843a059d41ffd926d56a1362f6e28136d"
+        },
+        "metadata.db-wal": {
+          "bytes": 580952,
+          "sha256": "73e3836f8de0c581c0e68383b97626da3fff5a10bb9ac389fadf2be42a754d44"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "4d3342141d70e47ec949c2dbbed1e7eeb27e77b719d56339e144ef11d66d2de8"
+        }
+      }
+    },
+    "receipt-file": {
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "INSERT INTO `files` (id, owner_id, parent_id, name, type, size_bytes, content_id, created_at, modified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        },
+        "id": "d590f84d-a790-4ae2-bd6a-01d3c485a504",
+        "pid": 133973,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:57:44.980971342Z"
+      },
+      "commitProof": {
+        "separateConnection": true,
+        "queueRows": 1,
+        "publishedCopies": 1
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "05c8df4f8a787425261d35a58286635bf024b346c7389964b2e75153ecf28230"
+        },
+        "metadata.db-wal": {
+          "bytes": 593312,
+          "sha256": "033440e382722d0c99a2d9c0a9361f31e98bc910e7c5833bfd0543710f8799a5"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "8a8a0b35acf0fff4f4f9ab67221aee5a40357e09cbf713329b27f32e6e81a55e"
+        }
+      }
+    },
+    "receipt-overwrite": {
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "UPDATE `files` SET size_bytes = ?, content_id = ?, modified_at = ? WHERE id = ?"
+        },
+        "id": "fe1499ac-35f9-49a9-972b-13e8ccc16f72",
+        "pid": 133999,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:57:53.548665212Z"
+      },
+      "commitProof": {
+        "separateConnection": true,
+        "queueRows": 1,
+        "publishedCopies": 1
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "c4cc8917739a9c454b9ff34269e7c6e70d257b0849800ee6f588b94e60254930"
+        },
+        "metadata.db-wal": {
+          "bytes": 704552,
+          "sha256": "14155ca096e32af8e163d9297cfe7b7067bd5eae30b443f0d2ba7d2c579ed6a2"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "221ac2187030e280460b87c81e5260ca9f999b2f9cf9a395f7f52ba843d22aba"
+        }
+      }
+    },
+    "receipt-gc": {
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "UPDATE `zone_content_segments` SET zone = ?, `offset` = ? WHERE id = ?"
+        },
+        "id": "bcd192c1-8d81-4310-b3b7-3864f7b86051",
+        "pid": 134131,
+        "point": "sqlite.exec.return",
+        "utc": "2026-10-17T14:58:00.040005098Z"
+      },
+      "commitProof": {
+        "separateConnection": true,
+        "queueRows": 0,
+        "publishedCopies": 0,
+        "positionChanges": [
+          {
+            "before": {
+              "id": "01a14a5e950970f1b3767fb3bf3d5a43",
+              "content_id": "01a14a5e95057e069632cf1f08ef57b0",
+              "segment_order": 0,
+              "zone": 0,
+              "offset": 0,
+              "length": 4097
+            },
+            "after": {
+              "id": "01a14a5e950970f1b3767fb3bf3d5a43",
+              "content_id": "01a14a5e95057e069632cf1f08ef57b0",
+              "segment_order": 0,
+              "zone": 2,
+              "offset": 4096,
+              "length": 4097
+            }
+          }
+        ]
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "0f4170c91d7758ffc8857812da4f0efbbb798c8da8883dc7d3a7ab732d3fe812"
+        },
+        "metadata.db-wal": {
+          "bytes": 556232,
+          "sha256": "9294052dc511f4383ab61969042be9fc50048b47e6d82d6056796dc3f6b97d3b"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "422dfd46093c3f643f19047110d150e1391595351219bdcabc7f2ea9c367ab9c"
+        }
+      }
+    },
+    "receipt-sync-queue": {
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "INSERT INTO `upload_tasks` (id, user_id, sha256, path, overwrite, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)\nINSERT INTO `s3_sync_publications` (task_id,target_id,object_key,local_md5,remote_etag,expected_id,expected_content_id,state) VALUES (?,?,?,?,?,?,?,0) ON CONFLICT (target_id,object_key) DO UPDATE SET task_id=excluded.task_id,local_md5=excluded.local_md5,remote_etag=excluded.remote_etag,expected_id=excluded.expected_id,expected_content_id=excluded.expected_content_id,state=0"
+        },
+        "id": "7c191a63-ca82-46ac-91ff-93487873bb0e",
+        "pid": 134159,
+        "point": "sqlite.commit.return",
+        "utc": "2026-10-17T14:58:07.60803612Z"
+      },
+      "commitProof": {
+        "separateConnection": true,
+        "queueRows": 1,
+        "publishedCopies": 1,
+        "publicationState": 0
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "5b6238e4e269856c90e199cc807706603cfc42a8262e3edd083a2947381209a0"
+        },
+        "metadata.db-wal": {
+          "bytes": 733392,
+          "sha256": "994974776919a73a28af73f71d3c237e7ef38c0d9cce0a927e7bdc2007be52d5"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "c6daaad8d404643416e2d68426b2c25d8e58960a42e16c84c5afd0cbde94e1ac"
+        }
+      },
+      "syncReplay": {
+        "isFirstSync": true,
+        "uploaded": 0,
+        "downloaded": 0,
+        "deletedLocal": 0,
+        "deletedRemote": 0,
+        "conflicts": [],
+        "failed": []
+      }
+    },
+    "receipt-sync-file": {
+      "hit": {
+        "action": "kill",
+        "detail": {
+          "callerReturned": false,
+          "committed": true,
+          "sql": "INSERT INTO `files` (id, owner_id, parent_id, name, type, size_bytes, content_id, created_at, modified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)\nUPDATE `s3_sync_publications` SET state = 1 WHERE task_id = ? AND state = 0 AND EXISTS (SELECT 1 FROM `s3_sync_targets` t WHERE t.id = target_id)"
+        },
+        "id": "cff12d8c-893b-4c78-94d3-ad1a9113ddd8",
+        "pid": 134238,
+        "point": "sqlite.commit.return",
+        "utc": "2026-10-17T14:58:16.129895431Z"
+      },
+      "commitProof": {
+        "separateConnection": true,
+        "queueRows": 1,
+        "publishedCopies": 2,
+        "publicationState": 1
+      },
+      "sqliteBundle": {
+        "metadata.db": {
+          "bytes": 249856,
+          "sha256": "7329557bd6c6f2fe36569c7c5995561b00ac707471cfd23cb9949e7eafa44231"
+        },
+        "metadata.db-wal": {
+          "bytes": 753992,
+          "sha256": "3327e40bbe88dcf06e9c0412a8de99b9af3d0349675782a9529ffc966d1f38f0"
+        },
+        "metadata.db-shm": {
+          "bytes": 32768,
+          "sha256": "44cd985f05ed7922d6b1536de5b1b3d0a5dd5f170b950f1c30c93f4eeb96e46d"
+        }
+      },
+      "syncReplay": {
+        "isFirstSync": false,
+        "uploaded": 0,
+        "downloaded": 0,
+        "deletedLocal": 0,
+        "deletedRemote": 0,
+        "conflicts": [],
+        "failed": []
+      }
+    }
+  },
+  "processes": [
+    {
+      "case": "receive-http",
+      "pid": 130231,
+      "startTicks": "4280525",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "receive-http",
+      "pid": 130391,
+      "startTicks": "4281146",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receive-http",
+      "pid": 130400,
+      "startTicks": "4281163",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receive-s3",
+      "pid": 130411,
+      "startTicks": "4281180",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "receive-s3",
+      "pid": 130510,
+      "startTicks": "4281801",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receive-s3",
+      "pid": 130517,
+      "startTicks": "4281820",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "cache-file-1-before",
+      "pid": 130525,
+      "startTicks": "4281836",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "cache-file-1-before",
+      "pid": 130548,
+      "startTicks": "4282553",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "cache-file-1-before",
+      "pid": 130559,
+      "startTicks": "4282572",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "cache-file-1-after",
+      "pid": 130566,
+      "startTicks": "4282588",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "cache-file-1-after",
+      "pid": 130643,
+      "startTicks": "4283309",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "cache-file-1-after",
+      "pid": 130654,
+      "startTicks": "4283331",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "cache-discard-1-before",
+      "pid": 130661,
+      "startTicks": "4283347",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "cache-discard-1-before",
+      "pid": 130701,
+      "startTicks": "4283963",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "cache-discard-1-before",
+      "pid": 130712,
+      "startTicks": "4283982",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "cache-discard-1-after",
+      "pid": 130720,
+      "startTicks": "4283998",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "cache-discard-1-after",
+      "pid": 130731,
+      "startTicks": "4284616",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "cache-discard-1-after",
+      "pid": 130739,
+      "startTicks": "4284634",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "cache-retry-1-before",
+      "pid": 130789,
+      "startTicks": "4284651",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "cache-retry-1-before",
+      "pid": 130809,
+      "startTicks": "4285366",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "cache-retry-1-before",
+      "pid": 130816,
+      "startTicks": "4285385",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "cache-retry-1-after",
+      "pid": 130824,
+      "startTicks": "4285401",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "cache-retry-1-after",
+      "pid": 130871,
+      "startTicks": "4286117",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "cache-retry-1-after",
+      "pid": 130879,
+      "startTicks": "4286136",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "queue-delete-before",
+      "pid": 130886,
+      "startTicks": "4286151",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "queue-delete-before",
+      "pid": 131152,
+      "startTicks": "4286878",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "queue-delete-before",
+      "pid": 131160,
+      "startTicks": "4286898",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "queue-delete-after",
+      "pid": 131168,
+      "startTicks": "4286914",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "queue-delete-after",
+      "pid": 131281,
+      "startTicks": "4287630",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "queue-delete-after",
+      "pid": 131289,
+      "startTicks": "4287652",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "shared-cache-file-1-before",
+      "pid": 131297,
+      "startTicks": "4287668",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "shared-cache-file-1-before",
+      "pid": 131311,
+      "startTicks": "4288384",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "shared-cache-file-1-before",
+      "pid": 131320,
+      "startTicks": "4288404",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "shared-cache-file-1-after",
+      "pid": 131328,
+      "startTicks": "4288420",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "shared-cache-file-1-after",
+      "pid": 131376,
+      "startTicks": "4289138",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "shared-cache-file-1-after",
+      "pid": 131394,
+      "startTicks": "4289160",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "shared-queue-delete-before",
+      "pid": 131402,
+      "startTicks": "4289176",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "shared-queue-delete-before",
+      "pid": 131412,
+      "startTicks": "4289909",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "shared-queue-delete-before",
+      "pid": 131421,
+      "startTicks": "4289929",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "shared-queue-delete-after",
+      "pid": 131428,
+      "startTicks": "4289945",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "shared-queue-delete-after",
+      "pid": 131439,
+      "startTicks": "4290664",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "shared-queue-delete-after",
+      "pid": 131449,
+      "startTicks": "4290684",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-orphan-1-before",
+      "pid": 131456,
+      "startTicks": "4290701",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-orphan-1-before",
+      "pid": 131469,
+      "startTicks": "4291321",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-orphan-1-before",
+      "pid": 131476,
+      "startTicks": "4291324",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-orphan-1-before",
+      "pid": 131484,
+      "startTicks": "4291343",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-orphan-1-after",
+      "pid": 131492,
+      "startTicks": "4291359",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-orphan-1-after",
+      "pid": 131520,
+      "startTicks": "4291978",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-orphan-1-after",
+      "pid": 131527,
+      "startTicks": "4291981",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-orphan-1-after",
+      "pid": 131551,
+      "startTicks": "4292000",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-orphan-error",
+      "pid": 131559,
+      "startTicks": "4292016",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-orphan-error",
+      "pid": 131570,
+      "startTicks": "4292632",
+      "requestedSignal": null,
+      "exitSignal": null,
+      "returncode": 1
+    },
+    {
+      "case": "startup-orphan-error",
+      "pid": 131577,
+      "startTicks": "4292634",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-orphan-error",
+      "pid": 131584,
+      "startTicks": "4292653",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-queue-before",
+      "pid": 131592,
+      "startTicks": "4292669",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-queue-before",
+      "pid": 131704,
+      "startTicks": "4293382",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-queue-before",
+      "pid": 131711,
+      "startTicks": "4293385",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-queue-before",
+      "pid": 131719,
+      "startTicks": "4293404",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-queue-after",
+      "pid": 131727,
+      "startTicks": "4293420",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-queue-after",
+      "pid": 131740,
+      "startTicks": "4294136",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-queue-after",
+      "pid": 131747,
+      "startTicks": "4294142",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-queue-after",
+      "pid": 131755,
+      "startTicks": "4294161",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-queue-error",
+      "pid": 131762,
+      "startTicks": "4294177",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-queue-error",
+      "pid": 131773,
+      "startTicks": "4294890",
+      "requestedSignal": null,
+      "exitSignal": null,
+      "returncode": 1
+    },
+    {
+      "case": "startup-queue-error",
+      "pid": 131780,
+      "startTicks": "4294893",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-queue-error",
+      "pid": 131807,
+      "startTicks": "4294913",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "gc-zone_content_segments-before",
+      "pid": 131815,
+      "startTicks": "4294929",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "gc-zone_content_segments-before",
+      "pid": 131826,
+      "startTicks": "4295548",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "gc-zone_content_segments-before",
+      "pid": 131834,
+      "startTicks": "4295567",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "gc-zone_content_segments-after",
+      "pid": 131842,
+      "startTicks": "4295583",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "gc-zone_content_segments-after",
+      "pid": 131853,
+      "startTicks": "4296198",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "gc-zone_content_segments-after",
+      "pid": 131861,
+      "startTicks": "4296217",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "gc-zone_contents-before",
+      "pid": 131868,
+      "startTicks": "4296233",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "gc-zone_contents-before",
+      "pid": 131892,
+      "startTicks": "4296850",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "gc-zone_contents-before",
+      "pid": 131901,
+      "startTicks": "4296869",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "gc-zone_contents-after",
+      "pid": 131909,
+      "startTicks": "4296885",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "gc-zone_contents-after",
+      "pid": 131932,
+      "startTicks": "4297508",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "gc-zone_contents-after",
+      "pid": 131940,
+      "startTicks": "4297527",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-pending-zone_content_segments-before",
+      "pid": 131947,
+      "startTicks": "4297543",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-pending-zone_content_segments-before",
+      "pid": 132007,
+      "startTicks": "4298268",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-pending-zone_content_segments-before",
+      "pid": 132014,
+      "startTicks": "4298273",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-pending-zone_content_segments-before",
+      "pid": 132024,
+      "startTicks": "4298293",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-pending-zone_content_segments-after",
+      "pid": 132032,
+      "startTicks": "4298309",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-pending-zone_content_segments-after",
+      "pid": 132061,
+      "startTicks": "4299026",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-pending-zone_content_segments-after",
+      "pid": 132068,
+      "startTicks": "4299031",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-pending-zone_content_segments-after",
+      "pid": 132075,
+      "startTicks": "4299050",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-pending-zone_content_segments-error",
+      "pid": 132082,
+      "startTicks": "4299067",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-pending-zone_content_segments-error",
+      "pid": 132232,
+      "startTicks": "4299793",
+      "requestedSignal": null,
+      "exitSignal": null,
+      "returncode": 1
+    },
+    {
+      "case": "startup-pending-zone_content_segments-error",
+      "pid": 132239,
+      "startTicks": "4299799",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-pending-zone_content_segments-error",
+      "pid": 132248,
+      "startTicks": "4299818",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-pending-zone_contents-before",
+      "pid": 132255,
+      "startTicks": "4299834",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-pending-zone_contents-before",
+      "pid": 132269,
+      "startTicks": "4300546",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-pending-zone_contents-before",
+      "pid": 132276,
+      "startTicks": "4300552",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-pending-zone_contents-before",
+      "pid": 132285,
+      "startTicks": "4300571",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-pending-zone_contents-after",
+      "pid": 132294,
+      "startTicks": "4300587",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-pending-zone_contents-after",
+      "pid": 132340,
+      "startTicks": "4301306",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-pending-zone_contents-after",
+      "pid": 132347,
+      "startTicks": "4301312",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-pending-zone_contents-after",
+      "pid": 132356,
+      "startTicks": "4301333",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-pending-zone_contents-error",
+      "pid": 132363,
+      "startTicks": "4301349",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-pending-zone_contents-error",
+      "pid": 132375,
+      "startTicks": "4302073",
+      "requestedSignal": null,
+      "exitSignal": null,
+      "returncode": 1
+    },
+    {
+      "case": "startup-pending-zone_contents-error",
+      "pid": 132382,
+      "startTicks": "4302079",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-pending-zone_contents-error",
+      "pid": 132389,
+      "startTicks": "4302098",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-part-1-before",
+      "pid": 132397,
+      "startTicks": "4302114",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "abort-part-1-before",
+      "pid": 132410,
+      "startTicks": "4302735",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-part-1-before",
+      "pid": 132419,
+      "startTicks": "4302754",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-part-1-after",
+      "pid": 132427,
+      "startTicks": "4302770",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "abort-part-1-after",
+      "pid": 132463,
+      "startTicks": "4303392",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-part-1-after",
+      "pid": 132471,
+      "startTicks": "4303411",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-part-2-before",
+      "pid": 132479,
+      "startTicks": "4303427",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "abort-part-2-before",
+      "pid": 132509,
+      "startTicks": "4304042",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-part-2-before",
+      "pid": 132517,
+      "startTicks": "4304061",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-part-2-after",
+      "pid": 132524,
+      "startTicks": "4304077",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "abort-part-2-after",
+      "pid": 132553,
+      "startTicks": "4304697",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-part-2-after",
+      "pid": 132560,
+      "startTicks": "4304716",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-directory-1-before",
+      "pid": 132568,
+      "startTicks": "4304732",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "abort-directory-1-before",
+      "pid": 132684,
+      "startTicks": "4305353",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-directory-1-before",
+      "pid": 132691,
+      "startTicks": "4305373",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-directory-1-after",
+      "pid": 132699,
+      "startTicks": "4305389",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "abort-directory-1-after",
+      "pid": 132728,
+      "startTicks": "4306009",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-directory-1-after",
+      "pid": 132736,
+      "startTicks": "4306028",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-s3_multipart_parts-before",
+      "pid": 132744,
+      "startTicks": "4306044",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "abort-s3_multipart_parts-before",
+      "pid": 132757,
+      "startTicks": "4306668",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-s3_multipart_parts-before",
+      "pid": 132765,
+      "startTicks": "4306687",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-s3_multipart_parts-after",
+      "pid": 132773,
+      "startTicks": "4306704",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "abort-s3_multipart_parts-after",
+      "pid": 132804,
+      "startTicks": "4307322",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-s3_multipart_parts-after",
+      "pid": 132812,
+      "startTicks": "4307339",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-s3_multipart_uploads-before",
+      "pid": 132819,
+      "startTicks": "4307355",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "abort-s3_multipart_uploads-before",
+      "pid": 132829,
+      "startTicks": "4307969",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-s3_multipart_uploads-before",
+      "pid": 132837,
+      "startTicks": "4307988",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-s3_multipart_uploads-after",
+      "pid": 132845,
+      "startTicks": "4308004",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "abort-s3_multipart_uploads-after",
+      "pid": 132856,
+      "startTicks": "4308626",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "abort-s3_multipart_uploads-after",
+      "pid": 132864,
+      "startTicks": "4308645",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-part-1-before",
+      "pid": 132872,
+      "startTicks": "4308661",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "complete-part-1-before",
+      "pid": 132886,
+      "startTicks": "4309281",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-part-1-before",
+      "pid": 132895,
+      "startTicks": "4309301",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-part-1-after",
+      "pid": 132905,
+      "startTicks": "4309317",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "complete-part-1-after",
+      "pid": 132917,
+      "startTicks": "4309935",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-part-1-after",
+      "pid": 132944,
+      "startTicks": "4309954",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-part-2-before",
+      "pid": 132952,
+      "startTicks": "4309970",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "complete-part-2-before",
+      "pid": 132984,
+      "startTicks": "4310595",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-part-2-before",
+      "pid": 132992,
+      "startTicks": "4310615",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-part-2-after",
+      "pid": 133000,
+      "startTicks": "4310631",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "complete-part-2-after",
+      "pid": 133011,
+      "startTicks": "4311253",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-part-2-after",
+      "pid": 133033,
+      "startTicks": "4311272",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-directory-1-before",
+      "pid": 133072,
+      "startTicks": "4311289",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "complete-directory-1-before",
+      "pid": 133163,
+      "startTicks": "4311908",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-directory-1-before",
+      "pid": 133171,
+      "startTicks": "4311927",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-directory-1-after",
+      "pid": 133179,
+      "startTicks": "4311943",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "complete-directory-1-after",
+      "pid": 133195,
+      "startTicks": "4312566",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-directory-1-after",
+      "pid": 133204,
+      "startTicks": "4312583",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-s3_multipart_parts-before",
+      "pid": 133212,
+      "startTicks": "4312599",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "complete-s3_multipart_parts-before",
+      "pid": 133241,
+      "startTicks": "4313223",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-s3_multipart_parts-before",
+      "pid": 133248,
+      "startTicks": "4313242",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-s3_multipart_parts-after",
+      "pid": 133258,
+      "startTicks": "4313258",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "complete-s3_multipart_parts-after",
+      "pid": 133271,
+      "startTicks": "4313888",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-s3_multipart_parts-after",
+      "pid": 133279,
+      "startTicks": "4313907",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-s3_multipart_uploads-before",
+      "pid": 133287,
+      "startTicks": "4313924",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "complete-s3_multipart_uploads-before",
+      "pid": 133298,
+      "startTicks": "4314548",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-s3_multipart_uploads-before",
+      "pid": 133306,
+      "startTicks": "4314567",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-s3_multipart_uploads-after",
+      "pid": 133313,
+      "startTicks": "4314583",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "complete-s3_multipart_uploads-after",
+      "pid": 133327,
+      "startTicks": "4315203",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "complete-s3_multipart_uploads-after",
+      "pid": 133335,
+      "startTicks": "4315222",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_parts-before",
+      "pid": 133343,
+      "startTicks": "4315238",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_parts-before",
+      "pid": 133355,
+      "startTicks": "4315862",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-s3_multipart_parts-before",
+      "pid": 133362,
+      "startTicks": "4315865",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_parts-before",
+      "pid": 133370,
+      "startTicks": "4315883",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_parts-after",
+      "pid": 133378,
+      "startTicks": "4315900",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_parts-after",
+      "pid": 133423,
+      "startTicks": "4316516",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-s3_multipart_parts-after",
+      "pid": 133430,
+      "startTicks": "4316519",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_parts-after",
+      "pid": 133437,
+      "startTicks": "4316538",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_parts-error",
+      "pid": 133445,
+      "startTicks": "4316554",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_parts-error",
+      "pid": 133454,
+      "startTicks": "4317174",
+      "requestedSignal": null,
+      "exitSignal": null,
+      "returncode": 1
+    },
+    {
+      "case": "startup-s3_multipart_parts-error",
+      "pid": 133461,
+      "startTicks": "4317177",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_parts-error",
+      "pid": 133468,
+      "startTicks": "4317195",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_uploads-before",
+      "pid": 133476,
+      "startTicks": "4317211",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_uploads-before",
+      "pid": 133594,
+      "startTicks": "4317834",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-s3_multipart_uploads-before",
+      "pid": 133601,
+      "startTicks": "4317839",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_uploads-before",
+      "pid": 133608,
+      "startTicks": "4317858",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_uploads-after",
+      "pid": 133616,
+      "startTicks": "4317874",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_uploads-after",
+      "pid": 133651,
+      "startTicks": "4318490",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-s3_multipart_uploads-after",
+      "pid": 133658,
+      "startTicks": "4318495",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_uploads-after",
+      "pid": 133666,
+      "startTicks": "4318514",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_uploads-error",
+      "pid": 133673,
+      "startTicks": "4318530",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_uploads-error",
+      "pid": 133703,
+      "startTicks": "4319149",
+      "requestedSignal": null,
+      "exitSignal": null,
+      "returncode": 1
+    },
+    {
+      "case": "startup-s3_multipart_uploads-error",
+      "pid": 133710,
+      "startTicks": "4319154",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-s3_multipart_uploads-error",
+      "pid": 133717,
+      "startTicks": "4319173",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-multipart-directory-1-before",
+      "pid": 133724,
+      "startTicks": "4319189",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-multipart-directory-1-before",
+      "pid": 133734,
+      "startTicks": "4319810",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-multipart-directory-1-before",
+      "pid": 133741,
+      "startTicks": "4319815",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-multipart-directory-1-before",
+      "pid": 133749,
+      "startTicks": "4319835",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-multipart-directory-1-after",
+      "pid": 133756,
+      "startTicks": "4319851",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-multipart-directory-1-after",
+      "pid": 133798,
+      "startTicks": "4320467",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "startup-multipart-directory-1-after",
+      "pid": 133805,
+      "startTicks": "4320473",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-multipart-directory-1-after",
+      "pid": 133813,
+      "startTicks": "4320491",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-multipart-directory-error",
+      "pid": 133821,
+      "startTicks": "4320507",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-multipart-directory-error",
+      "pid": 133857,
+      "startTicks": "4321128",
+      "requestedSignal": null,
+      "exitSignal": null,
+      "returncode": 1
+    },
+    {
+      "case": "startup-multipart-directory-error",
+      "pid": 133864,
+      "startTicks": "4321134",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "startup-multipart-directory-error",
+      "pid": 133872,
+      "startTicks": "4321152",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receipt-queue",
+      "pid": 133879,
+      "startTicks": "4321168",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "receipt-queue",
+      "pid": 133891,
+      "startTicks": "4321787",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receipt-queue",
+      "pid": 133900,
+      "startTicks": "4321809",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receipt-content",
+      "pid": 133907,
+      "startTicks": "4321825",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "receipt-content",
+      "pid": 133955,
+      "startTicks": "4322539",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receipt-content",
+      "pid": 133965,
+      "startTicks": "4322559",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receipt-file",
+      "pid": 133973,
+      "startTicks": "4322575",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "receipt-file",
+      "pid": 133984,
+      "startTicks": "4323294",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receipt-file",
+      "pid": 133992,
+      "startTicks": "4323313",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receipt-overwrite",
+      "pid": 133999,
+      "startTicks": "4323329",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "receipt-overwrite",
+      "pid": 134115,
+      "startTicks": "4324150",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receipt-overwrite",
+      "pid": 134124,
+      "startTicks": "4324168",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receipt-gc",
+      "pid": 134131,
+      "startTicks": "4324184",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "receipt-gc",
+      "pid": 134144,
+      "startTicks": "4324799",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receipt-gc",
+      "pid": 134152,
+      "startTicks": "4324818",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receipt-sync-queue",
+      "pid": 134159,
+      "startTicks": "4324834",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "receipt-sync-queue",
+      "pid": 134221,
+      "startTicks": "4325556",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receipt-sync-queue",
+      "pid": 134231,
+      "startTicks": "4325577",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receipt-sync-file",
+      "pid": 134238,
+      "startTicks": "4325593",
+      "requestedSignal": 9,
+      "exitSignal": 9,
+      "returncode": -9
+    },
+    {
+      "case": "receipt-sync-file",
+      "pid": 134251,
+      "startTicks": "4326408",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    },
+    {
+      "case": "receipt-sync-file",
+      "pid": 134261,
+      "startTicks": "4326431",
+      "requestedSignal": 15,
+      "exitSignal": 15,
+      "returncode": -15
+    }
+  ],
+  "postflight": {
+    "ownedProcessesExited": 219,
+    "processExitCodes": {
+      "-9": 68,
+      "-15": 144,
+      "1": 7
+    },
+    "controllerExited": true,
+    "controller": {
+      "pid": 130228,
+      "startTicks": "4280515"
+    },
+    "fixtureDirectoriesUnchanged": true,
+    "remainingFixtureDirectories": [
+      "zvtest-2219687780",
+      "zvtest-2315342566",
+      "zvtest-3208088055",
+      "zvtest-3348197054",
+      "zvtest-3776230917",
+      "zvtest-4003624106",
+      "zvtest-4049156794",
+      "zvtest-4218193423",
+      "zvtest-681591499",
+      "zvtest-817911477",
+      "zvtest-856696212"
+    ],
+    "physicalDevicesTouched": false,
+    "productionConfigOrDatabaseTouched": false,
+    "userServicesTouched": false
+  },
+  "rawArtifacts": {
+    "build/validation/issue38-acceptance/abort-directory-1-after/fault-events.jsonl": {
+      "bytes": 28803,
+      "sha256": "37aed3bf069747ada1073f1f311bfbed83805f58541310b3b3a120bff06a4927"
+    },
+    "build/validation/issue38-acceptance/abort-directory-1-after/result.json": {
+      "bytes": 60306,
+      "sha256": "94af30fd1a00e77eacb18bf93bca7dfe6c589355005422b12d0455084ceeee96"
+    },
+    "build/validation/issue38-acceptance/abort-directory-1-after/server.log": {
+      "bytes": 910,
+      "sha256": "e5abda5e8877beadccf586bedcf577307913310be50f94b8928f2e96bc375300"
+    },
+    "build/validation/issue38-acceptance/abort-directory-1-before/fault-events.jsonl": {
+      "bytes": 28640,
+      "sha256": "0ac4b1df2d198fd4b483487b7a8eb8f2735cb583648eef21cf352b618d58e874"
+    },
+    "build/validation/issue38-acceptance/abort-directory-1-before/result.json": {
+      "bytes": 60297,
+      "sha256": "931c4cbb8c3b057857d71e96590059330b66e23ca59175ebb75187a2858bedb8"
+    },
+    "build/validation/issue38-acceptance/abort-directory-1-before/server.log": {
+      "bytes": 910,
+      "sha256": "73cf3da4a5367b2a0925eaa690967703d44d3ff06e5bb08f49d3156957005247"
+    },
+    "build/validation/issue38-acceptance/abort-part-1-after/fault-events.jsonl": {
+      "bytes": 28232,
+      "sha256": "142f8c13df652db51a923fec4944dfb5128c6d80bcbe262b2459bff568cdf4b6"
+    },
+    "build/validation/issue38-acceptance/abort-part-1-after/result.json": {
+      "bytes": 61052,
+      "sha256": "ef7ddb5e86779f6e33986d2b0641e803079ecb98dd9a908703fedabf9aab57a1"
+    },
+    "build/validation/issue38-acceptance/abort-part-1-after/server.log": {
+      "bytes": 910,
+      "sha256": "808a0c1278f33ef63f76eeae5dfe817a73be375ed44901f365720a93dea94cc3"
+    },
+    "build/validation/issue38-acceptance/abort-part-1-before/fault-events.jsonl": {
+      "bytes": 27930,
+      "sha256": "afa6de4d3781101a072977a40a157020161471d3ba55ad6778dac085a1f6c213"
+    },
+    "build/validation/issue38-acceptance/abort-part-1-before/result.json": {
+      "bytes": 61799,
+      "sha256": "676c47ac98f2bb584223606c85f0907beb843fde74fdea4d72377c63de4f47a4"
+    },
+    "build/validation/issue38-acceptance/abort-part-1-before/server.log": {
+      "bytes": 910,
+      "sha256": "85a5433ac2bcb042feefbf621871a6d23ddfdfa3269fb5e69d36e33eed4ce51e"
+    },
+    "build/validation/issue38-acceptance/abort-part-2-after/fault-events.jsonl": {
+      "bytes": 28510,
+      "sha256": "07ba4ea9aaf4e1be40b1a0a68deb1f895dac00fb1ddef791f4522ddbaed3657e"
+    },
+    "build/validation/issue38-acceptance/abort-part-2-after/result.json": {
+      "bytes": 60268,
+      "sha256": "79123b326612314ded1846263caf58d52a32ba43e62346d88ed55e2603eeb925"
+    },
+    "build/validation/issue38-acceptance/abort-part-2-after/server.log": {
+      "bytes": 910,
+      "sha256": "3dca79b08fe43d79b649281e6b7e8626c55910b32897f6a1ecaf733e4d614798"
+    },
+    "build/validation/issue38-acceptance/abort-part-2-before/fault-events.jsonl": {
+      "bytes": 28359,
+      "sha256": "eb32d88c62bf90227add5013deb3cad72cb1eb3ccce01f6a94e2493e5afd1a9b"
+    },
+    "build/validation/issue38-acceptance/abort-part-2-before/result.json": {
+      "bytes": 61043,
+      "sha256": "8ccafcd231e9b0ce8d4dfbd247b25e734621eb0169d5514e7d8de3778cc694b3"
+    },
+    "build/validation/issue38-acceptance/abort-part-2-before/server.log": {
+      "bytes": 910,
+      "sha256": "e28dfecf6c0fcb663603c0f0a65053fce78a0a00df6c4871256c2d7d9a304dc6"
+    },
+    "build/validation/issue38-acceptance/abort-s3_multipart_parts-after/fault-events.jsonl": {
+      "bytes": 29025,
+      "sha256": "77ace0670beab841ad72e30b557b94745bdcc333b99e52e008184b1ffdffd2f9"
+    },
+    "build/validation/issue38-acceptance/abort-s3_multipart_parts-after/result.json": {
+      "bytes": 60402,
+      "sha256": "d6bca88f11996a304085dfc09315ff916286160cabe012fe960ec6e1ad34fc06"
+    },
+    "build/validation/issue38-acceptance/abort-s3_multipart_parts-after/server.log": {
+      "bytes": 910,
+      "sha256": "b4ddb2466f38c25087aa27dea8c770fd3230a08901a70a79cd0254b585ffc2e6"
+    },
+    "build/validation/issue38-acceptance/abort-s3_multipart_parts-before/fault-events.jsonl": {
+      "bytes": 29052,
+      "sha256": "0f6ff921cdbafe74951bedb840f16448f0d2f5068f6600db7a27ec9dd10cf3f4"
+    },
+    "build/validation/issue38-acceptance/abort-s3_multipart_parts-before/result.json": {
+      "bytes": 60404,
+      "sha256": "0a889ca541c17313802305c229a179ca20b6ad3f8621003624a65dc78c08afc6"
+    },
+    "build/validation/issue38-acceptance/abort-s3_multipart_parts-before/server.log": {
+      "bytes": 910,
+      "sha256": "3f40282abf683c5df311bab9fbbc6cf27ddc9144fbbed6ff59e3ba5859f2b1f3"
+    },
+    "build/validation/issue38-acceptance/abort-s3_multipart_uploads-after/fault-events.jsonl": {
+      "bytes": 29048,
+      "sha256": "e6323729f6bba947a6846a49d621262935888c0e5fc4b7da03e4f394cdc2c3ab"
+    },
+    "build/validation/issue38-acceptance/abort-s3_multipart_uploads-after/result.json": {
+      "bytes": 60401,
+      "sha256": "d7a446093b74249927c6d031001def0f7ede438239876093912d9f4c6394ec14"
+    },
+    "build/validation/issue38-acceptance/abort-s3_multipart_uploads-after/server.log": {
+      "bytes": 910,
+      "sha256": "d1442193290e74e8777254af8e75337cf08f68d8c0837433e276aca255839f8e"
+    },
+    "build/validation/issue38-acceptance/abort-s3_multipart_uploads-before/fault-events.jsonl": {
+      "bytes": 29046,
+      "sha256": "51a865344a319e8d38eff38ae2167151dcb6c94f74f24fe14ae727001ba9fef2"
+    },
+    "build/validation/issue38-acceptance/abort-s3_multipart_uploads-before/result.json": {
+      "bytes": 60402,
+      "sha256": "c2bae4af782d449db21a8d149206ba9588d9b016d38259962da2ea770e1033fe"
+    },
+    "build/validation/issue38-acceptance/abort-s3_multipart_uploads-before/server.log": {
+      "bytes": 910,
+      "sha256": "64c9e0b9678d85da7683de076c6c5f9413142c89ce38468c0a513dab1aab9403"
+    },
+    "build/validation/issue38-acceptance/cache-discard-1-after/fault-events.jsonl": {
+      "bytes": 27766,
+      "sha256": "a648584522b64e1f52b778d0286b8e724c5aa557f357d7d75b10668d4e19bc2d"
+    },
+    "build/validation/issue38-acceptance/cache-discard-1-after/result.json": {
+      "bytes": 55020,
+      "sha256": "2cc57139418fe67e31b2c182ae6848f8b7757c32b97d055502807afd125d9878"
+    },
+    "build/validation/issue38-acceptance/cache-discard-1-after/server.log": {
+      "bytes": 910,
+      "sha256": "b3c8083c769124c1a6524d65ecd883a3d2c9309226acd5d00f80b0433a9791d2"
+    },
+    "build/validation/issue38-acceptance/cache-discard-1-before/fault-events.jsonl": {
+      "bytes": 27910,
+      "sha256": "9496bb21356aabb2021ad337ffab844b28bc0ebb682744e16a37da2d3a4c21d3"
+    },
+    "build/validation/issue38-acceptance/cache-discard-1-before/result.json": {
+      "bytes": 55159,
+      "sha256": "8f1925309478282c34f3280161f6588b4a2832482a1b738c83a5cbc2f47d8d91"
+    },
+    "build/validation/issue38-acceptance/cache-discard-1-before/server.log": {
+      "bytes": 1025,
+      "sha256": "e1e465b54026fb79aa078ec24429368571fac547fd845764f661c0a51c9dcd75"
+    },
+    "build/validation/issue38-acceptance/cache-file-1-after/fault-events.jsonl": {
+      "bytes": 36414,
+      "sha256": "4e43d9fd99acfdcfa074461cd351df9fe8bd51ec22885cbc8d5f65e2139bf685"
+    },
+    "build/validation/issue38-acceptance/cache-file-1-after/result.json": {
+      "bytes": 64645,
+      "sha256": "68c56065c4e116f72ce12dcc4bad31a5d969a197f530d9a975c1e6344610be3f"
+    },
+    "build/validation/issue38-acceptance/cache-file-1-after/server.log": {
+      "bytes": 1209,
+      "sha256": "e677fc973ddb915f82000bbbc57e3774eb5dc977d35aeb150447119f7569670b"
+    },
+    "build/validation/issue38-acceptance/cache-file-1-before/fault-events.jsonl": {
+      "bytes": 36875,
+      "sha256": "8de369ffa91680af9abf539a81657751b9f05049e4403f5717b2815bf1ece0dd"
+    },
+    "build/validation/issue38-acceptance/cache-file-1-before/result.json": {
+      "bytes": 66115,
+      "sha256": "bda924989b98f8a6b846776971f247ecb72c8464642a1f0fbd2d1403adba783e"
+    },
+    "build/validation/issue38-acceptance/cache-file-1-before/server.log": {
+      "bytes": 1070,
+      "sha256": "df19975bc854b5ebb55487883d35b0736eeb7719985014d9ca017792c24be67d"
+    },
+    "build/validation/issue38-acceptance/cache-retry-1-after/fault-events.jsonl": {
+      "bytes": 28103,
+      "sha256": "4be253dfa1f901566b6bee0684260cabfed3b542f23e7911a4d7d8ca1b3139f4"
+    },
+    "build/validation/issue38-acceptance/cache-retry-1-after/result.json": {
+      "bytes": 55395,
+      "sha256": "4fedb36b5896109f67dc1a1b88d1236fbbb80b11577dbd16c83c37a2d0aa3630"
+    },
+    "build/validation/issue38-acceptance/cache-retry-1-after/server.log": {
+      "bytes": 910,
+      "sha256": "4408dc78928a8f116e2f70186ef2fceb779f3ea2daa8c5f239fff3102af29263"
+    },
+    "build/validation/issue38-acceptance/cache-retry-1-before/fault-events.jsonl": {
+      "bytes": 28213,
+      "sha256": "43711ba9599bcd9f37c5001b042b4ccff84d0a2066b94006fc7ddffa7020f6a7"
+    },
+    "build/validation/issue38-acceptance/cache-retry-1-before/result.json": {
+      "bytes": 55541,
+      "sha256": "9fefef51d14d105511cf332c8c8fd9eee8dd02fc542bdd8c4a86e8ca63b3e5b4"
+    },
+    "build/validation/issue38-acceptance/cache-retry-1-before/server.log": {
+      "bytes": 1026,
+      "sha256": "df8a16bbcdf69c0b2c8ba469393ed73fdd7a785ddf134ce398ef4a1167106e55"
+    },
+    "build/validation/issue38-acceptance/complete-directory-1-after/fault-events.jsonl": {
+      "bytes": 31891,
+      "sha256": "ae04884818c068812263e3df7863e455d42659aeda9a2b8031242a799330e11f"
+    },
+    "build/validation/issue38-acceptance/complete-directory-1-after/result.json": {
+      "bytes": 65105,
+      "sha256": "9dda1c395e99f1f6826be50205dd5dd505288e5ed16125ee7c06cca6e86258b7"
+    },
+    "build/validation/issue38-acceptance/complete-directory-1-after/server.log": {
+      "bytes": 910,
+      "sha256": "464da5b71f555ff6a194b623ff193fb3b9061c21762afbbf9bc95a3f1315baa7"
+    },
+    "build/validation/issue38-acceptance/complete-directory-1-before/fault-events.jsonl": {
+      "bytes": 31716,
+      "sha256": "47dbd0f95948c955363510af5ee6de4e897e8665d460e6b7e2cde64f955cafe4"
+    },
+    "build/validation/issue38-acceptance/complete-directory-1-before/result.json": {
+      "bytes": 65095,
+      "sha256": "309934d27ebb91245bbe7417ae5043fa8a963b944848347781f3142bc5531eb6"
+    },
+    "build/validation/issue38-acceptance/complete-directory-1-before/server.log": {
+      "bytes": 910,
+      "sha256": "5535cecf1bcd581039d8b8f2e0be6369da8b66f7e9bcc065ca089691afee95b0"
+    },
+    "build/validation/issue38-acceptance/complete-part-1-after/fault-events.jsonl": {
+      "bytes": 31299,
+      "sha256": "131e886c2b4bb143041a8012531050fc54403565fdd3d57708a7aa6079697adc"
+    },
+    "build/validation/issue38-acceptance/complete-part-1-after/result.json": {
+      "bytes": 65851,
+      "sha256": "9605d2246fabf1676919ab25477039de3da0267475b39a75a25b09cdec4d06a3"
+    },
+    "build/validation/issue38-acceptance/complete-part-1-after/server.log": {
+      "bytes": 910,
+      "sha256": "8a4b83e5002a085b7c0ea4f1f60c34fd349730aaee5b219d6284086dfb77f090"
+    },
+    "build/validation/issue38-acceptance/complete-part-1-before/fault-events.jsonl": {
+      "bytes": 31132,
+      "sha256": "51f2bafac182bc8bed6776fad9e0f1bf44823d300c6aac35f640aa81003fc8c5"
+    },
+    "build/validation/issue38-acceptance/complete-part-1-before/result.json": {
+      "bytes": 66597,
+      "sha256": "97e5bfa0a8a68cd65678e7494163ee6f826e6a1342760e8cb2714a4e0897d9bd"
+    },
+    "build/validation/issue38-acceptance/complete-part-1-before/server.log": {
+      "bytes": 910,
+      "sha256": "71ec2694ecdd63b7e7b148daf559389b0bb0630a7763ef7644425d4a4ae6349e"
+    },
+    "build/validation/issue38-acceptance/complete-part-2-after/fault-events.jsonl": {
+      "bytes": 31542,
+      "sha256": "36a8efb46cbcea11101231a47f8ea7b772120dc7b78384c4a020bab469aa90cf"
+    },
+    "build/validation/issue38-acceptance/complete-part-2-after/result.json": {
+      "bytes": 65067,
+      "sha256": "cde48d0f1d2b984297c0380e3a0dd901194146576e4f98f3b6cf2fb6c3069779"
+    },
+    "build/validation/issue38-acceptance/complete-part-2-after/server.log": {
+      "bytes": 910,
+      "sha256": "d80224dedf28063be4cc8bb858fdcf3f32c6214e8b9d07c68e5f53cf2a6895ea"
+    },
+    "build/validation/issue38-acceptance/complete-part-2-before/fault-events.jsonl": {
+      "bytes": 31386,
+      "sha256": "1a22ccbcc78f1e0c49cb6b9f8fab581e0c0d919640b142894a686cfbff9e0075"
+    },
+    "build/validation/issue38-acceptance/complete-part-2-before/result.json": {
+      "bytes": 65842,
+      "sha256": "ea433fa7ba14cde6eee23cf8cc3154a3f2fd9730fe5179cb140ed6baa0ab2269"
+    },
+    "build/validation/issue38-acceptance/complete-part-2-before/server.log": {
+      "bytes": 910,
+      "sha256": "7097470fe3a57ae899d94d32898cf1e1386462d83992efad725a0868bfb62da0"
+    },
+    "build/validation/issue38-acceptance/complete-s3_multipart_parts-after/fault-events.jsonl": {
+      "bytes": 32095,
+      "sha256": "5496d274775ca127459ecf0683c715acd40f56f394c5d51f160c5a8841e7cad0"
+    },
+    "build/validation/issue38-acceptance/complete-s3_multipart_parts-after/result.json": {
+      "bytes": 65201,
+      "sha256": "31209dfabbb411a8e512c5ebdd343e52280d9492bca8704add84aa80669385c6"
+    },
+    "build/validation/issue38-acceptance/complete-s3_multipart_parts-after/server.log": {
+      "bytes": 910,
+      "sha256": "a0a5ac0687d53c24e8ba149929cbf6bc3a9ca9ce11d0db2944f061ebbe9fb872"
+    },
+    "build/validation/issue38-acceptance/complete-s3_multipart_parts-before/fault-events.jsonl": {
+      "bytes": 32103,
+      "sha256": "64dec965ad2ff2ff9bdd6f26c12efbebe6a6d14ee1f2178792eeeb2a20cc12e4"
+    },
+    "build/validation/issue38-acceptance/complete-s3_multipart_parts-before/result.json": {
+      "bytes": 65203,
+      "sha256": "4117c09445c3f7f29eaa6bd008f267c22a7b23d5816804c6a5035f862a586b7a"
+    },
+    "build/validation/issue38-acceptance/complete-s3_multipart_parts-before/server.log": {
+      "bytes": 910,
+      "sha256": "87d68f43efa21b914730c942441bd0bc0c5fbed01e47ffe09b983d363b1a84e1"
+    },
+    "build/validation/issue38-acceptance/complete-s3_multipart_uploads-after/fault-events.jsonl": {
+      "bytes": 32097,
+      "sha256": "823f5122ec94e732569e4bed89fd09d7842506d8f96277bdd7253bf670abb01d"
+    },
+    "build/validation/issue38-acceptance/complete-s3_multipart_uploads-after/result.json": {
+      "bytes": 65199,
+      "sha256": "f0f37b344dc28bf90aa7f7df55280c5eb0295817d88591f60d05d2358116e465"
+    },
+    "build/validation/issue38-acceptance/complete-s3_multipart_uploads-after/server.log": {
+      "bytes": 910,
+      "sha256": "0393b062cc02c25d92612726ee1d1eab8085ac091ad9c0e71b18c6ec9760c6bb"
+    },
+    "build/validation/issue38-acceptance/complete-s3_multipart_uploads-before/fault-events.jsonl": {
+      "bytes": 32091,
+      "sha256": "c130bf44f8c424d7962052a608e9b3ecc234d71fab484cdc944e82d16aa921aa"
+    },
+    "build/validation/issue38-acceptance/complete-s3_multipart_uploads-before/result.json": {
+      "bytes": 65202,
+      "sha256": "615339cd67713ec36fb4c847d81c166428d7183f941225b847f6c99b75e001d6"
+    },
+    "build/validation/issue38-acceptance/complete-s3_multipart_uploads-before/server.log": {
+      "bytes": 910,
+      "sha256": "5971a165b36785fe5fe2c67d92ceeaf3e0bbc5b7506a550f7aa1706f3b8e72b0"
+    },
+    "build/validation/issue38-acceptance/gc-zone_content_segments-after/fault-events.jsonl": {
+      "bytes": 27063,
+      "sha256": "e92d03bd243f3f6d91d6d00ed3e72fb522c976f6c2b0694233e452d919c6c94e"
+    },
+    "build/validation/issue38-acceptance/gc-zone_content_segments-after/result.json": {
+      "bytes": 53896,
+      "sha256": "4ca09acdb30bec4b6940e24d51c1f5fa329234fbd693e406eaf69f7274d65438"
+    },
+    "build/validation/issue38-acceptance/gc-zone_content_segments-after/server.log": {
+      "bytes": 910,
+      "sha256": "59c266b6de8324a005349ce4b01b647d8fdb0a5e771346832d696031df88fb07"
+    },
+    "build/validation/issue38-acceptance/gc-zone_content_segments-before/fault-events.jsonl": {
+      "bytes": 27207,
+      "sha256": "c233394c6773b65baa3b5cecf8e257c0d2262d56d95ff58b0768e385aa5e2cf1"
+    },
+    "build/validation/issue38-acceptance/gc-zone_content_segments-before/result.json": {
+      "bytes": 55142,
+      "sha256": "c8414c91ec78d4fce5ffcdd1f9e58ee11e27c6287ea2f0526c85495454d2770e"
+    },
+    "build/validation/issue38-acceptance/gc-zone_content_segments-before/server.log": {
+      "bytes": 910,
+      "sha256": "e20d9fdcad60f28df6c10eb2beb46036a7c3ae9a770f7e5134b5f9faaa12c573"
+    },
+    "build/validation/issue38-acceptance/gc-zone_contents-after/fault-events.jsonl": {
+      "bytes": 26873,
+      "sha256": "422e7af22cda1657ccb0df58a837ccfe7118dbf2af87702dc91ab8ff7f34acd2"
+    },
+    "build/validation/issue38-acceptance/gc-zone_contents-after/result.json": {
+      "bytes": 50955,
+      "sha256": "d3e9d4c1654091efa083cd581905b22519a4c628d1eee85f30bc7a43f0f98b69"
+    },
+    "build/validation/issue38-acceptance/gc-zone_contents-after/server.log": {
+      "bytes": 910,
+      "sha256": "505c8a01bb1cdf7421949afb989843fb4a186e432fa55ad119c9ee5b57ba08eb"
+    },
+    "build/validation/issue38-acceptance/gc-zone_contents-before/fault-events.jsonl": {
+      "bytes": 27044,
+      "sha256": "cfac4560de8f73d379b23bed7651526edc033d8bb6a28b684b264bdffb30e3ec"
+    },
+    "build/validation/issue38-acceptance/gc-zone_contents-before/result.json": {
+      "bytes": 53865,
+      "sha256": "4b4d67b7ac26c465a8c249c090d8610effa73bd6047dd8a9413fbd73a639416f"
+    },
+    "build/validation/issue38-acceptance/gc-zone_contents-before/server.log": {
+      "bytes": 910,
+      "sha256": "20641f9ed61c2f4230b428501094a3d39829a64bae2609413a506db8dc59e7b4"
+    },
+    "build/validation/issue38-acceptance/queue-delete-after/fault-events.jsonl": {
+      "bytes": 36749,
+      "sha256": "978b3468539b38bcfd281d2945a6694995ac27a13b6d8e84e6655f29fdb30851"
+    },
+    "build/validation/issue38-acceptance/queue-delete-after/result.json": {
+      "bytes": 63552,
+      "sha256": "45e8cb7795e401b32545db8f210612b3458653ea2579a74bb7c14a6c3f3c18eb"
+    },
+    "build/validation/issue38-acceptance/queue-delete-after/server.log": {
+      "bytes": 910,
+      "sha256": "d5627f96893eead73d78f1e3508cbca154ad7fe5a46f8ab756235a8d28939bd0"
+    },
+    "build/validation/issue38-acceptance/queue-delete-before/fault-events.jsonl": {
+      "bytes": 36770,
+      "sha256": "85d3dc5e6865406c607c434e1bbbe12b7db65581d10d7e278a0f1df70a352325"
+    },
+    "build/validation/issue38-acceptance/queue-delete-before/result.json": {
+      "bytes": 64658,
+      "sha256": "c15a8e19d8b6d0d8fff6db1a6d036e5591ab4455648a0acbb61b76bbddb76d96"
+    },
+    "build/validation/issue38-acceptance/queue-delete-before/server.log": {
+      "bytes": 1209,
+      "sha256": "da1c013bc97dd524fdf610075e95b29f55d5fbd05a01c38e213cbecaab3926c2"
+    },
+    "build/validation/issue38-acceptance/receipt-content/fault-events.jsonl": {
+      "bytes": 36729,
+      "sha256": "3fee330f8931effc03543ae75bc30a078c46a0ddb606c12f3be80e0bc0f1112b"
+    },
+    "build/validation/issue38-acceptance/receipt-content/result.json": {
+      "bytes": 64902,
+      "sha256": "26f3591bd8e3a39fae465dd8df1d665bc262aa65b65e6f247a3a427b199518c8"
+    },
+    "build/validation/issue38-acceptance/receipt-content/server.log": {
+      "bytes": 910,
+      "sha256": "b103c4c2775f733bfb30ca254415cb478099f493b1d9d8ae9de36698e31787a7"
+    },
+    "build/validation/issue38-acceptance/receipt-file/fault-events.jsonl": {
+      "bytes": 36812,
+      "sha256": "3c59147c46c9f7306ae9b83f555b4994b9f2b255df96ed7cf57caac1fe7a0079"
+    },
+    "build/validation/issue38-acceptance/receipt-file/result.json": {
+      "bytes": 66325,
+      "sha256": "99bc1b7548196621eaf155035a91d3973b7005538378fcf042ea70b555bce258"
+    },
+    "build/validation/issue38-acceptance/receipt-file/server.log": {
+      "bytes": 1070,
+      "sha256": "27454a6c989d459e76eb283e885dbe0f78517e49e0991b3d88a5423a3748e4bf"
+    },
+    "build/validation/issue38-acceptance/receipt-gc/fault-events.jsonl": {
+      "bytes": 27034,
+      "sha256": "4f4cd54a44cf05107afda6294f5dd9a67ea464b98fdbee334a4f902fa421efae"
+    },
+    "build/validation/issue38-acceptance/receipt-gc/result.json": {
+      "bytes": 51643,
+      "sha256": "242c24165fb699cb68230a99f4bd1f93d38c3301d603b42c86b56b1cb4b17a0b"
+    },
+    "build/validation/issue38-acceptance/receipt-gc/server.log": {
+      "bytes": 910,
+      "sha256": "cac065806278bdfc39cc93f2ee9bedd9ab3bf85495e7443af8fb57a456a05321"
+    },
+    "build/validation/issue38-acceptance/receipt-overwrite/fault-events.jsonl": {
+      "bytes": 37150,
+      "sha256": "bfd42356d7734f4667387904149ef4c18d130220c8a975bd1c4596356ef94834"
+    },
+    "build/validation/issue38-acceptance/receipt-overwrite/result.json": {
+      "bytes": 69859,
+      "sha256": "1f036e5c5057e6b4d246cf9436623647268830a77861de903615aab5bac4375e"
+    },
+    "build/validation/issue38-acceptance/receipt-overwrite/server.log": {
+      "bytes": 910,
+      "sha256": "8e12923a6a3b75bbb907592ce261b0fa2275e2f0703c235e6066e22de3ec94d3"
+    },
+    "build/validation/issue38-acceptance/receipt-queue/fault-events.jsonl": {
+      "bytes": 36813,
+      "sha256": "08317b5cbd1fd1c52d00438914aedc63526828859f6378f796cc542853e164d9"
+    },
+    "build/validation/issue38-acceptance/receipt-queue/result.json": {
+      "bytes": 60755,
+      "sha256": "dcbd257951b3121d3a9615538c984950e91df9c30a42d9029c34ee72f0af6a84"
+    },
+    "build/validation/issue38-acceptance/receipt-queue/server.log": {
+      "bytes": 910,
+      "sha256": "768498f0e935b5670a09575d775f2ff07748a5bd40e19fc110f7886760dc4dbc"
+    },
+    "build/validation/issue38-acceptance/receipt-sync-file/fault-events.jsonl": {
+      "bytes": 37637,
+      "sha256": "729795a35d0ed9efbff058a89947ed5ca7a5e6a5a68f213f8eb38b9215c1489c"
+    },
+    "build/validation/issue38-acceptance/receipt-sync-file/result.json": {
+      "bytes": 74764,
+      "sha256": "77f3c5b2a75b44f1fd2884ad479e653b9671b641bd151cb179cf47ee0b956378"
+    },
+    "build/validation/issue38-acceptance/receipt-sync-file/server.log": {
+      "bytes": 910,
+      "sha256": "a9f2e276a80bd7117b99ce5102d13e659346e122583c17344164a0600dc854bc"
+    },
+    "build/validation/issue38-acceptance/receipt-sync-queue/fault-events.jsonl": {
+      "bytes": 37687,
+      "sha256": "94361e70a524bc112cb1325eac954d10324fb59804e293f49cd2d34c585a28d6"
+    },
+    "build/validation/issue38-acceptance/receipt-sync-queue/result.json": {
+      "bytes": 74051,
+      "sha256": "3317b9d8a7f20fcbddf2762099e5ac55b28dea04fe55616b99433ec0501275a5"
+    },
+    "build/validation/issue38-acceptance/receipt-sync-queue/server.log": {
+      "bytes": 910,
+      "sha256": "010062d7b7c338a0d9185ee7e0d70bcab5f04d2268e95a6e833d922d2fbe0c42"
+    },
+    "build/validation/issue38-acceptance/receive-http/fault-events.jsonl": {
+      "bytes": 27449,
+      "sha256": "dff620dc26455759b286e80896528c64e5ab0f536fd835bd859c8dd962751b07"
+    },
+    "build/validation/issue38-acceptance/receive-http/result.json": {
+      "bytes": 55328,
+      "sha256": "52c1261db929f2b3f04e46674d92cff2e75c718f538e4590600fa8a43e4dedec"
+    },
+    "build/validation/issue38-acceptance/receive-http/server.log": {
+      "bytes": 1026,
+      "sha256": "2408e537751bf361be0e62ea13787a0e415a9d858262dce55b4eeaf99f83e058"
+    },
+    "build/validation/issue38-acceptance/receive-s3/fault-events.jsonl": {
+      "bytes": 28426,
+      "sha256": "618685bed956e30f736cce57d546e3d3aa5b21171bf7483e9a45b72045a6f2d4"
+    },
+    "build/validation/issue38-acceptance/receive-s3/result.json": {
+      "bytes": 62129,
+      "sha256": "aa81c4de0f13cb9b4cf6d1bd9bb68a3fcf7088b9aa9e9176ced3666d9785f2aa"
+    },
+    "build/validation/issue38-acceptance/receive-s3/server.log": {
+      "bytes": 1026,
+      "sha256": "1670d2cc55006664106f6a49d2bdc9da0a3d5172904ad0a009ae82da86d4dc69"
+    },
+    "build/validation/issue38-acceptance/shared-cache-file-1-after/fault-events.jsonl": {
+      "bytes": 46574,
+      "sha256": "7ba82570b9b66de5a72ed06bfc4ea99990d06ef1b75f944d5d323f4f8719d6e1"
+    },
+    "build/validation/issue38-acceptance/shared-cache-file-1-after/result.json": {
+      "bytes": 76031,
+      "sha256": "30feafde936698ab9f5c8565730241b8061630fc327b1c061751a1169482d38a"
+    },
+    "build/validation/issue38-acceptance/shared-cache-file-1-after/server.log": {
+      "bytes": 1209,
+      "sha256": "8f2a76a5645db857d025af62251da071d1c062f02df1498f7c7094c3db1946c4"
+    },
+    "build/validation/issue38-acceptance/shared-cache-file-1-before/fault-events.jsonl": {
+      "bytes": 47090,
+      "sha256": "173e0af1e6f6439d6660c3202c6101bffd2c81225b47150114b9fbec840fbf7a"
+    },
+    "build/validation/issue38-acceptance/shared-cache-file-1-before/result.json": {
+      "bytes": 77491,
+      "sha256": "09a1819afb8a9632ad6fe1c708d2ac11f830de543e06c2e6e91a845099720d81"
+    },
+    "build/validation/issue38-acceptance/shared-cache-file-1-before/server.log": {
+      "bytes": 1074,
+      "sha256": "3a7d95121c07ac9935ec5834c173d5f2431ef46920ad42e23e43fa434e0b914c"
+    },
+    "build/validation/issue38-acceptance/shared-queue-delete-after/fault-events.jsonl": {
+      "bytes": 46897,
+      "sha256": "c5d1df2f7499cf485951e4e7541bfe5f2f54526413ca1b70c55e73b6d35ca027"
+    },
+    "build/validation/issue38-acceptance/shared-queue-delete-after/result.json": {
+      "bytes": 76105,
+      "sha256": "52f4cdb997e58f1d9625bf8402dd47d45fa69a57a34d401d23750b78421ee726"
+    },
+    "build/validation/issue38-acceptance/shared-queue-delete-after/server.log": {
+      "bytes": 910,
+      "sha256": "02d26156ae86733efe52b8396a10f3b672810abc2e0048e960b2dc3a2b35aa98"
+    },
+    "build/validation/issue38-acceptance/shared-queue-delete-before/fault-events.jsonl": {
+      "bytes": 47071,
+      "sha256": "cbed6cdeb930020eb37c726dd04b93d60cd6744cb967fd723bc9d6e5fe421a99"
+    },
+    "build/validation/issue38-acceptance/shared-queue-delete-before/result.json": {
+      "bytes": 78041,
+      "sha256": "5bc3d9a0f900216902e3929c5d8c55fa20ae992350ed4d1469f31309de10a5ec"
+    },
+    "build/validation/issue38-acceptance/shared-queue-delete-before/server.log": {
+      "bytes": 1070,
+      "sha256": "92dcd59be6d7d969ceef3b29a25890e0f29048315aad589d75ddf9ac690268d8"
+    },
+    "build/validation/issue38-acceptance/startup-multipart-directory-1-after/fault-events.jsonl": {
+      "bytes": 28268,
+      "sha256": "1fbea69eec6cc94f22d13557c9636db345660ba77f0c05a689dcfdcb5956237b"
+    },
+    "build/validation/issue38-acceptance/startup-multipart-directory-1-after/result.json": {
+      "bytes": 60407,
+      "sha256": "26dad8b64f43f4354a2459b8818e9d57e48e9868770cb3f622b8cbe3edc3a3b1"
+    },
+    "build/validation/issue38-acceptance/startup-multipart-directory-1-after/server.log": {
+      "bytes": 968,
+      "sha256": "01377edc898b3cf25ea1399ce90446bf1dbb623b2743fd1a079294475cfed901"
+    },
+    "build/validation/issue38-acceptance/startup-multipart-directory-1-before/fault-events.jsonl": {
+      "bytes": 28103,
+      "sha256": "0bebb086cdaa2778c9585fde4902d65fba4698519037b763d7ebaa085507e98c"
+    },
+    "build/validation/issue38-acceptance/startup-multipart-directory-1-before/result.json": {
+      "bytes": 61938,
+      "sha256": "bd1e12bde7cd14c8838b0fceefcc7f7c092402ec39b82c692aed95ed65d7755f"
+    },
+    "build/validation/issue38-acceptance/startup-multipart-directory-1-before/server.log": {
+      "bytes": 968,
+      "sha256": "6a1aa20157a7c3299d3f43c155ed97a85b611cc7ee5ea3d7dae5212631677f53"
+    },
+    "build/validation/issue38-acceptance/startup-multipart-directory-error/fault-events.jsonl": {
+      "bytes": 28143,
+      "sha256": "62be3961c2b1e58e720d6e6da708b1acf4ed00ff39ff2161f30ec541c37b88a9"
+    },
+    "build/validation/issue38-acceptance/startup-multipart-directory-error/result.json": {
+      "bytes": 51199,
+      "sha256": "60df8f0132186be1f2ccfd1aa63e8a98df58d7e954e21960938f7781e059cd9e"
+    },
+    "build/validation/issue38-acceptance/startup-multipart-directory-error/server.log": {
+      "bytes": 1028,
+      "sha256": "82b48d3985c6b6456c11e5333932f6dece865f568d9c6e84eceb4a7f7f62cfa4"
+    },
+    "build/validation/issue38-acceptance/startup-orphan-1-after/fault-events.jsonl": {
+      "bytes": 27252,
+      "sha256": "f9f54bcc7a4654941b9d356a38d2b167444a3d1b7ae20ee1b9de20bd77fbe7dd"
+    },
+    "build/validation/issue38-acceptance/startup-orphan-1-after/result.json": {
+      "bytes": 55111,
+      "sha256": "90c4047a375d5c9573d7a8c0e38df81188a6e6061743d1ec735672c1a41a6029"
+    },
+    "build/validation/issue38-acceptance/startup-orphan-1-after/server.log": {
+      "bytes": 968,
+      "sha256": "c2fa39edd743207f7b97da0b34e39201787015084fd935a5ed6b2a2b15a66523"
+    },
+    "build/validation/issue38-acceptance/startup-orphan-1-before/fault-events.jsonl": {
+      "bytes": 27405,
+      "sha256": "18612b9ba3b07e1f45d933f8f092a1ba3df3b7938539f6ca34812267db007f53"
+    },
+    "build/validation/issue38-acceptance/startup-orphan-1-before/result.json": {
+      "bytes": 55230,
+      "sha256": "7874d61d4790b4522a00ba2f0d66c6839a7f5bd14e2dd6e9caae42c20c8b5278"
+    },
+    "build/validation/issue38-acceptance/startup-orphan-1-before/server.log": {
+      "bytes": 1080,
+      "sha256": "d74ccf0b7826e29dcbdb05ffc9b1cac424157070fb87abd90415ca135288821d"
+    },
+    "build/validation/issue38-acceptance/startup-orphan-error/fault-events.jsonl": {
+      "bytes": 27394,
+      "sha256": "8bb3870c67904975aad565ff4e02d30d45486d005463b8dc44c40a79aa87cc1d"
+    },
+    "build/validation/issue38-acceptance/startup-orphan-error/result.json": {
+      "bytes": 45205,
+      "sha256": "ec9a02864fc956b3588ad8b084536e27fb3e294fda60b6d2e0a5fda609897369"
+    },
+    "build/validation/issue38-acceptance/startup-orphan-error/server.log": {
+      "bytes": 1191,
+      "sha256": "c7d53c0579423ffb6f3a6f775fd05ba4b024db7ae9e81463d11e496f20af0eaf"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_content_segments-after/fault-events.jsonl": {
+      "bytes": 38503,
+      "sha256": "b2535a80ed500430f2f3e05376d9c99486c8291efde3d116b3e1e8ea325f26ed"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_content_segments-after/result.json": {
+      "bytes": 69172,
+      "sha256": "ae5390bed0c44e92a38ac34a322241a4b094295b1262c33d44190cbede21b896"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_content_segments-after/server.log": {
+      "bytes": 1250,
+      "sha256": "da471203efffb372bd0eefdf8c595b6804cf86b090aae90ea2399af5000b43d1"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_content_segments-before/fault-events.jsonl": {
+      "bytes": 38935,
+      "sha256": "849cb80a34b9d0bcb6679f69cd3481e2b9042e50916d0ec163e93d8f4da84fa0"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_content_segments-before/result.json": {
+      "bytes": 70967,
+      "sha256": "90136878026579077242a14a12c1967cb4b034ce6a3ed99f402b7ee07e8a2c52"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_content_segments-before/server.log": {
+      "bytes": 1416,
+      "sha256": "d2a8b3c319f7139f968d4e0063b2d0266059863e0298dea3b540152a4a196ae4"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_content_segments-error/fault-events.jsonl": {
+      "bytes": 38956,
+      "sha256": "61f04c1d1771a9dd5e38d4839ce0a6bc5e89f9c04bd7f541c5b617314c2c9687"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_content_segments-error/result.json": {
+      "bytes": 58627,
+      "sha256": "f48fd3e4cc930b120fc5c5d42b007485c647eb77c9c7f7ba609afc511b69eaf6"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_content_segments-error/server.log": {
+      "bytes": 1533,
+      "sha256": "2b74806f0238ad1291993e6aa90fb35eeb24f5a1bf7763c79642960f154d301a"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_contents-after/fault-events.jsonl": {
+      "bytes": 38449,
+      "sha256": "32f0b7b03750caff5478313d5580a1060b4ba35130dde012acead0bebe6fed48"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_contents-after/result.json": {
+      "bytes": 67806,
+      "sha256": "7687995f49e6b62488cc084eb7696664a0dc2a7946dfc0b503868bb5f7ed45d3"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_contents-after/server.log": {
+      "bytes": 1134,
+      "sha256": "57c7c7c31eaa842389aa4e6ba71a9514d39b761cb6283ad573da5f050b03b34b"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_contents-before/fault-events.jsonl": {
+      "bytes": 38457,
+      "sha256": "c40e3d7dd93f93c588090d2b2288a634504f2ce38e97292f4a07cbce4972561f"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_contents-before/result.json": {
+      "bytes": 69144,
+      "sha256": "d5f02f62099084a867108455a649e4f85cc9d70590e9c5c362353347303c809d"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_contents-before/server.log": {
+      "bytes": 1250,
+      "sha256": "b3c15d98ce68b092ab485e94d7a345c4a5a475e5a8c9fd3c40c6d0eb357767a8"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_contents-error/fault-events.jsonl": {
+      "bytes": 38480,
+      "sha256": "f1d99bea01f51d602037769340981c90efb1ac9e27d9f94337f020d4782d88fc"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_contents-error/result.json": {
+      "bytes": 57699,
+      "sha256": "b484837fa108a1b5d9bf63810d2adc16b1338bcd1a1dc4639b16bd735cc079b3"
+    },
+    "build/validation/issue38-acceptance/startup-pending-zone_contents-error/server.log": {
+      "bytes": 1358,
+      "sha256": "0bf724bd8529238c1de8364f5a5b27c07e791777cf57d526268954dacf229278"
+    },
+    "build/validation/issue38-acceptance/startup-queue-after/fault-events.jsonl": {
+      "bytes": 36781,
+      "sha256": "69dfcda01093cad7f6abfc6d0294b6de7c9f72a893191da4091bb63eac3c3685"
+    },
+    "build/validation/issue38-acceptance/startup-queue-after/result.json": {
+      "bytes": 70734,
+      "sha256": "ae73bf7e9ae9e2d0add1f14377e193781c480b465400143d22c994b39a1de9cb"
+    },
+    "build/validation/issue38-acceptance/startup-queue-after/server.log": {
+      "bytes": 968,
+      "sha256": "4289b50c5cbff0e7f9e574884b63573269344337e2f4de7bcec75d96fe01cef0"
+    },
+    "build/validation/issue38-acceptance/startup-queue-before/fault-events.jsonl": {
+      "bytes": 36786,
+      "sha256": "e8a8f41751c07f241a40522fcf09ba0a19e04cc5265e3b80eb7080c8dd9b3e60"
+    },
+    "build/validation/issue38-acceptance/startup-queue-before/result.json": {
+      "bytes": 71831,
+      "sha256": "17b6db5d13877a705c20bb20f0a5fd2b69ebfe324fda3e7a778efc1c067b47c2"
+    },
+    "build/validation/issue38-acceptance/startup-queue-before/server.log": {
+      "bytes": 1267,
+      "sha256": "979863e42fcb74b9bd50b55a45934502612155ff6bfba7a90dcd5239b8505ef5"
+    },
+    "build/validation/issue38-acceptance/startup-queue-error/fault-events.jsonl": {
+      "bytes": 36814,
+      "sha256": "5e3268d4e82340a6c854df874a04d46d54916dd55081437fcf819c7e6d7f61aa"
+    },
+    "build/validation/issue38-acceptance/startup-queue-error/result.json": {
+      "bytes": 59361,
+      "sha256": "807bb914fd417723d8c0dff1cc267c8259ef0f5049d546aca078ee293c79af6d"
+    },
+    "build/validation/issue38-acceptance/startup-queue-error/server.log": {
+      "bytes": 1398,
+      "sha256": "bb742366e347bf879fd0a19338571f604f3264926578546f47634a42cc00ec0d"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_parts-after/fault-events.jsonl": {
+      "bytes": 28179,
+      "sha256": "4350fc86db6a6f4fa3bcde54b697c58b9597f2b4ef9299842ba2a9070b73e71f"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_parts-after/result.json": {
+      "bytes": 62029,
+      "sha256": "06b9b285274336439f98feaf361f1a03c783a3672fcf0d7700731f758ffa8009"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_parts-after/server.log": {
+      "bytes": 968,
+      "sha256": "2e081f1cfdf7a8e2b607498d8176354ddbe4ec2977ba7f4cc74fa9434826864f"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_parts-before/fault-events.jsonl": {
+      "bytes": 28185,
+      "sha256": "b5f2962181a9f5a18a96ea96c64a3d647372daec11d52ac7048065e95fee44f4"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_parts-before/result.json": {
+      "bytes": 62026,
+      "sha256": "9da61b7f8c90ce3bbd1902ebc6c0640bf2d90e27e249af13961989edc0fad7b5"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_parts-before/server.log": {
+      "bytes": 968,
+      "sha256": "9890a2244306a89a9d25fc1fd14816da6616a095839e46cd8b33a8d461e475ac"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_parts-error/fault-events.jsonl": {
+      "bytes": 28192,
+      "sha256": "a7381e95f790a79dc0c3cbed78988f78211f86fb114952975ec966d884fbde87"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_parts-error/result.json": {
+      "bytes": 51297,
+      "sha256": "8df53298e62a72dd70d5b17bec0f5308cdbf1a29b03b1e017a258c4f0b2068b3"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_parts-error/server.log": {
+      "bytes": 1051,
+      "sha256": "8bbc4ae2dd73de5050623529c35ae8859fc880bbc77ae89086bf1f4d93f5fb91"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_uploads-after/fault-events.jsonl": {
+      "bytes": 28157,
+      "sha256": "26f9a4495b177d1b04781f4c4ddf7fd3221e8e8893d620aa155ceaedd3875a46"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_uploads-after/result.json": {
+      "bytes": 62038,
+      "sha256": "f6956af1e214733de9c0ebdf9b4005b5d2ef4ea7d1ef9a8cf9181379896bb041"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_uploads-after/server.log": {
+      "bytes": 968,
+      "sha256": "bbde2f1b2885ab54b94c260620adcb0affc5e20e117ff1043315919e2004e669"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_uploads-before/fault-events.jsonl": {
+      "bytes": 28181,
+      "sha256": "00f9cf7ab218c99ec7b975b8648b1751c0ae505f03455816f06fb78269403c04"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_uploads-before/result.json": {
+      "bytes": 62037,
+      "sha256": "18837a2a63beab178834e64055a2afc50fbcf48cec76716a429c2864dc4380e0"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_uploads-before/server.log": {
+      "bytes": 968,
+      "sha256": "03bffe2ea974cf9e6871b347b69ed98395bb5eb6b94bcca0648b7ac5cefe26f1"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_uploads-error/fault-events.jsonl": {
+      "bytes": 28192,
+      "sha256": "d6ea7f9435fd05025e9cd4e1f7650a7f1ef94b62db303e3adf568141edba090f"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_uploads-error/result.json": {
+      "bytes": 51302,
+      "sha256": "f9092cf796efdf1de46f41f248c931d5b777cdde984db930c9d1a2421b560576"
+    },
+    "build/validation/issue38-acceptance/startup-s3_multipart_uploads-error/server.log": {
+      "bytes": 1053,
+      "sha256": "5a5c16b04bf890a2537b106e9fbfb4f6f058f98ca1dcb1eef6264db2c088a0a1"
+    },
+    "build/validation/issue38-acceptance/summary.json": {
+      "bytes": 44801,
+      "sha256": "c1067ae27b8293f0c3e216796a8a4b45c01e936b2e89ced27c0dc6f6b7ad15d2"
+    }
+  },
+  "limits": "Ordinary-file zones; SIGKILL and software EIO only. Remaining windows and physical-fault gaps are unchanged; see results.md."
+}

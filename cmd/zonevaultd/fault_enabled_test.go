@@ -41,11 +41,19 @@ func TestFaultRequiresIsolatedSyntheticConfiguration(t *testing.T) {
 	if _, err := faultRoot(&cfg); err != nil {
 		t.Fatal(err)
 	}
+	s3cfg := cfg
+	s3cfg.S3.ListenAddr = "127.0.0.1:12346"
+	if _, err := faultRoot(&s3cfg); err != nil {
+		t.Fatal(err)
+	}
 	for _, change := range []func(*config.Config){
 		func(c *config.Config) { c.SQLite.Path = filepath.Join(root, "other.db") },
 		func(c *config.Config) { c.UploadCache.Dir = filepath.Join(root, "other-cache") },
 		func(c *config.Config) { c.ListenAddr = "0.0.0.0:12345" },
-		func(c *config.Config) { c.S3.ListenAddr = "127.0.0.1:12346" },
+		func(c *config.Config) { c.S3.ListenAddr = "0.0.0.0:12346" },
+		func(c *config.Config) { c.S3.ListenAddr = c.ListenAddr },
+		func(c *config.Config) { c.S3.ListenAddr = "127.0.0.1:0" },
+		func(c *config.Config) { c.S3.ListenAddr = "127.0.0.1:65536" },
 	} {
 		bad := cfg
 		change(&bad)

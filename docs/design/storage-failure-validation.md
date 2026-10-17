@@ -7,8 +7,11 @@ Issue #33 已按用户明确批准的完成范围关闭并合并。Issue #35 的
 用户委托的 AI 验收；用户已明确批准通过后合并、推送、关闭及清理测试分支。
 M19 的[设备固件标记 UNC 读取](../engineering/storage-failure-validation/2026-10-17/media-io/results.md)已重跑并通过
 用户委托的 AI 验收，用户批准按已完成范围合并、推送并关闭 #36。用户确认没有外部故障装置，
-物理链路/自然介质及写入/Reset 故障仍未验证，缺口保留在专项说明；M20 及剩余崩溃边界继续由
-[Issue #37–#38](../engineering/storage-failure-validation.md#证据状态与验收)跟踪。
+物理链路/自然介质及写入/Reset 故障仍未验证，缺口保留在专项说明；M20 继续由
+[Issue #37](../engineering/storage-failure-validation.md#证据状态与验收)跟踪。
+Issue #38 的[逐调用矩阵与执行入口](../engineering/storage-failure-validation/crash-boundaries.md)已补充，
+[结果与未测范围](../engineering/storage-failure-validation/2026-10-17/crash-boundaries/results.md)单列；66 个场景重跑通过
+用户委托的 AI 验收，用户已明确批准通过后合并、关闭 #38 和清理本次测试分支。
 当前覆盖、静态风险与本机观察以[专项说明](../engineering/storage-failure-validation.md)为准。
 这是现有一致性与启动对账验证，无界面变化，无需原型；不增加备份恢复、冗余或自动 GC。
 
@@ -97,6 +100,7 @@ SQL `RAISE(FAIL)` 不是“提交成功但回执丢失”；后者要在提交�
    真盘构建不会接受模拟目录或普通配置。C 组由 `scripts/storage-enospc-validation.py` 在独立限容 ext4 中执行；
    固件 UNC 读取由 `scripts/storage-media-io-validation.py` 复用真盘构建执行，
    [范围与恢复约束](../engineering/storage-failure-validation/media-io.md)单列；D 组物理故障仍无已验证执行入口。
+   A 组剩余接收/清理/提交返回时点由 `scripts/storage-crash-boundaries.py` 扩展，沿用同一隔离与内容判定器。
 2. 每次用随机 `run_id` 和带 marker 的 `/srv/cache/zonevault-sqlite-tests/zvtest-*`，独立 SQLite、缓存、
    端口、账号、日志及 PID；持有 fixture 锁和专项设备锁。兼容已有性能脚本的
    `/srv/cache/zonevault-performance.lock` 以避免两个验证器并行，仍须检查用户实例/挂载占用。
@@ -112,8 +116,8 @@ SQL `RAISE(FAIL)` 不是“提交成功但回执丢失”；后者要在提交�
 6. 证据放 `docs/engineering/storage-failure-validation/<日期>/`，只保留最终判定、失败最小证据、清理证明及必要原始观测。
    每例至少包含 commit/构建 SHA-256、环境/故障来源、精确时点命中、退出信号、前后内容清单、账本/队列/预算、
    zone 状态、错误与清理结果；`pass/fail/blocked/not-run` 独立列出，证据文件加校验和，不提交凭据或整库敏感数据。
-7. Issue #33 保留已验收范围、执行结果与修复提交；#35、#36 的执行证据与委托验收结果分别记录。
-   #36 按用户批准的完成范围关单，M19 未测项继续在专项说明中保留；M20 及剩余崩溃边界由 #37–#38 跟踪。
+7. Issue #33 保留已验收范围、执行结果与修复提交；#35、#36、#38 的执行证据与委托验收结果分别记录。
+   #36 与 #38 按用户批准的完成范围关单，M19 与崩溃边界未测项继续在专项说明中保留；M20 由 #37 跟踪。
    协议取舍先确认，恢复既定行为的缺陷直接修复；只有实际完成的验收项才更新状态。
    缺物理掉电条件时保留未测项，用户验收、合并批准与关单批准分别记录。
 

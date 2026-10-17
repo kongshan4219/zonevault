@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"zonevault/internal/faultprobe"
 	"zonevault/internal/files"
 	"zonevault/internal/s3"
 	"zonevault/internal/uploadcache"
@@ -330,10 +331,10 @@ func (h *handler) cleanupMultipartParts(id uuid.UUID) error {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("s3api: unexpected multipart entry %q", entry.Name())
 		}
-		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+		if err := faultprobe.Remove("multipart.part-remove", filepath.Join(dir, entry.Name())); err != nil {
 			return err
 		}
 		h.uploadCache.Release(uint64(info.Size()))
 	}
-	return os.Remove(dir)
+	return faultprobe.Remove("multipart.dir-remove", dir)
 }
