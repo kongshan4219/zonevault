@@ -1,0 +1,123 @@
+{
+  "status": "partial; issue 36 remains open",
+  "baselineCommit": "6bf7980324ccbab8f0cfdf6a1c64a956a1867c26",
+  "sourceSHA256": {
+    "scripts/storage-media-io-validation.py": "fd34fc688e9bf632a7c6ba5ead2e8ef731c6654116f9f03df768e94ab4cabc3a",
+    "scripts/storage-real-failure-validation.py": "58db1c8941b9a16e32393e01c99627f1399f0e327715fe20ae5d8a00685568b1",
+    "scripts/storage-failure-validation.py": "c6e895851ff02baf056f0c7214ffaaeac8efbb5b77a27b6b2be14035093f8e7b",
+    "internal/storage/zonefs.go": "8dae5d3955b3c3360802574f5431ee512caaa6ed9efee3d7d5f219df3c127d57",
+    "internal/faultprobe/enabled.go": "8a24462447b2e1e4d064bfbd78036781a779f1c3aee4bd3eea10b09a99672f08",
+    "internal/realfault/guard.go": "32b8fe0795ce883e7b981548b5c3f30381d134c9adb34477e10821c9983b3ddf",
+    "cmd/zonevaultd/fault_real.go": "d663487fdd1e80d7a4c61c6a8002240756cddc6c50e4674918284c270f621697"
+  },
+  "binarySHA256": "020a5bbea94335155d108ba8287a8d0f3ad85e567726fff578b436fbbf2090b2",
+  "executedCases": [
+    {
+      "case": "firmware-unc-read-smoke",
+      "result": "pass",
+      "directReadErrno": 61
+    },
+    {
+      "case": "firmware-unc-gc-source-and-download",
+      "result": "pass",
+      "gcReadErrno": 5,
+      "download": {
+        "status": 200,
+        "declaredBytes": "4096",
+        "bytes": 0,
+        "error": "IncompleteRead",
+        "missingBytes": 4096
+      },
+      "downloadAfterStartup": {
+        "status": 200,
+        "declaredBytes": "4096",
+        "bytes": 0,
+        "error": "IncompleteRead",
+        "missingBytes": 4096
+      }
+    }
+  ],
+  "executedCounts": {
+    "pass": 2,
+    "fail": 0,
+    "blocked": 0,
+    "not-run": 0
+  },
+  "hardwareGaps": [
+    {
+      "scenario": "physical-link-or-natural-media-read",
+      "result": "blocked",
+      "reason": "No external controllable fault device; firmware marked read errors do not establish this fault source"
+    },
+    {
+      "scenario": "upload-write-fault",
+      "result": "blocked",
+      "reason": "No external controllable fault device; firmware marked read errors do not establish this fault source"
+    },
+    {
+      "scenario": "gc-target-write-fault",
+      "result": "blocked",
+      "reason": "No external controllable fault device; firmware marked read errors do not establish this fault source"
+    },
+    {
+      "scenario": "reset-fault",
+      "result": "blocked",
+      "reason": "No external controllable fault device; firmware marked read errors do not establish this fault source"
+    }
+  ],
+  "hardwareGapCounts": {
+    "pass": 0,
+    "fail": 0,
+    "blocked": 4,
+    "not-run": 0
+  },
+  "externalHardware": "user confirmed unavailable on 2026-10-17",
+  "localRawDatabaseBundle": "build/validation/issue36-final-v2-app/before-cleanup-bundle",
+  "inducedFileRestored": false,
+  "inducedFileCleanup": "Explicitly delete only media-target.bin, then normal GC resets its now-unreferenced zone",
+  "smartCriticalAttributesUnchanged": [
+    5,
+    197,
+    198,
+    199
+  ],
+  "validation": {
+    "relatedFaultBuildTests": "pass",
+    "makeTest": "pass",
+    "makeBuild": "pass",
+    "postflight": "pass",
+    "goSourceUnchangedSinceGates": true
+  },
+  "eventArchive": {
+    "rawPath": "build/validation/issue36-final-v2-app/fault-events.jsonl",
+    "rawBytes": 49925003,
+    "rawSHA256": "dd4ea807c53f78b18c6ebd2cd1e8c58d31918f7027be1718150778c093ebcf1a",
+    "rawEventCounts": {
+      "startup.ready": 3,
+      "cache.write": 279561,
+      "cache.staged": 10,
+      "cache.renamed": 10,
+      "queue.committed": 10,
+      "content.pending": 9,
+      "segment.inserted": 9,
+      "zone.open": 14,
+      "zone.write": 13,
+      "zone.appended": 13,
+      "content.committed": 9,
+      "file.published": 10,
+      "cache.removed": 10,
+      "queue.removed": 10,
+      "zone.read": 23,
+      "gc.dead-deleted": 9,
+      "gc.zone-references": 9,
+      "zone.source-read.failed": 1,
+      "zone.reset": 6,
+      "zone.reset.done": 6,
+      "gc.before-switch": 4,
+      "gc.switched": 4
+    },
+    "omittedSuccessfulCacheWrites": 279561,
+    "retainedEvents": 192,
+    "rule": "Omit only cache.write with writeErrno=0 and written=requested; retain every other event unchanged"
+  }
+}

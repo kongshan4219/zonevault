@@ -114,7 +114,14 @@ func (z ZoneFS) AppendFrom(zone uint64, src io.Reader, length uint64) error {
 	alignment := z.Alignment()
 	physical := alignUpBytes(length, alignment)
 	buf := newAlignedBuffer(physical, alignment)
-	if _, err := io.ReadFull(src, buf[:length]); err != nil {
+	if n, err := io.ReadFull(src, buf[:length]); err != nil {
+		if faultprobe.Enabled {
+			detail := map[string]any{"targetZone": zone, "bytes": n, "length": length}
+			if section, ok := src.(*zoneSection); ok {
+				detail["sourcePath"] = section.file.Name()
+			}
+			faultprobe.RecordError("zone.source-read.failed", err, detail)
+		}
 		return fmt.Errorf("storage: read content for zone %d: %w", zone, err)
 	}
 	// buf[length:] 保留 make 时的零值,就是对齐补零,不需要再单独写。

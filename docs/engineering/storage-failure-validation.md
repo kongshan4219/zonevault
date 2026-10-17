@@ -2,10 +2,13 @@
 
 状态：2026-10-16 用户已验收 M07 两项缺陷修复、34 个模拟故障/SIGKILL 用例、4 个 M17/M18 真机用例
 及其门禁、清理与证据归档。[Issue #33](https://github.com/kongshan4219/zonevault/issues/33) 已获明确批准并按此完成范围关闭，
-M19、M20 及剩余崩溃边界由下表的独立 Issue 跟踪，仍为未测缺口。
+M19、M20 及剩余崩溃边界由下表的独立 Issue 跟踪，尚未全部补齐。
 Issue #35 的缓存及 SQLite/WAL 实际 ENOSPC 已在用户批准的有界镜像内完成六项验证，
 2026-10-17 重跑并通过用户委托的 AI 验收，合并、推送、关闭及分支清理已获明确批准，
 见[结果与证据](storage-failure-validation/2026-10-17/filesystem-enospc/results.md)。
+Issue #36 于 2026-10-17 补充了[设备固件标记 UNC 的读取证据](storage-failure-validation/2026-10-17/media-io/results.md)，
+单块读取和应用 GC/下载共两项自验证通过。用户确认没有外部故障装置，物理链路、自然介质及写入/Reset 故障
+仍受条件阻塞，不能将固件标记错误等同于这些来源；#36 保持开放，待用户验收已完成范围。
 模拟故障和 SIGKILL 见[模拟阶段结果](storage-failure-validation/2026-10-16/results.md)；实际 zonefs 容量及
 只读错误见[M17/M18 真机结果](storage-failure-validation/2026-10-16/real-device/results.md)。
 分析基线为 `9bbbd70fc2e0b4afa179dc886ff9e95fbc7f316e`，开发分支为 `test/storage-failure-validation`；
@@ -71,7 +74,7 @@ Issue #35 的缓存及 SQLite/WAL 实际 ENOSPC 已在用户批准的有界镜�
 | 硬件状态 | SMART 总体健康为 PASSED、固件 T108；sysfs 与 SMART 均报告写缓存启用。未做硬件自检，健康状态不证明可耐受掉电 |
 | 独立元数据与缓存 | `/srv/cache` 是 ext4 SSD，观察时可用 17,056,059,392 字节；拟保留至少 8 GiB 空闲，限制专项新增占用，不填满共享文件系统 |
 | 工具 | Go/Python、flock、blkzone、smartctl、unshare、loop/ext4/dm 工具已存在；分析阶段未执行挂载。后续 #35 已完成 loop/ext4 私有 namespace 验证，dm 隔离能力仍未验证；未新增依赖 |
-| 物理故障条件 | 尚未证实受控硬件 EIO 注入、单盘断电接线和现场恢复条件；工具清单不能证明硬件不存在，需补充实际条件 |
+| 物理故障条件 | 2026-10-17 用户确认没有外部故障装置；已用盘内 `WRITE_UNCORRECTABLE_EXT` 标记验证真实读取错误，但不能替代自然介质、物理链路、写入/Reset 故障或物理断电 |
 
 用户要求进一步检查单盘断电可行性后，已于同日 16:56（Asia/Shanghai）完成
 [供电控制可行性只读核对](storage-failure-validation/2026-10-16/power-feasibility.json)：授权盘为
@@ -89,7 +92,7 @@ runtime PM（当前 `on/active`）和 SATA 链路省电策略（`max_performance
 
 模拟故障和自己创建子进程的 SIGKILL 在既有授权内可实施；M07 保护回归通过后，授权盘上的独立 M17/M18 验证已完成，
 执行前重核身份、空区与进程占用，具体结果见下表。挂载只读制造 EROFS 可验证实际文件系统错误，但不能称作介质 EIO。
-受控硬件 EIO、整盘容量耗尽和物理掉电当前仍无专项证据。
+固件标记 UNC 的设备读取错误已有独立证据；自然介质或物理链路故障、整盘容量耗尽和物理掉电仍无专项证据。
 
 ## 证据、状态与验收
 
@@ -102,10 +105,10 @@ runtime PM（当前 `on/active`）和 SATA 链路省电策略（`max_performance
 | 新增确定性模拟故障、精确时点 SIGKILL | 已执行，独立普通文件模拟 zone；逐例结果及判定见[执行结果](storage-failure-validation/2026-10-16/results.md) |
 | 真实 zonefs 容量或只读错误 | M17 + M18 上传/GC 写入/Reset 共 4 项通过；实际 EFBIG/EROFS，见[真机结果](storage-failure-validation/2026-10-16/real-device/results.md) |
 | 实际文件系统 ENOSPC | [Issue #35](https://github.com/kongshan4219/zonevault/issues/35)：已在限容 64 MiB ext4 镜像、私有 namespace 中分别验证缓存、WAL spill/COMMIT、主库 checkpoint、应用入队与内容提交，6/6 通过；[执行入口](storage-failure-validation/filesystem-enospc.md)与[证据](storage-failure-validation/2026-10-17/filesystem-enospc/results.md)，不代表共享物理盘耗尽 |
-| M19 介质/链路 I/O 故障 | [Issue #36](https://github.com/kongshan4219/zonevault/issues/36)：受控装置及隔离条件待落实，未执行；EROFS 不替代 EIO |
+| M19 介质/链路 I/O 故障 | [Issue #36](https://github.com/kongshan4219/zonevault/issues/36)：[设备固件 UNC 验证](storage-failure-validation/media-io.md)两项通过，实际直读 ENODATA、GC 源读 EIO、下载中断；缺少外部装置的物理链路/自然介质读取及写入/Reset 故障保持 blocked，不能据此关单 |
 | M20 单盘/整机物理掉电 | [Issue #37](https://github.com/kongshan4219/zonevault/issues/37)：供电与现场恢复条件未证实、未执行，不能由其它类别替代 |
 | 剩余崩溃边界 | [Issue #38](https://github.com/kongshan4219/zonevault/issues/38)：multipart 接收中 SIGKILL、遗漏的清理系统调用边界及 SQLite COMMIT 回执丢失仍未穷举 |
-| 用户验收、合并、Issue 关闭 | #33 已按批准范围验收、关闭并合并；#35 已通过用户委托的 AI 验收，通过后的合并、推送及关闭已获明确批准；#36–#38 保持未测与开放 |
+| 用户验收、合并、Issue 关闭 | #33 已按批准范围验收、关闭并合并；#35 已通过用户委托的 AI 验收，通过后的合并、推送及关闭已获明确批准；#36 部分自验证完成、待用户验收，#36–#38 的剩余缺口及 Issue 保持开放 |
 
 #33 的用户验收沿用当时的执行证据；#35 的故障执行、委托验收及合并批准单独记录。
 父 Issue 关闭不表示后续缺口通过；各后续 Issue 保留故障来源、执行条件、恢复安排及验收标准。

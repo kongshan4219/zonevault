@@ -5,7 +5,9 @@
 Issue #33 已按用户明确批准的完成范围关闭并合并。Issue #35 的限容 ext4 实际 ENOSPC 已获单独执行授权，
 [六项验证](../engineering/storage-failure-validation/2026-10-17/filesystem-enospc/results.md)于 2026-10-17 重跑并通过
 用户委托的 AI 验收；用户已明确批准通过后合并、推送、关闭及清理测试分支。
-M19、M20 及剩余崩溃边界分别由 [Issue #36–#38](../engineering/storage-failure-validation.md#证据状态与验收)跟踪，仍未验证。
+M19 的[设备固件标记 UNC 读取](../engineering/storage-failure-validation/2026-10-17/media-io/results.md)已完成自验证，
+用户确认没有外部故障装置。物理链路/自然介质、写入/Reset 故障、M20 及剩余崩溃边界仍未验证，
+分别由 [Issue #36–#38](../engineering/storage-failure-validation.md#证据状态与验收)继续跟踪。
 当前覆盖、静态风险与本机观察以[专项说明](../engineering/storage-failure-validation.md)为准。
 这是现有一致性与启动对账验证，无界面变化，无需原型；不增加备份恢复、冗余或自动 GC。
 
@@ -17,7 +19,7 @@ M19、M20 及剩余崩溃边界分别由 [Issue #36–#38](../engineering/storag
 | 条件 | 范围与启动前要求 |
 | :--- | :--- |
 | A：授权内可实施 | 独立 SQLite、缓存及普通文件合成 zone；测试内 SQL 触发器、短读/短写/EIO 注入、自己创建的子进程 SIGKILL。先实现测试及命中证据，再执行 |
-| B：授权盘可实施 | 稳定身份与空 zone 重查、无其它进程使用、专项锁及独立配置就绪后执行；无需再次申请设备授权。软件注入与 SIGKILL即使用真盘也沿用原故障分类 |
+| B：授权盘可实施 | 稳定身份与空 zone 重查、无其它进程使用、专项锁及独立配置就绪后执行；无需再次申请设备授权。软件注入与 SIGKILL 即使用真盘也沿用原故障分类；已验证的固件 UNC 标记属于设备返回的读取故障，仍与 D 组物理来源分列 |
 | C：本次隔离验证已获批准并执行 | 仅新建 64 MiB 镜像内制造 ext4 ENOSPC，缓存与 SQLite 分开测；私有 mount namespace、loop 所有权、8 GiB 宿主空闲下限及恢复安排见[执行说明](../engineering/storage-failure-validation/filesystem-enospc.md)。不得填满共享 `/srv/cache` 或操作其底层磁盘；超出本次批准的宿主资源操作仍须取得相应批准 |
 | D：硬件条件待落实 | 实际链路/介质 EIO、单盘电源控制需确认装置、仅该盘的供电范围和在场恢复人员；单盘专项授权不扩展到整机、其它盘或宿主服务。涉及后者必须提交确切目标、影响和恢复安排并获批准 |
 
@@ -59,7 +61,7 @@ SQL `RAISE(FAIL)` 不是“提交成功但回执丢失”；后者要在提交�
 | M16 GC 清死账本/Reset | A：分步删账本失败、Reset 返回 EIO；A/B：删账本后、最后活段迁移后、Reset 前/后 SIGKILL；B：Reset 前只读挂载 | 源仍有引用时零次 Reset；无引用 Reset 失败不报成功；已回收数量不能虚增 | 源未回收字节作为孤儿记录；修复错误后显式 GC，不由启动自动 GC |
 | M17 真实 zonefs 容量边界 | B：仅本例独占单 zone 填到容量，调用实际 AppendFrom 再追加对齐块 | 捕获真实内核容量错误（zonefs 越容量通常为 EFBIG，非强求 ENOSPC）；其它存活区不变 | 记录目标 zone 写指针；删除本例引用后显式 Reset。仅是单区 I/O 边界，不代表整盘满或端到端分配失败 |
 | M18 真实文件系统拒绝写/Reset | B：已选定位置，在 OpenFile/Truncate 调用前屏障停住且无打开的写句柄，将专用授权盘挂载切到只读再放行 | 实际路径返回 EROFS 等可观察错误，保留有效内容和应保留队列；GC 不冒充完成 | 记录原挂载参数，停止自己的实例、核对无外部用户后恢复原状态再重启；不改宿主服务 |
-| M19 硬件/链路实际 EIO | D：独立故障装置明确作用于该盘，限定读/写/Reset 时点；当前未具备可执行方法 | 记录真实 errno、内核/zone 状态变化；先拒绝不安全写与 Reset，设备恢复后核对基线内容；永久介质损失不假定软件可恢复 | 恢复装置/链路、稳定身份与健康复核，安全后恢复挂载；否则保留证据和缺口 |
+| M19 硬件/链路实际 I/O 错误 | D：独立故障装置明确作用于该盘，限定读/写/Reset 时点；用户确认无外部装置。B 组已补充固件标记 UNC 的读取证据，不能替代物理来源及写入/Reset 故障 | 记录真实 errno（不强求 EIO）、内核/zone 状态变化；失败不切换 GC 引用、不虚报回收、不 Reset 存活源；永久介质损失不假定软件可恢复 | 核对身份、健康和挂载；固件标记例先证明其它内容完整，再显式删除本例受损文件、正常 GC 清理，不称内容恢复。物理故障仍需装置恢复安排 |
 | M20 物理掉电 | D：单盘供电中断；若为整机，另批 SSD/缓存/系统范围。对写返回→内容提交、GC 写返回→位置提交→Reset 分别触发 | 故障前已提交基线和临故障新发布内容分别核对；只切内容盘不能证明 SQLite/缓存 SSD 掉电恢复；不预判通过 | 依现场恢复步骤上电，先取只读状态与独立库成套快照，再启动对账；不为通过而提前 sync/正常关闭 |
 
 ## 共用判定器与数据集
@@ -92,7 +94,8 @@ SQL `RAISE(FAIL)` 不是“提交成功但回执丢失”；后者要在提交�
    已提供 `scripts/storage-failure-validation.py`（仅 Python 标准库）及 `internal/faultprobe`。
    该入口只运行 A；B 的 M17/M18 由 `scripts/storage-real-failure-validation.py` 独立执行，
    真盘构建不会接受模拟目录或普通配置。C 组由 `scripts/storage-enospc-validation.py` 在独立限容 ext4 中执行；
-   D 组仍无已验证执行入口。
+   固件 UNC 读取由 `scripts/storage-media-io-validation.py` 复用真盘构建执行，
+   [范围与恢复约束](../engineering/storage-failure-validation/media-io.md)单列；D 组物理故障仍无已验证执行入口。
 2. 每次用随机 `run_id` 和带 marker 的 `/srv/cache/zonevault-sqlite-tests/zvtest-*`，独立 SQLite、缓存、
    端口、账号、日志及 PID；持有 fixture 锁和专项设备锁。兼容已有性能脚本的
    `/srv/cache/zonevault-performance.lock` 以避免两个验证器并行，仍须检查用户实例/挂载占用。

@@ -1,0 +1,199 @@
+{
+  "result": "pass",
+  "host": {
+    "utc": "2026-10-17T03:30:04Z",
+    "device": "/dev/sda",
+    "stableIdentity": {
+      "device/wwid": "naa.5000cca274c1e7e1",
+      "device/serial": "VFG45YYC",
+      "device/model": "HSH721414ALN6M0",
+      "queue/zoned": "host-managed",
+      "queue/chunk_sectors": "524288",
+      "queue/nr_zones": "52156"
+    },
+    "mount": [
+      "/dev/sda",
+      "/mnt/smr/sda",
+      "zonefs",
+      "rw,noatime,errors=remount-ro",
+      "0",
+      "0"
+    ],
+    "processes": [],
+    "handles": []
+  },
+  "seqZoneCount": 51632,
+  "nonemptySeqZones": {},
+  "firstEightZones": [
+    {
+      "zone": 0,
+      "start512": 274726912,
+      "logicalLBA": 34340864,
+      "writtenBytes": 0,
+      "condition": 1,
+      "report": "  start: 0x010600000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+    },
+    {
+      "zone": 1,
+      "start512": 275251200,
+      "logicalLBA": 34406400,
+      "writtenBytes": 0,
+      "condition": 1,
+      "report": "  start: 0x010680000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+    },
+    {
+      "zone": 2,
+      "start512": 275775488,
+      "logicalLBA": 34471936,
+      "writtenBytes": 0,
+      "condition": 1,
+      "report": "  start: 0x010700000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+    },
+    {
+      "zone": 3,
+      "start512": 276299776,
+      "logicalLBA": 34537472,
+      "writtenBytes": 0,
+      "condition": 1,
+      "report": "  start: 0x010780000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+    },
+    {
+      "zone": 4,
+      "start512": 276824064,
+      "logicalLBA": 34603008,
+      "writtenBytes": 0,
+      "condition": 1,
+      "report": "  start: 0x010800000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+    },
+    {
+      "zone": 5,
+      "start512": 277348352,
+      "logicalLBA": 34668544,
+      "writtenBytes": 0,
+      "condition": 1,
+      "report": "  start: 0x010880000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+    },
+    {
+      "zone": 6,
+      "start512": 277872640,
+      "logicalLBA": 34734080,
+      "writtenBytes": 0,
+      "condition": 1,
+      "report": "  start: 0x010900000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+    },
+    {
+      "zone": 7,
+      "start512": 278396928,
+      "logicalLBA": 34799616,
+      "writtenBytes": 0,
+      "condition": 1,
+      "report": "  start: 0x010980000, len 0x080000, cap 0x080000, wptr 0x000000 reset:0 non-seq:0, zcond: 1(em) [type: 2(SEQ_WRITE_REQUIRED)]\n"
+    }
+  ],
+  "smartPassed": true,
+  "smartCriticalRaw": {
+    "5": 0,
+    "197": 0,
+    "198": 0,
+    "199": 0
+  },
+  "ownFixturePathsRemoved": [
+    "/srv/cache/zonevault-sqlite-tests/zvtest-real-fault-_yn8ttw4",
+    "/srv/cache/zonevault-sqlite-tests/zvtest-real-fault-a18s3jwz",
+    "/srv/cache/zonevault-sqlite-tests/zvtest-real-fault-j2oliu3y",
+    "/srv/cache/zonevault-sqlite-tests/zvtest-real-fault-k4l626oc",
+    "/srv/cache/zonevault-sqlite-tests/zvtest-real-fault-nwvfzcg5",
+    "/srv/cache/zonevault-sqlite-tests/zvtest-real-fault-s80lj50c"
+  ],
+  "ownProcessesExited": [
+    {
+      "pid": 24510,
+      "startTicks": "136781",
+      "sameProcessAlive": false
+    },
+    {
+      "pid": 24943,
+      "startTicks": "147249",
+      "sameProcessAlive": false
+    },
+    {
+      "pid": 24983,
+      "startTicks": "147973",
+      "sameProcessAlive": false
+    },
+    {
+      "pid": 25105,
+      "startTicks": "149357",
+      "sameProcessAlive": false
+    },
+    {
+      "pid": 25233,
+      "startTicks": "152249",
+      "sameProcessAlive": false
+    },
+    {
+      "pid": 25493,
+      "startTicks": "157727",
+      "sameProcessAlive": false
+    },
+    {
+      "pid": 25525,
+      "startTicks": "158282",
+      "sameProcessAlive": false
+    },
+    {
+      "pid": 25796,
+      "startTicks": "162028",
+      "sameProcessAlive": false
+    },
+    {
+      "pid": 25950,
+      "startTicks": "164971",
+      "sameProcessAlive": false
+    },
+    {
+      "pid": 26007,
+      "startTicks": "165714",
+      "sameProcessAlive": false
+    },
+    {
+      "pid": 28238,
+      "startTicks": "189373",
+      "sameProcessAlive": false
+    },
+    {
+      "pid": 28400,
+      "startTicks": "192510",
+      "sameProcessAlive": false
+    },
+    {
+      "pid": 28446,
+      "startTicks": "193189",
+      "sameProcessAlive": false
+    }
+  ],
+  "gateFixtureCleanup": [
+    {
+      "fixture": "/srv/cache/zonevault-sqlite-tests/zvtest-3548933236",
+      "ownerPID": 26439,
+      "ownerExited": true,
+      "exclusiveLockAcquired": true,
+      "removed": true
+    }
+  ],
+  "preexistingFixtureNamesUnchanged": [
+    "zvtest-2219687780",
+    "zvtest-2315342566",
+    "zvtest-3208088055",
+    "zvtest-3348197054",
+    "zvtest-3776230917",
+    "zvtest-4003624106",
+    "zvtest-4049156794",
+    "zvtest-4218193423",
+    "zvtest-681591499",
+    "zvtest-817911477",
+    "zvtest-856696212"
+  ],
+  "hostFreeBytes": 16826556416,
+  "scope": "read-only host postflight plus only the identified current-run test fixture cleanup"
+}
