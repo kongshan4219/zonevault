@@ -68,6 +68,14 @@
     {
       "name": "credential field scan of archived case/event data",
       "result": "pass"
+    },
+    {
+      "name": "user-delegated acceptance rerun and independent evidence audit",
+      "result": "pass",
+      "exitCode": 0,
+      "cases": 66,
+      "reviewedCommit": "c802aff51b35a49a25ac4bd924ec987478665216",
+      "evidence": "acceptance.json"
     }
   ],
   "extraKnownBaselineFailure": {
@@ -82,7 +90,30 @@
     "cause": "Generic lock fixtures rejected by unchanged real-device configuration guard before lock acquisition",
     "result": "fail; reproduced unchanged baseline; not counted as a passing gate"
   },
-  "userAcceptance": "pending",
-  "mergeApproval": "pending",
-  "physicalDeviceOrPowerLossValidation": "not-run; outside this matrix"
+  "userAcceptance": {
+    "mode": "user-delegated AI acceptance",
+    "date": "2026-10-17",
+    "result": "pass",
+    "evidence": "acceptance.json",
+    "notUserPerformedBlackBoxOrHardwareAcceptance": true
+  },
+  "mergeApproval": {
+    "status": "explicitly approved after successful acceptance",
+    "acceptancePassed": true,
+    "authorization": "你进行验收，通过后合并然后关闭对应 issue，清理这次的测试分支。",
+    "pullRequest": 39
+  },
+  "physicalDeviceOrPowerLossValidation": "not-run; outside this matrix",
+  "issueClosureApproval": {
+    "issue": 38,
+    "status": "explicitly approved after acceptance and merge"
+  },
+  "branchCleanupApproval": {
+    "branch": "test/storage-crash-boundaries",
+    "status": "explicitly approved after acceptance and merge",
+    "scope": [
+      "local",
+      "remote"
+    ]
+  }
 }
