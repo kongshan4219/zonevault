@@ -33,7 +33,7 @@ export default function GlobalSearchResults({ q, page, pageSize, scrollY, pageAd
     <div className="search-heading"><div><span className="search-eyebrow">我的文件 / 全局搜索</span><h1>{q ? `“${q}”的搜索结果` : "搜索全部文件"}</h1><p>在你的全部文件与文件夹中按名称查找</p></div>
       <div className="search-heading-actions">{q && <button className="btn btn-secondary" onClick={onClear}>清空搜索</button>}<button className="btn btn-secondary" onClick={onExit}>退出搜索</button></div>
     </div>
-    <div className="panel-card">
+    <div className="panel-card table-card">
       <div className="search-summary"><span>{q && status === "loaded" ? <><strong>共 {result.total} 项</strong> · 文件夹优先，名称升序</> : "文件夹优先，名称升序"}</span><label>每页 <select className="page-size-select" aria-label="搜索每页条数" value={pageSize} onChange={e => onPage(1, Number(e.target.value))}>{SEARCH_PAGE_SIZES.map(n => <option key={n} value={n}>{n} 条</option>)}</select></label></div>
       {!q ? <div className="search-status"><h2>输入名称，开始搜索</h2><p>使用顶部搜索框输入关键字，按 Enter 查看全部结果。</p></div>
         : status === "loading" ? <div className="search-status" role="status"><span className="spinner" /><h2>正在搜索…</h2><p>正在查找与“{q}”匹配的文件和文件夹。</p></div>

@@ -79,6 +79,8 @@ body[data-search-mode="results"] .search-results-view { flex: 1; display: flex; 
 .search-review-toggle { margin-left: auto; }
 .search-highlight { background: var(--accent-soft); color: inherit; border-radius: 2px; }
 @media (max-width: 760px) {
+  .global-search-panel { left: 0; right: auto; }
+  body[data-search-mode="results"] .global-search-panel { left: auto; right: 0; }
   .search-results-view { padding: 20px 18px; }
   .search-return-bar { margin: 12px 18px 0; }
   .search-heading-actions { padding-top: 0; }

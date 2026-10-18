@@ -195,7 +195,7 @@
       .kpi-value {
         font-family: var(--font-mono);
         font-size: 28px;
-        font-weight: 700;
+        font-weight: 600;
         line-height: 1.1;
         font-variant-numeric: tabular-nums;
       }
@@ -208,7 +208,7 @@
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 2px;
+        gap: 4px;
         min-height: 22px;
         font-size: 12.5px;
         color: var(--text-secondary);
@@ -217,6 +217,9 @@
       .kpi-sub.muted {
         color: var(--text-muted);
       }
+
+      .kpi-storage-detail { flex-direction: column; align-items: flex-start; gap: 2px; }
+      .kpi-storage-detail span { white-space: nowrap; }
 
       /* ---- 上传队列卡片 ---- */
       .queue-card {
@@ -819,7 +822,7 @@
                 <div class="panel-card kpi-card">
                   <div class="kpi-label">存储去重</div>
                   <div class="kpi-value mono accent" id="dedupRatio">1.42×</div>
-                  <div class="kpi-sub muted" id="dedupSub">逻辑 128.4 GB · 物理 90.3 GB</div>
+                  <div class="kpi-sub muted kpi-storage-detail" id="dedupSub"><span>逻辑 128.4 GB</span><span>物理 90.3 GB</span></div>
                 </div>
                 <div class="panel-card kpi-card">
                   <div class="kpi-label">回收站占用</div>
@@ -1084,7 +1087,7 @@
           fileSub.classList.remove("muted");
           fileSub.innerHTML = '<span class="tag tag-success">已写入 114</span><span class="tag tag-warning">待写入 6</span>';
           dedupRatio.textContent = "1.42×";
-          dedupSub.textContent = "逻辑 128.4 GB · 物理 90.3 GB";
+          dedupSub.innerHTML = "<span>逻辑 128.4 GB</span><span>物理 90.3 GB</span>";
           trashUsage.textContent = "2.1 GB";
           trashSub.textContent = "共 37 项";
           queueValue.innerHTML = '<div><span class="n">3</span> 个任务待处理</div><div class="bytes">共 128.4 MB</div>';

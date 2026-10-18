@@ -394,10 +394,13 @@ export default function AdminDashboardPage() {
               <div className="kpi-value mono accent">
                 {overview.storage.physicalBytes > 0 ? `${(overview.storage.logicalBytes / overview.storage.physicalBytes).toFixed(2)}×` : "-"}
               </div>
-              <div className="kpi-sub muted">
-                {overview.storage.physicalBytes > 0
-                  ? `逻辑 ${formatBytes(overview.storage.logicalBytes)} · 物理 ${formatBytes(overview.storage.physicalBytes)}`
-                  : "暂无已写入内容"}
+              <div className="kpi-sub muted kpi-storage-detail">
+                {overview.storage.physicalBytes > 0 ? (
+                  <>
+                    <span>逻辑 {formatBytes(overview.storage.logicalBytes)}</span>
+                    <span>物理 {formatBytes(overview.storage.physicalBytes)}</span>
+                  </>
+                ) : "暂无已写入内容"}
               </div>
             </div>
 

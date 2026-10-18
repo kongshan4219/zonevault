@@ -1567,7 +1567,7 @@ export default function HomeShell() {
           )}
 
           {loadState === "loaded" && items.length > 0 && viewMode === "list" && (
-            <div className="panel-card">
+            <div className="panel-card table-card">
               <div className="data-table-wrap">
                 <table className="data-table">
                   <thead>
@@ -1628,8 +1628,8 @@ export default function HomeShell() {
                             <span className="tag tag-neutral">{extLabel(it.name)}</span>
                           )}
                         </td>
-                        <td className="muted-cell">{it.type === "folder" ? "—" : formatBytes(it.sizeBytes)}</td>
-                        <td className="muted-cell">{formatDateTime(it.modifiedAt)}</td>
+                        <td className="muted-cell file-meta">{it.type === "folder" ? "—" : formatBytes(it.sizeBytes)}</td>
+                        <td className="muted-cell file-meta">{formatDateTime(it.modifiedAt)}</td>
                         <td className="align-right">
                           <div className="row-ops">
                             {it.type === "file" && previewKindOf(it.name) && (

@@ -2052,8 +2052,8 @@
                 (isSelected ? " checked" : "") + ' aria-label="选择 ' + escapeHtml(node.name) + '" /></td>';
               return (
                 "<tr" + (isSelected ? ' class="is-selected"' : "") + ">" + checkCell + "<td>" + nameCell + "</td><td>" + typeTag + "</td>" +
-                '<td class="muted-cell">' + (isFolder ? "—" : node.size) + "</td>" +
-                '<td class="muted-cell">' + (isFolder ? "—" : node.modified) + "</td>" +
+                '<td class="muted-cell file-meta">' + (isFolder ? "—" : node.size) + "</td>" +
+                '<td class="muted-cell file-meta">' + (isFolder ? "—" : node.modified) + "</td>" +
                 '<td class="align-right">' + ops + "</td></tr>"
               );
             })

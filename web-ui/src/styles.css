@@ -1,7 +1,26 @@
+/* 与已确认原型共用 Source Code Pro 字体，随构建产物提供，无外部字体请求。 */
+@font-face {
+  font-family: "Scope Mono";
+  src: url("./assets/fonts/SourceCodePro-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Scope Mono";
+  src: url("./assets/fonts/SourceCodePro-Semibold.otf") format("opentype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
+  color-scheme: light dark;
   --bg: #eef1f5;
   --bg-well: #e3e7ed;
   --surface: #ffffff;
+  --surface-raised: #ffffff;
   --border: #d7dde5;
   --border-strong: #c1c9d4;
   --text: #1a2029;
@@ -22,7 +41,7 @@
   --shadow: 0 24px 60px -28px rgba(30, 38, 51, 0.35);
   --font-cjk: "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei",
     -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --font-mono: "Scope Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -30,6 +49,7 @@
     --bg: #12151b;
     --bg-well: #0c0e12;
     --surface: #1a1f28;
+    --surface-raised: #212734;
     --border: #2a3140;
     --border-strong: #3a4353;
     --text: #eef1f6;
@@ -72,13 +92,19 @@ body {
 }
 
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
 
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -627,7 +653,8 @@ form {
 .top-row {
   position: sticky;
   top: 0;
-  z-index: 40;
+  /* 顶栏高于正文、低于侧栏，消息面板跨越两区时保持完整可见。 */
+  z-index: 5;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -639,7 +666,8 @@ form {
 .breadcrumb {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
   color: var(--text);
   font-size: 13.5px;
   font-weight: 600;
@@ -648,6 +676,7 @@ form {
 .breadcrumb svg {
   width: 16px;
   height: 16px;
+  flex: 0 0 auto;
   color: var(--text-muted);
 }
 
@@ -786,7 +815,7 @@ form {
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--surface);
+  background: var(--surface-raised);
   box-shadow: var(--shadow);
 }
 
@@ -802,6 +831,7 @@ form {
 }
 
 .dropdown-username {
+  overflow-wrap: anywhere;
   font-size: 13px;
   font-weight: 600;
 }
@@ -913,8 +943,7 @@ form {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
-  /* 面板宽 300px,会伸到内容区(.top-row 的 z-index: 40)之上,不能沿用
-     .upload-dropdown/.user-dropdown 那个只在侧栏内部打转的 z-index: 20。 */
+  /* 跨区浮层由侧栏整体的层叠顺序保障，不依赖子节点越过顶栏。 */
   z-index: 50;
   display: none;
   flex-direction: column;
@@ -923,7 +952,7 @@ form {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--surface);
+  background: var(--surface-raised);
   box-shadow: var(--shadow);
 }
 
@@ -1466,6 +1495,9 @@ form {
     flex: 0 0 auto;
     flex-direction: row;
     align-items: center;
+    align-self: stretch;
+    position: relative;
+    gap: 8px;
     height: auto;
     padding: 14px 16px;
     border-right: 0;
@@ -1483,6 +1515,7 @@ form {
   }
 
   .sidebar .user-menu {
+    min-width: 0;
     margin-top: 0;
     margin-left: auto;
   }
@@ -1492,6 +1525,16 @@ form {
     right: 0;
     bottom: auto;
     left: auto;
+  }
+
+  .sidebar .msg-menu {
+    position: static;
+  }
+
+  .sidebar .msg-dropdown {
+    top: calc(100% + 8px);
+    left: 16px;
+    width: min(300px, calc(100vw - 32px));
   }
 
   .top-row {
@@ -1758,6 +1801,7 @@ form {
 
 .page-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
@@ -1788,6 +1832,17 @@ form {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 20px;
+}
+
+/* 前台表格沿用原型的紧凑卡片，避免继承后台表单的 20px 内边距。 */
+.table-card {
+  min-width: 0;
+  padding: 8px;
+}
+
+.table-card .data-table th:not(.col-check),
+.table-card .data-table td:not(.col-check) {
+  padding: 10px 14px;
 }
 
 .filter-bar {
@@ -1868,6 +1923,10 @@ form {
   vertical-align: middle;
 }
 
+.data-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
 .data-table tbody tr {
   transition: background 120ms ease;
 }
@@ -1901,8 +1960,14 @@ form {
   background: var(--accent-soft);
 }
 
-.muted-cell {
-  color: var(--text-muted);
+.muted-cell,
+.data-table td.muted-cell {
+  color: var(--text-secondary);
+}
+
+.file-meta {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .tag {
@@ -2109,7 +2174,7 @@ form {
 .dialog-panel {
   width: 100%;
   max-width: 440px;
-  background: var(--surface);
+  background: var(--surface-raised);
   border: 1px solid var(--border);
   border-radius: 14px;
   box-shadow: var(--shadow);
@@ -2165,6 +2230,7 @@ form {
 
 .dialog-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   padding: 4px 20px 20px;
@@ -3128,12 +3194,13 @@ button.grid-name:hover {
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 16px;
   margin-bottom: 16px;
 }
 
 .kpi-card {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -3148,7 +3215,7 @@ button.grid-name:hover {
 .kpi-value {
   font-family: var(--font-mono);
   font-size: 28px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
@@ -3161,7 +3228,7 @@ button.grid-name:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   min-height: 22px;
   font-size: 12.5px;
   color: var(--text-secondary);
@@ -3169,6 +3236,16 @@ button.grid-name:hover {
 
 .kpi-sub.muted {
   color: var(--text-muted);
+}
+
+.kpi-storage-detail {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.kpi-storage-detail span {
+  white-space: nowrap;
 }
 
 .queue-card {

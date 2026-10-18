@@ -430,7 +430,7 @@ export default function S3BucketsPage() {
           )}
 
           {loadState === "loaded" && items.length > 0 && (
-            <div className="panel-card">
+            <div className="panel-card table-card">
               <div className="data-table-wrap">
                 <table className="data-table">
                   <thead>

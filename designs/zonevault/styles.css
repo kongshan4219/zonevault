@@ -17,6 +17,7 @@
 }
 
 :root {
+  color-scheme: light dark;
   --bg: #eef1f5;
   --bg-well: #e3e7ed;
   --surface: #ffffff;
@@ -72,6 +73,7 @@
 }
 
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #12151b;
   --bg-well: #0c0e12;
   --surface: #1a1f28;
@@ -111,12 +113,16 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-button, input { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
+
+:root[data-theme="light"] { color-scheme: light; }
 
 a { color: var(--accent); }
 
 button:focus-visible,
 input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
 a:focus-visible,
 [tabindex]:focus-visible {
   outline: 2px solid var(--accent);
@@ -127,6 +133,13 @@ a:focus-visible,
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+
+/* 与 React 实现同步的表格文字层级、数据换行和深色浮层。 */
+.data-table td.muted-cell { color: var(--text-secondary); }
+.file-meta { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.user-menu .user-dropdown,
+.msg-menu .msg-dropdown,
+.dialog-mask .dialog-panel { background: var(--surface-raised); }
 
 /* ---- prototype-only scenario strip: marks a page as a design-phase mock, not real UI ---- */
 .proto-bar {
